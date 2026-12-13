@@ -29,13 +29,14 @@ public sealed class WeeklyDemandTests : IDisposable
                 [None], "2024-03-28"));
     }
 
-    /// <summary>Results of the Python version: in 2025 a week counts as the one before, and the year's last week has none.</summary>
     [Theory]
     [InlineData("2024-01-01", "2024-01-01")]
     [InlineData("2024-12-29", "2024-12-23")]
-    [InlineData("2025-01-06", "2024-12-30")]
-    [InlineData("2025-07-18", "2025-07-07")]
-    public void Weeks_are_those_of_the_warehouse(string ordered, string week) =>
+    [InlineData("2025-01-01", "2024-12-30")]
+    [InlineData("2025-01-05", "2024-12-30")]
+    [InlineData("2025-01-06", "2025-01-06")]
+    [InlineData("2025-07-18", "2025-07-14")]
+    public void Weeks_start_on_monday_in_every_year(string ordered, string week) =>
         Assert.Equal($"a/1 {week} 1", Weeks([Line("a", ordered, 1)], [None], "2025-07-18")[0]);
 
     [Fact]
@@ -62,7 +63,10 @@ public sealed class WeeklyDemandTests : IDisposable
                 [new("a", "b", "1", "Y"), new("b", "c", "1", "Y")], "2024-03-04"));
     }
 
-    /// <summary>The share of weeks without demand was stored with each classification: it takes the same weeks to find it again.</summary>
+    /// <summary>
+    /// The share of weeks without demand was stored with each classification: it takes the same weeks to find it again.
+    /// The orders are dated as the Python version counted them, see <see cref="PythonWeeks"/>.
+    /// </summary>
     [WarehouseFact]
     public void The_weeks_are_those_the_stored_classification_was_made_from()
     {
@@ -70,7 +74,7 @@ public sealed class WeeklyDemandTests : IDisposable
         string path = Path.Combine(_folder, "warehouse.duckdb");
         SqliteImport.Run(WarehouseFactAttribute.Database, path);
         using var warehouse = new DuckDbAdbc(path);
-        using DataFrame lines = warehouse.Query("SELECT * FROM DEMANDHISTORY"), replacements = warehouse.Query("SELECT * FROM DPS");
+        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
         using DataFrame stored = warehouse.Query(
             "SELECT ITEMNUM, Warehouse, WeeksWithDemand, ZeroRatio FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' AND DemandType <> 'Replaced'");
 

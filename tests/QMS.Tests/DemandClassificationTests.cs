@@ -11,7 +11,7 @@ public sealed class DemandClassificationTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private static readonly DateOnly AsOf = new(2024, 12, 27); // a year whose weeks are numbered without a shift
+    private static readonly DateOnly AsOf = new(2025, 7, 18);
 
     /// <summary>Orders of one item, the last of them in the week of <see cref="AsOf"/>, the others in the weeks before.</summary>
     private static DemandLine[] Weekly(string item, IEnumerable<double> quantities)
@@ -90,7 +90,7 @@ public sealed class DemandClassificationTests : IDisposable
         Assert.Equal("New Item", Classify(weekly, new() { NewItemWeeks = 20 }).DemandType);
     }
 
-    /// <summary>Every row the Python version stored on the last day of the data, computed again from the orders.</summary>
+    /// <summary>Every row the Python version stored on the last day of the data, computed again from the orders, dated as it counted them.</summary>
     [WarehouseFact]
     public void The_stored_classification_comes_out_again()
     {
@@ -98,7 +98,7 @@ public sealed class DemandClassificationTests : IDisposable
         string path = Path.Combine(_folder, "warehouse.duckdb");
         SqliteImport.Run(WarehouseFactAttribute.Database, path);
         using var warehouse = new DuckDbAdbc(path);
-        using DataFrame lines = warehouse.Query("SELECT * FROM DEMANDHISTORY"), replacements = warehouse.Query("SELECT * FROM DPS"), items = warehouse.Query("SELECT * FROM IIM");
+        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS"), items = warehouse.Query("SELECT * FROM IIM");
         using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' ORDER BY ITEMNUM, Warehouse");
 
         IQueryable<DemandClass> query = DemandClassification.Of(

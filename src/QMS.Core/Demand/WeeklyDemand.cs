@@ -13,8 +13,6 @@ public sealed record DemandWeek(string ITEMNUM, string Warehouse, DateOnly Week,
 
 public static class WeeklyDemand
 {
-    private sealed record Day(DateOnly Date, DateOnly Week);
-
     private sealed record Monday(DateOnly Week, int WeeksAgo);
 
     private static readonly DateOnly Earliest = new(1990, 1, 1); // a Monday, long before any order
@@ -27,19 +25,21 @@ public static class WeeklyDemand
     /// Demand moves to a replacement only where that has demand of its own in the same warehouse, and one step only: if
     /// A is replaced by B and B by C, A's demand goes to B. An item has one replacement: an outdated one is deleted in the
     /// ERP when a newer takes its place. Should several be left all the same, the highest item number takes it all.
+    /// <para>
+    /// The Python version numbered weeks from the year's first Monday (%W) and read the number as an ISO week, which put
+    /// the orders of a year that starts on a Tuesday, Wednesday or Thursday, such as 2025, one week early.
+    /// </para>
     /// </remarks>
     public static IQueryable<DemandWeek> Of(IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
     {
         DateOnly last = MondayOf(asOf);
-        IQueryable<Day> days = Enumerable.Range(0, asOf.DayNumber - Earliest.DayNumber + 1)
-            .Select(i => Earliest.AddDays(i)).Select(d => new Day(d, WarehouseWeekOf(d))).AsPolarsQueryable();
         IQueryable<Monday> mondays = Enumerable.Range(0, (last.DayNumber - Earliest.DayNumber) / 7 + 1)
             .Select(ago => new Monday(last.AddDays(-7 * ago), ago)).AsPolarsQueryable();
 
         var ordered =
             from line in lines
-            join day in days on line.LODTE equals day.Date
-            select new { line.ITEMNUM, line.Warehouse, day.Week, line.LQORD };
+            where line.LODTE <= asOf
+            select new { line.ITEMNUM, line.Warehouse, Week = line.LODTE.AddDays(-(((int)line.LODTE.DayOfWeek + 6) % 7)), line.LQORD };
 
         var stocked = ordered.Select(o => new { o.ITEMNUM, o.Warehouse }).Distinct();
 
@@ -73,14 +73,4 @@ public static class WeeklyDemand
     }
 
     private static DateOnly MondayOf(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
-
-    /// <summary>
-    /// The warehouse numbered weeks from the year's first Monday (%W) and read the number as an ISO week. In a year that
-    /// starts on a Tuesday, Wednesday or Thursday, such as 2025 and 2026, that is the week before. Kept, to give its results.
-    /// </summary>
-    private static DateOnly WarehouseWeekOf(DateOnly date)
-    {
-        bool shifted = new DateOnly(date.Year, 1, 1).DayOfWeek is DayOfWeek.Tuesday or DayOfWeek.Wednesday or DayOfWeek.Thursday;
-        return MondayOf(date).AddDays(shifted ? -7 : 0);
-    }
 }
