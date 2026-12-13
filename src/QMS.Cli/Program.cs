@@ -1,3 +1,6 @@
+using System.Globalization;
+using QMS.Core.Changes;
+using QMS.Core.Demand;
 using QMS.Core.Storage;
 
 switch (args)
@@ -7,7 +10,16 @@ switch (args)
         foreach (var table in tables) Console.WriteLine($"{table.Name,-32}{table.Rows,10:N0} rows{table.Columns,5} columns");
         Console.WriteLine($"{tables.Count} tables, {tables.Sum(t => t.Rows):N0} rows; every cell compared with the source.");
         return 0;
+    // The as-of date is asked for, not assumed: with today's, old data would look like months without demand.
+    case ["classify", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
+        using (var database = new DuckDbAdbc(path))
+        using (TableDelta delta = DemandTypeTable.Update(database, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified)))
+            Console.WriteLine($"{DemandTypeTable.Name}: {delta.New.Height:N0} rows new, {delta.Changed.Height:N0} changed; {delta.Log.Height:N0} changes logged.");
+        return 0;
     default:
-        Console.Error.WriteLine("Usage: qms import <source.db> <target.duckdb> [--replace]");
+        Console.Error.WriteLine("""
+            Usage: qms import <source.db> <target.duckdb> [--replace]
+                   qms classify <database.duckdb> <as-of date, yyyy-MM-dd>
+            """);
         return 2;
 }
