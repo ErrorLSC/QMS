@@ -14,13 +14,14 @@ public sealed record DeltaRules(IReadOnlyList<string> Key, IReadOnlyList<string>
 }
 
 /// <summary>The difference between what a table holds and what it should hold. It touches no database.</summary>
+/// <param name="Key">The columns that identify a row.</param>
 /// <param name="New">The rows whose key the table does not have, with the columns and in the order of the incoming rows.</param>
 /// <param name="Changed">Likewise, the rows the table has with other values.</param>
 /// <param name="Log">
 /// A row for each monitored value that changed: the key, FIELD_NAME, OLD_VALUE and NEW_VALUE as text, CHANGE_DATE, CHANGE_REASON.
 /// Without any column when nothing is monitored.
 /// </param>
-public sealed record TableDelta(DataFrame New, DataFrame Changed, DataFrame Log) : IDisposable
+public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFrame Changed, DataFrame Log) : IDisposable
 {
     private const string Reserved = "__delta_", Row = Reserved + "row", Exists = Reserved + "exists", Field = Reserved + "field", Old = Reserved + "old_";
 
@@ -59,7 +60,7 @@ public sealed record TableDelta(DataFrame New, DataFrame Changed, DataFrame Log)
         DataFrame changed = compared.Length == 0
             ? incoming.Slice(0, 0)
             : joined.Filter(Pl.Col(Exists).IsNotNull() & Pl.AnyHorizontal(compared.Select(c => (IntoExprColumn)Differs(c)))).Select(Columns(columns));
-        return new(added, changed, rules.Monitored.Count == 0 ? new DataFrame() : LogOf(joined, rules.Key, logged, changedAt, changeReason));
+        return new(rules.Key, added, changed, rules.Monitored.Count == 0 ? new DataFrame() : LogOf(joined, rules.Key, logged, changedAt, changeReason));
     }
 
     public void Dispose()
