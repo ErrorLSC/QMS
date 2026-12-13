@@ -8,14 +8,14 @@ public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly LODTE
 /// <summary>An item (the parent) replaced by another (the child), from DPS.</summary>
 public sealed record Replacement(string ITEMNUM_PARENT, string ITEMNUM_CHILD, string TYPE, string USING_EXISTING);
 
-/// <summary>What was ordered of an item in the week that starts on <paramref name="Week"/>, a Monday.</summary>
-public sealed record DemandWeek(string ITEMNUM, string Warehouse, DateOnly Week, double Quantity);
+/// <summary>What was ordered of an item in the week that starts on <paramref name="Week"/>, a Monday; the last week is 0 weeks ago.</summary>
+public sealed record DemandWeek(string ITEMNUM, string Warehouse, DateOnly Week, int WeeksAgo, double Quantity);
 
 public static class WeeklyDemand
 {
     private sealed record Day(DateOnly Date, DateOnly Week);
 
-    private sealed record Monday(DateOnly Week);
+    private sealed record Monday(DateOnly Week, int WeeksAgo);
 
     private static readonly DateOnly Earliest = new(1990, 1, 1); // a Monday, long before any order
 
@@ -34,7 +34,7 @@ public static class WeeklyDemand
         IQueryable<Day> days = Enumerable.Range(0, asOf.DayNumber - Earliest.DayNumber + 1)
             .Select(i => Earliest.AddDays(i)).Select(d => new Day(d, WarehouseWeekOf(d))).AsPolarsQueryable();
         IQueryable<Monday> mondays = Enumerable.Range(0, (last.DayNumber - Earliest.DayNumber) / 7 + 1)
-            .Select(i => new Monday(Earliest.AddDays(7 * i))).AsPolarsQueryable();
+            .Select(ago => new Monday(last.AddDays(-7 * ago), ago)).AsPolarsQueryable();
 
         var ordered =
             from line in lines
@@ -69,7 +69,7 @@ public static class WeeklyDemand
             join w in weekly on new { f.ITEMNUM, f.Warehouse, m.Week } equals new { w.ITEMNUM, w.Warehouse, w.Week } into found
             from w in found.DefaultIfEmpty()
             orderby f.ITEMNUM, f.Warehouse, m.Week
-            select new DemandWeek(f.ITEMNUM, f.Warehouse, m.Week, w == null ? 0 : w.Quantity);
+            select new DemandWeek(f.ITEMNUM, f.Warehouse, m.Week, m.WeeksAgo, w == null ? 0 : w.Quantity);
     }
 
     private static DateOnly MondayOf(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));

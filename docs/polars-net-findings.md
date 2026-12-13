@@ -8,6 +8,11 @@ What using Polars.NET for QMS has turned up, newest last.
 | 2 | `ReadDatabase` made every decimal column `decimal[38,18]`, whatever the database declared; values of more than 20 integer digits failed. | Fixed in Polars.NET `1840f345` |
 | 3 | `ReadDatabase` over Microsoft.Data.Sqlite: a column's type is that of its first row, and later values are converted to it without an error. | Fixed in Polars.NET `c9051286` |
 | 4 | `ReadDatabase` over System.Data.SQLite: an `INT` column is read as 32 bits, so `3000000000` became -1294967296. Found while comparing the two providers; QMS does not use this one. | Fixed in Polars.NET `d24b0065` |
+| 5 | LINQ: a step after `new DateOnly(x.Date.Year, 1, 1)` kept the whole query out of the engine, and the error named no culprit. Found while numbering weeks. Dates and times built from columns, `DayNumber`, and `AddDays` to `AddYears` of a column now run in the engine. | Fixed in Polars.NET `4f924400`, `99d8850f`, `d9ffad11`, `c9e0a1f9` |
+| 6 | LINQ: `DistinctBy` with a key that computes something compared columns named like the key's members, without an error. | Fixed in Polars.NET `4f924400` |
+| 7 | LINQ: a query whose result is a value built by a constructor gave its first argument: `new DateTime(date, time)` lost the time. Comparing a `DateTimeOffset` column with a constant failed. | Fixed in Polars.NET `11988c1b` |
+| 8 | LINQ: a `let` holding a subquery, after a left join, answered from the data of an earlier run of the same query, without an error. Found by the rule tests of the demand classification, which run one query over several sets of data. | Fixed in Polars.NET `f0f7be35` |
+| 9 | LINQ: `Quantile(q, method)` over a window ignored the method and took `Nearest`. Found because the classification did not match the stored one. | Fixed in Polars.NET `f0f7be35` |
 
 ## 3. SQLite columns of mixed values
 
