@@ -79,6 +79,22 @@ public sealed class SqliteImportTests : IDisposable
             Query(Target, "SELECT constraint_text FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY'"));
     }
 
+    [Fact]
+    public void Change_logs_get_timestamps_where_they_had_dates()
+    {
+        Given("""
+            CREATE TABLE CHANGELOG_IIM (ITEMNUM TEXT, CHANGE_DATE DATE NOT NULL, PRIMARY KEY (ITEMNUM, CHANGE_DATE));
+            INSERT INTO CHANGELOG_IIM VALUES ('a', '2024-02-29');
+            CREATE TABLE DEMANDHISTORY_RAW (LORD TEXT, CHANGE_DATE DATE);
+            INSERT INTO DEMANDHISTORY_RAW VALUES ('1', '2024-02-29');
+            """);
+
+        SqliteImport.Run(Source, Target);
+
+        Assert.Equal([["a", new DateTime(2024, 2, 29)]], Query(Target, "SELECT * FROM CHANGELOG_IIM"));
+        Assert.Equal([["1", new DateOnly(2024, 2, 29)]], Query(Target, "SELECT * FROM DEMANDHISTORY_RAW"));
+    }
+
     [Theory]
     [InlineData("CREATE TABLE T (N INTEGER); INSERT INTO T VALUES (3), (2.75)", "T.N")]
     [InlineData("CREATE TABLE T (N INTEGER); INSERT INTO T VALUES (3), ('abc')", "T.N")]
@@ -122,6 +138,8 @@ public sealed class SqliteImportTests : IDisposable
         Assert.Equal(34, tables.Count);
         Assert.Equal(28873, tables.Single(t => t.Name == "DEMANDHISTORY").Rows);
         Assert.Equal([[new DateOnly(2024, 1, 4), new DateOnly(2025, 7, 18)]], Query(Target, "SELECT min(LODTE), max(LODTE) FROM DEMANDHISTORY"));
+        Assert.Equal([["CHANGELOG_IIM"], ["CHANGELOG_ITEM_DEMANDTYPE"], ["CHANGELOG_IWI"], ["DEMANDCHANGELOG"]],
+            Query(Target, "SELECT table_name FROM information_schema.columns WHERE column_name = 'CHANGE_DATE' AND data_type = 'TIMESTAMP' ORDER BY table_name"));
         Assert.Equal([[76L]], Query(Target, "SELECT count(*) FROM MRP_ORDERS WHERE NetRequirement <> trunc(NetRequirement)"));
         Assert.Equal([[3518L]], Query(Target, "SELECT count(*) FROM ITEM_DEMAND_TYPE WHERE isinf(CV)"));
         Assert.Equal(before, SHA256.HashData(File.ReadAllBytes(WarehouseFactAttribute.Database)));

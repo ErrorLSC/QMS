@@ -126,6 +126,7 @@ public static class SqliteImport
 
     private static Expr Typed(SourceColumn column) => column.Kind switch
     {
+        ColumnKind.Timestamp when column.Widened => Pl.Col(column.Name).Str.ToDate("%Y-%m-%d", strict: true).Cast(DataType.Datetime()),
         ColumnKind.Date => Pl.Col(column.Name).Str.ToDate("%Y-%m-%d", strict: true),
         ColumnKind.Timestamp => Pl.Col(column.Name).Str.ToDatetime("%Y-%m-%d %H:%M:%S", strict: true),
         _ => Pl.Col(column.Name),
@@ -180,7 +181,7 @@ public static class SqliteImport
                 for (int i = 0; i < table.Columns.Count; i++)
                 {
                     object was = expected.GetValue(i), now = actual.GetValue(i);
-                    if (!Same(was, now)) throw new InvalidDataException($"{table.Name}.{table.Columns[i].Name}, row {row}: '{was}' became '{now}'.");
+                    if (!Same(was, now, table.Columns[i].Widened)) throw new InvalidDataException($"{table.Name}.{table.Columns[i].Name}, row {row}: '{was}' became '{now}'.");
                 }
                 row++;
             }
@@ -188,11 +189,12 @@ public static class SqliteImport
         }
     }
 
-    private static bool Same(object was, object now) => (was, now) switch
+    private static bool Same(object was, object now, bool widened) => (was, now) switch
     {
         (DBNull, DBNull) => true,
         (string a, string b) => a == b,
         (string a, DateOnly b) => a == b.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        (string a, DateTime b) when widened => $"{a} 00:00:00" == b.ToString(TimestampFormat, CultureInfo.InvariantCulture),
         (string a, DateTime b) => a == b.ToString(TimestampFormat, CultureInfo.InvariantCulture),
         (long a, long b) => a == b,
         (long a, double b) => a == b,

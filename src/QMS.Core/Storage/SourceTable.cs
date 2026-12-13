@@ -6,7 +6,8 @@ namespace QMS.Core.Storage;
 /// <summary>How a column is stored in DuckDB.</summary>
 public enum ColumnKind { Varchar, BigInt, Double, Date, Timestamp }
 
-public sealed record SourceColumn(string Name, ColumnKind Kind, bool NotNull, string? Default);
+/// <param name="Widened">The source holds dates where a timestamp is to be kept from now on: they become midnights.</param>
+public sealed record SourceColumn(string Name, ColumnKind Kind, bool NotNull, string? Default, bool Widened = false);
 
 /// <summary>A table of the SQLite database, with the DuckDB type of each column.</summary>
 public sealed record SourceTable(string Name, IReadOnlyList<SourceColumn> Columns, IReadOnlyList<string> PrimaryKey)
@@ -27,6 +28,13 @@ public sealed record SourceTable(string Name, IReadOnlyList<SourceColumn> Column
             [("MRP_ORDERS", "NetRequirement")] = ColumnKind.Double, // declared INTEGER, most values have a fraction
         }.ToFrozenDictionary();
 
+    /// <summary>
+    /// The change logs. Their key has CHANGE_DATE in it: kept by the day, a second change of a value on one day would
+    /// take the place of the first.
+    /// </summary>
+    private static readonly FrozenSet<string> Logs = FrozenSet.Create(StringComparer.Ordinal,
+        "CHANGELOG_IIM", "CHANGELOG_ITEM_DEMANDTYPE", "CHANGELOG_IWI", "DEMANDCHANGELOG");
+
     public static IReadOnlyList<SourceTable> ReadAll(SqliteConnection source) =>
         [.. Rows(source, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name", r => r.GetString(0))
             .Select(name => Read(source, name))];
@@ -34,10 +42,16 @@ public sealed record SourceTable(string Name, IReadOnlyList<SourceColumn> Column
     private static SourceTable Read(SqliteConnection source, string table)
     {
         var columns = Rows(source, $"PRAGMA table_info({Sql.Name(table)})", r => (
-            Column: new SourceColumn(r.GetString(1), KindOf(table, r.GetString(1), r.GetString(2)), r.GetBoolean(3), r.IsDBNull(4) ? null : r.GetString(4)),
+            Column: ColumnOf(table, r.GetString(1), r.GetString(2), r.GetBoolean(3), r.IsDBNull(4) ? null : r.GetString(4)),
             KeyPosition: r.GetInt32(5)));
         return new(table, [.. columns.Select(c => c.Column)],
             [.. columns.Where(c => c.KeyPosition > 0).OrderBy(c => c.KeyPosition).Select(c => c.Column.Name)]);
+    }
+
+    private static SourceColumn ColumnOf(string table, string column, string declared, bool notNull, string? byDefault)
+    {
+        bool widened = column == "CHANGE_DATE" && Logs.Contains(table);
+        return new(column, widened ? ColumnKind.Timestamp : KindOf(table, column, declared), notNull, byDefault, widened);
     }
 
     private static ColumnKind KindOf(string table, string column, string declared) =>
