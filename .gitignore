@@ -75,3 +75,15 @@ python/Scripts/
 python/etc/
 python/include/
 python/share/
+
+# Real business data: never commit
+data/
+*.xlsx
+*.db-wal
+*.db-shm
+*.db-journal
+
+# .NET
+bin/
+obj/
+TestResults/

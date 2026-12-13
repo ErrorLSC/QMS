@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="Polars.NET" Version="1.2.0" />
+    <PackageReference Include="Polars.NET.Native.linux-x64" Version="1.2.0" />
+  </ItemGroup>
+
+</Project>
