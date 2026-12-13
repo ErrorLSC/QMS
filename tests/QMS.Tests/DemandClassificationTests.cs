@@ -35,7 +35,10 @@ public sealed class DemandClassificationTests : IDisposable
         { "Single Demand", "Dormant", 0, [10, .. Enumerable.Repeat(0.0, 39)] }, // the one order is capped away
         { "Intermittent Demand", "Inactive", 5, [.. Every(8, 40)] },
         { "Intermittent Demand", "Occasional", 8, [.. Every(5, 40)] }, // ordered in 3 of the last 12 weeks
-        { "Burst Demand", "Active", 30, [.. Enumerable.Repeat(1.0, 27), 100, 100, 100] },
+        { "Trended Demand", "Active", 30, [.. Enumerable.Repeat(1.0, 27), 100, 100, 100] },
+        { "Trended Demand", "Active", 30, [.. Enumerable.Range(0, 30).Select(i => 100 * Math.Pow(0.8, i))] }, // falling
+        { "Seasonal Demand", "Active", 40, [.. Every(4, 40).Select(q => Math.Max(q, 1))] },
+        { "Burst Demand", "Active", 60, [.. Enumerable.Range(0, 60).Select(i => (59 - i) is 3 or 33 or 46 or 56 ? 100.0 : 1)] }, // no trend from start to end, no season
         { "Intermittent Demand", "Occasional", 13, [.. Every(3, 39)] }, // too few zeros for the rule above, too many to be steady
     };
 
@@ -46,7 +49,23 @@ public sealed class DemandClassificationTests : IDisposable
         DemandClass found = Classify(quantities);
 
         Assert.Equal((type, activity, weeksWithDemand, AsOf), (found.DemandType, found.ActivityLevel, (int)found.WeeksWithDemand, found.ClassifyDate));
-        Assert.Equal((null, null), (found.TrendSlope, found.SeasonalStrength));
+    }
+
+    [Fact]
+    public void Trend_and_seasonality_are_those_of_the_capped_demand()
+    {
+        DemandClass found = Classify([3, 1, 4, 1, 5, 9, 2, 6]);
+
+        Assert.Equal(0.7041666666666666, found.TrendSlope!.Value, 1e-12); // both from statsmodels
+        Assert.Equal(1.6820312499999999, found.SeasonalStrength!.Value, 1e-12);
+    }
+
+    [Fact]
+    public void Without_two_cycles_of_weeks_the_other_rules_decide()
+    {
+        DemandClass found = Classify([1, 1, 1, 1, 100], new() { NewItemWeeks = 2 });
+
+        Assert.Equal(("Burst Demand", null, null), (found.DemandType, found.TrendSlope, found.SeasonalStrength));
     }
 
     [Fact]
@@ -90,7 +109,10 @@ public sealed class DemandClassificationTests : IDisposable
         Assert.Equal("New Item", Classify(weekly, new() { NewItemWeeks = 20 }).DemandType);
     }
 
-    /// <summary>Every row the Python version stored on the last day of the data, computed again from the orders, dated as it counted them.</summary>
+    /// <summary>
+    /// Every row the Python version stored on the last day of the data, computed again from the orders, dated as it counted
+    /// them. It knew neither trend nor season, so no demand may be trended or seasonal here.
+    /// </summary>
     [WarehouseFact]
     public void The_stored_classification_comes_out_again()
     {
@@ -102,12 +124,13 @@ public sealed class DemandClassificationTests : IDisposable
         using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' ORDER BY ITEMNUM, Warehouse");
 
         IQueryable<DemandClass> query = DemandClassification.Of(
-            lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), asOf);
+            lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), asOf,
+            new() { TrendSlope = double.PositiveInfinity, SeasonalStrength = double.PositiveInfinity });
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         List<DemandClass> classes = query.ToList(), expected = stored.AsQueryable<DemandClass>().ToList();
 
         Assert.Equal(6139, expected.Count);
-        Assert.Equal(expected.Select(Exact), classes.Select(Exact));
+        Assert.Equal(expected.Select(Exact), classes.Select(c => Exact(c) with { TrendSlope = null, SeasonalStrength = null }));
         Assert.All(expected.Zip(classes), pair =>
         {
             Assert.Equal(pair.First.ZeroRatio, pair.Second.ZeroRatio, 1e-12);
