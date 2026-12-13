@@ -13,6 +13,8 @@ What using Polars.NET for QMS has turned up, newest last.
 | 7 | LINQ: a query whose result is a value built by a constructor gave its first argument: `new DateTime(date, time)` lost the time. Comparing a `DateTimeOffset` column with a constant failed. | Fixed in Polars.NET `11988c1b` |
 | 8 | LINQ: a `let` holding a subquery, after a left join, answered from the data of an earlier run of the same query, without an error. Found by the rule tests of the demand classification, which run one query over several sets of data. | Fixed in Polars.NET `f0f7be35` |
 | 9 | LINQ: `Quantile(q, method)` over a window ignored the method and took `Nearest`. Found because the classification did not match the stored one. | Fixed in Polars.NET `f0f7be35` |
+| 10 | LINQ: `let key = new { x.A, x.B }` kept the query out of the engine. Found while naming the key of the windows in the trend of demand. | Fixed in Polars.NET `b8f54674` |
+| 11 | LINQ: names that occur twice in a query (parameters, members, columns) could give another column's values, without an error. Found while testing 10, then measured with random queries. | Fixed in Polars.NET `b8f54674`, `6abf6626` |
 
 ## 3. SQLite columns of mixed values
 

@@ -21,6 +21,7 @@ public static class DemandPatterns
         // It is null for the first two weeks and the last two.
         var smoothed =
             from w in weeks
+            let key = new { w.ITEMNUM, w.Warehouse }
             let quantity = (double?)w.Quantity
             select new
             {
@@ -29,8 +30,8 @@ public static class DemandPatterns
                 w.WeeksAgo,
                 Place = w.WeeksAgo % Cycle,
                 w.Quantity,
-                Trend = (quantity.Shift(2).Over(new { w.ITEMNUM, w.Warehouse }, w.WeeksAgo) / 2 + quantity.Shift(1).Over(new { w.ITEMNUM, w.Warehouse }, w.WeeksAgo) + quantity
-                    + quantity.Shift(-1).Over(new { w.ITEMNUM, w.Warehouse }, w.WeeksAgo) + quantity.Shift(-2).Over(new { w.ITEMNUM, w.Warehouse }, w.WeeksAgo) / 2) / Cycle,
+                Trend = (quantity.Shift(2).Over(key, w.WeeksAgo) / 2 + quantity.Shift(1).Over(key, w.WeeksAgo) + quantity
+                    + quantity.Shift(-1).Over(key, w.WeeksAgo) + quantity.Shift(-2).Over(key, w.WeeksAgo) / 2) / Cycle,
             };
 
         var changes =
