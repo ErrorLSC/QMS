@@ -27,7 +27,7 @@ public sealed record EtaData(
 public static class Etas
 {
     public const string Confirmed = "ConfirmedDate", Shipped = "TransportEstimatedDate", Single = "SimulatedSingle", StaticLead = "StaticWLEAD",
-        Tail = "TailBatchSimulated", TailSelfBoot = "TailBatchSimulated_FB_SelfBoot", TailDefault = "TailBatchSimulated_FB_Default";
+        Tail = "TailBatchSimulated", Batch = "BatchSimulated", TailSelfBoot = "TailBatchSimulated_FB_SelfBoot", TailDefault = "TailBatchSimulated_FB_Default";
 
     /// <summary>The days a shipment by a fast mode (air, courier) takes at most: one out longer is at sea.</summary>
     public const int FastDays = 14;
@@ -40,6 +40,14 @@ public static class Etas
 
     private sealed record Step(int Index);
 
+    /// <summary>The days a mode usually takes, where neither the vendor's shipments nor VENDOR_MASTER say: Python's defaults.</summary>
+    private sealed record ModeDays(string Mode, int Days);
+
+    private static readonly ModeDays[] Usual =
+        [new(TransportModes.Vessel, 22), new(TransportModes.Air, 7), new(TransportModes.Courier, 3), new(TransportModes.Truck, 3), new(TransportModes.Train, 7)];
+
+    private const int UnknownDays = 7;
+
     /// <summary>
     /// The ETA of each open line as of <paramref name="asOf"/>, by what is known of it, in this order:
     /// </summary>
@@ -51,14 +59,26 @@ public static class Etas
     /// else the vendor's transport time as set by hand (VENDOR_MASTER), else 7 days (<c>Fallback_TransportUsed</c>). A
     /// fast shipment out more than <see cref="FastDays"/> days is put down to the sea.</item>
     /// <item>Split in progress (some received, some left): the rest in the batches the delivery behavior predicts, the
-    /// first an interval after the line's last invoice, each adding the transport time. Without a behavior, one batch
-    /// after the interval of the line's other shipments, or after 7 days.</item>
-    /// <item>Likely split (none received, the item batch-prone): the batches of the profile from the PO date.</item>
+    /// first an interval after the line's last invoice (with none yet, when prepared), each adding the transport time.
+    /// Without a behavior, one batch after the interval of the line's other shipments, or after 7 days.</item>
+    /// <item>Likely split (none received, the item batch-prone): the batches of the profile, the first when prepared
+    /// (BatchSimulated), in whole pieces.</item>
     /// <item>Else single: the PO date and the smart lead time's 60th percentile, else IWI's lead time (StaticWLEAD).</item>
     /// </list>
     /// <para>
     /// Days are whole, the fraction cut off. A week is the ISO week, as 2025-29W; an ETA is overdue in a week before
-    /// that of <paramref name="asOf"/>.
+    /// that of <paramref name="asOf"/>. Prepared is the smart lead time's 60th percentile of prepare days, else what the
+    /// total lead time leaves after the transport. Couriers are looked up as air in the item tables, which count them so.
+    /// Where neither the shipments nor VENDOR_MASTER give a transport time, the mode's usual one: Vessel 22, Air 7,
+    /// Courier 3, Truck 3, Train 7 days.
+    /// </para>
+    /// <para>
+    /// Python differed: it shipped a likely split line's first batch on the PO date (the prepare time it meant to add was
+    /// no column) and called its batches TailBatchSimulated, with quantities rounded one by one; a tail without a
+    /// shipment yet started a whole lead time after the PO date and added the transport again; couriers found no item
+    /// rows; the last transport fallback was 7 days for shipments and the most of the mode's days for batches (14 for
+    /// the sea); a tail's other shipments were those whose line number began with its own (10 for 1); and a missing
+    /// text was written "None".
     /// </para>
     /// </remarks>
     public static IQueryable<EtaRow> Of(EtaData data, DateOnly asOf)
@@ -66,20 +86,30 @@ public static class Etas
         DateOnly monday = WeeklyDemand.MondayOf(asOf); // an ETA before the week of the as-of date is overdue
         DateOnly today = asOf;
 
-        var prepared =
+        // The item tables count couriers as air (see TransportModes.AsFlown); Python looked couriers up as such, and found none.
+        IQueryable<ModeDays> usual = Usual.AsPolarsQueryable();
+
+        var flown =
             from l in data.Lines
-            join s in data.Smart on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into smart
+            select new { Line = l, Mode = l.TransportMode == TransportModes.Courier ? TransportModes.Air : l.TransportMode };
+
+        var prepared =
+            from f in flown
+            let l = f.Line
+            join s in data.Smart on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into smart
             from s in smart.DefaultIfEmpty()
-            join w in data.WarehouseItems on new { l.ITEMNUM, l.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
+            join w in data.WarehouseItems on new { f.Line.ITEMNUM, f.Line.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
             from w in items.DefaultIfEmpty()
-            join b in data.Profiles on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { b.ITEMNUM, b.Warehouse, b.VendorCode, b.TransportMode } into profiled
+            join b in data.Profiles on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { b.ITEMNUM, b.Warehouse, b.VendorCode, b.TransportMode } into profiled
             from b in profiled.DefaultIfEmpty()
-            join h in data.Behaviors on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { h.ITEMNUM, h.Warehouse, h.VendorCode, h.TransportMode } into behaved
+            join h in data.Behaviors on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { h.ITEMNUM, h.Warehouse, h.VendorCode, h.TransportMode } into behaved
             from h in behaved.DefaultIfEmpty()
             join t in data.Transport on new { l.VendorCode, l.TransportMode, l.Warehouse } equals new { t.VendorCode, t.TransportMode, t.Warehouse } into shipped
             from t in shipped.DefaultIfEmpty()
             join v in data.Vendors on new { l.VendorCode, l.TransportMode } equals new { v.VendorCode, v.TransportMode } into set
             from v in set.DefaultIfEmpty()
+            join u in usual on l.TransportMode equals u.Mode into typical
+            from u in typical.DefaultIfEmpty()
             let comment = (l.Comment ?? "").ToUpper()
             let smartLead = s == null ? null : s.Q60LeadTime
             let measured = t == null ? null : t.Q60TransportLeadTime
@@ -104,11 +134,11 @@ public static class Etas
                 Interval = b == null ? null : (double?)b.PredictedBatchIntervalDays,
                 TailRate = b == null ? null : (double?)b.PredictedTailQtyRate,
                 MaxBatch = h == null ? null : (double?)h.MaxSingleBatchQty,
-                // A batch's transport: measured, else set by hand, else the most of the mode's usual days.
-                TransportDays = measured != null ? (int)measured.Value
-                    : v != null ? (int)v.TransportLeadTimeDays
-                    : l.TransportMode == TransportModes.Air ? 14 : l.TransportMode == TransportModes.Courier || l.TransportMode == TransportModes.Truck ? 7
-                    : l.TransportMode == TransportModes.Train ? 10 : 14,
+                // The days to the first shipment: measured, else what the total lead time leaves the transport.
+                Prepare = (int)((s == null ? null : s.Q60PrepDays) ?? Math.Max((smartLead ?? (w == null ? null : (double?)w.WLEAD) ?? 0)
+                    - (measured != null ? (int)measured.Value : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays), 0)),
+                // A batch's transport: measured, else set by hand, else the mode's usual days.
+                TransportDays = measured != null ? (int)measured.Value : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays,
                 Case = comment == "DELIVERY DATE CONFIRMED" || comment == "ESTIMATED DELIVERY DATE" ? 1
                     : l.InTransitQty > 0 ? 2
                     : l.RemainingQty > 0 && l.RemainingQty < l.OrderedQty ? 3
@@ -138,8 +168,10 @@ public static class Etas
             from t in shipped.DefaultIfEmpty()
             join v in data.Vendors on new { a.VendorCode, TransportMode = a.Mode } equals new { v.VendorCode, v.TransportMode } into set
             from v in set.DefaultIfEmpty()
+            join u in usual on a.Mode equals u.Mode into typical
+            from u in typical.DefaultIfEmpty()
             let measured = t == null ? null : t.Q60TransportLeadTime
-            let days = measured ?? (v == null ? 7 : (double)v.TransportLeadTimeDays)
+            let days = measured ?? (v != null ? (double)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays)
             select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)days),
                 Shipped, measured == null ? "Y" : "N", null, null, 0, null);
 
@@ -198,7 +230,9 @@ public static class Etas
             select new
             {
                 p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.TransportDays,
-                From = d != null ? d.Last : p.POEntryDate.AddDays(p.Lead == null || p.Lead == 0 ? 14 : (int)p.Lead!.Value),
+                // After the last shipment; with none yet, the first ships when prepared.
+                From = d != null ? d.Last : p.POEntryDate.AddDays(p.Prepare),
+                HasShipped = d != null,
                 Interval = behaves ? (p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value) : s != null ? s.Interval : 7,
                 Flag = behaves ? Tail : s != null ? TailSelfBoot : TailDefault,
                 Total = total,
@@ -216,23 +250,33 @@ public static class Etas
             let last = i.Index == t.Batches
             select new Draft(t.ITEMNUM, t.Warehouse, t.PONUM, t.POLINE + "-" + i.Index, t.VendorCode, t.TransportMode,
                 last ? t.Total - t.Each * (t.Batches - 1) : t.Each,
-                t.From.AddDays(t.Interval * i.Index + t.TransportDays),
+                t.From.AddDays(t.Interval * (t.HasShipped ? i.Index : i.Index - 1) + t.TransportDays),
                 t.Flag, null, null, null, i.Index, last ? "Y" : "N");
 
+        // Whole pieces: no more batches than pieces; the last takes the tail's share (one at least, and room for one in
+        // each other), the others share the rest, the last of them what is left over.
         var likely =
             from p in prepared
-            where p.Case == 4 && p.RemainingQty > 0 && (p.Count ?? 1) >= 1
-            let count = (int)(p.Count ?? 1)
+            where p.Case == 4
+            let total = (long)Math.Round(p.RemainingQty)
+            let count = Math.Min(Math.Max(p.Count ?? 1, 1), Math.Max(total, 1))
             let rate = p.TailRate ?? 0
-            let tailQty = rate > 0 && count >= 2 ? Math.Round(p.RemainingQty * rate) : 0
+            let split = rate > 0 && count >= 2
+            let tailQty = split ? Math.Min(Math.Max((long)Math.Round(total * rate), 1), total - (count - 1)) : 0
+            let front = total - tailQty
+            let fronts = split ? count - 1 : count
+            where total > 0
             select new
             {
-                p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.POEntryDate, p.TransportDays,
+                p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.TransportDays,
+                Start = p.POEntryDate.AddDays(p.Prepare),
                 Count = count,
                 Interval = p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value,
-                Split = rate > 0 && count >= 2,
+                Split = split,
                 TailQty = tailQty,
-                Each = rate > 0 && count >= 2 ? (p.RemainingQty - tailQty) / (count - 1) : p.RemainingQty / count,
+                Fronts = fronts,
+                Each = front / fronts,
+                Rest = front - front / fronts * (fronts - 1),
             };
 
         IQueryable<Draft> likelyBatches =
@@ -241,9 +285,9 @@ public static class Etas
             where i.Index <= b.Count
             let last = i.Index == b.Count
             select new Draft(b.ITEMNUM, b.Warehouse, b.PONUM, b.Count > 1 ? b.POLINE + "-" + i.Index : b.POLINE, b.VendorCode, b.TransportMode,
-                Math.Round(last && b.Split ? b.TailQty : b.Each),
-                b.POEntryDate.AddDays((i.Index - 1) * b.Interval + b.TransportDays),
-                Tail, null, null, null, i.Index, last ? "Y" : "N");
+                last && b.Split ? b.TailQty : i.Index == b.Fronts ? b.Rest : b.Each,
+                b.Start.AddDays((i.Index - 1) * b.Interval + b.TransportDays),
+                Batch, null, null, null, i.Index, last ? "Y" : "N");
 
         return
             from r in confirmed.Concat(inTransit).Concat(tailBatches).Concat(likelyBatches).Concat(single)
