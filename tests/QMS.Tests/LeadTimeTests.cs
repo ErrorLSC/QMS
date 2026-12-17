@@ -82,6 +82,30 @@ public sealed class LeadTimeTests : IDisposable
             found);
     }
 
+    [Fact]
+    public void Freight_charges_go_onto_their_routes_and_a_route_without_stats_gets_a_row_of_its_own()
+    {
+        TransportStats[] stats =
+        [
+            new("v", "Air", "1", 6, 1, 6, 6, 8, 6, 3, null, null, AsOf), new("v", "Vessel", "1", 30, 2, 30, 31, 35, 30, 4, null, null, AsOf),
+        ];
+        FreightFit[] fits =
+        [
+            new("v", "g", "1", "Air", 1000, 500, 5, 0.5), new("w", "h", "1", "Courier", 200, 900, 3, 0.9),
+            new(null, "x", "1", "Air", 1, 1, 3, 1), // a global code without a vendor code: nowhere to go
+        ];
+
+        IQueryable<TransportStats> query = LeadTimeTables.WithFreight(stats.AsPolarsQueryable(), fits.AsPolarsQueryable(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Assert.Equal(
+            [
+                stats[0] with { CostPerKg = 500, BaseCharge = 1000 },
+                stats[1],
+                new("w", "Courier", "1", null, null, null, null, null, null, null, 900, 200, AsOf),
+            ],
+            query.ToList());
+    }
+
     private static bool Near(double? a, double? b) => a == b || a is double x && b is double y && Math.Abs(x - y) <= 1e-9 * Math.Max(1, Math.Abs(x));
 
     private static bool Same(TransportStats a, TransportStats b) =>
