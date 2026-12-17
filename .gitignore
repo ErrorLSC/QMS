@@ -71,10 +71,10 @@ coverage.xml
 .DS_Store
 Thumbs.db
 
-python/Scripts/
-python/etc/
-python/include/
-python/share/
+archive/python/Scripts/
+archive/python/etc/
+archive/python/include/
+archive/python/share/
 
 # Real business data: never commit
 data/

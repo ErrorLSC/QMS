@@ -1,129 +1,68 @@
-# QMS — Lite Weighted DRP/MRP System
+# QMS
 
-> A pragmatic, data‑driven supply planning toolkit for demand classification, smart lead times, safety stock, ETA prediction, and replenishment (MRP / DRP). Designed for messy ERP data and real‑world processes.
+QMS is a supply planning system for a spare parts business. From order history, stock, open purchase orders and deliveries, it works out what each item's demand looks like, forecasts it, sets safety stock, measures lead times, predicts when open orders will arrive, and decides what to order next, from which vendor and by which transport mode.
 
----
+## The origin and showcase of Polars.NET
 
-## ✨ Key Features
-- **Demand Classification** — steady / intermittent / burst / trended / seasonal, with replacement & stock‑only handling.
-- **Forecasting** — Croston and other strategies via a registry; writes unified forecast artifacts.
-- **Safety Stock** — pluggable strategy registry; service‑level driven, robust to outliers.
-- **Smart Lead Time** — merges vendor transport stats, preferences, and prepare time with layered fallbacks.
-- **ETA Transformer** — five path splits (confirmed / shipped / tail-batch / batch‑prone / single‑batch), virtual sub‑lines, overdue logic.
-- **Transport Mode Intelligence** — correct / predict transport mode with group penalties and static caps.
-- **Route Selector** — candidate (vendor + mode) selection with cost/lead‑time tradeoffs; supports quotes and standard cost.
-- **Freight Charge Analyzer** — currency normalization, sanity checks, and cost-per‑kg modeling (e.g., regression with non‑negative constraints).
-- **MRP / DRP** — vectorized standard MRP; output includes algorithm tag & transport mode; dynamic MRP planned.
+[Polars.NET](https://github.com/ErrorLSC/Polars.NET) grew out of QMS, and QMS is where it is tried on real work. QMS began as a Python and pandas project; it has been rewritten in C# on .NET 11 with Polars.NET.
 
-> Built around functional, composable components, with optional OOP facades for pipelines/jobs.
+Every query in QMS is written in LINQ over plain C# records, and every one of them is executed by the native Polars engine: none falls back to running .NET code row by row. The tests check this by asserting that a query's plan reads `100% Native Pushdown`. The only C# loop is the week-by-week shipping simulation, whose state carries from one week to the next; it prepares its data with LINQ.
 
----
+What using Polars.NET here has turned up is listed in [docs/polars-net-findings.md](docs/polars-net-findings.md).
 
-## 🧠 Core Concepts
+## What it does
 
-### Demand Classification
-- Handles **replaced items**, **stock‑only**, **new items**, and main classes: steady / intermittent / burst / trended / seasonal.
-- Winsorization, weighted stats, decomposition for trend/seasonality.
+- **Demand classification.** Each item at each warehouse is classified by its weekly demand (steady, intermittent, burst, trended, seasonal, single, new, replaced) and by how active it is. Demand of a replaced item counts for its replacement. Kits received from assembly jobs are not counted as demand; returns are.
+- **Forecast.** A method per demand type: a weighted quantile, Croston's method, a trend line, a seasonal profile, a weighted mean. TSB is available as well.
+- **Safety stock.** By demand type and a service level that rises with the variability of demand and the lead time, and falls with the item's cost.
+- **Lead times.** From the deliveries: transport times by vendor, warehouse and mode; prepare times by item; the modes items really came by (a shipment booked by sea but delivered in days went by air); delivery behaviour and batch profiles; freight charges fitted per route.
+- **ETA.** When each open purchase order line is expected: the vendor's confirmed date, the invoice date plus the transport time, or a simulation of the batches still to come.
+- **SmartMRP.** What to order now. Each item is planned by its sea route's lead time; what would fall short of the safety stock before the sea shipment arrives is flown, as part of the order, and the rest goes by sea. Every line names the vendor, the mode, the quantity, the expected arrival and the freight.
+- **Virtual stock transactions.** The ETAs coming in and the forecast going out, week by week.
+- **Backtest.** At a cut every four weeks, the chain runs on the data up to the cut, and its forecast and safety stock are set against the demand that followed. Forecast methods can be compared on every item.
+- **Shipping simulation.** The weeks played again with three policies (always the quickest route, always by sea, sea first with air when needed), against the demand that came.
 
-### Forecasting
-- Strategy registry dispatches by demand type (e.g., Croston variants for intermittent).
-- Unified outputs (series, monthly aggregates, model_used) stored via `ItemForecastRecord`.
+## Running it
 
-### Safety Stock
-- Pluggable strategies (e.g., service‑level, variability‑aware) under `forecast/safety_stock/`.
+Requirements: the .NET 11 SDK. QMS builds against Polars.NET 1.2.0; until that version is published, its packages come from a local feed (see `nuget.config`).
 
-### Smart Lead Time
-- Combines **TransportPreference**, **VendorTransportStats**, **PrepareLTStats**, and static caps.
-- Lower/upper bounds = *min across stats and static*, robust fallbacks, no `999` magic numbers.
-
-### ETA Transformer
-- Five flow types; supports **virtual sub‑lines**, tail‑batch simulation, and overdue re‑assessment (Q60→Q90 fallback).
-
-### Transport Mode Intelligence
-- **CorrectTransportMode / PredictTransportMode** with group‑switch penalties; bans intra‑group flips.
-
-### Route Selector
-- Candidate routes assembled from historical preference + vendor stats + quotes.
-- Strategy: **lowest total cost** (unit price + freight), or shortest lead time. Prepare time integration is planned.
-
-### Freight Charge Analyzer
-- Ingests `PO_FREIGHT_CHARGE` & `MultiCurrency`; monthly FX; non‑negative regression to split base & per‑kg costs.
-
-### MRP / DRP
-- **Static MRP** implemented; writes algorithm tag and transport mode to `MRP_ORDERS`.
-- **Dynamic MRP** planned to incorporate dynamic lead times.
-
----
-
-## 🛠 Usage Examples
-> Examples assume you’ve configured DB connections and have access to the required tables.
-
-```python
-from qms_core.forecast.classifier import DemandClassifier
-from qms_core.mrp.calculator import MRPCalculator
-
-item = Item(ITEMNUM="ABC", Warehouse="TOKYO")
-DemandClassifier().classify(item)
-mrp = MRPCalculator(algorithm="Static")
-orders = mrp.run(item)
+```
+dotnet build
+dotnet test
 ```
 
-### CLI / Jobs (illustrative)
-building
+The data live in a DuckDB database, imported from a SQLite source. Each command takes the database and an as-of date, and the commands run in this order:
 
----
+```
+qms import    <source.db> <qms.duckdb>
+qms classify  <qms.duckdb> <as-of date>
+qms forecast  <qms.duckdb> <as-of date>
+qms safety    <qms.duckdb> <as-of date>
+qms leadtime  <qms.duckdb> <as-of date>
+qms eta       <qms.duckdb> <as-of date>
+qms mrp       <qms.duckdb> <as-of date>
+qms virtual   <qms.duckdb> <as-of date>
+qms backtest  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--methods]
+qms simulate  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]
+```
 
-## 🗃️ Data Inputs (typical)
-- `DemandHistoryWeekly`, `ItemMaster (IIM)`, `Inventory`, `VendorMaster`
-- `VendorTransportStats`, `ItemTransportPreference`, `ItemPrepareLTStats`
-- `PO_DeliveryHistoryRaw`, `PO_FREIGHT_CHARGE`, `MultiCurrency`
+Run them with `dotnet run --project src/QMS.Cli -- <command> ...`. The backtest and the simulation only print; the other commands write their tables.
 
----
+The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 
-## 🔌 Extensibility
-- **Strategy Registries** — add new forecasting or safety‑stock strategies without touching callers.
-- **Analyzers** — drop‑in analyzers (e.g., freight, delivery behavior) with common base class.
-- **Pipelines/Jobs** — ETL‑style `prepare → process → write` lifecycle with dry‑run & smart writer support.
+## Layout
 
----
+| Path | What is there |
+|---|---|
+| `src/QMS.Core/Demand` | weekly demand, classification, forecast, safety stock, MRP, SmartMRP, backtest |
+| `src/QMS.Core/LeadTime` | transport and prepare times, transport modes, preferences, delivery behaviour, freight |
+| `src/QMS.Core/Eta` | ETAs of open purchase order lines, virtual stock transactions |
+| `src/QMS.Core/Route` | candidate routes of an item, shipping simulation |
+| `src/QMS.Core/Changes`, `Storage` | comparing and writing tables, DuckDB access, SQLite import |
+| `src/QMS.Cli` | the `qms` command |
+| `tests/QMS.Tests` | unit tests, and tests against the stored results of the Python version |
+| `archive/python` | the original Python version, kept for reference |
 
-## 📈 Roadmap
-- Dynamic MRP with path‑aware ETA
-- Prepare‑time integration in RouteSelector
-- Cost + lead‑time multi‑objective path selection
-- CI workflow & data‑contract checks
+## License
 
----
-
-## 🤝 Contributing
-1. Fork + branch: `feat/*` or `fix/*`
-2. Format & lint: `ruff`, `black`
-3. Add tests where meaningful
-4. PR template & checklist
-
----
-
-## 🪪 License
-TBD (MIT recommended). If you need dual‑license or exceptions for client data, open an issue first.
-
----
-
-## ⚠️ Security
-- Never commit credentials or raw client data.
-- Use `.env` and secrets managers; rotate keys on any suspicion.
-- If sensitive files were accidentally committed, remove with `git rm --cached` and rotate secrets; for full history rewrite consider `git filter-repo`/BFG.
-
----
-
-## 🙋 FAQ
-**Q:** Can I run QMS without a live ERP?  
-**A:** Yes, by pointing to local CSV/SQLite mirrors and stubbing extractors.
-
-**Q:** Does it support partial batches and tail‑batch ETAs?  
-**A:** Yes — see ETATransformer’s tail‑batch simulation and overdue heuristics.
-
----
-
-## 🧭 Credits
-Designed for messy, real‑world supply chains. Built with love for functional composition and clean, testable code.
-
+MIT. See [LICENSE](LICENSE).
