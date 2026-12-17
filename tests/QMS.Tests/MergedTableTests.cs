@@ -83,9 +83,10 @@ public sealed class MergedTableTests : IDisposable
         Assert.Equal((1, 1), SafetyTable.Update(database, AsOf));
         Assert.Equal((0, 0), SafetyTable.Update(database, AsOf.AddDays(-1)));
 
-        // b, now new, loses its service level. a: Z of 0.8519 times the deviation of 4 and 5.9 (the cap), 1.3435, rounded.
+        // b, now new, loses its service level. a: Z of 0.8519 times the deviation of 4 and 5.9 (the cap), 1.3435, times the
+        // square root of two weeks, rounded.
         Assert.Equal(
-            ["a|0.8519|1.4|1.4|2025-07-18", "b|null|0|3|2025-07-18", "gone|0.9|1|1|2025-07-01"],
+            ["a|0.8519|1.98|1.98|2025-07-18", "b|null|0|3|2025-07-18", "gone|0.9|1|1|2025-07-01"],
             Show(database, "SELECT ITEMNUM, RecommendedServiceLevel, DynamicSafetyStock, FinalSafetyStock, SafetyCalcDate::VARCHAR FROM ITEM_SAFETY ORDER BY ITEMNUM"));
     }
 }
