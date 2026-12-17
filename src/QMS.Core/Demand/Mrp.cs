@@ -49,15 +49,20 @@ public static class Mrp
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The lead time counts in weeks, rounded to the nearest (halves to even), one at least; a lead time beyond the
-    /// forecast counts its last week again for each week more. The stock of a replaced item counts for the item that
+    /// The lead time counts in whole weeks begun, one at least, as in the safety stock (Python rounded to the nearest,
+    /// halves to even); a lead time beyond the forecast counts its last week again for each week more. The stock of a replaced item counts for the item that
     /// takes over its demand (see <see cref="WeeklyDemand.Of"/>); Python counted it for every replacement.
     /// </para>
     /// <para>
-    /// The reason, of the first that holds: Replenish &amp; On-Demand where there is something to order and less stock
-    /// available than on order; SafetyStockTopUp for a Dormant or Inactive item that needs stock but no forecast;
-    /// On-Demand for one whose stock and orders are below zero; else Replenish where there is something to order. Python
-    /// applied them in this order of precedence, each over the one before.
+    /// The reason tells the buyer why. Of a Dormant or Inactive item, the long tail that waits quietly for a sudden
+    /// order: On-Demand where customers' orders exceed the stock and what is on order (available and on order below
+    /// zero); SafetyStockTopUp where it needs stock but has no forecast. Of any item with something to order otherwise:
+    /// Replenish &amp; On-Demand where customers' orders wait (available below zero), else Replenish.
+    /// </para>
+    /// <para>
+    /// Python's item-by-item calculation gave the idle items' reasons so. Both its calculations took Replenish &amp;
+    /// On-Demand where less was available than on order, a slip for below zero, and the vectorized one, which ran, let it
+    /// override the others.
     /// </para>
     /// </remarks>
     public static IQueryable<MrpOrder> Of(
@@ -70,7 +75,7 @@ public static class Mrp
             join o in orderings on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
             let days = o == null ? 0 : o.WLEAD ?? 0
-            select new OrderLead(c.ITEMNUM, c.Warehouse, days, Math.Max((int)Math.Round(days / 7.0), 1), "Default");
+            select new OrderLead(c.ITEMNUM, c.Warehouse, days, (int)Math.Max(Math.Ceiling(days / 7.0), 1), "Default");
 
         return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Static, asOf, settings);
     }
@@ -82,7 +87,9 @@ public static class Mrp
     /// <remarks>
     /// Of the vendor's modes, the one of the least rank in <paramref name="preferences"/> (none ranks last); on a tie, as
     /// old preference rows that Python never deleted made them, the latest updated, then by name: Python took the first in
-    /// the table's order. Preferences written as a snapshot (<see cref="LeadTimeTables"/>) have no ties. The lead time counts in whole weeks, rounded down, one at least; an item of 0 days has none.
+    /// the table's order. Preferences written as a snapshot (<see cref="LeadTimeTables"/>) have no ties.
+    /// The lead time counts in whole weeks begun, one at least, as for the static orders (Python rounded down); an item of
+    /// 0 days has none.
     /// </remarks>
     public static IQueryable<MrpOrder> WithSmartLeadTimes(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
@@ -110,7 +117,7 @@ public static class Mrp
             group c by new { c.ITEMNUM, c.Warehouse } into g
             let first = g.OrderBy(x => x.Rank).ThenByDescending(x => x.Updated).ThenBy(x => x.TransportMode).First()
             where first.Days > 0
-            select new OrderLead(g.Key.ITEMNUM, g.Key.Warehouse, first.Days, (int)Math.Max(first.Days / 7, 1), first.TransportMode);
+            select new OrderLead(g.Key.ITEMNUM, g.Key.Warehouse, first.Days, (int)Math.Max(Math.Ceiling(first.Days / 7.0), 1), first.TransportMode);
 
         return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Dynamic, asOf, settings);
     }
@@ -212,9 +219,9 @@ public static class Mrp
                 n.Net,
                 n.Quantity,
                 algorithm,
-                n.Quantity > 0 && n.i.Available < n.i.OnOrder ? "Replenish & On-Demand"
+                idle && n.i.Available + n.i.OnOrder < 0 ? "On-Demand"
                     : idle && n.Net > 0 && n.Within < 1e-5 ? "SafetyStockTopUp"
-                    : idle && n.i.Available + n.i.OnOrder < 0 ? "On-Demand"
+                    : n.Quantity > 0 && n.i.Available < 0 ? "Replenish & On-Demand"
                     : n.Quantity > 0 ? "Replenish"
                     : null,
                 asOf);

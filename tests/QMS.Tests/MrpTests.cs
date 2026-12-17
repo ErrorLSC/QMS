@@ -43,10 +43,10 @@ public sealed class MrpTests : IDisposable
 
     [Theory]
     [InlineData(null, 5.001)] // no lead time: one week
-    [InlineData(10, 5.001)] // 1.4 weeks: one
-    [InlineData(11, 10.003)] // 1.6 weeks: two
+    [InlineData(7, 5.001)] // one week
+    [InlineData(8, 10.003)] // a second begun: two
     [InlineData(105, 60.078 + 3 * 5.012)] // 15 weeks, beyond the forecast's 12: its last again
-    public void The_lead_time_counts_in_weeks_rounded(int? lead, double forecast)
+    public void The_lead_time_counts_in_weeks_begun(int? lead, double forecast)
     {
         MrpOrder order = Assert.Single(Orders([new(Lead: lead, Available: -100)]));
 
@@ -75,19 +75,19 @@ public sealed class MrpTests : IDisposable
     }
 
     [Fact]
-    public void The_reasons_take_precedence_as_Python_applied_them()
+    public void The_reason_says_whether_customers_wait()
     {
         MrpOrder[] orders = Orders(
         [
-            new("short", Available: 1, OnOrder: 2), // less available than on order
             new("idle", Activity: "Inactive", Weekly: 0, Available: 2, OnOrder: 0), // safety stock only
-            new("idle-short", Activity: "Dormant", Weekly: 0, Available: 0, OnOrder: 1), // both: the first wins
-            new("owed", Activity: "Dormant", Available: -1, OnOrder: -2),
-            new("plain"),
+            new("idle-forecast", Activity: "Dormant", Available: 0), // a forecast to cover
+            new("idle-owed", Activity: "Dormant", Weekly: 0, Available: -3, OnOrder: 1), // a sudden order, not covered
+            new("owing", Available: -1, OnOrder: 0), // customers wait
+            new("short", Available: 1, OnOrder: 2), // less available than on order: Python took it for customers waiting
         ]);
 
         Assert.Equal(
-            ["idle SafetyStockTopUp", "idle-short Replenish & On-Demand", "owed On-Demand", "plain Replenish", "short Replenish & On-Demand"],
+            ["idle SafetyStockTopUp", "idle-forecast Replenish", "idle-owed On-Demand", "owing Replenish & On-Demand", "short Replenish"],
             orders.Select(o => $"{o.ITEMNUM} {o.OrderReason}"));
     }
 
@@ -134,20 +134,17 @@ public sealed class MrpTests : IDisposable
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         List<MrpOrder> computed = query.ToList(), expected = stored.AsQueryable<MrpOrder>().ToList();
 
-        Assert.Equal(79, expected.Count);
-        Dictionary<(string, string), MrpOrder> byKey = computed.ToDictionary(o => (o.ITEMNUM, o.Warehouse));
-        List<string> differing = [.. expected
-            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse), out MrpOrder? c) || Exact(c) != Exact(e)
-                || Math.Abs(c.Forecast_within_LT - e.Forecast_within_LT) > 1e-9 || Math.Abs(c.NetRequirement - e.NetRequirement) > 1e-9)
-            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse))}")];
+        // Python rounded the lead time to the nearest week, halves to even.
+        Parity parity = Compare(expected, computed, days => Math.Max((int)Math.Round(days / 7.0), 1));
+        Assert.Equal((79, 0), (expected.Count, parity.Missing));
         // One Steady item whose weekly forecast Python drew as 6 where the weight reaches 0.6 between 6 and 7: 10 weeks of
         // lead time, 10 more to order.
-        Assert.Equal(79, computed.Count);
-        Assert.True(differing.Count == 1, $"{differing.Count} differ:\n" + string.Join("\n", differing.Take(10)));
-        MrpOrder drawn = expected.Single(e => Math.Abs(byKey[(e.ITEMNUM, e.Warehouse)].Forecast_within_LT - e.Forecast_within_LT) > 1e-9), again = byKey[(drawn.ITEMNUM, drawn.Warehouse)];
+        Assert.True(parity.Differing.Count == 1, $"{parity.Differing.Count} differ:\n" + string.Join("\n", parity.Differing.Take(10)));
+        MrpOrder drawn = parity.Differing[0].Python, again = parity.Differing[0].Here;
         Assert.Equal(("Steady Demand", 60.0, 70.0, 26L, 36L), (drawn.DemandType, drawn.Forecast_within_LT, again.Forecast_within_LT, drawn.RecommendedQty, again.RecommendedQty));
-
-        static MrpOrder Exact(MrpOrder o) => o with { DynamicSafetyStock = 0, Forecast_within_LT = 0, NetRequirement = 0, CalcDate = default };
+        // Longer leads, as weeks begun, order more where Python's came to fewer weeks (4 new orders); the reasons: 6 Replenish
+        // & On-Demand where nobody waits are Replenish, 18 of Dormant and Inactive items whose customers wait On-Demand.
+        Assert.Equal((19, 4, 24), (parity.LongerLead, parity.Added, parity.Reasons));
     }
 
     /// <summary>
@@ -179,18 +176,40 @@ public sealed class MrpTests : IDisposable
             smart.AsQueryable<SmartLeadTime>(), preferences.AsQueryable<TransportPreference>(), asOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         List<MrpOrder> computed = query.ToList(), expected = stored.AsQueryable<MrpOrder>().ToList();
+
+        // Python rounded the lead time down to whole weeks.
+        Parity parity = Compare(expected, computed, days => Math.Max((int)(days / 7), 1));
+        Assert.Equal(0, parity.Missing);
+        // The Steady item Python drew at random, as in the static orders, has a longer lead here and is counted there.
+        Assert.True(parity.Differing.Count == 0, $"{parity.Differing.Count} differ:\n" + string.Join("\n", parity.Differing.Take(10)));
+        // Python rounded down: 22 of its 26 orders have a longer lead here, 5 orders are new; 5 reasons are given anew.
+        Assert.Equal((22, 5, 5), (parity.LongerLead, parity.Added, parity.Reasons));
+    }
+
+    /// <summary>
+    /// How the orders compare with Python's: where an order's lead time comes to as many weeks by Python's rounding as by
+    /// weeks begun, they agree but for the reason, and the rest are counted. <see cref="Parity.Differing"/> holds the
+    /// orders of equal weeks that do not agree.
+    /// </summary>
+    private sealed record Parity(List<(MrpOrder Python, MrpOrder Here)> Differing, int LongerLead, int Added, int Missing, int Reasons);
+
+    private static Parity Compare(List<MrpOrder> expected, List<MrpOrder> computed, Func<long, int> pythonWeeks)
+    {
         Dictionary<(string, string), MrpOrder> byKey = computed.ToDictionary(o => (o.ITEMNUM, o.Warehouse));
+        HashSet<(string, string)> python = [.. expected.Select(e => (e.ITEMNUM, e.Warehouse))];
+        bool Longer(MrpOrder o) => pythonWeeks(o.WLEAD) != Math.Max((int)Math.Ceiling(o.WLEAD / 7.0), 1);
 
-        List<string> differing = [.. expected
-            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse), out MrpOrder? c) || Exact(c) != Exact(e)
-                || Math.Abs(c.Forecast_within_LT - e.Forecast_within_LT) > 1e-9 || Math.Abs(c.NetRequirement - e.NetRequirement) > 1e-9)
-            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse))}")];
-        // The Steady item Python drew at random, as in the static orders: 9 weeks of 6 where they are 7 here.
-        Assert.Equal(26, computed.Count);
-        Assert.True(differing.Count == 1, $"{differing.Count} differ:\n" + string.Join("\n", differing.Take(10)));
-        MrpOrder drawn = expected.Single(e => Math.Abs(byKey[(e.ITEMNUM, e.Warehouse)].Forecast_within_LT - e.Forecast_within_LT) > 1e-9), again = byKey[(drawn.ITEMNUM, drawn.Warehouse)];
-        Assert.Equal(("Steady Demand", 54.0, 63.0), (drawn.DemandType, drawn.Forecast_within_LT, again.Forecast_within_LT));
+        List<(MrpOrder, MrpOrder)> differing = [.. expected
+            .Where(e => byKey.TryGetValue((e.ITEMNUM, e.Warehouse), out MrpOrder? c) && !Longer(e)
+                && (Exact(c) != Exact(e) || Math.Abs(c.Forecast_within_LT - e.Forecast_within_LT) > 1e-9 || Math.Abs(c.NetRequirement - e.NetRequirement) > 1e-9))
+            .Select(e => (e, byKey[(e.ITEMNUM, e.Warehouse)]))];
+        return new(
+            differing,
+            expected.Count(e => byKey.ContainsKey((e.ITEMNUM, e.Warehouse)) && Longer(e)),
+            computed.Count(c => !python.Contains((c.ITEMNUM, c.Warehouse))),
+            expected.Count(e => !byKey.ContainsKey((e.ITEMNUM, e.Warehouse))),
+            expected.Count(e => byKey.TryGetValue((e.ITEMNUM, e.Warehouse), out MrpOrder? c) && c.OrderReason != e.OrderReason));
 
-        static MrpOrder Exact(MrpOrder o) => o with { DynamicSafetyStock = 0, Forecast_within_LT = 0, NetRequirement = 0, CalcDate = default };
+        static MrpOrder Exact(MrpOrder o) => o with { DynamicSafetyStock = 0, Forecast_within_LT = 0, NetRequirement = 0, OrderReason = null, CalcDate = default };
     }
 }
