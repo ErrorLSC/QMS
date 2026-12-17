@@ -21,7 +21,7 @@ public static class MrpTable
         (int, int) written = default;
         database.InTransaction(() =>
         {
-            using DataFrame lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+            using DataFrame lines = database.Query(DemandHistory.Lines);
             using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
             using DataFrame classes = database.Query($"SELECT * FROM {DemandTypeTable.Name}");
             using DataFrame safeties = database.Query($"SELECT * FROM {SafetyTable.Name}");

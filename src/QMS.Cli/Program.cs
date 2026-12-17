@@ -45,7 +45,7 @@ switch (args)
         && DateOnly.TryParseExact(last, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly dataEnd):
         using (var database = new DuckDbAdbc(path))
         {
-            using var lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+            using var lines = database.Query(DemandHistory.Lines);
             using var replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
             using var items = database.Query("SELECT ITEMNUM, RPFLAG FROM IIM");
             using var costs = database.Query("SELECT ITEMNUM, ISCST FROM IIM");

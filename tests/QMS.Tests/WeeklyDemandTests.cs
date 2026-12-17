@@ -20,6 +20,21 @@ public sealed class WeeklyDemandTests : IDisposable
     private static readonly Replacement None = new("none", "none", "1", "Y");
 
     [Fact]
+    public void A_kit_received_from_assembly_is_no_demand_but_a_return_offsets_it()
+    {
+        using var database = new DuckDbAdbc(Path.Combine(_folder, "d.duckdb"));
+        database.Execute("CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)");
+        database.Execute("""
+            INSERT INTO DEMANDHISTORY VALUES ('component', '1', '2025-07-01', 2, 'ASX'), ('kit', '1', '2025-07-01', -2, 'ASX'),
+                ('returned', '1', '2025-07-02', -1, 'REP'), ('sold', '1', '2025-07-03', 3, NULL)
+            """);
+
+        using DataFrame lines = database.Query(DemandHistory.Lines);
+
+        Assert.Equal(["component 2", "returned -1", "sold 3"], lines.AsQueryable<DemandLine>().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
+    }
+
+    [Fact]
     public void Orders_are_summed_by_week_and_weeks_without_any_are_zero()
     {
         Assert.Equal(

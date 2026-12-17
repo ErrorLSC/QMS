@@ -20,7 +20,7 @@ public static class ForecastTable
         (int, int) counts = default;
         database.InTransaction(() =>
         {
-            using DataFrame lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+            using DataFrame lines = database.Query(DemandHistory.Lines);
             using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
             using DataFrame kinds = database.Query($"SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM {DemandTypeTable.Name}");
             using DataFrame stored = database.Query($"SELECT ITEMNUM, Warehouse, Forecast_monthly, ForecastDate, ForecastModel, ForecastSeriesJSON FROM {Name}");

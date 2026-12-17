@@ -70,7 +70,7 @@ public sealed class BacktestTests
             string path = Path.Combine(folder, "warehouse.duckdb");
             SqliteImport.Run(WarehouseFactAttribute.Database, path);
             using var warehouse = new DuckDbAdbc(path);
-            using DataFrame lines = warehouse.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+            using DataFrame lines = warehouse.Query(DemandHistory.Lines);
             using DataFrame replacements = warehouse.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
             using DataFrame items = warehouse.Query("SELECT ITEMNUM, RPFLAG FROM IIM"), costs = warehouse.Query("SELECT ITEMNUM, ISCST FROM IIM");
             using DataFrame warehouseItems = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
@@ -80,7 +80,7 @@ public sealed class BacktestTests
 
             using DataFrame rows = Backtest.Run(data, [new(2025, 1, 19), new(2025, 5, 11)], End);
             IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-            Assert.Equal([(new DateOnly(2025, 1, 19), 5040L), (new DateOnly(2025, 5, 11), 4840L)], Backtest.PerCut(measured));
+            Assert.Equal([(new DateOnly(2025, 1, 19), 5030L), (new DateOnly(2025, 5, 11), 4832L)], Backtest.PerCut(measured));
 
             // The actual demand of the first cut's items over one week, straight from the orders.
             List<DemandLine> ordered = lines.AsQueryable<DemandLine>().ToList();

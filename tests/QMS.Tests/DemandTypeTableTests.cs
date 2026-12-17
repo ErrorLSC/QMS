@@ -32,7 +32,7 @@ public sealed class DemandTypeTableTests : IDisposable
         using var database = new DuckDbAdbc(Path.Combine(_folder, "t.duckdb"));
         foreach (string sql in new[]
         {
-            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE)",
+            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)",
             "CREATE TABLE DPS (ITEMNUM_PARENT VARCHAR, ITEMNUM_CHILD VARCHAR, TYPE VARCHAR, USING_EXISTING VARCHAR)",
             "CREATE TABLE IIM (ITEMNUM VARCHAR, RPFLAG VARCHAR)",
             """
@@ -43,7 +43,7 @@ public sealed class DemandTypeTableTests : IDisposable
             CREATE TABLE CHANGELOG_ITEM_DEMANDTYPE (ITEMNUM VARCHAR, Warehouse VARCHAR, FIELD_NAME VARCHAR, OLD_VALUE VARCHAR, NEW_VALUE VARCHAR,
                 CHANGE_DATE TIMESTAMP, CHANGE_REASON VARCHAR, PRIMARY KEY (ITEMNUM, Warehouse, FIELD_NAME, CHANGE_DATE))
             """,
-            "INSERT INTO DEMANDHISTORY VALUES ('a', '1', '2025-07-14', 5), ('b', '1', '2025-07-15', 5), ('later', '1', '2025-07-19', 5)",
+            "INSERT INTO DEMANDHISTORY (ITEMNUM, Warehouse, LODTE, LQORD) VALUES ('a', '1', '2025-07-14', 5), ('b', '1', '2025-07-15', 5), ('later', '1', '2025-07-19', 5)",
             "INSERT INTO IIM VALUES ('a', NULL), ('b', 'Y')",
             "INSERT INTO ITEM_DEMAND_TYPE VALUES ('b', '1', 'New Item', 1, 0, 0, NULL, NULL, 'Dormant', '2025-07-01'), ('gone', '1', 'Single Demand', 0, 1, NULL, NULL, NULL, 'Dormant', NULL)",
         }) database.Execute(sql);
@@ -65,7 +65,9 @@ public sealed class DemandTypeTableTests : IDisposable
 
     /// <summary>
     /// What the corrections change in the stored classification: 59 types and 107 activity levels by the numbering of
-    /// weeks, 9 types by trend and seasonality. The metrics of these are new in every row that is not Replaced.
+    /// weeks, 9 types by trend and seasonality, 3 types and 5 levels by the kits received from assembly, which no longer
+    /// count as negative demand. The metrics of these are new in every row that is not Replaced. The 9 items whose only
+    /// lines were kits received are not classified and keep the rows Python stored, of the same day.
     /// </summary>
     [WarehouseFact]
     public void The_warehouse_is_updated_once()
@@ -74,10 +76,10 @@ public sealed class DemandTypeTableTests : IDisposable
         SqliteImport.Run(WarehouseFactAttribute.Database, path);
         using var warehouse = new DuckDbAdbc(path);
 
-        Assert.Equal((0, 6087, 59 + 107 + 9), Update(warehouse, AsOf, Morning));
+        Assert.Equal((0, 6078, 59 + 107 + 9 + 8), Update(warehouse, AsOf, Morning));
         Assert.Equal((0, 0, 0), Update(warehouse, AsOf, Morning.AddHours(1)));
 
         Assert.Equal(["6209|70"], Show(warehouse, "SELECT count(*)::BIGINT a, count(*) FILTER (ClassifyDate IS DISTINCT FROM DATE '2025-07-18')::BIGINT b FROM ITEM_DEMAND_TYPE"));
-        Assert.Equal(["ActivityLevel|107", "DemandType|68"], Show(warehouse, "SELECT FIELD_NAME, count(*)::BIGINT n FROM CHANGELOG_ITEM_DEMANDTYPE WHERE CHANGE_DATE = TIMESTAMP '2026-12-13 09:30:00' GROUP BY 1 ORDER BY 1"));
+        Assert.Equal(["ActivityLevel|112", "DemandType|71"], Show(warehouse, "SELECT FIELD_NAME, count(*)::BIGINT n FROM CHANGELOG_ITEM_DEMANDTYPE WHERE CHANGE_DATE = TIMESTAMP '2026-12-13 09:30:00' GROUP BY 1 ORDER BY 1"));
     }
 }

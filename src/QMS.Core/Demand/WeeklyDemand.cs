@@ -3,8 +3,20 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
 
-/// <summary>An order line, from DEMANDHISTORY.</summary>
+/// <summary>An order line, from DEMANDHISTORY (see <see cref="DemandHistory.Lines"/>).</summary>
 public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD);
+
+/// <summary>The order lines that are demand.</summary>
+public static class DemandHistory
+{
+    /// <summary>
+    /// The lines of DEMANDHISTORY as <see cref="DemandLine"/>s, without the kits received from assembly: a service job of
+    /// work type ASX consumes its components (positive lines) and puts the finished kit into stock (a negative line). That
+    /// receipt is not a return: counted, it took from the kit's sales. Other negative lines are returns (REP: bought by
+    /// mistake and brought back) and do offset the demand. Python counted the receipts.
+    /// </summary>
+    public const string Lines = "SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY WHERE SBSWKT IS DISTINCT FROM 'ASX' OR LQORD >= 0";
+}
 
 /// <summary>An item (the parent) replaced by another (the child), from DPS.</summary>
 public sealed record Replacement(string ITEMNUM_PARENT, string ITEMNUM_CHILD, string TYPE, string USING_EXISTING);

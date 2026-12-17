@@ -20,7 +20,7 @@ public static class DemandTypeTable
     /// <returns>What was written.</returns>
     public static TableDelta Update(DuckDbAdbc database, DateOnly asOf, DateTime changedAt, ClassifierParams? thresholds = null)
     {
-        using DataFrame lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+        using DataFrame lines = database.Query(DemandHistory.Lines);
         using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
         using DataFrame items = database.Query("SELECT ITEMNUM, RPFLAG FROM IIM");
         using DataFrame classes = DemandClassification.Of(

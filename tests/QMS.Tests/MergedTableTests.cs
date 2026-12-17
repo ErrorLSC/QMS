@@ -25,14 +25,14 @@ public sealed class MergedTableTests : IDisposable
         using var database = new DuckDbAdbc(Path.Combine(_folder, "f.duckdb"));
         foreach (string sql in new[]
         {
-            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE)",
+            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)",
             "CREATE TABLE DPS (ITEMNUM_PARENT VARCHAR, ITEMNUM_CHILD VARCHAR, TYPE VARCHAR, USING_EXISTING VARCHAR)",
             "CREATE TABLE ITEM_DEMAND_TYPE (ITEMNUM VARCHAR, Warehouse VARCHAR, DemandType VARCHAR, ActivityLevel VARCHAR)",
             """
             CREATE TABLE ITEM_FORECAST (ITEMNUM VARCHAR, Warehouse VARCHAR, Forecast_monthly DOUBLE, ForecastDate DATE, ForecastModel VARCHAR,
                 ForecastSeriesJSON VARCHAR, PRIMARY KEY (ITEMNUM, Warehouse))
             """,
-            "INSERT INTO DEMANDHISTORY VALUES ('a', '1', '2025-07-07', 4), ('a', '1', '2025-07-14', 4), ('b', '1', '2025-07-15', 5)",
+            "INSERT INTO DEMANDHISTORY (ITEMNUM, Warehouse, LODTE, LQORD) VALUES ('a', '1', '2025-07-07', 4), ('a', '1', '2025-07-14', 4), ('b', '1', '2025-07-15', 5)",
             "INSERT INTO ITEM_DEMAND_TYPE VALUES ('a', '1', 'Steady Demand', 'Active'), ('b', '1', 'New Item', 'Active'), ('gone', '1', 'Steady Demand', 'Active')",
             """
             INSERT INTO ITEM_FORECAST VALUES ('b', '1', 0, '2025-07-01', 'cold_start', '[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]'),
@@ -58,7 +58,7 @@ public sealed class MergedTableTests : IDisposable
         using var database = new DuckDbAdbc(Path.Combine(_folder, "s.duckdb"));
         foreach (string sql in new[]
         {
-            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE)",
+            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)",
             "CREATE TABLE DPS (ITEMNUM_PARENT VARCHAR, ITEMNUM_CHILD VARCHAR, TYPE VARCHAR, USING_EXISTING VARCHAR)",
             """
             CREATE TABLE ITEM_DEMAND_TYPE (ITEMNUM VARCHAR, Warehouse VARCHAR, DemandType VARCHAR, WeeksWithDemand BIGINT, ZeroRatio DOUBLE, CV DOUBLE,
@@ -70,7 +70,7 @@ public sealed class MergedTableTests : IDisposable
             CREATE TABLE ITEM_SAFETY (ITEMNUM VARCHAR, Warehouse VARCHAR, RecommendedServiceLevel DOUBLE, DynamicSafetyStock DOUBLE,
                 FinalSafetyStock DOUBLE, SafetyCalcDate DATE, PRIMARY KEY (ITEMNUM, Warehouse))
             """,
-            "INSERT INTO DEMANDHISTORY VALUES ('a', '1', '2025-07-07', 4), ('a', '1', '2025-07-14', 6), ('b', '1', '2025-07-15', 5)",
+            "INSERT INTO DEMANDHISTORY (ITEMNUM, Warehouse, LODTE, LQORD) VALUES ('a', '1', '2025-07-07', 4), ('a', '1', '2025-07-14', 6), ('b', '1', '2025-07-15', 5)",
             """
             INSERT INTO ITEM_DEMAND_TYPE VALUES ('a', '1', 'Steady Demand', 2, 0, 0.2, NULL, NULL, 'Active', '2025-07-18'),
                 ('b', '1', 'New Item', 1, 0, 0, NULL, NULL, 'Active', '2025-07-18')
