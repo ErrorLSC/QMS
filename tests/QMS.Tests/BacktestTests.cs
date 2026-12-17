@@ -39,6 +39,25 @@ public sealed class BacktestTests
     }
 
     [Fact]
+    public void Another_method_can_forecast_a_type_and_the_row_keeps_its_own()
+    {
+        // 0 and 10 by turns over 20 weeks, the cut's 10: Steady takes 10, where 0.6 of the weight lies; the weighted mean less.
+        DemandLine[] lines = [.. Enumerable.Range(0, 20).Where(ago => ago % 2 == 0).Select(ago => new DemandLine("a", "1", Monday.AddDays(-7 * ago), 10))];
+        double mean = Enumerable.Range(0, 19).Sum(ago => (ago % 2 == 0 ? 10 : 0) * Math.Pow(0.9, ago)) / Enumerable.Range(0, 19).Sum(ago => Math.Pow(0.9, ago)); // from the first order, 18 weeks ago
+        BacktestData data = new(
+            lines.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Array.Empty<ItemCost>().AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 7, 0) }.AsPolarsQueryable());
+        IQueryable<DemandClass> classes = new[] { Steady("a") }.AsPolarsQueryable();
+
+        BacktestRow own = Assert.Single(Backtest.At(data, classes, Cut, End).ToList());
+        BacktestRow mapped = Assert.Single(Backtest.At(data, classes, Cut, End, new() { MethodsByType = new Dictionary<string, string> { ["Steady Demand"] = "Weighted Mean" } }).ToList());
+
+        Assert.Equal((10.0, "Steady Demand"), (own.Forecast, own.DemandType));
+        Assert.Equal(mean, mapped.Forecast, 9);
+        Assert.Equal("Steady Demand", mapped.DemandType);
+    }
+
+    [Fact]
     public void A_replaced_items_demand_counts_where_it_went_at_the_cut_and_a_lead_time_beyond_the_data_is_not_measured()
     {
         DemandLine[] lines =

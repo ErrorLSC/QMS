@@ -13,6 +13,18 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
 {
     /// <summary>The weeks whose mean demand is the naive forecast to compare with.</summary>
     public int NaiveWeeks { get; init; } = 13;
+
+    /// <summary>
+    /// A forecast method (a demand type, as <see cref="DemandForecast.Weeks"/> takes it) to forecast every item by,
+    /// active, in place of its own; null for its own. The rows keep the item's own type, and its safety stock is its own.
+    /// </summary>
+    public string? ForecastMethod { get; init; }
+
+    /// <summary>
+    /// Forecast methods in place of the demand types' own, by type (as <see cref="DemandForecast.Weeks"/> takes them);
+    /// items keep their activity, so Dormant and Inactive ones still have none. Their safety stock is their own.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? MethodsByType { get; init; }
 }
 
 /// <summary>
@@ -97,7 +109,14 @@ public static class Backtest
                 Actual = g.Where(x => x.Step >= 1 && x.Step <= x.Weeks).Sum(x => x.LQORD),
             };
 
-        IQueryable<DemandKind> kinds = classes.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel));
+        string? method = p.ForecastMethod;
+        IQueryable<TypeMethod> instead = (p.MethodsByType ?? new Dictionary<string, string>()).Select(m => new TypeMethod(m.Key, m.Value)).AsPolarsQueryable();
+        IQueryable<DemandKind> kinds = method != null
+            ? classes.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, method, "Active"))
+            : from c in classes
+              join m in instead on c.DemandType equals m.DemandType into mapped
+              from m in mapped.DefaultIfEmpty()
+              select new DemandKind(c.ITEMNUM, c.Warehouse, m == null ? c.DemandType : m.Method, c.ActivityLevel);
         IQueryable<LeadDemand> forecast = Mrp.OverLead(DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, p.Forecast), leads);
         IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, data.WarehouseItems, cut, p.Safety, p.Forecast);
 
@@ -173,6 +192,44 @@ public static class Backtest
     public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>
         [.. rows.GroupBy(r => r.Cut).Select(g => new { Cut = g.Key, Rows = (long)g.Count() }).OrderBy(c => c.Cut).ToList().Select(c => (c.Cut, c.Rows))];
 
+    /// <summary>
+    /// The forecast methods compared on every item, by its own demand type, Dormant and Inactive items apart: the WAPE and
+    /// bias of each, from <see cref="Run"/> once per method. Besides <paramref name="methods"/>: "Own" (each item's own),
+    /// "Naive" (the mean of the last weeks) and "Zero".
+    /// </summary>
+    public static List<MethodScore> CompareMethods(
+        BacktestData data, IEnumerable<DateOnly> cuts, DateOnly dataEnd, IEnumerable<(string Name, BacktestSettings Settings)> methods)
+    {
+        DateOnly[] at = [.. cuts];
+        List<MethodScore> scores = [];
+        using (DataFrame own = Run(data, at, dataEnd))
+        {
+            IQueryable<BacktestRow> rows = own.AsQueryable<BacktestRow>();
+            scores.AddRange(Score("Own", rows));
+            scores.AddRange(Score("Naive", rows.Select(r => new BacktestRow(
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Naive, r.Naive, r.Actual, r.ServiceLevel, r.SafetyStock, r.Covered))));
+            scores.AddRange(Score("Zero", rows.Select(r => new BacktestRow(
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, 0, r.Naive, r.Actual, r.ServiceLevel, r.SafetyStock, r.Covered))));
+        }
+        foreach (var (name, settings) in methods)
+        {
+            using DataFrame forced = Run(data, at, dataEnd, settings);
+            scores.AddRange(Score(name, forced.AsQueryable<BacktestRow>()));
+        }
+        return scores;
+    }
+
+    private static IEnumerable<MethodScore> Score(string method, IQueryable<BacktestRow> rows) =>
+        from r in rows
+        let idle = r.ActivityLevel == "Dormant" || r.ActivityLevel == "Inactive"
+        group r by idle ? r.DemandType + " (idle)" : r.DemandType into g
+        let actual = g.Sum(r => r.Actual)
+        select new MethodScore(
+            method, g.Key, g.Count(), actual, actual > 0 ? g.Sum(r => Math.Abs(r.Forecast - r.Actual)) / actual : null,
+            actual > 0 ? g.Sum(r => r.Forecast - r.Actual) / actual : null);
+
+    private sealed record TypeMethod(string DemandType, string Method);
+
     private sealed record Grouped(string Group, BacktestRow Row);
 
     private static IEnumerable<BacktestSummary> Measure(IQueryable<Grouped> rows) =>
@@ -200,3 +257,6 @@ public static class Backtest
 public sealed record BacktestSummary(
     string Group, long Rows, double Actual, double? Wape, double? Bias, double? NaiveWape, long Stocked, double? Coverage, double? TargetService,
     double? StockToDemand);
+
+/// <summary>A forecast method's WAPE and bias on the items of a group.</summary>
+public sealed record MethodScore(string Method, string Group, long Rows, double Actual, double? Wape, double? Bias);
