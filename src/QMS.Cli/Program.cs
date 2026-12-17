@@ -3,6 +3,7 @@ using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.LeadTime;
+using QMS.Core.Route;
 using Polars.CSharp.Linq;
 using QMS.Core.Storage;
 
@@ -115,6 +116,13 @@ switch (args)
             Console.WriteLine($"{VirtualTransactions.Name}: {replaced.Rows:N0} rows, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
         }
         return 0;
+    case ["route", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
+        using (var database = new DuckDbAdbc(path))
+        {
+            TableReplacement replaced = RouteTable.Update(database, asOf);
+            Console.WriteLine($"{RouteTable.Name}: {replaced.Rows:N0} rows, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
+        }
+        return 0;
     case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
             foreach (var (name, replaced) in LeadTimeTables.Update(database, asOf).Tables)
@@ -130,6 +138,7 @@ switch (args)
                    qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification, safety stock and lead times stored)
                    qms eta <database.duckdb> <as-of date, yyyy-MM-dd>        (the open PO lines, by the lead times stored)
                    qms virtual <database.duckdb> <as-of date, yyyy-MM-dd>    (the ETAs and the forecast, week by week)
+                   qms route <database.duckdb> <as-of date, yyyy-MM-dd>      (the routes of the static MRP orders, by the movements stored)
                    qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods]   (a cut every four weeks; writes nothing)
             """);
         return 2;
