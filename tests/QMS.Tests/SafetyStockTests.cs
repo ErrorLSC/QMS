@@ -29,9 +29,13 @@ public sealed class SafetyStockTests : IDisposable
             new[] { new ItemCost("a", cost) }.AsPolarsQueryable(), stocked.AsPolarsQueryable(), AsOf));
     }
 
-    /// <summary>score_service_level, as Python computes it.</summary>
+    /// <summary>The service level from 0.85 to 0.95 by 2 × sigmoid(score) - 1.</summary>
     private static double Service(double cv, double cost, double lead) =>
-        Math.Round((0.85 + 0.1 / (1 + Math.Exp(-(cv * (Math.Log(1 + lead) / Math.Log(361)) / Math.Log(1 + cost))))) * 10_000) / 10_000;
+        Math.Round((0.85 + 0.1 * (2 / (1 + Math.Exp(-(cv * (Math.Log(1 + lead) / Math.Log(361)) / Math.Log(1 + cost)))) - 1)) * 10_000) / 10_000;
+
+    private static double[] Forecast(string type, double[] weeks) =>
+        [.. DemandForecast.Weeks(Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
+            new[] { new DemandKind("a", "1", type, "Active") }.AsPolarsQueryable(), AsOf).ToList().Select(w => w.Quantity ?? 0)];
 
     private static double Deviation(IEnumerable<double> values)
     {
@@ -59,7 +63,7 @@ public sealed class SafetyStockTests : IDisposable
         double[] weeks = [5, 1, 8, 2, 4, 6, 3, 5, 7, 2];
 
         Assert.Equal(Service(1.5, 100, 14), Safety("Steady Demand", weeks, cv: 1.5).RecommendedServiceLevel);
-        Assert.Equal(0.9, Safety("Steady Demand", weeks, lead: 0).RecommendedServiceLevel); // the sigmoid of 0
+        Assert.Equal(0.85, Safety("Steady Demand", weeks, lead: 0).RecommendedServiceLevel); // a score of 0
         Assert.Equal(0.85, Safety("Steady Demand", weeks, cost: null).RecommendedServiceLevel);
         Assert.Equal(0.85, Safety("Steady Demand", weeks, cost: 0).RecommendedServiceLevel);
         Assert.Equal(0.85, Safety("Steady Demand", weeks, cv: double.PositiveInfinity).RecommendedServiceLevel);
@@ -67,15 +71,42 @@ public sealed class SafetyStockTests : IDisposable
     }
 
     [Fact]
-    public void Steady_seasonal_and_trended_stock_follow_the_deviation_of_the_weeks()
+    public void Steady_stock_follows_the_deviation_of_the_weeks_as_its_forecast_does_not_vary()
     {
         double[] weeks = [5, 1, 8, 2, 4, 6, 3, 5, 7, 2]; // the cap, 7.55, takes 8 down
-        double z = Normal.Quantile(Service(1, 100, 20)), deviation = Deviation(weeks.Select(w => Math.Min(w, 7.55)));
+        double z = Normal.Quantile(Service(1, 100, 20));
 
-        Assert.Equal(Round(z * deviation), Safety("Steady Demand", weeks, lead: 20).DynamicSafetyStock);
-        Assert.Equal(Round(z * deviation), Safety("Seasonal Demand", weeks, lead: 20).DynamicSafetyStock);
-        Assert.Equal(Round(z * deviation * Math.Sqrt(3)), Safety("Trended Demand", weeks, lead: 20).DynamicSafetyStock); // 20 days: 3 weeks
+        Assert.Equal(Round(z * Deviation(weeks.Select(w => Math.Min(w, 7.55)))), Safety("Steady Demand", weeks, lead: 20).DynamicSafetyStock);
         Assert.Equal(100, Safety("Steady Demand", weeks, manual: 100).FinalSafetyStock);
+    }
+
+    [Fact]
+    public void Seasonal_stock_follows_the_deviation_of_its_forecast_over_twice_the_lead_time()
+    {
+        // Two years of weeks, more in some weeks of the year than in others.
+        double[] weeks = [.. Enumerable.Range(0, 104).Select(i => 2.0 + i % 13 % 5)];
+        double z = Normal.Quantile(Service(1, 100, 20)), deviation = Deviation(Forecast("Seasonal Demand", weeks)[..6]); // 3 weeks, twice
+
+        Assert.Equal(Round(z * deviation), Safety("Seasonal Demand", weeks, lead: 20).DynamicSafetyStock);
+    }
+
+    [Fact]
+    public void Trended_stock_follows_the_deviation_from_the_trend_line()
+    {
+        double[] weeks = [.. Enumerable.Range(0, 20).Select(i => 10.0 + 2 * i + (i % 3 == 0 ? 3 : -1))];
+        double[] capped = [.. weeks.Select(w => Math.Min(w, Quantile95(weeks)))];
+        double[] x = [.. Enumerable.Range(0, 20).Select(i => (double)i)];
+        double mx = x.Average(), my = capped.Average(), slope = x.Zip(capped).Sum(p => (p.First - mx) * (p.Second - my)) / x.Sum(v => (v - mx) * (v - mx));
+        double z = Normal.Quantile(Service(1, 100, 20)), deviation = Deviation(x.Zip(capped).Select(p => p.Second - (my + slope * (p.First - mx))));
+
+        Assert.Equal(Round(z * deviation * Math.Sqrt(3)), Safety("Trended Demand", weeks, lead: 20).DynamicSafetyStock); // 20 days: 3 weeks
+
+        static double Quantile95(double[] values)
+        {
+            double[] sorted = [.. values.Order()];
+            double at = 0.95 * (sorted.Length - 1);
+            return sorted[(int)at] + (at - (int)at) * (sorted[(int)at + 1] - sorted[(int)at]);
+        }
     }
 
     [Fact]
@@ -104,11 +135,13 @@ public sealed class SafetyStockTests : IDisposable
     }
 
     [Fact]
-    public void Burst_cold_and_other_items_keep_the_stock_set_by_hand()
+    public void Burst_stock_is_most_of_its_forecast_and_cold_and_other_items_keep_the_stock_set_by_hand()
     {
         double[] weeks = [5, 1, 8, 2, 4, 6, 3, 5, 7, 2];
 
-        Assert.Equal((Service(1, 100, 14), 0.0, 4.0), Fields(Safety("Burst Demand", weeks, manual: 4)));
+        double burst = Round(0.8 * Forecast("Burst Demand", weeks)[0]);
+        Assert.Equal((Service(1, 100, 14), burst, burst), Fields(Safety("Burst Demand", weeks, manual: 4)));
+        Assert.Equal((Service(1, 100, 14), burst, 10.0), Fields(Safety("Burst Demand", weeks, manual: 10)));
         Assert.Equal((null, 0.0, 4.0), Fields(Safety("Steady Demand", weeks, manual: 4, activity: "Inactive")));
         Assert.Equal((null, 0.0, 4.0), Fields(Safety("Single Demand", weeks, manual: 4)));
         Assert.Equal((null, 0.0, 0.0), Fields(Safety("Stock Only", weeks, manual: null, lead: null)));
@@ -124,10 +157,12 @@ public sealed class SafetyStockTests : IDisposable
 
     /// <summary>
     /// The rows the Python version stored, computed again from the orders as it dated them, the classification it stored
-    /// and the master data: every row of an item with orders.
+    /// and the master data, every row of an item with orders. Items without safety stock come out as stored. The service
+    /// level is 2 × sigmoid - 1 of the range where Python took the sigmoid: 2 × stored - 0.95, give or take the rounding.
+    /// Steady and intermittent stock, which Python computed as meant, differs by Z alone.
     /// </summary>
     [WarehouseFact]
-    public void The_stored_safety_stock_comes_out_again()
+    public void The_stored_safety_stock_comes_out_again_with_the_corrections()
     {
         DateOnly asOf = new(2025, 7, 18);
         string path = Path.Combine(_folder, "warehouse.duckdb");
@@ -136,25 +171,30 @@ public sealed class SafetyStockTests : IDisposable
         using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
         using DataFrame classes = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE"), costs = warehouse.Query("SELECT ITEMNUM, ISCST FROM IIM");
         using DataFrame warehouseItems = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_SAFETY ORDER BY ITEMNUM, Warehouse");
+        using DataFrame stored = warehouse.Query("SELECT s.*, t.DemandType FROM ITEM_SAFETY s LEFT JOIN ITEM_DEMAND_TYPE t USING (ITEMNUM, Warehouse) ORDER BY ITEMNUM, Warehouse");
 
         IQueryable<ItemSafety> query = SafetyStock.Of(
             lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandClass>(), costs.AsQueryable<ItemCost>(),
             warehouseItems.AsQueryable<WarehouseItem>(), asOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         Dictionary<(string, string), ItemSafety> computed = query.ToList().ToDictionary(s => (s.ITEMNUM, s.Warehouse));
-        List<ItemSafety> expected = stored.AsQueryable<ItemSafety>().ToList();
+        List<StoredSafety> expected = stored.AsQueryable<StoredSafety>().ToList();
 
         Assert.Equal(55, expected.Count(e => !computed.ContainsKey((e.ITEMNUM, e.Warehouse))));
-        var differing = expected
-            .Where(e => computed.TryGetValue((e.ITEMNUM, e.Warehouse), out ItemSafety? c) && !Same(e, c))
-            .Select(e => $"{e}\n  {computed[(e.ITEMNUM, e.Warehouse)]}")
-            .ToList();
+        List<string> differing = [];
+        foreach (StoredSafety e in expected)
+        {
+            if (!computed.TryGetValue((e.ITEMNUM, e.Warehouse), out ItemSafety? c)) continue;
+            bool same = e.RecommendedServiceLevel is not double old
+                ? (c.RecommendedServiceLevel, c.DynamicSafetyStock, c.FinalSafetyStock) == (null, e.DynamicSafetyStock, e.FinalSafetyStock)
+                : c.RecommendedServiceLevel is double level && Math.Abs(level - (old == 0.85 ? 0.85 : 2 * old - 0.95)) <= 1.5e-4
+                    && (e.DemandType is not ("Steady Demand" or "Intermittent Demand")
+                        || Math.Abs(c.DynamicSafetyStock / Normal.Quantile(level) - e.DynamicSafetyStock / Normal.Quantile(old)) <= 0.005 / Normal.Quantile(level) + 0.005 / Normal.Quantile(old) + 1e-9);
+            if (!same) differing.Add($"{e}\n  {c}");
+        }
         Assert.True(differing.Count == 0, $"{differing.Count} differ:\n" + string.Join("\n", differing.Take(30)));
-
-        // Intermittent stock is stored unrounded, its last digits as the sums ran.
-        static bool Same(ItemSafety stored, ItemSafety computed) =>
-            stored with { FinalSafetyStock = 0, SafetyCalcDate = default } == computed with { FinalSafetyStock = 0, SafetyCalcDate = default }
-            && Math.Abs(stored.FinalSafetyStock - computed.FinalSafetyStock) <= 1e-12 * Math.Max(1, stored.FinalSafetyStock);
     }
+
+    private sealed record StoredSafety(
+        string ITEMNUM, string Warehouse, double? RecommendedServiceLevel, double DynamicSafetyStock, double FinalSafetyStock, DateOnly SafetyCalcDate, string? DemandType);
 }

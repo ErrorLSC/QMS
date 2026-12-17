@@ -11,6 +11,12 @@ public sealed record DemandKind(string ITEMNUM, string Warehouse, string DemandT
 public sealed record ItemForecast(
     string ITEMNUM, string Warehouse, double Forecast_monthly, DateOnly ForecastDate, string ForecastModel, string ForecastSeriesJSON);
 
+/// <summary>
+/// The forecast of an item for the week <paramref name="Step"/> weeks after the as-of date's; <paramref name="Quantity"/> is
+/// null where there is no forecast (empty or cold start, or intermittent demand capped to nothing), which counts as 0.
+/// </summary>
+public sealed record ForecastWeek(string ITEMNUM, string Warehouse, string ForecastModel, int Step, double? Quantity);
+
 /// <summary>The settings of the forecast, by default those of forecast_params.yaml.</summary>
 public sealed record ForecastParams
 {
@@ -70,6 +76,31 @@ public static class DemandForecast
     public static IQueryable<ItemForecast> Of(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandKind> kinds, DateOnly asOf, ForecastParams? settings = null)
     {
+        var values =
+            from w in Weeks(lines, replacements, kinds, asOf, settings)
+            // Rounded as numpy rounds: halves of a cent to even.
+            let rounded = w.Quantity == null ? null : (double?)(Math.Round(w.Quantity.Value * 100) / 100)
+            // As Python writes a float: 40.0, 30.17.
+            let digits = (rounded ?? 0).ToString("R", CultureInfo.InvariantCulture)
+            select new { w.ITEMNUM, w.Warehouse, w.ForecastModel, w.Step, Value = w.Quantity ?? 0, Text = rounded == null ? "0" : digits.Contains('.') ? digits : digits + ".0" };
+
+        return
+            from v in values
+            group v by new { v.ITEMNUM, v.Warehouse, v.ForecastModel } into g
+            orderby g.Key.ITEMNUM, g.Key.Warehouse
+            select new ItemForecast(
+                g.Key.ITEMNUM,
+                g.Key.Warehouse,
+                Math.Round(g.Where(v => v.Step <= 4).Sum(v => v.Value) * 100) / 100,
+                asOf,
+                g.Key.ForecastModel,
+                "[" + string.Join(", ", g.OrderBy(v => v.Step).Select(v => v.Text)) + "]");
+    }
+
+    /// <summary>The forecast of <see cref="Of"/>, week by week and unrounded.</summary>
+    public static IQueryable<ForecastWeek> Weeks(
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandKind> kinds, DateOnly asOf, ForecastParams? settings = null)
+    {
         ForecastParams p = settings ?? new();
         double alpha = p.IntermittentAlpha;
 
@@ -83,7 +114,6 @@ public static class DemandForecast
             from w in capped
             select new { w.ITEMNUM, w.Warehouse, w.Week, w.WeeksAgo, w.Quantity, Weight = Math.Pow(p.DecayFactor, w.WeeksAgo) };
 
-        // The line is fitted against -WeeksAgo: the last week is at 0, those forecast at 1, 2 and on.
         var stats =
             from w in weighted
             group w by new { w.ITEMNUM, w.Warehouse } into g
@@ -96,17 +126,12 @@ public static class DemandForecast
                 Burst = g.Select(w => w.Quantity).Quantile(p.BurstQuantile, QuantileMethod.Linear) ?? 0,
                 Baseline = g.Where(w => w.WeeksAgo < p.SeasonalBaselineWeeks).Sum(w => w.Quantity * w.Weight)
                     / g.Where(w => w.WeeksAgo < p.SeasonalBaselineWeeks).Sum(w => w.Weight),
-                X = g.Sum(w => (double)-w.WeeksAgo),
-                Y = g.Sum(w => w.Quantity),
-                XX = g.Sum(w => (double)w.WeeksAgo * w.WeeksAgo),
-                XY = g.Sum(w => -w.WeeksAgo * w.Quantity),
             };
 
-        // One week has no line: its demand is the forecast, the mean as Python takes it.
         var fits =
             from s in stats
-            let slope = s.Weeks < 2 ? 0 : (s.Weeks * s.XY - s.X * s.Y) / (s.Weeks * s.XX - s.X * s.X)
-            select new { s.ITEMNUM, s.Warehouse, s.Weeks, s.Mean, s.Burst, s.Baseline, Slope = slope, Intercept = (s.Y - slope * s.X) / s.Weeks };
+            join t in TrendLine.Of(capped) on new { s.ITEMNUM, s.Warehouse } equals new { t.ITEMNUM, t.Warehouse }
+            select new { s.ITEMNUM, s.Warehouse, s.Weeks, s.Mean, s.Burst, s.Baseline, t.Slope, t.Intercept };
 
         var shares =
             from w in weighted
@@ -164,30 +189,19 @@ public static class DemandForecast
                 Baseline = s == null ? 0 : s.Baseline,
             };
 
-        var values =
+        return
             from m in methods
             from a in ahead
             join f in profiles on new { m.ITEMNUM, m.Warehouse, a.WeekOfYear } equals new { f.ITEMNUM, f.Warehouse, f.WeekOfYear } into shaped
             from f in shaped.DefaultIfEmpty()
-            let value = m.Model == "Trended Demand" ? Math.Max(0, m.Intercept + m.Slope * a.Step)
-                : m.Model == "Seasonal Demand" ? (f == null ? p.SeasonalFillProfile : f.Shape) * m.Baseline
-                : m.Level
-            // Rounded as numpy rounds: halves of a cent to even.
-            let rounded = value == null ? null : (double?)(Math.Round(value.Value * 100) / 100)
-            // As Python writes a float: 40.0, 30.17.
-            let digits = (rounded ?? 0).ToString("R", CultureInfo.InvariantCulture)
-            select new { m.ITEMNUM, m.Warehouse, m.Model, a.Step, Value = value ?? 0, Text = rounded == null ? "0" : digits.Contains('.') ? digits : digits + ".0" };
-
-        return
-            from v in values
-            group v by new { v.ITEMNUM, v.Warehouse, v.Model } into g
-            orderby g.Key.ITEMNUM, g.Key.Warehouse
-            select new ItemForecast(
-                g.Key.ITEMNUM,
-                g.Key.Warehouse,
-                Math.Round(g.Where(v => v.Step <= 4).Sum(v => v.Value) * 100) / 100,
-                asOf,
-                g.Key.Model,
-                "[" + string.Join(", ", g.OrderBy(v => v.Step).Select(v => v.Text)) + "]");
+            orderby m.ITEMNUM, m.Warehouse, a.Step
+            select new ForecastWeek(
+                m.ITEMNUM,
+                m.Warehouse,
+                m.Model,
+                a.Step,
+                m.Model == "Trended Demand" ? Math.Max(0, m.Intercept + m.Slope * a.Step)
+                    : m.Model == "Seasonal Demand" ? (f == null ? p.SeasonalFillProfile : f.Shape) * m.Baseline
+                    : m.Level);
     }
 }

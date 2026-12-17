@@ -37,32 +37,40 @@ public static class SafetyStock
 
     /// <summary>
     /// The safety stock of each classified item and warehouse that has an order up to <paramref name="asOf"/>, by the
-    /// method of its demand type, and never less than the one set by hand.
+    /// method of its demand type and the forecast of <see cref="DemandForecast"/>, and never less than the one set by hand.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The service level rises from the least to the most with the deviation of the demand (its CV) and the lead time, and
-    /// falls with the cost: the sigmoid of CV × log(1 + lead time) / log(1 + max lead time) / log(1 + cost). As that is
-    /// never below 0, the service level is at least halfway; an item without cost, lead time or a finite CV has the
-    /// least. Z is its normal quantile. The deviations are those of the capped weekly demand, unweighted.
+    /// The service level runs from the least to the most with the score CV × log(1 + lead time) / log(1 + max lead time)
+    /// / log(1 + cost), as 2 × sigmoid(score) - 1: it rises with the deviation of the demand (its CV) and the lead time,
+    /// falls with the cost, and is the least for a score of 0 and for an item without cost, lead time or a finite CV. Z
+    /// is its normal quantile. The deviations are sample deviations of the capped weekly demand, unweighted, or of the
+    /// forecast; the lead time counts in whole weeks, one at least.
     /// </para>
     /// <list type="bullet">
     /// <item>Single, New, Dormant and Inactive items, and any other type: none, the stock set by hand.</item>
-    /// <item>Steady and Seasonal: Z times the deviation of the weeks.</item>
-    /// <item>Trended: that times the square root of the lead time in weeks.</item>
+    /// <item>Steady: Z times the deviation of the forecast over the lead time; Seasonal: over twice the lead time. A
+    /// forecast that does not vary there, as Steady's never does, takes the deviation of the weeks instead.</item>
+    /// <item>Trended: Z times the deviation of the weeks from their trend line, times the square root of the lead time.</item>
     /// <item>Intermittent: Z times the deviation of the demands, times the square root of the lead time over Croston's
     /// smoothed interval; with fewer than two demands, or demands all alike, the deviation of the weeks instead.</item>
-    /// <item>Burst: none.</item>
+    /// <item>Burst: 0.8 times the highest forecast over the lead time.</item>
     /// </list>
     /// <para>
-    /// Python meant to take Steady, Seasonal, Trended and Burst stock from the forecast, but handed over its whole table
-    /// in place of the item's forecast, so read none; this is what it then computed. DynamicSafetyStock is rounded to
-    /// cents; FinalSafetyStock is the larger of it and the stock set by hand, for intermittent demand of it unrounded.
+    /// DynamicSafetyStock is rounded to cents; FinalSafetyStock is the larger of it and the stock set by hand, for
+    /// intermittent demand of it unrounded.
+    /// </para>
+    /// <para>
+    /// The Python version differed in three things. Its service level was the least plus the sigmoid times the range, and
+    /// so never below halfway unless data were missing. It handed its whole forecast table to each item in place of the
+    /// item's forecast, so read none: Seasonal took the deviation of the weeks, Trended the deviation of the weeks (not
+    /// from the line), and Burst stock was 0. And it meant Trended to take the deviation of its own forecast from a line,
+    /// which a straight forecast does not have.
     /// </para>
     /// </remarks>
     public static IQueryable<ItemSafety> Of(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ItemCost> costs,
-        IQueryable<WarehouseItem> warehouseItems, DateOnly asOf, SafetyParams? settings = null)
+        IQueryable<WarehouseItem> warehouseItems, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
     {
         SafetyParams p = settings ?? new();
         // As Python: a range it cannot use is that of the defaults, with no more than 0.99.
@@ -93,13 +101,15 @@ public static class SafetyStock
             from s in spread.DefaultIfEmpty()
             join f in Croston.Of(capped, alpha) on new { c.ITEMNUM, c.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into fitted
             from f in fitted.DefaultIfEmpty()
+            join t in TrendLine.Of(capped) on new { c.ITEMNUM, c.Warehouse } equals new { t.ITEMNUM, t.Warehouse } into trended
+            from t in trended.DefaultIfEmpty()
             let lead = w == null ? null : (double?)w.WLEAD
             let cost = i == null ? null : i.ISCST
             // Null without a CV, infinite or NaN without a cost.
             let score = c.CV * (Math.Log(1 + (lead ?? 0)) / maxLead) / Math.Log(1 + (cost ?? 0))
             let service = lead == null || cost == null || !double.IsFinite(score ?? double.NaN)
                 ? least
-                : least + (most - least) / (1 + Math.Exp(-(score ?? 0)))
+                : least + (most - least) * (2 / (1 + Math.Exp(-(score ?? 0))) - 1)
             select new
             {
                 c.ITEMNUM,
@@ -116,19 +126,34 @@ public static class SafetyStock
                 Demands = f == null ? 0 : f.Demands,
                 SizeDeviation = f == null ? 0 : f.SizeDeviation ?? 0,
                 Interval = f == null ? 1 : f.Interval,
+                FromTrend = t == null ? 0 : t.Deviation ?? 0,
             };
+
+        // The forecast over the lead time, twice that for seasonal demand: how much it varies, and its highest.
+        IQueryable<DemandKind> kinds = classes.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel));
+        var windows =
+            from w in DemandForecast.Weeks(lines, replacements, kinds, asOf, forecastSettings)
+            join r in scored on new { w.ITEMNUM, w.Warehouse } equals new { r.ITEMNUM, r.Warehouse }
+            where w.Step <= (r.Method == "Seasonal Demand" ? 2 * r.LeadWeeks : r.LeadWeeks)
+            let key = new { w.ITEMNUM, w.Warehouse }
+            group new { Quantity = w.Quantity ?? 0, Deviation = (w.Quantity ?? 0).Std().Over(key) } by key into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Varies = g.Max(x => x.Quantity) != g.Min(x => x.Quantity), Deviation = g.Max(x => x.Deviation) ?? 0, Highest = g.Max(x => x.Quantity) };
 
         return
             from r in scored
             join z in zs on r.ServiceKey equals z.Key
+            join v in windows on new { r.ITEMNUM, r.Warehouse } equals new { v.ITEMNUM, v.Warehouse } into windowed
+            from v in windowed.DefaultIfEmpty()
+            let spread = v != null && v.Varies ? v.Deviation : r.Deviation
             let byDemands = r.Demands > 1 ? z.Z * r.SizeDeviation * Math.Sqrt(r.LeadWeeks / r.Interval) : 0
             let intermittent = r.Weeks == 0 ? 0
                 : byDemands != 0 ? byDemands
                 : r.Weeks > 1 ? Math.Round(z.Z * r.Deviation * Math.Sqrt(r.LeadWeeks / Math.Max(r.Interval, 1)) * 100) / 100
                 : 0
-            let dynamic = r.Method == "Steady Demand" || r.Method == "Seasonal Demand" ? Math.Round(z.Z * r.Deviation * 100) / 100
-                : r.Method == "Trended Demand" ? Math.Round(z.Z * r.Deviation * Math.Sqrt(r.LeadWeeks) * 100) / 100
+            let dynamic = r.Method == "Steady Demand" || r.Method == "Seasonal Demand" ? Math.Round(z.Z * spread * 100) / 100
+                : r.Method == "Trended Demand" ? Math.Round(z.Z * (r.FromTrend != 0 ? r.FromTrend : r.Deviation) * Math.Sqrt(r.LeadWeeks) * 100) / 100
                 : r.Method == "Intermittent Demand" ? intermittent
+                : r.Method == "Burst Demand" ? Math.Round((v == null ? 0 : v.Highest) * 0.8 * 100) / 100
                 : 0
             let rounded = Math.Round(dynamic * 100) / 100
             orderby r.ITEMNUM, r.Warehouse
