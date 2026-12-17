@@ -12,7 +12,7 @@ public sealed record WarehouseOrdering(string ITEMNUM, string Warehouse, long? W
 /// <summary>An item's stock in a warehouse, from STKOH_IWI_AVAIL: available, and on order (in transit).</summary>
 public sealed record Stock(string ITEMNUM, string Warehouse, double? AVAIL, double? IONOD);
 
-/// <summary>A row of MRP_ORDERS: what to order of an item, and why.</summary>
+/// <summary>An item's MRP figures: what to order of it, and why. Python wrote them to MRP_ORDERS.</summary>
 public sealed record MrpOrder(
     string Warehouse, string ITEMNUM, long MOQ, string TransportMode, long WLEAD, double? ManualSafetyStock, string? CXPPLC, string? ITEMDESC,
     string? IVEND, string? VNDNAM, long AvailableStock, long InTransitStock, string DemandType, string ActivityLevel, double? RecommendedServiceLevel,
@@ -31,33 +31,30 @@ public sealed record MrpParams
     public bool UseLots { get; init; }
 
     public bool RoundUpToLots { get; init; }
-
-    /// <summary>Whether items with nothing to order are kept.</summary>
-    public bool IncludeZeroQuantity { get; init; }
 }
 
-/// <summary>The lead time an item is ordered with, in days and in the weeks the forecast counts, and the mode.</summary>
 /// <summary>The weeks of an item's lead time.</summary>
 internal sealed record LeadWindow(string ITEMNUM, string Warehouse, int Weeks);
 
 /// <summary>An item's forecast over its lead time.</summary>
 internal sealed record LeadDemand(string ITEMNUM, string Warehouse, double Within);
 
+/// <summary>The lead time an item is planned by, in days and in the weeks the forecast counts, and the mode.</summary>
 internal sealed record OrderLead(string ITEMNUM, string Warehouse, long Days, int Weeks, string TransportMode);
 
 public static class Mrp
 {
-    public const string Static = "Static", Dynamic = "Dynamic";
-
     /// <summary>
-    /// What to order of each item with a forecast and a safety stock: the forecast over the lead time and the safety
-    /// stock, less the stock available and on order, at least the MOQ.
+    /// What to order of each item planned by <paramref name="leads"/>: the forecast over the lead time and the safety
+    /// stock, less the stock available and on order, at least the MOQ; every classified item with a safety stock and a
+    /// lead, with nothing to order too.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The lead time counts in whole weeks begun, one at least, as in the safety stock (Python rounded to the nearest,
-    /// halves to even); a lead time beyond the forecast counts its last week again for each week more. The stock of a replaced item counts for the item that
-    /// takes over its demand (see <see cref="WeeklyDemand.Of"/>); Python counted it for every replacement.
+    /// halves to even); a lead time beyond the forecast counts its last week again for each week more. The stock of a
+    /// replaced item counts for the item that takes over its demand (see <see cref="WeeklyDemand.Of"/>); Python counted it
+    /// for every replacement.
     /// </para>
     /// <para>
     /// The reason tells the buyer why. Of a Dormant or Inactive item, the long tail that waits quietly for a sudden
@@ -71,64 +68,7 @@ public static class Mrp
     /// override the others.
     /// </para>
     /// </remarks>
-    public static IQueryable<MrpOrder> Of(
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
-        IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
-        DateOnly asOf, MrpParams? settings = null)
-    {
-        IQueryable<OrderLead> leads =
-            from c in classes
-            join o in orderings on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
-            from o in ordered.DefaultIfEmpty()
-            let days = o == null ? 0 : o.WLEAD ?? 0
-            select new OrderLead(c.ITEMNUM, c.Warehouse, days, (int)Math.Max(Math.Ceiling(days / 7.0), 1), "Default");
-
-        return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Static, asOf, settings);
-    }
-
-    /// <summary>
-    /// The orders as <see cref="Of"/> computes them, with the lead time an item takes from its main vendor (IIM's) by the
-    /// mode it came by most (<see cref="SmartLeadTime.Q60LeadTime"/>, in whole days), and of no other item.
-    /// </summary>
-    /// <remarks>
-    /// Of the vendor's modes, the one of the least rank in <paramref name="preferences"/> (none ranks last); on a tie, as
-    /// old preference rows that Python never deleted made them, the latest updated, then by name: Python took the first in
-    /// the table's order. Preferences written as a snapshot (<see cref="LeadTimeTables"/>) have no ties.
-    /// The lead time counts in whole weeks begun, one at least, as for the static orders (Python rounded down); an item of
-    /// 0 days has none.
-    /// </remarks>
-    public static IQueryable<MrpOrder> WithSmartLeadTimes(
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
-        IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
-        IQueryable<SmartLeadTime> smart, IQueryable<TransportPreference> preferences, DateOnly asOf, MrpParams? settings = null)
-    {
-        var candidates =
-            from t in smart
-            join d in descriptions on t.ITEMNUM equals d.ITEMNUM
-            where t.VendorCode == d.IVEND
-            join f in preferences on new { t.ITEMNUM, t.Warehouse, t.VendorCode, t.TransportMode } equals new { f.ITEMNUM, f.Warehouse, f.VendorCode, f.TransportMode } into ranked
-            from f in ranked.DefaultIfEmpty()
-            select new
-            {
-                t.ITEMNUM,
-                t.Warehouse,
-                t.TransportMode,
-                Days = (long)(t.Q60LeadTime ?? 0),
-                Rank = f == null ? 9999 : f.Rank,
-                Updated = f == null ? DateOnly.MinValue : f.LastUpdated,
-            };
-
-        IQueryable<OrderLead> leads =
-            from c in candidates
-            group c by new { c.ITEMNUM, c.Warehouse } into g
-            let first = g.OrderBy(x => x.Rank).ThenByDescending(x => x.Updated).ThenBy(x => x.TransportMode).First()
-            where first.Days > 0
-            select new OrderLead(g.Key.ITEMNUM, g.Key.Warehouse, first.Days, (int)Math.Max(Math.Ceiling(first.Days / 7.0), 1), first.TransportMode);
-
-        return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Dynamic, asOf, settings);
-    }
-
-    private static IQueryable<MrpOrder> Orders(
+    internal static IQueryable<MrpOrder> Orders(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
         IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
         IQueryable<OrderLead> leads, string algorithm, DateOnly asOf, MrpParams? settings)
@@ -190,7 +130,6 @@ public static class Mrp
 
         return
             from n in needs
-            where p.IncludeZeroQuantity || n.Quantity > 0
             let idle = n.i.ActivityLevel == "Dormant" || n.i.ActivityLevel == "Inactive"
             orderby n.i.Warehouse, n.i.ITEMNUM
             select new MrpOrder(

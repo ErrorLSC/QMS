@@ -24,7 +24,7 @@ public sealed record LeadTimeRun(
 /// <remarks>
 /// Python upserted these tables and never deleted a row, and its transport stats read the table they then wrote: what
 /// they held hung on the days and the order of earlier runs, and rows of modes, items and vendors that no longer came out
-/// stayed (and were picked by the dynamic MRP on a tie). Here they hang on the deliveries alone.
+/// stayed (and were picked by Python's dynamic MRP on a tie). Here they hang on the deliveries alone.
 /// </remarks>
 public static class LeadTimeTables
 {

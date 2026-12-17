@@ -1,0 +1,74 @@
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Eta;
+using QMS.Core.LeadTime;
+using QMS.Core.Route;
+
+namespace QMS.Tests;
+
+public sealed class SmartMrpTests
+{
+    private static readonly DateOnly AsOf = new(2025, 7, 18); // a Friday of the week from 14 July
+
+    private static TransportStats Stats(string mode, double days, double perKg) => new("main", mode, "1", days, 1, days, days, days, days, 5, perKg, 100, AsOf);
+
+    /// <summary>
+    /// One Steady item, 5 a week forecast; from its main vendor by sea (10 days to prepare, 40 on the way: 8 weeks) or by
+    /// courier (13 days), 2 kg a piece.
+    /// </summary>
+    private static string[] Plan(double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0)
+    {
+        TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
+        MrpData data = new(
+            Array.Empty<DemandLine>().AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
+            new[] { new DemandClass("a", "1", "Steady Demand", 20, 0, 0.3, null, null, "Active", AsOf) }.AsPolarsQueryable(),
+            Enumerable.Range(1, 12).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, 5)).AsPolarsQueryable(),
+            new[] { new ItemSafety("a", "1", 0.9, safety, safety, AsOf) }.AsPolarsQueryable(),
+            new[] { new ItemDescription("a", "desc", "main", "vendor", "MRS") }.AsPolarsQueryable(),
+            new[] { new WarehouseOrdering("a", "1", 20, 0, 1, 1) }.AsPolarsQueryable(),
+            new[] { new Stock("a", "1", available, onOrder) }.AsPolarsQueryable(),
+            (etas ?? []).AsPolarsQueryable(),
+            new RouteMasters(
+                Array.Empty<TransportPreference>().AsPolarsQueryable(), new[] { new ItemWeight("a", "main", 2) }.AsPolarsQueryable(), transport.AsPolarsQueryable(),
+                Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
+                new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
+                new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()));
+        IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
+    }
+
+    [Fact]
+    public void Planned_by_the_sea_an_order_goes_by_sea_when_it_comes_in_time()
+    {
+        // 8 weeks of 5 and no safety stock less 30: 10. Below 0 in the 7th week from now; the sea comes within it.
+        Assert.Equal(["Sea Vessel 10 2025-09-06 Y 300"], Plan(30, 0));
+    }
+
+    [Fact]
+    public void What_falls_short_before_the_sea_flies_as_part_of_the_order()
+    {
+        // 40 and 20 of safety stock less 30: 30. Below 20 in the 3rd week; the courier comes in the 2nd, the sea in the
+        // 7th: by the 6th the stock would be 0, 20 short. 20 fly, 10 go by sea.
+        Assert.Equal(["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20));
+    }
+
+    [Fact]
+    public void Without_a_sea_route_the_other_takes_all()
+    {
+        // Planned by the courier's 13 days, 2 weeks: 10 and 20 less 30, nothing; with 25, 5.
+        Assert.Empty(Plan(30, 20, bySea: false));
+        Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false));
+    }
+
+    [Fact]
+    public void An_eta_counts_in_the_week_it_comes()
+    {
+        // 10 available, 20 of safety stock: short already. Without anything coming: 40 and 20 less 10, 50; by the 6th week
+        // the stock would be -20, 40 short: 40 fly, 10 by sea.
+        Assert.Equal(["Bridge Courier 40 2025-07-31 N 40100", "Sea Vessel 10 2025-09-06 N 300"], Plan(10, 20));
+        // 20 on order, coming in the 2nd week: 30 to order, by the 6th week the stock would be 0, 20 short: 20 fly.
+        EtaRow eta = new("a", "1", "p", "1", "main", "Vessel", 20, new(2025, 7, 30), Etas.WeekOf(new(2025, 7, 30)), Etas.Shipped, "N", null, null, 0, null, "False");
+        Assert.Equal(["Bridge Courier 20 2025-07-31 N 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(10, 20, etas: [eta], onOrder: 20));
+    }
+}

@@ -37,8 +37,8 @@ switch (args)
     case ["mrp", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
         {
-            var (statics, dynamics) = MrpTable.Update(database, asOf);
-            Console.WriteLine($"{MrpTable.Name}: {statics:N0} static orders, {dynamics:N0} dynamic.");
+            TableReplacement replaced = MrpTable.Update(database, asOf);
+            Console.WriteLine($"{MrpTable.Name}: {replaced.Rows:N0} PO lines, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
         }
         return 0;
     // Measures the chain at a cut every four weeks from the first, against the data up to the last day. Writes nothing.
@@ -116,48 +116,6 @@ switch (args)
             Console.WriteLine($"{VirtualTransactions.Name}: {replaced.Rows:N0} rows, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
         }
         return 0;
-    case ["route", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
-        using (var database = new DuckDbAdbc(path))
-        {
-            TableReplacement replaced = RouteTable.Update(database, asOf);
-            Console.WriteLine($"{RouteTable.Name}: {replaced.Rows:N0} rows, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
-        }
-        return 0;
-    // Plays the weeks again with each shipping policy. Writes nothing.
-    case ["simulate", var path, var first, var last, .. var options] when options is [] or ["--scale-safety"] && File.Exists(path)
-        && DateOnly.TryParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly firstCut) && firstCut.DayOfWeek == DayOfWeek.Sunday
-        && DateOnly.TryParseExact(last, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly dataEnd):
-        using (var database = new DuckDbAdbc(path))
-        {
-            using var lines = database.Query(DemandHistory.Lines);
-            using var replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using var items = database.Query("SELECT ITEMNUM, RPFLAG FROM IIM");
-            using var costs = database.Query("SELECT ITEMNUM, ISCST FROM IIM");
-            using var warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-            using var orderings = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE, MOQ, WLOTS FROM IWI");
-            using var preferences = database.Query($"SELECT * FROM {LeadTimeTables.Preferences}");
-            using var prepare = database.Query($"SELECT * FROM {LeadTimeTables.Prepare}");
-            using var weights = database.Query("SELECT ITEMNUM, IVEND, NETWEIGHT_KG FROM IIM");
-            using var transport = database.Query($"SELECT * FROM {LeadTimeTables.Transport}");
-            using var vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER WHERE IS_ACTIVE = 'Y'");
-            BacktestData data = new(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), costs.AsQueryable<ItemCost>(),
-                warehouseItems.AsQueryable<WarehouseItem>());
-            RouteMasters masters = new(
-                preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
-                vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>());
-            const int warmup = 13;
-            List<PolicyOutcome> outcomes = RouteSimulation.Run(data, masters, orderings.AsQueryable<WarehouseOrdering>(), firstCut, dataEnd, warmup, cut => Console.Error.Write($"\r{cut:yyyy-MM-dd}"), scaleSafety: options is ["--scale-safety"]);
-            Console.Error.WriteLine();
-            Console.WriteLine($"{outcomes[0].Items:N0} items with a sea route and another; {outcomes[0].Weeks} weeks measured after {warmup} of warm-up.");
-            Console.WriteLine("Forecast: forecast at some cut; on demand: never, ordered as customers order.");
-            Console.WriteLine("Lead times and freight are today's tables'; orders arrive at the 60th percentile.");
-            Console.WriteLine(options is ["--scale-safety"] ? "Safety stock for each policy's planning lead time (x sqrt of its weeks over IWI's).\n" : "Safety stock for IWI's lead time.\n");
-            Console.WriteLine($"{"Items",-20}{"Policy",-10}{"Fill",8}{"Short",10}{"On hand",10}{"Sea",7}{"Other",7}{"Sea kg",9}{"Freight/kg",13}{"Base",12}{"Unknown",9}");
-            foreach (PolicyOutcome o in outcomes)
-                Console.WriteLine($"{$"{o.Group} ({o.Items:N0})",-20}{o.Policy,-10}{o.FillRate,8:P1}{o.ShortUnitWeeks,10:N0}{o.OnHandUnitWeeks / Math.Max(o.Weeks, 1),10:N0}{o.SeaShipments,7:N0}{o.FastShipments,7:N0}{o.SeaShare,9:P0}{o.FreightPerKg,13:N0}{o.FreightBase,12:N0}{o.UnknownFreight,9:N0}");
-        }
-        return 0;
     case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
             foreach (var (name, replaced) in LeadTimeTables.Update(database, asOf).Tables)
@@ -170,10 +128,9 @@ switch (args)
                    qms forecast <database.duckdb> <as-of date, yyyy-MM-dd>   (by the classification stored)
                    qms safety <database.duckdb> <as-of date, yyyy-MM-dd>     (by the classification stored)
                    qms leadtime <database.duckdb> <as-of date, yyyy-MM-dd>   (from the deliveries)
-                   qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification, safety stock and lead times stored)
+                   qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (SmartMRP: by the classification, safety stock, ETAs and lead times stored)
                    qms eta <database.duckdb> <as-of date, yyyy-MM-dd>        (the open PO lines, by the lead times stored)
                    qms virtual <database.duckdb> <as-of date, yyyy-MM-dd>    (the ETAs and the forecast, week by week)
-                   qms route <database.duckdb> <as-of date, yyyy-MM-dd>      (the routes of the static MRP orders, by the movements stored)
                    qms simulate <database.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]   (each shipping policy played again; writes nothing)
                    qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods]   (a cut every four weeks; writes nothing)
             """);
