@@ -16,7 +16,7 @@ public static class RouteTable
     private const string Create = $"""
         CREATE TABLE IF NOT EXISTS {Name} (
             ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, Rank BIGINT NOT NULL, VendorCode VARCHAR NOT NULL, TransportMode VARCHAR NOT NULL,
-            Quantity BIGINT NOT NULL, PrepareDays BIGINT NOT NULL, PrepareSource VARCHAR NOT NULL, TransportDays BIGINT NOT NULL, LeadDays BIGINT NOT NULL,
+            Quantity BIGINT NOT NULL, Plan VARCHAR, PlannedQty BIGINT NOT NULL, PrepareDays BIGINT NOT NULL, PrepareSource VARCHAR NOT NULL, TransportDays BIGINT NOT NULL, LeadDays BIGINT NOT NULL,
             ArrivalDate DATE NOT NULL, NeedDate DATE, InTime VARCHAR NOT NULL, Freight DOUBLE, CalcDate DATE NOT NULL,
             PRIMARY KEY (ITEMNUM, Warehouse, VendorCode, TransportMode))
         """;

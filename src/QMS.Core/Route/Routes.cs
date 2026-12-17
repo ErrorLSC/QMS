@@ -11,12 +11,14 @@ public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT
 
 /// <summary>
 /// A row of ROUTE_RECOMMENDATION: a way an order of an item can come to a warehouse, a vendor and a mode, when it would
-/// arrive and what its freight would cost; <paramref name="Rank"/> 1 is the one recommended.
+/// arrive and what its freight would cost (for the whole order), and how much of the order it is planned for.
 /// </summary>
-/// <param name="NeedDate">The Monday of the week the stock is projected to run out; null if it does not.</param>
+/// <param name="NeedDate">The Monday of the week the stock is projected below the safety stock; null if it is not.</param>
+/// <param name="Plan"><see cref="Routes.Sea"/>, <see cref="Routes.Bridge"/> or <see cref="Routes.Main"/>; null for a route not planned.</param>
 /// <param name="Freight">The freight of the order in yen, by the route's fitted charges; null where none are.</param>
 public sealed record RouteOption(
-    string ITEMNUM, string Warehouse, long Rank, string VendorCode, string TransportMode, long Quantity, long PrepareDays, string PrepareSource,
+    string ITEMNUM, string Warehouse, long Rank, string VendorCode, string TransportMode, long Quantity, string? Plan, long PlannedQty,
+    long PrepareDays, string PrepareSource,
     long TransportDays, long LeadDays, DateOnly ArrivalDate, DateOnly? NeedDate, string InTime, double? Freight, DateOnly CalcDate);
 
 /// <summary>What the routes are chosen from.</summary>
@@ -29,29 +31,38 @@ public static class Routes
     /// <summary>A vendor an item came from this share of the time, or more, is a candidate.</summary>
     public const double MinConfidence = 0.1;
 
+    /// <summary>What a route is planned for: all of an order by sea, what must come before the sea, or all by a route without sea.</summary>
+    public const string Sea = "Sea", Bridge = "Bridge", Main = "Main";
+
     public const string FromStats = "Stats", FromOtherWarehouse = "OtherWarehouse", FromLeadTime = "WLEAD";
 
     private sealed record Week(string YearWeek, int Offset);
 
     /// <summary>
     /// The routes of each order: every vendor the item came from (<see cref="MinConfidence"/> of the time at least) and
-    /// its main vendor, by every mode the vendor ships to the warehouse or is set up for; ranked, the one recommended
-    /// first.
+    /// its main vendor, by every mode the vendor ships to the warehouse or is set up for; the plan first, then the others
+    /// as preferred.
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The plan is to ship by sea, which costs least, and to fly only what cannot wait: aimed at the week the stock is
+    /// projected below the safety stock, the sea route if it comes in time (<see cref="Sea"/>, all of the order); if it
+    /// does not, the best other route for what the stock falls short of the safety stock until the sea comes
+    /// (<see cref="Bridge"/>), and the rest by sea, so that what follows is back on the sea's rhythm. An item no vendor
+    /// ships by sea goes by the best route (<see cref="Main"/>).
+    /// </para>
+    /// <para>
     /// The stock is projected week by week from what is available and the movements to expect (the ETAs in, the forecast
-    /// out); the order is needed in the first week it runs out (below zero): the safety stock is the buffer for lead
-    /// times that run long, not a date to meet. A route arrives after its prepare days and its transport days, the 60th
-    /// percentiles rounded up. Prepare days are the item's from that vendor to that warehouse, else to another (the most),
-    /// else what IWI's lead time leaves after the transport. Transport days are the vendor's shipments' to the warehouse
-    /// by the mode, else those set by hand; a route with neither is none.
+    /// out). A route arrives after its prepare days and its transport days, the 60th percentiles rounded up, and is in
+    /// time if it comes within the week needed. Prepare days are the item's from that vendor to that warehouse, else to
+    /// another (the most), else what IWI's lead time leaves after the transport. Transport days are the vendor's
+    /// shipments' to the warehouse by the mode, else those set by hand; a route with neither is none.
     /// </para>
     /// <para>
     /// The vendors are their group's logistics centres and quote alike, so routes differ by freight alone: base charge
-    /// plus cost per kilogram times the item's net weight and the quantity. Routes that arrive in the week needed or
-    /// before come first, the cheapest first (those of unknown freight after), then the quicker; if none does, the
-    /// quickest first. On a tie, the main vendor, then by name.
+    /// plus cost per kilogram times the item's net weight and the quantity. The best sea route is the cheapest (those of
+    /// unknown freight after), then the quicker; the best other route the cheapest of those in time, or else the
+    /// quickest. On a tie, the main vendor, then by name.
     /// </para>
     /// <para>
     /// Python's RouteSelector listed candidates without choosing; it gave a route without a time 999 days and one without
@@ -68,7 +79,7 @@ public static class Routes
             where o.RecommendedQty > 0
             select new { o.ITEMNUM, o.Warehouse, o.RecommendedQty, o.AvailableStock, o.FinalSafetyStock };
 
-        // The stock at the end of each week with a movement, and at the end of this week; the first week it runs out.
+        // The stock at the end of this week and of each week with a movement; the first week it is below the safety stock.
         var moves =
             (from o in orders select new { o.ITEMNUM, o.Warehouse, Offset = 0, Quantity = 0.0 })
             .Concat(
@@ -76,13 +87,23 @@ public static class Routes
                 join w in weeks on m.YearWeek equals w.YearWeek
                 select new { m.ITEMNUM, m.Warehouse, w.Offset, Quantity = m.QtyChange });
 
-        var projected =
+        var stocks =
             from m in moves
             group m.Quantity by new { m.ITEMNUM, m.Warehouse, m.Offset } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, g.Key.Offset, Quantity = g.Sum() } into w
             join o in orders on new { w.ITEMNUM, w.Warehouse } equals new { o.ITEMNUM, o.Warehouse }
-            let stock = o.AvailableStock + w.Quantity.CumSum().Over(new { w.ITEMNUM, w.Warehouse }, w.Offset)
-            where stock < 0
+            select new
+            {
+                w.ITEMNUM,
+                w.Warehouse,
+                w.Offset,
+                Stock = o.AvailableStock + w.Quantity.CumSum().Over(new { w.ITEMNUM, w.Warehouse }, w.Offset),
+                Safety = o.FinalSafetyStock,
+            };
+
+        var projected =
+            from w in stocks
+            where w.Stock < w.Safety
             group w.Offset by new { w.ITEMNUM, w.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Offset = g.Min() };
 
@@ -160,17 +181,76 @@ public static class Routes
                 InTime = need == null || arrival < need.Value.AddDays(7),
                 Freight = perKg == null || weight == null ? null : (double?)((s!.BaseCharge ?? 0) + perKg.Value * weight.Value * o.RecommendedQty),
                 Main = i != null && i.IVEND == r.VendorCode,
+                Safety = o.FinalSafetyStock,
             };
 
-        return
+        var ranked =
             from t in timed
-            // A key that sorts as the routes are preferred: in time, by freight (known first), then quicker; or else quicker.
+            // Keys that sort as the routes are preferred. In general: in time, by freight (known first), then quicker; or
+            // else quicker. By sea: by freight, then quicker.
             let cost = t.Freight == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(t.Freight.Value * 100)).ToString("D15")
             let days = t.Lead.ToString("D5")
-            let order = (t.InTime ? "0|" + cost + "|" + days : "1|" + days + "|" + cost) + "|" + (t.Main ? "0" : "1") + "|" + t.VendorCode + "|" + t.TransportMode
-            orderby t.ITEMNUM, t.Warehouse, order
+            let tie = "|" + (t.Main ? "0" : "1") + "|" + t.VendorCode + "|" + t.TransportMode
+            let general = (t.InTime ? "0|" + cost + "|" + days : "1|" + days + "|" + cost) + tie
+            let sea = t.TransportMode == TransportModes.Vessel
+            select new
+            {
+                t.ITEMNUM, t.Warehouse, t.VendorCode, t.TransportMode, t.Quantity, t.Prepare, t.PrepareSource, t.Transport, t.Lead, t.Arrival, t.Need,
+                t.InTime, t.Freight, t.Safety,
+                Sea = sea,
+                General = general,
+                // The best of its kind (by sea, or not), and the best in all.
+                First = (sea ? cost + "|" + days + tie : general).Rank(RankMethod.Ordinal).Over(new { t.ITEMNUM, t.Warehouse, Sea = sea }) == 1,
+                Best = general.Rank(RankMethod.Ordinal).Over(new { t.ITEMNUM, t.Warehouse }) == 1,
+                ArrivalWeek = (t.Arrival.DayNumber - monday.DayNumber) / 7,
+            };
+
+        var plans =
+            from r in ranked
+            group r by new { r.ITEMNUM, r.Warehouse } into g
+            select new
+            {
+                g.Key.ITEMNUM,
+                g.Key.Warehouse,
+                HasSea = g.Any(r => r.Sea),
+                HasFast = g.Any(r => !r.Sea),
+                SeaInTime = g.Any(r => r.Sea && r.First && r.InTime),
+                SeaWeek = g.Where(r => r.Sea && r.First).Max(r => (int?)r.ArrivalWeek),
+                Safety = g.Max(r => r.Safety),
+                Quantity = g.Max(r => r.Quantity),
+            };
+
+        // What must come before the sea: the most the stock falls below the safety stock until the week the sea comes.
+        var bridges =
+            from p in plans
+            where p.HasSea && !p.SeaInTime && p.HasFast
+            join w in stocks on new { p.ITEMNUM, p.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
+            where w.Offset <= p.SeaWeek
+            group new { w.Stock, p.Safety, p.Quantity } by new { p.ITEMNUM, p.Warehouse } into g
+            let short_ = (long)Math.Ceiling(g.Max(x => x.Safety) - g.Min(x => x.Stock))
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Bridge = Math.Min(Math.Max(short_, 1), g.Max(x => x.Quantity)) };
+
+        var planned =
+            from r in ranked
+            join p in plans on new { r.ITEMNUM, r.Warehouse } equals new { p.ITEMNUM, p.Warehouse }
+            join b in bridges on new { r.ITEMNUM, r.Warehouse } equals new { b.ITEMNUM, b.Warehouse } into bridged
+            from b in bridged.DefaultIfEmpty()
+            let bridge = b == null ? 0 : b.Bridge
+            let plan = !p.HasSea ? (r.Best ? Main : null)
+                : b == null ? (r.Sea && r.First ? Sea : null)
+                : r.First ? (r.Sea ? (r.Quantity > bridge ? Sea : null) : Bridge)
+                : null
+            let quantity = plan == Bridge ? bridge : plan == Sea ? r.Quantity - bridge : plan == Main ? r.Quantity : 0
+            select new { r, Plan = plan, Planned = quantity };
+
+        return
+            from x in planned
+            // The routes planned first, what comes first first; then the others as preferred.
+            let order = (x.Plan == Bridge ? "0" : x.Plan != null ? "1" : "2") + "|" + x.r.General
+            orderby x.r.ITEMNUM, x.r.Warehouse, order
             select new RouteOption(
-                t.ITEMNUM, t.Warehouse, (long)order.Rank(RankMethod.Ordinal).Over(new { t.ITEMNUM, t.Warehouse }), t.VendorCode, t.TransportMode, t.Quantity,
-                t.Prepare, t.PrepareSource, t.Transport, t.Lead, t.Arrival, t.Need, t.InTime ? "Y" : "N", t.Freight, asOf);
+                x.r.ITEMNUM, x.r.Warehouse, (long)order.Rank(RankMethod.Ordinal).Over(new { x.r.ITEMNUM, x.r.Warehouse }), x.r.VendorCode, x.r.TransportMode,
+                x.r.Quantity, x.Plan, x.Planned, x.r.Prepare, x.r.PrepareSource, x.r.Transport, x.r.Lead, x.r.Arrival, x.r.Need, x.r.InTime ? "Y" : "N",
+                x.r.Freight, asOf);
     }
 }
