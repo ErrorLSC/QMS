@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.LeadTime;
@@ -24,7 +25,7 @@ public sealed record EtaData(
     IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
     IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries);
 
-public static class Etas
+public static partial class Etas
 {
     public const string Confirmed = "ConfirmedDate", Shipped = "TransportEstimatedDate", Single = "SimulatedSingle", StaticLead = "StaticWLEAD",
         Tail = "TailBatchSimulated", Batch = "BatchSimulated", TailSelfBoot = "TailBatchSimulated_FB_SelfBoot", TailDefault = "TailBatchSimulated_FB_Default";
@@ -33,6 +34,15 @@ public static class Etas
     public const int FastDays = 14;
 
     private const string Overdue = "ETA overdue! Contact supplier.";
+
+    /// <summary>
+    /// A comment that confirms the vendor's date, typed by hand: DELIVERY DATE CONFIRMED (also misspelt, as COFIRMED) or
+    /// ESTIMATED DELIVERY DATE. TBC dates are what a vendor promised by word of mouth, and are not believed.
+    /// </summary>
+    public const string ConfirmedComment = @"^(DEL[A-Z]*\s*DATE\s*C[A-Z]*F[A-Z]*R[A-Z]*M[A-Z]*|EST[A-Z]*\s*DEL[A-Z]*\s*DATE)\W*$";
+
+    [GeneratedRegex(ConfirmedComment)]
+    private static partial Regex Confirmation();
 
     private sealed record Draft(
         string ITEMNUM, string Warehouse, string PONUM, string POLINE, string VendorCode, string TransportMode, double InTransitQty, DateOnly ETA_Date,
@@ -53,8 +63,8 @@ public static class Etas
     /// </summary>
     /// <remarks>
     /// <list type="number">
-    /// <item>Confirmed (the comment says DELIVERY DATE CONFIRMED or ESTIMATED DELIVERY DATE): the date the vendor gave; an
-    /// overdue one says so in the comment.</item>
+    /// <item>Confirmed (the comment says so, see <see cref="ConfirmedComment"/>): the date the vendor gave; an overdue one
+    /// says so in the comment. The date of a TBC line, a promise by word of mouth, is not used.</item>
     /// <item>Shipped (some in transit): the invoice date and the vendor's 60th percentile transport time by the mode,
     /// else the vendor's transport time as set by hand (VENDOR_MASTER), else 7 days (<c>Fallback_TransportUsed</c>). A
     /// fast shipment out more than <see cref="FastDays"/> days is put down to the sea.</item>
@@ -66,7 +76,7 @@ public static class Etas
     /// <item>Else single: the PO date and the smart lead time's 60th percentile, else IWI's lead time (StaticWLEAD).</item>
     /// </list>
     /// <para>
-    /// Days are whole, the fraction cut off. A week is the ISO week, as 2025-29W; an ETA is overdue in a week before
+    /// Days are whole, rounded up: better late than early. A week is the ISO week, as 2025-29W; an ETA is overdue in a week before
     /// that of <paramref name="asOf"/>. Prepared is the smart lead time's 60th percentile of prepare days, else what the
     /// total lead time leaves after the transport. Couriers are looked up as air in the item tables, which count them so.
     /// Where neither the shipments nor VENDOR_MASTER give a transport time, the mode's usual one: Vessel 22, Air 7,
@@ -77,7 +87,7 @@ public static class Etas
     /// no column) and called its batches TailBatchSimulated, with quantities rounded one by one; a tail without a
     /// shipment yet started a whole lead time after the PO date and added the transport again; couriers found no item
     /// rows; the last transport fallback was 7 days for shipments and the most of the mode's days for batches (14 for
-    /// the sea); a tail's other shipments were those whose line number began with its own (10 for 1); and a missing
+    /// the sea); days were cut down to whole ones; a misspelt confirmation was not one; a tail's other shipments were those whose line number began with its own (10 for 1); and a missing
     /// text was written "None".
     /// </para>
     /// </remarks>
@@ -110,7 +120,7 @@ public static class Etas
             from v in set.DefaultIfEmpty()
             join u in usual on l.TransportMode equals u.Mode into typical
             from u in typical.DefaultIfEmpty()
-            let comment = (l.Comment ?? "").ToUpper()
+            let comment = (l.Comment ?? "").Trim().ToUpper()
             let smartLead = s == null ? null : s.Q60LeadTime
             let measured = t == null ? null : t.Q60TransportLeadTime
             select new
@@ -135,11 +145,11 @@ public static class Etas
                 TailRate = b == null ? null : (double?)b.PredictedTailQtyRate,
                 MaxBatch = h == null ? null : (double?)h.MaxSingleBatchQty,
                 // The days to the first shipment: measured, else what the total lead time leaves the transport.
-                Prepare = (int)((s == null ? null : s.Q60PrepDays) ?? Math.Max((smartLead ?? (w == null ? null : (double?)w.WLEAD) ?? 0)
-                    - (measured != null ? (int)measured.Value : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays), 0)),
+                Prepare = (int)Math.Ceiling((s == null ? null : s.Q60PrepDays) ?? Math.Max((smartLead ?? (w == null ? null : (double?)w.WLEAD) ?? 0)
+                    - (measured != null ? (int)Math.Ceiling(measured.Value) : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays), 0)),
                 // A batch's transport: measured, else set by hand, else the mode's usual days.
-                TransportDays = measured != null ? (int)measured.Value : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays,
-                Case = comment == "DELIVERY DATE CONFIRMED" || comment == "ESTIMATED DELIVERY DATE" ? 1
+                TransportDays = measured != null ? (int)Math.Ceiling(measured.Value) : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays,
+                Case = Confirmation().IsMatch(comment) ? 1
                     : l.InTransitQty > 0 ? 2
                     : l.RemainingQty > 0 && l.RemainingQty < l.OrderedQty ? 3
                     : b != null && b.IsBatchProne == "Y" ? 4
@@ -172,13 +182,13 @@ public static class Etas
             from u in typical.DefaultIfEmpty()
             let measured = t == null ? null : t.Q60TransportLeadTime
             let days = measured ?? (v != null ? (double)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays)
-            select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)days),
+            select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)Math.Ceiling(days)),
                 Shipped, measured == null ? "Y" : "N", null, null, 0, null);
 
         IQueryable<Draft> single =
             from p in prepared
             where p.Case == 5 && p.Lead != null
-            select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.POEntryDate.AddDays((int)p.Lead!.Value),
+            select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.POEntryDate.AddDays((int)Math.Ceiling(p.Lead!.Value)),
                 p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null);
 
         // The last invoice of each line (its number before a dash), delivered or vendor's date.
@@ -233,7 +243,7 @@ public static class Etas
                 // After the last shipment; with none yet, the first ships when prepared.
                 From = d != null ? d.Last : p.POEntryDate.AddDays(p.Prepare),
                 HasShipped = d != null,
-                Interval = behaves ? (p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value) : s != null ? s.Interval : 7,
+                Interval = behaves ? (p.Interval == null || (int)Math.Ceiling(p.Interval!.Value) == 0 ? 7 : (int)Math.Ceiling(p.Interval!.Value)) : s != null ? s.Interval : 7,
                 Flag = behaves ? Tail : s != null ? TailSelfBoot : TailDefault,
                 Total = total,
                 Batches = batches,
@@ -271,7 +281,7 @@ public static class Etas
                 p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.TransportDays,
                 Start = p.POEntryDate.AddDays(p.Prepare),
                 Count = count,
-                Interval = p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value,
+                Interval = p.Interval == null || (int)Math.Ceiling(p.Interval!.Value) == 0 ? 7 : (int)Math.Ceiling(p.Interval!.Value),
                 Split = split,
                 TailQty = tailQty,
                 Fronts = fronts,

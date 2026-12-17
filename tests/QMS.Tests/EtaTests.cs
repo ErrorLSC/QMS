@@ -22,6 +22,28 @@ public sealed class EtaTests : IDisposable
         Assert.Equal(["2020-53W", "2025-01W", "2025-29W"], new DateOnly[] { new(2021, 1, 1), new(2024, 12, 30), AsOf }.Select(Etas.WeekOf));
     }
 
+    [Theory]
+    [InlineData("DELIVERY DATE CONFIRMED", true)]
+    [InlineData("DELIVERY DATE COFIRMED", true)]
+    [InlineData("DELIVERY DATE CONFIRMED.", true)]
+    [InlineData("ESTIMATED DELIVERY DATE", true)]
+    [InlineData("TBC", false)]
+    [InlineData("TBC WAITING FOR REPLY", false)]
+    [InlineData("[VIRTUAL_TAIL]", false)]
+    [InlineData("", false)]
+    public void A_confirmation_typed_by_hand_is_one_even_misspelt(string comment, bool confirmed)
+    {
+        OpenLine line = new("p", "1", "i", "1", "v", 5, 5, 0, new(2025, 5, 1), new(2025, 9, 1), "Air", comment);
+        EtaData data = new(
+            new[] { line }.AsPolarsQueryable(), Array.Empty<SmartLeadTime>().AsPolarsQueryable(), Array.Empty<BatchProfile>().AsPolarsQueryable(),
+            Array.Empty<DeliveryBehavior>().AsPolarsQueryable(), Array.Empty<TransportStats>().AsPolarsQueryable(), Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
+            new[] { new WarehouseItem("i", "1", 30, 0) }.AsPolarsQueryable(), Array.Empty<Delivery>().AsPolarsQueryable());
+
+        EtaRow row = Assert.Single(Etas.Of(data, AsOf).ToList());
+
+        Assert.Equal(confirmed ? Etas.Confirmed : Etas.StaticLead, row.ETA_Flag);
+    }
+
     [Fact]
     public void Batches_ship_after_the_prepare_time_in_whole_pieces()
     {
@@ -50,7 +72,8 @@ public sealed class EtaTests : IDisposable
     /// <summary>
     /// The ETAs Python stored on the last day of the data, computed again from the open lines and the tables it read. One
     /// line is likely split: Python shipped its first batch on the PO date, as the prepare time it meant to add was never
-    /// there; here its two batches come 108 days later and say BatchSimulated.
+    /// there; here its two batches come 109 days later and say BatchSimulated. One confirmation is misspelt and counts
+    /// here. Days are rounded up where Python cut them down.
     /// </summary>
     [WarehouseFact]
     public void The_stored_etas_come_out_again()
@@ -78,19 +101,30 @@ public sealed class EtaTests : IDisposable
         })];
         Dictionary<(string, string, string, string), EtaRow> byKey = computed.ToDictionary(r => (r.ITEMNUM, r.Warehouse, r.PONUM, r.POLINE));
 
+        // One line is likely split: its two batches come after the prepare time (108 days, and one rounding up).
         List<EtaRow> batched = [.. computed.Where(c => c.ETA_Flag == Etas.Batch)];
         Assert.Equal(2, batched.Count);
-        Assert.All(batched, c => Assert.Equal(
-            c with { ETA_Flag = Etas.Tail, ETA_Date = c.ETA_Date.AddDays(-108), ETA_Week = Etas.WeekOf(c.ETA_Date.AddDays(-108)), ETA_Overdue = "False" },
-            expected.Single(e => (e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE) == (c.ITEMNUM, c.Warehouse, c.PONUM, c.POLINE)) with { ETA_Overdue = "False" }));
+        Assert.All(batched, c => Assert.Equal(109, c.ETA_Date.DayNumber - Find(expected, c).ETA_Date.DayNumber));
+        // One confirmation is misspelt: the vendor's date, where Python simulated one.
+        EtaRow misspelt = Assert.Single(computed, c => c.ETA_Flag == Etas.Confirmed && c.Comment is string comment && !comment.StartsWith("DELIVERY DATE CONFIRMED") && !comment.StartsWith("ESTIMATED"));
+        Assert.Equal(Etas.Single, Find(expected, misspelt).ETA_Flag);
 
-        List<string> differing = [.. expected
-            .Where(e => !batched.Any(b => (b.PONUM, b.POLINE) == (e.PONUM, e.POLINE)))
-            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE), out EtaRow? c) || c != e)
-            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE))}")];
+        // The rest as Python, but that days are rounded up, not down: a day later or the same, and in a tail a day more for
+        // each interval between batches.
+        int later = 0;
+        List<string> differing = [];
+        foreach (EtaRow e in expected.Where(e => !batched.Concat([misspelt]).Any(b => (b.PONUM, b.POLINE) == (e.PONUM, e.POLINE))))
+        {
+            if (!byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE), out EtaRow? c)) { differing.Add($"{e}\n  gone"); continue; }
+            int days = c.ETA_Date.DayNumber - e.ETA_Date.DayNumber;
+            if (days > 0) later++;
+            if (days < 0 || days > 1 + (c.ETA_Flag.StartsWith(Etas.Tail) ? c.BatchIndex : 0) || c with { ETA_Date = e.ETA_Date, ETA_Week = e.ETA_Week, ETA_Overdue = e.ETA_Overdue } != e) differing.Add($"{e}\n  {c}");
+        }
         Assert.True(differing.Count == 0 && computed.Count == expected.Count,
             $"{computed.Count} computed, {expected.Count} stored, {differing.Count} differ:\n" + string.Join("\n", differing.Take(12)));
+        Assert.Equal(96, later);
 
+        static EtaRow Find(List<EtaRow> rows, EtaRow row) => rows.Single(e => (e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE) == (row.ITEMNUM, row.Warehouse, row.PONUM, row.POLINE));
         static string? Text(string? value) => value == "None" ? null : value;
     }
 }
