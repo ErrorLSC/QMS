@@ -12,6 +12,9 @@ public sealed record Replacement(string ITEMNUM_PARENT, string ITEMNUM_CHILD, st
 /// <summary>What was ordered of an item in the week that starts on <paramref name="Week"/>, a Monday; the last week is 0 weeks ago.</summary>
 public sealed record DemandWeek(string ITEMNUM, string Warehouse, DateOnly Week, int WeeksAgo, double Quantity);
 
+/// <summary>The item <paramref name="Successor"/> that takes over <paramref name="ITEMNUM_PARENT"/> in a warehouse.</summary>
+internal sealed record Succession(string ITEMNUM_PARENT, string Warehouse, string Successor);
+
 public static class WeeklyDemand
 {
     private sealed record Monday(DateOnly Week, int WeeksAgo);
@@ -42,14 +45,7 @@ public static class WeeklyDemand
             where line.LODTE <= asOf
             select new { line.ITEMNUM, line.Warehouse, Week = line.LODTE.AddDays(-(((int)line.LODTE.DayOfWeek + 6) % 7)), line.LQORD };
 
-        var stocked = ordered.Select(o => new { o.ITEMNUM, o.Warehouse }).Distinct();
-
-        var successors =
-            from r in replacements
-            where r.TYPE == "1" && r.USING_EXISTING == "Y"
-            join s in stocked on r.ITEMNUM_CHILD equals s.ITEMNUM
-            group r.ITEMNUM_CHILD by new { r.ITEMNUM_PARENT, s.Warehouse } into g
-            select new { g.Key.ITEMNUM_PARENT, g.Key.Warehouse, Successor = g.Max() };
+        IQueryable<Succession> successors = Successors(lines, replacements, asOf);
 
         var weekly =
             from o in ordered
@@ -71,6 +67,22 @@ public static class WeeklyDemand
             from w in found.DefaultIfEmpty()
             orderby f.ITEMNUM, f.Warehouse, m.Week
             select new DemandWeek(f.ITEMNUM, f.Warehouse, m.Week, m.WeeksAgo, w == null ? 0 : w.Quantity);
+    }
+
+    /// <summary>
+    /// The item that takes over a replaced item's demand, and its stock, in each warehouse: of the replacements that use the
+    /// existing stock and have orders there up to <paramref name="asOf"/>, the highest item number. See <see cref="Of"/>.
+    /// </summary>
+    internal static IQueryable<Succession> Successors(IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
+    {
+        var stocked = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
+
+        return
+            from r in replacements
+            where r.TYPE == "1" && r.USING_EXISTING == "Y"
+            join s in stocked on r.ITEMNUM_CHILD equals s.ITEMNUM
+            group r.ITEMNUM_CHILD by new { r.ITEMNUM_PARENT, s.Warehouse } into g
+            select new Succession(g.Key.ITEMNUM_PARENT, g.Key.Warehouse, g.Max()!);
     }
 
     /// <summary>Each week's demand, capped at the <paramref name="quantile"/> of its item's weeks (linear between two).</summary>

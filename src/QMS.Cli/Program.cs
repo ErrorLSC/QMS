@@ -30,12 +30,17 @@ switch (args)
             Console.WriteLine($"{SafetyTable.Name}: {added:N0} rows new, {changed:N0} changed.");
         }
         return 0;
+    case ["mrp", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
+        using (var database = new DuckDbAdbc(path))
+            Console.WriteLine($"{MrpTable.Name}: {MrpTable.Update(database, asOf):N0} static orders.");
+        return 0;
     default:
         Console.Error.WriteLine("""
             Usage: qms import <source.db> <target.duckdb> [--replace]
                    qms classify <database.duckdb> <as-of date, yyyy-MM-dd>
                    qms forecast <database.duckdb> <as-of date, yyyy-MM-dd>   (by the classification stored)
                    qms safety <database.duckdb> <as-of date, yyyy-MM-dd>     (by the classification stored)
+                   qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification and safety stock stored)
             """);
         return 2;
 }
