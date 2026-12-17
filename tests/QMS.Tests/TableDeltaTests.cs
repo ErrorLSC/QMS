@@ -35,6 +35,25 @@ public sealed class TableDeltaTests
     private static object?[] Items(DataFrame frame) => [.. Rows(frame).Select(r => r[0])];
 
     [Fact]
+    public void Floating_values_that_agree_to_twelve_digits_are_the_same()
+    {
+        Line[] existing =
+        [
+            Plain("same") with { Ratio = 0.1 + 0.2 }, Plain("near") with { Ratio = 1e6 }, Plain("moved") with { Ratio = 1 },
+            Plain("gone") with { Ratio = 2 }, Plain("flipped") with { Ratio = double.PositiveInfinity }, Plain("still") with { Ratio = double.PositiveInfinity },
+        ];
+        Line[] incoming =
+        [
+            Plain("same") with { Ratio = 0.3 }, Plain("near") with { Ratio = 1e6 * (1 + 1e-13) }, Plain("moved") with { Ratio = 1 + 1e-9 },
+            Plain("gone") with { Ratio = null }, Plain("flipped") with { Ratio = double.NegativeInfinity }, Plain("still") with { Ratio = double.PositiveInfinity },
+        ];
+
+        using TableDelta delta = Compare(existing, incoming);
+
+        Assert.Equal(["moved", "gone", "flipped"], Items(delta.Changed));
+    }
+
+    [Fact]
     public void Rows_are_new_changed_or_left_out()
     {
         Line[] existing = [Plain("a"), Plain("b"), Plain("c"), Plain("gone")];

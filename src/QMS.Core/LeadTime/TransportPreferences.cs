@@ -23,20 +23,11 @@ public static class TransportPreferences
     /// </remarks>
     public static IQueryable<TransportPreference> Of(IQueryable<Delivery> deliveries, IQueryable<TransportStats> stats, DateOnly asOf)
     {
-        var lines =
-            from d in deliveries
-            where d.ActualDeliveryDate <= asOf && d.TransportTime != null
-            select new { Key = d.PONUM + "|" + d.POLINE, d.ITEMNUM, d.Warehouse, d.VendorCode, d.ActualDeliveryDate, d.TransportMode, Time = (double?)d.TransportTime };
-
-        IQueryable<Transit> given = lines.Select(l => new Transit(l.Key, l.VendorCode, l.Warehouse, l.TransportMode, l.Time));
-        IQueryable<Transit> transits = lines.Select(l => new Transit(
-            l.Key, l.VendorCode, l.Warehouse, l.TransportMode == TransportModes.Courier ? TransportModes.Air : l.TransportMode, l.Time));
-
         var counts =
-            from l in lines
-            join c in TransportModes.Correct(transits, stats, given) on l.Key equals c.Key
-            let mode = c.TransportMode == TransportModes.Courier ? TransportModes.Air : c.TransportMode
-            group l.ActualDeliveryDate by new { l.ITEMNUM, l.Warehouse, l.VendorCode, Mode = mode } into g
+            from d in deliveries
+            where d.ActualDeliveryDate <= asOf
+            join c in TransportModes.AsFlown(deliveries.Where(d => d.ActualDeliveryDate <= asOf), stats, 0) on d.PONUM + "|" + d.POLINE equals c.Key
+            group d.ActualDeliveryDate by new { d.ITEMNUM, d.Warehouse, d.VendorCode, Mode = c.TransportMode } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, g.Key.VendorCode, g.Key.Mode, Count = g.Count(), LastUsed = g.Max() };
 
         return

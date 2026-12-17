@@ -2,10 +2,13 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.LeadTime;
 
-/// <summary>A delivered PO line, from PO_DELIVERY_HISTORY_RAW. Times are in days: PO entry to invoice, invoice to delivery.</summary>
+/// <summary>
+/// A delivered PO line, from PO_DELIVERY_HISTORY_RAW. Times are in days: PO entry to invoice, invoice to delivery.
+/// <paramref name="IsClosed"/> is Y once the line has all it will get.
+/// </summary>
 public sealed record Delivery(
     string PONUM, string POLINE, string VendorCode, string Warehouse, string ITEMNUM, DateOnly InvoiceDate, DateOnly ActualDeliveryDate,
-    long? PrepareTime, long? TransportTime, string TransportMode);
+    long? PrepareTime, long? TransportTime, string TransportMode, double? ReceivedQty = null, string? IsClosed = null);
 
 /// <summary>A vendor's lead time by a transport mode, in days, as set by hand, from VENDOR_MASTER.</summary>
 public sealed record VendorLeadTime(string VendorCode, string TransportMode, long TransportLeadTimeDays);
@@ -142,5 +145,24 @@ internal static class TransportModes
             join b in best on o.Key equals b.Key into chosen
             from b in chosen.DefaultIfEmpty()
             select new CorrectedMode(o.Key, o.Keeps || b == null ? o.TransportMode : b.Mode);
+    }
+
+    /// <summary>
+    /// The mode each delivery line came by, under the key PONUM|POLINE, as <see cref="Correct"/> puts it down, couriers
+    /// counting as air before and after; the mean times per mode are those of the lines as their modes were given.
+    /// </summary>
+    public static IQueryable<CorrectedMode> AsFlown(IQueryable<Delivery> lines, IQueryable<TransportStats> stats, double tolerance)
+    {
+        var timed =
+            from d in lines
+            where d.TransportTime != null
+            select new { Key = d.PONUM + "|" + d.POLINE, d.VendorCode, d.Warehouse, d.TransportMode, Time = (double?)d.TransportTime };
+
+        IQueryable<Transit> given = timed.Select(l => new Transit(l.Key, l.VendorCode, l.Warehouse, l.TransportMode, l.Time));
+        IQueryable<Transit> transits = timed.Select(l => new Transit(l.Key, l.VendorCode, l.Warehouse, l.TransportMode == Courier ? Air : l.TransportMode, l.Time));
+
+        return
+            from c in Correct(transits, stats, given, tolerance)
+            select new CorrectedMode(c.Key, c.TransportMode == Courier ? Air : c.TransportMode);
     }
 }

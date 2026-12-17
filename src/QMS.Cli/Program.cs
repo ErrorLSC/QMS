@@ -41,7 +41,7 @@ switch (args)
     case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
         using (LeadTimeRun run = LeadTimeTables.Update(database, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified)))
-            foreach (var (name, delta) in new[] { (LeadTimeTables.Transport, run.Transport), (LeadTimeTables.Prepare, run.Prepare), (LeadTimeTables.Preferences, run.Preferences), (LeadTimeTables.Smart, run.Smart) })
+            foreach (var (name, delta) in run.Tables)
                 Console.WriteLine($"{name}: {delta.New.Height:N0} rows new, {delta.Changed.Height:N0} changed.");
         return 0;
     default:

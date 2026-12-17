@@ -214,24 +214,116 @@ public sealed class LeadTimeTests : IDisposable
     }
 
     /// <summary>
-    /// A run writes what differs, and a second nothing; the freight charges in the transport stats stay, their sample
-    /// counts become the shipments' again (15 rows).
+    /// A run writes what differs, and a second nothing; the freight charges in the transport stats are fitted again
+    /// (12 change), their sample counts become the shipments' again (15 rows).
     /// </summary>
     [WarehouseFact]
-    public void The_tables_are_updated_once_and_the_freight_charges_kept()
+    public void The_tables_are_updated_once()
     {
         using DuckDbAdbc warehouse = Warehouse();
         using DataFrame before = warehouse.Query("SELECT count(CostPerKg) AS costs, sum(CostPerKg) AS total FROM VENDOR_TRANSPORT_STATS");
         DateTime at = new(2026, 12, 17, 23, 0, 0);
 
         using (LeadTimeRun first = LeadTimeTables.Update(warehouse, AsOf, at))
-            Assert.Equal(44, first.Transport.Changed.Height); // 15 sample counts, 29 values in their last digits only
+        {
+            Assert.Equal((15L, 0L), (first.Transport.Changed.Height, first.Behaviors.Changed.Height)); // the sample counts; the behavior as stored
+            Assert.Equal((0L, 12L), (first.Freight.New.Height, first.Freight.Changed.Height)); // the fits that come out better
+        }
         using (LeadTimeRun second = LeadTimeTables.Update(warehouse, AsOf, at.AddHours(1)))
             Assert.Equal((0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
                 (second.Transport.New.Height, second.Transport.Changed.Height, second.Prepare.New.Height, second.Prepare.Changed.Height,
                  second.Preferences.New.Height, second.Preferences.Changed.Height, second.Smart.New.Height, second.Smart.Changed.Height));
 
-        using DataFrame after = warehouse.Query("SELECT count(CostPerKg) AS costs, sum(CostPerKg) AS total FROM VENDOR_TRANSPORT_STATS");
-        Assert.Equal((before["costs"][0], before["total"][0]), (after["costs"][0], after["total"][0]));
+        using DataFrame after = warehouse.Query("SELECT count(CostPerKg) AS costs FROM VENDOR_TRANSPORT_STATS");
+        Assert.Equal(before["costs"][0], after["costs"][0]);
+    }
+
+    /// <summary>The delivery behavior Python stored on the last day of the data, computed again from the deliveries.</summary>
+    [WarehouseFact]
+    public void The_stored_delivery_behavior_comes_out_again()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
+        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DELIVERY_BEHAVIOR_STATS");
+
+        IQueryable<DeliveryBehavior> query = DeliveryBehaviors.Of(deliveries.AsQueryable<Delivery>(), stats.AsQueryable<TransportStats>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<DeliveryBehavior> computed = query.ToList(), expected = stored.AsQueryable<DeliveryBehavior>().ToList();
+        Dictionary<(string, string, string, string), DeliveryBehavior> byKey = computed.ToDictionary(b => (b.VendorCode, b.TransportMode, b.Warehouse, b.ITEMNUM));
+
+        List<DeliveryBehavior> latest = [.. expected.Where(e => e.LastUpdated == AsOf)];
+        List<string> differing = [.. latest
+            .Where(e => !byKey.TryGetValue((e.VendorCode, e.TransportMode, e.Warehouse, e.ITEMNUM), out DeliveryBehavior? c) || !Same(e, c))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.VendorCode, e.TransportMode, e.Warehouse, e.ITEMNUM))}")];
+        Assert.True(differing.Count == 0, $"{computed.Count} computed, {latest.Count} stored last, {expected.Count - latest.Count} older, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+
+        static bool Same(DeliveryBehavior a, DeliveryBehavior b) =>
+            a.TotalPOs == b.TotalPOs && Near(a.SplitPO_Rate, b.SplitPO_Rate) && Near(a.AvgBatchCount_SplitPOs, b.AvgBatchCount_SplitPOs)
+            && Near(a.TypicalSingleBatchQty, b.TypicalSingleBatchQty) && Near(a.MaxSingleBatchQty, b.MaxSingleBatchQty)
+            && Near(a.AvgSpreadDays_SplitPOs, b.AvgSpreadDays_SplitPOs) && Near(a.AvgIntervalBetweenBatches, b.AvgIntervalBetweenBatches)
+            && Near(a.AvgTailQtyRate, b.AvgTailQtyRate);
+    }
+
+    /// <summary>
+    /// The batch profiles Python stored on the last day of the data, from the delivery behavior it stored. Two were made
+    /// from an earlier state of their behavior, which Python updated after them.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_batch_profiles_come_out_again()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame behaviors = warehouse.Query("SELECT * FROM ITEM_DELIVERY_BEHAVIOR_STATS"), stored = warehouse.Query("SELECT * FROM ITEM_BATCH_PROFILE");
+
+        IQueryable<BatchProfile> query = DeliveryBehaviors.Profiles(behaviors.AsQueryable<DeliveryBehavior>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Dictionary<(string, string, string, string), BatchProfile> byKey = query.ToList().ToDictionary(b => (b.VendorCode, b.TransportMode, b.Warehouse, b.ITEMNUM));
+        List<BatchProfile> latest = [.. stored.AsQueryable<BatchProfile>().ToList().Where(e => e.LastUpdated == AsOf)];
+
+        List<string> differing = [.. latest
+            .Where(e => !byKey.TryGetValue((e.VendorCode, e.TransportMode, e.Warehouse, e.ITEMNUM), out BatchProfile? c) || !Same(e, c))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.VendorCode, e.TransportMode, e.Warehouse, e.ITEMNUM))}")];
+        Assert.True(differing.Count == 2, $"{latest.Count} stored last, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+
+        static bool Same(BatchProfile a, BatchProfile b) =>
+            (a.IsBatchProne, a.PredictedBatchCount) == (b.IsBatchProne, b.PredictedBatchCount) && Near(a.BatchTriggerQty, b.BatchTriggerQty)
+            && Near(a.PredictedBatchQty, b.PredictedBatchQty) && Near(a.PredictedBatchIntervalDays, b.PredictedBatchIntervalDays)
+            && Near(a.PredictedTailQtyRate, b.PredictedTailQtyRate);
+    }
+
+    /// <summary>
+    /// The freight charges Python fitted and stored in the transport stats: the same routes and shipments, and here a fit
+    /// as good or better on each. Its optimizer stopped where the error hardly changes along the base charge, tens or
+    /// hundreds of yen off, and once (four air shipments) near where it started, with 0.2 % more error.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_freight_charges_are_fitted_as_well_or_better()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame invoices = warehouse.Query("SELECT * FROM PO_FREIGHT_CHARGE"), rates = warehouse.Query("SELECT * FROM MULTICURRENCY");
+        using DataFrame vendors = warehouse.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
+        using DataFrame stored = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS WHERE CostPerKg IS NOT NULL");
+
+        IQueryable<FreightFit> query = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), vendors.AsQueryable<VendorGlobalCode>());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<FreightFit> fits = query.ToList();
+        List<FreightShipment> shipments = FreightCharges.Shipments(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>()).ToList();
+        List<TransportStats> expected = stored.AsQueryable<TransportStats>().ToList();
+
+        Assert.Equal(
+            expected.Select(e => (e.VendorCode, e.TransportMode, e.Warehouse, e.SampleCount)).Order(),
+            fits.Select(f => (f.VendorCode!, f.TransportMode, f.Warehouse, (long?)f.SampleCount)).Order());
+        int worse = 0;
+        foreach (FreightFit fit in fits)
+        {
+            TransportStats python = expected.Single(e => (e.VendorCode, e.TransportMode, e.Warehouse) == (fit.VendorCode, fit.TransportMode, fit.Warehouse));
+            FreightShipment[] route = [.. shipments.Where(s => (s.SupplierGlobalCode, s.Warehouse, s.TransportMode) == (fit.SupplierGlobalCode, fit.Warehouse, fit.TransportMode))];
+            double ours = Error(fit.BaseCharge, fit.CostPerKg), theirs = Error(python.BaseCharge!.Value, python.CostPerKg!.Value);
+            // Both rounded to cents, which moves a heavy route's error in its eighth digit.
+            Assert.True(ours <= theirs * (1 + 1e-7) + 1e-6, $"{fit}: {ours} against {theirs}");
+            if (ours < theirs * 0.999) worse++;
+
+            double Error(double baseCharge, double perKg) => route.Sum(s => Math.Pow(s.Freight!.Value - baseCharge - perKg * s.Weight!.Value, 2));
+        }
+        Assert.Equal(1, worse);
     }
 }

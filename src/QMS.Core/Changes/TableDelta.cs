@@ -27,8 +27,9 @@ public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFr
 
     /// <summary>
     /// Compares <paramref name="incoming"/> with <paramref name="existing"/>, the whole table. Null is a value like any
-    /// other: a change to or from it counts. Columns that only the table has are not compared, and rows that only the
-    /// table has are not reported.
+    /// other: a change to or from it counts. Floating values that agree to <see cref="Precision"/> are the same: their last
+    /// digits depend on the order in which the engine happened to add them up. Columns that only the table has are not
+    /// compared, and rows that only the table has are not reported.
     /// </summary>
     /// <remarks>
     /// The monitored values of a new row are logged as changes from null, as the warehouse's logs have always had them,
@@ -48,6 +49,9 @@ public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFr
         CheckKeys(incoming, rules.Key, "incoming");
 
         string[] compared = [.. columns.Except(rules.Key).Except(rules.Excluded)];
+        HashSet<string> floating;
+        using (PolarsSchema schema = incoming.Schema)
+            floating = [.. compared.Where(c => schema[c].IsFloat)];
         string[] logged = existing.IsEmpty ? [] : [.. rules.Monitored.Where(compared.Contains)];
 
         using DataFrame known = existing.Select(
@@ -59,8 +63,8 @@ public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFr
         DataFrame added = joined.Filter(Pl.Col(Exists).IsNull()).Select(Columns(columns));
         DataFrame changed = compared.Length == 0
             ? incoming.Slice(0, 0)
-            : joined.Filter(Pl.Col(Exists).IsNotNull() & Pl.AnyHorizontal(compared.Select(c => (IntoExprColumn)Differs(c)))).Select(Columns(columns));
-        return new(rules.Key, added, changed, rules.Monitored.Count == 0 ? new DataFrame() : LogOf(joined, rules.Key, logged, changedAt, changeReason));
+            : joined.Filter(Pl.Col(Exists).IsNotNull() & Pl.AnyHorizontal(compared.Select(c => (IntoExprColumn)Differs(c, floating.Contains(c))))).Select(Columns(columns));
+        return new(rules.Key, added, changed, rules.Monitored.Count == 0 ? new DataFrame() : LogOf(joined, rules.Key, logged, floating, changedAt, changeReason));
     }
 
     public void Dispose()
@@ -72,12 +76,22 @@ public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFr
 
     private static readonly string[] LogColumns = ["FIELD_NAME", "OLD_VALUE", "NEW_VALUE", "CHANGE_DATE", "CHANGE_REASON"];
 
-    private static Expr Differs(string column) => Pl.Col(column).NeqMissing(Pl.Col(Old + column));
+    /// <summary>The relative difference below which two floating values are the same.</summary>
+    public const double Precision = 1e-12;
+
+    private static Expr Differs(string column, bool floating = false)
+    {
+        Expr now = Pl.Col(column), was = Pl.Col(Old + column), differs = now.NeqMissing(was);
+        if (!floating) return differs;
+        // An infinity is only the same as itself: the difference from the other is infinite then.
+        Expr apart = (now - was).Abs();
+        return differs & ~(apart.IsFinite() & (apart <= Pl.MaxHorizontal(now.Abs(), was.Abs()) * Precision)).FillNull(false);
+    }
 
     private static IntoExprColumn[] Columns(IEnumerable<string> names) => [.. names.Select(n => (IntoExprColumn)Pl.Col(n))];
 
     /// <summary>By incoming row, then in the order the fields are monitored.</summary>
-    private static DataFrame LogOf(DataFrame joined, IReadOnlyList<string> key, string[] fields, DateTime at, string reason)
+    private static DataFrame LogOf(DataFrame joined, IReadOnlyList<string> key, string[] fields, HashSet<string> floating, DateTime at, string reason)
     {
         if (fields.Length == 0)
         {
@@ -86,7 +100,7 @@ public sealed record TableDelta(IReadOnlyList<string> Key, DataFrame New, DataFr
         }
 
         // Each field becomes text from its own type: stacked first, integers among reals would gain a fraction.
-        DataFrame[] parts = [.. fields.Select((field, i) => joined.Filter(Differs(field)).Select(
+        DataFrame[] parts = [.. fields.Select((field, i) => joined.Filter(Differs(field, floating.Contains(field))).Select(
             [Pl.Col(Row), Pl.Lit(i).Alias(Field), .. Entry(Pl.Col(Old + field), Pl.Col(field), field)]))];
         try
         {
