@@ -39,6 +39,13 @@ internal static class TransportModes
 {
     public const string Vessel = "Vessel", Air = "Air", Courier = "Courier", Truck = "Truck", Train = "Train";
 
+    /// <summary>
+    /// The days a shipment's time may lie from its mode's mean and keep it. Python took 0 in the lead-time stats and 2 in
+    /// the delivery behavior; with these rules it makes no difference: a shipment can only switch to a mode of another
+    /// group whose usual days hold its time, and those of groups that may switch do not overlap.
+    /// </summary>
+    public const double Tolerance = 2;
+
     /// <summary>The modes a shipment can be put down to, in Python's order, which decides between equal candidates.</summary>
     public static readonly ModeRule[] Rules =
     [
@@ -68,7 +75,7 @@ internal static class TransportModes
     ];
 
     /// <summary>
-    /// The mode of each shipment. One whose time lies within its mode's days and within <paramref name="tolerance"/> of
+    /// The mode of each shipment. One whose time lies within its mode's days and within <see cref="Tolerance"/> of
     /// their mean keeps it; any other goes to the allowed mode whose usual days hold its time and whose mean is nearest
     /// (plus the switch's penalty), the earlier on a tie, or keeps its own where there is none.
     /// </summary>
@@ -79,7 +86,7 @@ internal static class TransportModes
     /// </remarks>
     /// <param name="meansFrom">The shipments whose mean time per mode counts first; by default <paramref name="transits"/>.</param>
     public static IQueryable<CorrectedMode> Correct(
-        IQueryable<Transit> transits, IQueryable<TransportStats> stats, IQueryable<Transit>? meansFrom = null, double tolerance = 0)
+        IQueryable<Transit> transits, IQueryable<TransportStats> stats, IQueryable<Transit>? meansFrom = null)
     {
         IQueryable<ModeRule> rules = Rules.AsPolarsQueryable();
 
@@ -129,7 +136,7 @@ internal static class TransportModes
             {
                 t.Key,
                 t.TransportMode,
-                Keeps = r != null && t.TransportTime >= r.Low && t.TransportTime <= r.High && Math.Abs(t.TransportTime!.Value - r.Mean) <= tolerance,
+                Keeps = r != null && t.TransportTime >= r.Low && t.TransportTime <= r.High && Math.Abs(t.TransportTime!.Value - r.Mean) <= Tolerance,
             };
 
         var best =
@@ -151,7 +158,7 @@ internal static class TransportModes
     /// The mode each delivery line came by, under the key PONUM|POLINE, as <see cref="Correct"/> puts it down, couriers
     /// counting as air before and after; the mean times per mode are those of the lines as their modes were given.
     /// </summary>
-    public static IQueryable<CorrectedMode> AsFlown(IQueryable<Delivery> lines, IQueryable<TransportStats> stats, double tolerance)
+    public static IQueryable<CorrectedMode> AsFlown(IQueryable<Delivery> lines, IQueryable<TransportStats> stats)
     {
         var timed =
             from d in lines
@@ -162,7 +169,7 @@ internal static class TransportModes
         IQueryable<Transit> transits = timed.Select(l => new Transit(l.Key, l.VendorCode, l.Warehouse, l.TransportMode == Courier ? Air : l.TransportMode, l.Time));
 
         return
-            from c in Correct(transits, stats, given, tolerance)
+            from c in Correct(transits, stats, given)
             select new CorrectedMode(c.Key, c.TransportMode == Courier ? Air : c.TransportMode);
     }
 }

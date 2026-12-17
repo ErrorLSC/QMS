@@ -45,6 +45,11 @@ public static class FreightCharges
     /// Python fitted the line numerically (L-BFGS-B from base and slope 1). With two coefficients it is exact here: the
     /// least-squares line where neither is negative, else the better of the best lines with one of them held at zero.
     /// </para>
+    /// <para>
+    /// For reference only: the routes' rates changed without the buyers being told, the weights in the master data are
+    /// unreliable, and air is billed on chargeable weight (by volume as well), which is not recorded. Air fits explain
+    /// little (R² about 0.1 on the busiest route); courier and sea fit better.
+    /// </para>
     /// </remarks>
     public static IQueryable<FreightFit> Of(
         IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, IQueryable<VendorGlobalCode> vendors, DateOnly asOf)
@@ -119,8 +124,10 @@ public static class FreightCharges
 
     /// <summary>
     /// The shipments the freight is fitted to, those invoiced up to <paramref name="asOf"/>, their amounts in yen: by the spot rate of their invoice's month where in
-    /// another currency (missing without one), sea shipments whose freight is more than <see cref="MaxSeaFreightShare"/>
-    /// of their goods left out.
+    /// another currency (missing without one). Left out: shipments without freight (none charged on this invoice) or
+    /// without weight (a gap in the master data), and sea shipments whose freight is more than
+    /// <see cref="MaxSeaFreightShare"/> of their goods. Air and courier freight is often more than the goods (cheap parts
+    /// flown), so no share is checked there.
     /// </summary>
     public static IQueryable<FreightShipment> Shipments(IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, DateOnly asOf)
     {
@@ -139,6 +146,7 @@ public static class FreightCharges
                 : r == null ? null
                 : r.ExchangeMethod == "M" ? r.ExchangeRate : r.ExchangeMethod == "D" ? 1 / r.ExchangeRate : null
             let freight = i.FreightCharge * factor
+            where freight > 0 && i.GrossWeight > 0
             where i.TransportMode != TransportModes.Vessel || freight / (i.ItemTotal * factor) <= MaxSeaFreightShare
             select new FreightShipment(i.SupplierGlobalCode, i.Warehouse!, i.TransportMode!, i.GrossWeight, freight);
     }

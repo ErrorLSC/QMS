@@ -120,6 +120,26 @@ public sealed class LeadTimeTests : IDisposable
         Assert.Equal([new FreightFit("v", "g", "1", "Air", 100, 10, 3, 1)], fits);
     }
 
+    [Fact]
+    public void A_vendors_batches_are_measured_by_the_lines_split()
+    {
+        // Each delivery of a line has its own number: the line's, then -2, -3 and so on.
+        Delivery Batch(string po, string line, int invoiced, double quantity) =>
+            new(po, line, "v", "1", "i", AsOf.AddDays(invoiced - 30), AsOf.AddDays(invoiced - 20), 3, 10, "Vessel", quantity, "Y");
+
+        // a came whole (12), b in three batches (2, 2, 8), c in two (6, 2).
+        Delivery[] deliveries =
+        [
+            Batch("a", "1", 0, 12), Batch("b", "1", 0, 2), Batch("b", "1-2", 7, 2), Batch("b", "1-3", 14, 8), Batch("c", "1", 0, 6), Batch("c", "1-2", 10, 2),
+        ];
+
+        DeliveryBehavior behavior = Assert.Single(DeliveryBehaviors.Of(deliveries.AsPolarsQueryable(), Array.Empty<TransportStats>().AsPolarsQueryable(), AsOf).ToList());
+
+        Assert.Equal((3L, 2.0 / 3, 2.5), (behavior.TotalPOs, behavior.SplitPO_Rate, behavior.AvgBatchCount_SplitPOs));
+        Assert.Equal(32.0 / 6, behavior.TypicalSingleBatchQty, 12); // all received over all batches; Python: (12 + 4 + 4) / 3
+        Assert.Equal((8.0 / 12 + 2.0 / 8) / 2, behavior.AvgTailQtyRate, 12); // of the split lines; Python counted a's 1 too
+    }
+
     private static bool Near(double? a, double? b) => a == b || a is double x && b is double y && Math.Abs(x - y) <= 1e-9 * Math.Max(1, Math.Abs(x));
 
     private static bool Same(TransportStats a, TransportStats b) =>
@@ -278,8 +298,9 @@ public sealed class LeadTimeTests : IDisposable
             first.Tables.Select(t => (t.Replaced.Rows, t.Replaced.Removed)));
         Assert.Equal((0L, 16L), (first.Transport.New, first.Transport.Changed)); // the shipments' counts, and the fits that come out better
 
+        // The route whose freight was zero throughout has no fit any more.
         using (DataFrame costs = warehouse.Query($"SELECT count(CostPerKg) AS costs FROM {LeadTimeTables.Transport}"))
-            Assert.Equal(16L, costs["costs"][0]);
+            Assert.Equal(15L, costs["costs"][0]);
         foreach (var (table, _) in Tables)
         {
             using DataFrame dates = warehouse.Query($"SELECT DISTINCT LastUpdated FROM {table}");
@@ -313,7 +334,11 @@ public sealed class LeadTimeTests : IDisposable
         }
     }
 
-    /// <summary>The delivery behavior Python stored on the last day of the data, computed again from the deliveries.</summary>
+    /// <summary>
+    /// The delivery behavior Python stored on the last day of the data, computed again from the deliveries. The mean batch
+    /// is weighted by batches here and the last batch's share taken over split lines only: where they differ from
+    /// Python's, only the lines that were split make them.
+    /// </summary>
     [WarehouseFact]
     public void The_stored_delivery_behavior_comes_out_again()
     {
@@ -334,9 +359,10 @@ public sealed class LeadTimeTests : IDisposable
 
         static bool Same(DeliveryBehavior a, DeliveryBehavior b) =>
             a.TotalPOs == b.TotalPOs && Near(a.SplitPO_Rate, b.SplitPO_Rate) && Near(a.AvgBatchCount_SplitPOs, b.AvgBatchCount_SplitPOs)
-            && Near(a.TypicalSingleBatchQty, b.TypicalSingleBatchQty) && Near(a.MaxSingleBatchQty, b.MaxSingleBatchQty)
+            && Near(a.MaxSingleBatchQty, b.MaxSingleBatchQty)
             && Near(a.AvgSpreadDays_SplitPOs, b.AvgSpreadDays_SplitPOs) && Near(a.AvgIntervalBetweenBatches, b.AvgIntervalBetweenBatches)
-            && Near(a.AvgTailQtyRate, b.AvgTailQtyRate);
+            // Unsplit, Python's and these agree.
+            && (a.SplitPO_Rate > 0 || Near(a.TypicalSingleBatchQty, b.TypicalSingleBatchQty) && Near(a.AvgTailQtyRate, b.AvgTailQtyRate));
     }
 
     /// <summary>
@@ -368,7 +394,9 @@ public sealed class LeadTimeTests : IDisposable
     /// <summary>
     /// The freight charges Python fitted and stored in the transport stats: the same routes and shipments, and here a fit
     /// as good or better on each. Its optimizer stopped where the error hardly changes along the base charge, tens or
-    /// hundreds of yen off, and once (four air shipments) near where it started, with 0.2 % more error.
+    /// hundreds of yen off, and once (four air shipments) near where it started, with 0.2 % more error. Shipments without
+    /// freight or weight, which Python fitted, are left out here: their routes (4) are not compared, and of them the one
+    /// with no freight at all has no fit.
     /// </summary>
     [WarehouseFact]
     public void The_stored_freight_charges_are_fitted_as_well_or_better()
@@ -380,9 +408,15 @@ public sealed class LeadTimeTests : IDisposable
 
         IQueryable<FreightFit> query = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), vendors.AsQueryable<VendorGlobalCode>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        List<FreightFit> fits = query.ToList();
         List<FreightShipment> shipments = FreightCharges.Shipments(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), AsOf).ToList();
-        List<TransportStats> expected = stored.AsQueryable<TransportStats>().ToList();
+        Dictionary<string, string?> globalCodes = vendors.AsQueryable<VendorGlobalCode>().ToList().DistinctBy(v => v.VendorCode).ToDictionary(v => v.VendorCode, v => v.GlobalCode);
+        HashSet<(string?, string?, string?)> blank = [.. invoices.AsQueryable<FreightInvoice>().ToList()
+            .Where(i => i.FreightCharge <= 0 || i.GrossWeight <= 0).Select(i => ((string?)i.SupplierGlobalCode, i.Warehouse, i.TransportMode))];
+
+        List<FreightFit> all = query.ToList(), fits = [.. all.Where(f => !blank.Contains((f.SupplierGlobalCode, f.Warehouse, f.TransportMode)))];
+        List<TransportStats> stats = stored.AsQueryable<TransportStats>().ToList(),
+            expected = [.. stats.Where(e => !blank.Contains((globalCodes[e.VendorCode], e.Warehouse, e.TransportMode)))];
+        Assert.Equal((4, 3), (stats.Count - expected.Count, all.Count - fits.Count));
 
         Assert.Equal(
             expected.Select(e => (e.VendorCode, e.TransportMode, e.Warehouse, e.SampleCount)).Order(),

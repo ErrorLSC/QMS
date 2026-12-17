@@ -26,7 +26,7 @@ public static class TransportPreferences
         var counts =
             from d in deliveries
             where d.ActualDeliveryDate <= asOf
-            join c in TransportModes.AsFlown(deliveries.Where(d => d.ActualDeliveryDate <= asOf), stats, 0) on d.PONUM + "|" + d.POLINE equals c.Key
+            join c in TransportModes.AsFlown(deliveries.Where(d => d.ActualDeliveryDate <= asOf), stats) on d.PONUM + "|" + d.POLINE equals c.Key
             group d.ActualDeliveryDate by new { d.ITEMNUM, d.Warehouse, d.VendorCode, Mode = c.TransportMode } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, g.Key.VendorCode, g.Key.Mode, Count = g.Count(), LastUsed = g.Max() };
 

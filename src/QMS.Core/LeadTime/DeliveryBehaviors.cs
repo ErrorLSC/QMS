@@ -22,28 +22,30 @@ public sealed record BatchProfile(
 
 public static class DeliveryBehaviors
 {
-    /// <summary>The days a delivery's time may lie from its mode's mean and keep it.</summary>
-    public const double Tolerance = 2;
-
     /// <summary>
     /// How each vendor delivered each item's closed PO lines (a line's number before a dash) up to <paramref name="asOf"/>,
     /// by the mode its first delivery came by: a batch is what was received of a line on one invoice day.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Deliveries are put down to their mode as for the preferences, but with <see cref="Tolerance"/> days, from all
-    /// deliveries; couriers count as air. A line's first delivery is that of its lowest line number (as text), invoiced and
-    /// delivered first.
+    /// Deliveries are put down to their mode as for the preferences, from all deliveries; couriers count as air. A line's
+    /// first delivery is that of its lowest line number (as text), invoiced and delivered first.
     /// </para>
     /// <para>
     /// Per line: its batches, their total, largest and mean, the share of the last, and the days from the first to the
     /// last and between two. Per item: the lines, the share split, the mean batches of those split (1 if none), the mean
-    /// of the lines' mean batch, the 90th percentile of their largest (linear), the mean days of those spread and between
-    /// batches of those split (0 if none), and the mean share of the last batch, of all lines.
+    /// batch (all received over all batches), the 90th percentile of the lines' largest (linear), the mean days of those
+    /// spread and between batches of those split (0 if none), and the mean share of the last batch of those split (1 if
+    /// none: an unsplit line is all last batch).
     /// </para>
     /// <para>
-    /// Python also took in the lines still in transit and gave them virtual line numbers, then kept closed lines only,
-    /// which they never are.
+    /// Python took the mean of the lines' mean batches, each line counting alike, and the last batch's share over all
+    /// lines, which the unsplit ones, the most, pulled to 1.
+    /// </para>
+    /// <para>
+    /// Open lines are left out: their batches so far are not all they will be, and would count a split line as one
+    /// that came whole (47 lines against 5524 on the warehouse's last day). Python also took in the lines still in
+    /// transit and gave them virtual line numbers, then kept closed lines only, which they never are.
     /// </para>
     /// </remarks>
     public static IQueryable<DeliveryBehavior> Of(IQueryable<Delivery> deliveries, IQueryable<TransportStats> stats, DateOnly asOf)
@@ -53,7 +55,7 @@ public static class DeliveryBehaviors
         var closed =
             from d in delivered
             where d.IsClosed == "Y"
-            join c in TransportModes.AsFlown(delivered, stats, Tolerance) on d.PONUM + "|" + d.POLINE equals c.Key
+            join c in TransportModes.AsFlown(delivered, stats) on d.PONUM + "|" + d.POLINE equals c.Key
             let line = d.POLINE.Trim()
             select new
             {
@@ -90,7 +92,7 @@ public static class DeliveryBehaviors
                 g.Key.Base,
                 Batches = count,
                 Largest = g.Max(b => b.Quantity),
-                Mean = g.Average(b => b.Quantity),
+                Total = total,
                 LastShare = total > 0 ? g.OrderBy(b => b.InvoiceDate).Last().Quantity / total : 0,
                 Spread = spread,
                 Interval = count > 1 ? (double)spread / (count - 1) : 0,
@@ -109,11 +111,11 @@ public static class DeliveryBehaviors
                 g.Count(),
                 g.Average(l => l.Batches > 1 ? 1.0 : 0.0),
                 g.Where(l => l.Batches > 1).Average(l => (double?)l.Batches) ?? 1,
-                g.Average(l => l.Mean),
+                g.Sum(l => l.Total) / g.Sum(l => l.Batches),
                 g.Select(l => l.Largest).Quantile(0.9, QuantileMethod.Linear) ?? 0,
                 g.Where(l => l.Spread > 0).Average(l => (double?)l.Spread) ?? 0,
                 g.Where(l => l.Interval > 0).Average(l => (double?)l.Interval) ?? 0,
-                g.Average(l => l.LastShare),
+                g.Where(l => l.Batches > 1).Average(l => (double?)l.LastShare) ?? 1,
                 asOf);
     }
 
