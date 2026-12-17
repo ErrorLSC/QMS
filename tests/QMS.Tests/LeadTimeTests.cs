@@ -106,6 +106,20 @@ public sealed class LeadTimeTests : IDisposable
             query.ToList());
     }
 
+    [Fact]
+    public void Freight_is_fitted_to_the_shipments_invoiced_up_to_the_day()
+    {
+        FreightInvoice Invoice(int day, double weight, double freight) =>
+            new(AsOf.AddDays(day), "Air", $"s{day}", "g", 1000, FreightCharges.Yen, 900, "1", weight, freight);
+        FreightInvoice[] invoices = [Invoice(-3, 10, 200), Invoice(-2, 20, 300), Invoice(-1, 30, 400), Invoice(1, 40, 9000)];
+
+        List<FreightFit> fits = FreightCharges.Of(
+            invoices.AsPolarsQueryable(), Array.Empty<CurrencyRate>().AsPolarsQueryable(), new[] { new VendorGlobalCode("v", "g") }.AsPolarsQueryable(), AsOf).ToList();
+
+        // The one invoiced after the day would make it 2 shipments to 4, and another line.
+        Assert.Equal([new FreightFit("v", "g", "1", "Air", 100, 10, 3, 1)], fits);
+    }
+
     private static bool Near(double? a, double? b) => a == b || a is double x && b is double y && Math.Abs(x - y) <= 1e-9 * Math.Max(1, Math.Abs(x));
 
     private static bool Same(TransportStats a, TransportStats b) =>
@@ -364,10 +378,10 @@ public sealed class LeadTimeTests : IDisposable
         using DataFrame vendors = warehouse.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
         using DataFrame stored = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS WHERE CostPerKg IS NOT NULL");
 
-        IQueryable<FreightFit> query = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), vendors.AsQueryable<VendorGlobalCode>());
+        IQueryable<FreightFit> query = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), vendors.AsQueryable<VendorGlobalCode>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         List<FreightFit> fits = query.ToList();
-        List<FreightShipment> shipments = FreightCharges.Shipments(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>()).ToList();
+        List<FreightShipment> shipments = FreightCharges.Shipments(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), AsOf).ToList();
         List<TransportStats> expected = stored.AsQueryable<TransportStats>().ToList();
 
         Assert.Equal(

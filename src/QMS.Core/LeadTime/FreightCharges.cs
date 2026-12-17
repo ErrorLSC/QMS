@@ -46,9 +46,10 @@ public static class FreightCharges
     /// least-squares line where neither is negative, else the better of the best lines with one of them held at zero.
     /// </para>
     /// </remarks>
-    public static IQueryable<FreightFit> Of(IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, IQueryable<VendorGlobalCode> vendors)
+    public static IQueryable<FreightFit> Of(
+        IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, IQueryable<VendorGlobalCode> vendors, DateOnly asOf)
     {
-        IQueryable<FreightShipment> kept = Shipments(invoices, rates);
+        IQueryable<FreightShipment> kept = Shipments(invoices, rates, asOf);
 
         var lines =
             from k in kept
@@ -117,11 +118,11 @@ public static class FreightCharges
     }
 
     /// <summary>
-    /// The shipments the freight is fitted to, their amounts in yen: by the spot rate of their invoice's month where in
+    /// The shipments the freight is fitted to, those invoiced up to <paramref name="asOf"/>, their amounts in yen: by the spot rate of their invoice's month where in
     /// another currency (missing without one), sea shipments whose freight is more than <see cref="MaxSeaFreightShare"/>
     /// of their goods left out.
     /// </summary>
-    public static IQueryable<FreightShipment> Shipments(IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates)
+    public static IQueryable<FreightShipment> Shipments(IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, DateOnly asOf)
     {
         var spot =
             from r in rates
@@ -130,7 +131,7 @@ public static class FreightCharges
 
         return
             from i in invoices
-            where i.Warehouse != null && i.TransportMode != null
+            where i.InvoiceDate <= asOf && i.Warehouse != null && i.TransportMode != null
             let month = new DateOnly(i.InvoiceDate.Year, i.InvoiceDate.Month, 1)
             join r in spot on new { Currency = i.POCurrency, Month = month } equals new { Currency = (string?)r.FromCurrency, r.Month } into found
             from r in found.DefaultIfEmpty()

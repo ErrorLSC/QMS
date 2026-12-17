@@ -36,7 +36,7 @@ public static class LeadTimeTables
     /// <summary>
     /// Analyses the deliveries up to <paramref name="asOf"/> and puts the results in place of the tables' rows, all in one
     /// transaction: the transport stats, their mode correction by no earlier stats (on the warehouse's deliveries it comes
-    /// out the same with Python's), with the freight charges fitted to the routes; the prepare stats; the transport
+    /// out the same with Python's), with the freight charges fitted to the routes by the invoices up to the day; the prepare stats; the transport
     /// preferences and the delivery behavior by these transport stats; the batch profiles from this behavior; and the smart
     /// lead times from the three and the vendors' lead times. Every row is dated <paramref name="asOf"/>.
     /// </summary>
@@ -62,7 +62,7 @@ public static class LeadTimeTables
             using DataFrame invoices = database.Query("SELECT * FROM PO_FREIGHT_CHARGE"), rates = database.Query("SELECT * FROM MULTICURRENCY");
             using DataFrame codes = database.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
             using DataFrame transport = WithFreight(
-                stats, FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>()), asOf)
+                stats, FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>(), asOf), asOf)
                 .ToDataFrame();
 
             var writer = new TableWriter(database);
