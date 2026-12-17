@@ -1,4 +1,5 @@
 using Polars.CSharp.Linq;
+using QMS.Core.LeadTime;
 
 namespace QMS.Core.Demand;
 
@@ -35,9 +36,12 @@ public sealed record MrpParams
     public bool IncludeZeroQuantity { get; init; }
 }
 
+/// <summary>The lead time an item is ordered with, in days and in the weeks the forecast counts, and the mode.</summary>
+internal sealed record OrderLead(string ITEMNUM, string Warehouse, long Days, int Weeks, string TransportMode);
+
 public static class Mrp
 {
-    public const string Static = "Static";
+    public const string Static = "Static", Dynamic = "Dynamic";
 
     /// <summary>
     /// What to order of each item with a forecast and a safety stock: the forecast over the lead time and the safety
@@ -61,6 +65,61 @@ public static class Mrp
         IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
         DateOnly asOf, MrpParams? settings = null)
     {
+        IQueryable<OrderLead> leads =
+            from c in classes
+            join o in orderings on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
+            from o in ordered.DefaultIfEmpty()
+            let days = o == null ? 0 : o.WLEAD ?? 0
+            select new OrderLead(c.ITEMNUM, c.Warehouse, days, Math.Max((int)Math.Round(days / 7.0), 1), "Default");
+
+        return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Static, asOf, settings);
+    }
+
+    /// <summary>
+    /// The orders as <see cref="Of"/> computes them, with the lead time an item takes from its main vendor (IIM's) by the
+    /// mode it came by most (<see cref="SmartLeadTime.Q60LeadTime"/>, in whole days), and of no other item.
+    /// </summary>
+    /// <remarks>
+    /// Of the vendor's modes, the one of the least rank in <paramref name="preferences"/> (none ranks last); on a tie, as
+    /// old preference rows that were never deleted make them, the latest updated, then by name: Python took the first in
+    /// the table's order. The lead time counts in whole weeks, rounded down, one at least; an item of 0 days has none.
+    /// </remarks>
+    public static IQueryable<MrpOrder> WithSmartLeadTimes(
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
+        IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
+        IQueryable<SmartLeadTime> smart, IQueryable<TransportPreference> preferences, DateOnly asOf, MrpParams? settings = null)
+    {
+        var candidates =
+            from t in smart
+            join d in descriptions on t.ITEMNUM equals d.ITEMNUM
+            where t.VendorCode == d.IVEND
+            join f in preferences on new { t.ITEMNUM, t.Warehouse, t.VendorCode, t.TransportMode } equals new { f.ITEMNUM, f.Warehouse, f.VendorCode, f.TransportMode } into ranked
+            from f in ranked.DefaultIfEmpty()
+            select new
+            {
+                t.ITEMNUM,
+                t.Warehouse,
+                t.TransportMode,
+                Days = (long)(t.Q60LeadTime ?? 0),
+                Rank = f == null ? 9999 : f.Rank,
+                Updated = f == null ? DateOnly.MinValue : f.LastUpdated,
+            };
+
+        IQueryable<OrderLead> leads =
+            from c in candidates
+            group c by new { c.ITEMNUM, c.Warehouse } into g
+            let first = g.OrderBy(x => x.Rank).ThenByDescending(x => x.Updated).ThenBy(x => x.TransportMode).First()
+            where first.Days > 0
+            select new OrderLead(g.Key.ITEMNUM, g.Key.Warehouse, first.Days, (int)Math.Max(first.Days / 7, 1), first.TransportMode);
+
+        return Orders(lines, replacements, classes, forecast, safeties, descriptions, orderings, stock, leads, Dynamic, asOf, settings);
+    }
+
+    private static IQueryable<MrpOrder> Orders(
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,
+        IQueryable<ItemSafety> safeties, IQueryable<ItemDescription> descriptions, IQueryable<WarehouseOrdering> orderings, IQueryable<Stock> stock,
+        IQueryable<OrderLead> leads, string algorithm, DateOnly asOf, MrpParams? settings)
+    {
         MrpParams p = settings ?? new();
 
         var successors = WeeklyDemand.Successors(lines, replacements, asOf);
@@ -74,21 +133,22 @@ public static class Mrp
         var items =
             from c in classes
             join f in safeties on new { c.ITEMNUM, c.Warehouse } equals new { f.ITEMNUM, f.Warehouse }
+            join l in leads on new { c.ITEMNUM, c.Warehouse } equals new { l.ITEMNUM, l.Warehouse }
             join o in orderings on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
             join d in descriptions on c.ITEMNUM equals d.ITEMNUM into described
             from d in described.DefaultIfEmpty()
             join s in stocked on new { c.ITEMNUM, c.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into held
             from s in held.DefaultIfEmpty()
-            let leadDays = o == null ? 0 : o.WLEAD ?? 0
             select new
             {
                 c.ITEMNUM,
                 c.Warehouse,
                 c.DemandType,
                 c.ActivityLevel,
-                LeadDays = leadDays,
-                LeadWeeks = Math.Max((int)Math.Round(leadDays / 7.0), 1),
+                LeadDays = l.Days,
+                LeadWeeks = l.Weeks,
+                l.TransportMode,
                 Moq = o == null || (o.MOQ ?? 0) == 0 ? 1 : o.MOQ ?? 1,
                 Lots = o == null || (o.WLOTS ?? 0) == 0 ? 1 : o.WLOTS ?? 1,
                 Manual = o == null ? null : (double?)o.WSAFE, // null without IWI, as Python read it
@@ -134,7 +194,7 @@ public static class Mrp
                 n.i.Warehouse,
                 n.i.ITEMNUM,
                 n.i.Moq,
-                "Default",
+                n.i.TransportMode,
                 n.i.LeadDays,
                 n.i.Manual,
                 n.i.CXPPLC,
@@ -151,7 +211,7 @@ public static class Mrp
                 n.i.FinalSafetyStock,
                 n.Net,
                 n.Quantity,
-                Static,
+                algorithm,
                 n.Quantity > 0 && n.i.Available < n.i.OnOrder ? "Replenish & On-Demand"
                     : idle && n.Net > 0 && n.Within < 1e-5 ? "SafetyStockTopUp"
                     : idle && n.i.Available + n.i.OnOrder < 0 ? "On-Demand"

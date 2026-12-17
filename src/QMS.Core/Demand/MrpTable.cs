@@ -1,22 +1,24 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
 
-/// <summary>MRP_ORDERS, what to order now: a snapshot, its rows of one algorithm replaced on each run.</summary>
+/// <summary>MRP_ORDERS, what to order now: a snapshot, replaced on each run.</summary>
 public static class MrpTable
 {
     public const string Name = "MRP_ORDERS";
 
     /// <summary>
-    /// Computes the static orders as of <paramref name="asOf"/>, by the classification in ITEM_DEMAND_TYPE, the forecast
-    /// it gives and the safety stock in ITEM_SAFETY, and puts them in place of the table's static rows, in one transaction.
+    /// Computes the orders as of <paramref name="asOf"/>, by the classification in ITEM_DEMAND_TYPE, the forecast it gives
+    /// and the safety stock in ITEM_SAFETY: static ones by IWI's lead times, dynamic ones by those of ITEM_SMART_LEADTIME
+    /// and ITEM_TRANSPORT_PREFERENCE. Each puts them in place of the table's rows of its algorithm, all in one transaction.
     /// </summary>
-    /// <returns>The rows written.</returns>
-    public static int Update(DuckDbAdbc database, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null)
+    /// <returns>The static and the dynamic rows written.</returns>
+    public static (int Static, int Dynamic) Update(DuckDbAdbc database, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null)
     {
-        int written = 0;
+        (int, int) written = default;
         database.InTransaction(() =>
         {
             using DataFrame lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
@@ -31,13 +33,19 @@ public static class MrpTable
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(),
                 kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings);
-            using DataFrame orders = Mrp.Of(
+            using DataFrame smart = database.Query("SELECT * FROM ITEM_SMART_LEADTIME"), preferences = database.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE");
+            using DataFrame statics = Mrp.Of(
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast, safeties.AsQueryable<ItemSafety>(),
                 descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(), stock.AsQueryable<Stock>(), asOf, settings).ToDataFrame();
+            using DataFrame dynamics = Mrp.WithSmartLeadTimes(
+                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast, safeties.AsQueryable<ItemSafety>(),
+                descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(), stock.AsQueryable<Stock>(),
+                smart.AsQueryable<SmartLeadTime>(), preferences.AsQueryable<TransportPreference>(), asOf, settings).ToDataFrame();
 
-            database.Execute($"DELETE FROM {Name} WHERE Algorithm = '{Mrp.Static}'");
-            database.Append(Name, orders);
-            written = (int)orders.Height;
+            database.Execute($"DELETE FROM {Name} WHERE Algorithm IN ('{Mrp.Static}', '{Mrp.Dynamic}')");
+            database.Append(Name, statics);
+            database.Append(Name, dynamics);
+            written = ((int)statics.Height, (int)dynamics.Height);
         });
         return written;
     }

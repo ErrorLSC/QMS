@@ -1,6 +1,7 @@
 using System.Globalization;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
+using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 
 switch (args)
@@ -32,7 +33,16 @@ switch (args)
         return 0;
     case ["mrp", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
-            Console.WriteLine($"{MrpTable.Name}: {MrpTable.Update(database, asOf):N0} static orders.");
+        {
+            var (statics, dynamics) = MrpTable.Update(database, asOf);
+            Console.WriteLine($"{MrpTable.Name}: {statics:N0} static orders, {dynamics:N0} dynamic.");
+        }
+        return 0;
+    case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
+        using (var database = new DuckDbAdbc(path))
+        using (LeadTimeRun run = LeadTimeTables.Update(database, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified)))
+            foreach (var (name, delta) in new[] { (LeadTimeTables.Transport, run.Transport), (LeadTimeTables.Prepare, run.Prepare), (LeadTimeTables.Preferences, run.Preferences), (LeadTimeTables.Smart, run.Smart) })
+                Console.WriteLine($"{name}: {delta.New.Height:N0} rows new, {delta.Changed.Height:N0} changed.");
         return 0;
     default:
         Console.Error.WriteLine("""
@@ -40,7 +50,8 @@ switch (args)
                    qms classify <database.duckdb> <as-of date, yyyy-MM-dd>
                    qms forecast <database.duckdb> <as-of date, yyyy-MM-dd>   (by the classification stored)
                    qms safety <database.duckdb> <as-of date, yyyy-MM-dd>     (by the classification stored)
-                   qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification and safety stock stored)
+                   qms leadtime <database.duckdb> <as-of date, yyyy-MM-dd>   (from the deliveries)
+                   qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification, safety stock and lead times stored)
             """);
         return 2;
 }

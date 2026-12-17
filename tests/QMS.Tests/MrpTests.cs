@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -145,6 +146,50 @@ public sealed class MrpTests : IDisposable
         Assert.True(differing.Count == 1, $"{differing.Count} differ:\n" + string.Join("\n", differing.Take(10)));
         MrpOrder drawn = expected.Single(e => Math.Abs(byKey[(e.ITEMNUM, e.Warehouse)].Forecast_within_LT - e.Forecast_within_LT) > 1e-9), again = byKey[(drawn.ITEMNUM, drawn.Warehouse)];
         Assert.Equal(("Steady Demand", 60.0, 70.0, 26L, 36L), (drawn.DemandType, drawn.Forecast_within_LT, again.Forecast_within_LT, drawn.RecommendedQty, again.RecommendedQty));
+
+        static MrpOrder Exact(MrpOrder o) => o with { DynamicSafetyStock = 0, Forecast_within_LT = 0, NetRequirement = 0, CalcDate = default };
+    }
+
+    /// <summary>
+    /// The dynamic orders the Python version stored on the last day of the data, computed as the static ones are, with the
+    /// smart lead times and preferences it read.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_dynamic_orders_come_out_again()
+    {
+        DateOnly asOf = new(2025, 7, 18);
+        string path = Path.Combine(_folder, "warehouse.duckdb");
+        SqliteImport.Run(WarehouseFactAttribute.Database, path);
+        using var warehouse = new DuckDbAdbc(path);
+        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
+        using DataFrame classes = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE"), safeties = warehouse.Query("SELECT * FROM ITEM_SAFETY");
+        using DataFrame descriptions = warehouse.Query("SELECT ITEMNUM, IDESC, IVEND, VNDNAM, CXPPLC FROM IIM");
+        using DataFrame orderings = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE, MOQ, WLOTS FROM IWI");
+        using DataFrame stock = warehouse.Query("SELECT ITEMNUM, Warehouse, AVAIL, IONOD FROM STKOH_IWI_AVAIL");
+        using DataFrame smart = warehouse.Query("SELECT * FROM ITEM_SMART_LEADTIME"), preferences = warehouse.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE");
+        using DataFrame stored = warehouse.Query("SELECT * FROM MRP_ORDERS WHERE Algorithm = 'Dynamic' ORDER BY Warehouse, ITEMNUM");
+
+        IQueryable<DemandClass> kinds = classes.AsQueryable<DemandClass>();
+        IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
+            lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(),
+            kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf);
+        IQueryable<MrpOrder> query = Mrp.WithSmartLeadTimes(
+            lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast, safeties.AsQueryable<ItemSafety>(),
+            descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(), stock.AsQueryable<Stock>(),
+            smart.AsQueryable<SmartLeadTime>(), preferences.AsQueryable<TransportPreference>(), asOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<MrpOrder> computed = query.ToList(), expected = stored.AsQueryable<MrpOrder>().ToList();
+        Dictionary<(string, string), MrpOrder> byKey = computed.ToDictionary(o => (o.ITEMNUM, o.Warehouse));
+
+        List<string> differing = [.. expected
+            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse), out MrpOrder? c) || Exact(c) != Exact(e)
+                || Math.Abs(c.Forecast_within_LT - e.Forecast_within_LT) > 1e-9 || Math.Abs(c.NetRequirement - e.NetRequirement) > 1e-9)
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse))}")];
+        // The Steady item Python drew at random, as in the static orders: 9 weeks of 6 where they are 7 here.
+        Assert.Equal(26, computed.Count);
+        Assert.True(differing.Count == 1, $"{differing.Count} differ:\n" + string.Join("\n", differing.Take(10)));
+        MrpOrder drawn = expected.Single(e => Math.Abs(byKey[(e.ITEMNUM, e.Warehouse)].Forecast_within_LT - e.Forecast_within_LT) > 1e-9), again = byKey[(drawn.ITEMNUM, drawn.Warehouse)];
+        Assert.Equal(("Steady Demand", 54.0, 63.0), (drawn.DemandType, drawn.Forecast_within_LT, again.Forecast_within_LT));
 
         static MrpOrder Exact(MrpOrder o) => o with { DynamicSafetyStock = 0, Forecast_within_LT = 0, NetRequirement = 0, CalcDate = default };
     }

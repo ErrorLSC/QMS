@@ -1,0 +1,237 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.LeadTime;
+using QMS.Core.Storage;
+
+namespace QMS.Tests;
+
+public sealed class LeadTimeTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("qms-leadtime-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private static readonly DateOnly AsOf = new(2025, 7, 18);
+
+    private DuckDbAdbc Warehouse()
+    {
+        string path = Path.Combine(_folder, "warehouse.duckdb");
+        SqliteImport.Run(WarehouseFactAttribute.Database, path);
+        return new DuckDbAdbc(path);
+    }
+
+    private static Delivery Line(string po, string mode, long transport, long prepare = 3, string item = "i", string vendor = "v", int day = 0) =>
+        new(po, "1", vendor, "1", item, AsOf.AddDays(day - (int)transport - 10), AsOf.AddDays(day - 10), prepare, transport, mode);
+
+    private static string[] Modes(Delivery[] lines, TransportStats[]? stats = null) =>
+        [.. TransportPreferences.Of(lines.AsPolarsQueryable(), (stats ?? []).AsPolarsQueryable(), AsOf).ToList().Select(p => $"{p.TransportMode} {p.Count}")];
+
+    [Fact]
+    public void A_delivery_goes_to_the_mode_its_time_fits()
+    {
+        // Air of 20 days was by sea; sea of 12 days by air; a truck stays a truck, whatever its days.
+        Assert.Equal(["Vessel 1"], Modes([Line("a", "Air", 20)]));
+        Assert.Equal(["Air 1"], Modes([Line("a", "Vessel", 12)]));
+        Assert.Equal(["Truck 1"], Modes([Line("a", "Truck", 30)]));
+        Assert.Equal(["Air 2"], Modes([Line("a", "Courier", 3), Line("b", "Air", 5)])); // couriers count as air
+    }
+
+    [Fact]
+    public void A_short_sea_delivery_goes_to_the_fast_mode_whose_mean_is_nearer()
+    {
+        // 6 days by sea fits air (mean 7, the middle of 0 to 14) and courier (3.5, of 0 to 7) alike: air is nearer.
+        Assert.Equal(["Air 1"], Modes([Line("a", "Vessel", 6)]));
+        // 2 days: courier is nearer, and counts as air.
+        Assert.Equal(["Air 1"], Modes([Line("a", "Vessel", 2)]));
+        // The shipments' own mean counts before the stats: air's is 13 here, courier's 6 by the stats, so 6 days by sea
+        // goes to courier (in the transport stats, where couriers stay couriers).
+        TransportStats courier = new("v", "Courier", "1", 6, null, null, null, null, null, 1, null, null, AsOf);
+        Assert.Equal(
+            ["Air 13", "Courier 6"],
+            TransportLeadTimes.Of(new[] { Line("a", "Vessel", 6), Line("b", "Air", 13, day: -1) }.AsPolarsQueryable(), new[] { courier }.AsPolarsQueryable(), AsOf)
+                .ToList().Select(s => $"{s.TransportMode} {s.MeanTransportLeadTime}"));
+    }
+
+    [Fact]
+    public void The_smart_lead_time_adds_prepare_and_transport_time_and_says_where_they_came_from()
+    {
+        TransportPreference[] preferences =
+        [
+            new("smart", "1", "v", "Air", 1, 1, 1, AsOf, AsOf), new("static", "1", "v", "Vessel", 1, 1, 1, AsOf, AsOf),
+            new("bare", "1", "w", "Air", 1, 1, 1, AsOf, AsOf), new("none", "1", "v", "Vessel", 1, 1, 1, AsOf, AsOf),
+        ];
+        PrepareStats[] prepare =
+        [
+            new("smart", "v", "1", 4, 2, 3, 5, 9, 4.5, 6, AsOf), new("static", "v", "1", 4, 2, 3, 5, 9, 4.5, 6, AsOf),
+            new("bare", "w", "1", 4, 2, 3, 5, 9, 4.5, 6, AsOf),
+        ];
+        TransportStats[] transport = [new("v", "Air", "1", 6, 8, 7, 7.5, 10, 6.5, 3, null, null, AsOf)];
+        VendorLeadTime[] vendors = [new("v", "Vessel", 30)];
+
+        SmartLeadTime[] found = [.. SmartLeadTimes.Of(
+            preferences.AsPolarsQueryable(), prepare.AsPolarsQueryable(), transport.AsPolarsQueryable(), vendors.AsPolarsQueryable(), AsOf)];
+
+        Assert.Equal(
+            [
+                // No transport time at all: left out ("bare").
+                new("none", "1", "v", "Vessel", 30, 30, 30, 30, 0, 0, null, 30, null, "FALLBACK_WLEAD", 3, null, AsOf),
+                new("smart", "1", "v", "Air", 10, 10, 12.5, 19, 11, 4, 5, 7.5, 3, "SMART", 0, "Y", AsOf),
+                new("static", "1", "v", "Vessel", 34, 33, 35, 39, 4.5, 0, 5, 30, 6, "SEMI_SMART_STATIC", 1, null, AsOf),
+            ],
+            found);
+    }
+
+    private static bool Near(double? a, double? b) => a == b || a is double x && b is double y && Math.Abs(x - y) <= 1e-9 * Math.Max(1, Math.Abs(x));
+
+    private static bool Same(TransportStats a, TransportStats b) =>
+        (a.VendorCode, a.TransportMode, a.Warehouse) == (b.VendorCode, b.TransportMode, b.Warehouse)
+        // Python's freight charge fit wrote the number of its own records over the shipments'.
+        && (a.CostPerKg != null || b.CostPerKg != null || a.SampleCount == b.SampleCount)
+        && Near(a.MeanTransportLeadTime, b.MeanTransportLeadTime) && Near(a.TransportLeadTimeStd, b.TransportLeadTimeStd)
+        && Near(a.ModeTransportLeadTime, b.ModeTransportLeadTime) && Near(a.Q60TransportLeadTime, b.Q60TransportLeadTime)
+        && Near(a.Q90TransportLeadTime, b.Q90TransportLeadTime) && Near(a.SmoothedTransportLeadTime, b.SmoothedTransportLeadTime);
+
+    /// <summary>
+    /// The transport stats Python stored on the last day of the data, computed again from the deliveries and from
+    /// themselves, as Python read the table it wrote. Where a freight charge was fitted (16 rows), Python's fit put the
+    /// number of its own records in SampleCount; the shipments' count is not compared there. The stats as they were make
+    /// no difference: without them the same comes out.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_transport_stats_come_out_again()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stored = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
+
+        IQueryable<TransportStats> query = TransportLeadTimes.Of(deliveries.AsQueryable<Delivery>(), stored.AsQueryable<TransportStats>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<TransportStats> computed = query.ToList(), expected = stored.AsQueryable<TransportStats>().ToList();
+        Dictionary<(string, string, string), TransportStats> byKey = computed.ToDictionary(s => (s.VendorCode, s.TransportMode, s.Warehouse));
+
+        List<string> differing = [.. expected
+            .Where(e => !byKey.TryGetValue((e.VendorCode, e.TransportMode, e.Warehouse), out TransportStats? c) || !Same(e, c))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.VendorCode, e.TransportMode, e.Warehouse))}")];
+        Assert.True(differing.Count == 0 && computed.Count == expected.Count, $"{computed.Count} computed, {expected.Count} stored, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+
+        // Without the stats as they were, the same.
+        List<TransportStats> alone = TransportLeadTimes.Of(deliveries.AsQueryable<Delivery>(), Array.Empty<TransportStats>().AsPolarsQueryable(), AsOf).ToList();
+        Assert.Equal(computed.Count, alone.Count);
+        Assert.All(computed.Zip(alone), pair => Assert.True(Same(pair.First, pair.Second), $"{pair.First}\n  {pair.Second}"));
+    }
+
+    /// <summary>
+    /// The prepare stats Python stored on the last day of the data, computed again from the deliveries. Where an item's
+    /// last batches share an invoice date, Python's unstable sort ran through them in an order of its own: there the
+    /// smoothed time may differ, and nothing else.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_prepare_stats_come_out_again()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stored = warehouse.Query("SELECT * FROM ITEM_PREPARE_LT_STATS");
+
+        IQueryable<PrepareStats> query = PrepareLeadTimes.Of(deliveries.AsQueryable<Delivery>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<PrepareStats> computed = query.ToList(), expected = stored.AsQueryable<PrepareStats>().ToList();
+        Dictionary<(string, string, string), PrepareStats> byKey = computed.ToDictionary(s => (s.ITEMNUM, s.VendorCode, s.Warehouse));
+
+        // The items whose last batches share an invoice date.
+        HashSet<(string, string, string)> tied = [.. deliveries.AsQueryable<Delivery>().ToList()
+            .Where(d => d.ActualDeliveryDate <= AsOf)
+            .GroupBy(d => (d.PONUM, d.POLINE.Trim().Split('-')[0]))
+            .Select(g => g.OrderBy(d => d.InvoiceDate).ThenBy(d => d.PONUM, StringComparer.Ordinal).ThenBy(d => d.POLINE.Trim(), StringComparer.Ordinal).Last())
+            .GroupBy(d => (d.ITEMNUM, d.VendorCode, d.Warehouse))
+            .Where(g => g.GroupBy(d => d.InvoiceDate).Any(day => day.Count() > 1))
+            .Select(g => g.Key)];
+
+        List<PrepareStats> latest = [.. expected.Where(e => e.LastUpdated == AsOf)];
+        List<string> differing = [.. latest
+            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.VendorCode, e.Warehouse), out PrepareStats? c)
+                || !Same(e, c) && (!tied.Contains((e.ITEMNUM, e.VendorCode, e.Warehouse)) || !Same(e, c with { ExpSmoothPrepDays = e.ExpSmoothPrepDays })))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.VendorCode, e.Warehouse))}")];
+        int older = expected.Count - latest.Count, olderOut = expected.Count(e => e.LastUpdated != AsOf && byKey.ContainsKey((e.ITEMNUM, e.VendorCode, e.Warehouse)));
+        Assert.True(differing.Count == 0, $"{computed.Count} computed, {latest.Count} stored last, {older} older ({olderOut} computed), {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+
+        static bool Same(PrepareStats a, PrepareStats b) =>
+            a.SampleCount == b.SampleCount && Near(a.MeanPrepDays, b.MeanPrepDays) && Near(a.PrepStd, b.PrepStd) && Near(a.ModePrepDays, b.ModePrepDays)
+            && Near(a.Q60PrepDays, b.Q60PrepDays) && Near(a.Q90PrepDays, b.Q90PrepDays) && Near(a.ExpSmoothPrepDays, b.ExpSmoothPrepDays);
+    }
+
+    /// <summary>
+    /// The transport preferences Python stored on the last day of the data, computed again from the deliveries and the
+    /// transport stats it stored that day.
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_transport_preferences_come_out_again()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
+        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE");
+
+        IQueryable<TransportPreference> query = TransportPreferences.Of(deliveries.AsQueryable<Delivery>(), stats.AsQueryable<TransportStats>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<TransportPreference> computed = query.ToList(), expected = stored.AsQueryable<TransportPreference>().ToList();
+        Dictionary<(string, string, string, string), TransportPreference> byKey = computed.ToDictionary(p => (p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
+
+        List<TransportPreference> latest = [.. expected.Where(e => e.LastUpdated == AsOf)];
+        List<string> differing = [.. latest
+            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.VendorCode, e.TransportMode), out TransportPreference? c)
+                || c with { Confidence = e.Confidence } != e || !Near(c.Confidence, e.Confidence))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse, e.VendorCode, e.TransportMode))}")];
+        int older = expected.Count - latest.Count;
+        Assert.True(differing.Count == 0, $"{computed.Count} computed, {latest.Count} stored last, {older} older, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+    }
+
+    /// <summary>
+    /// The smart lead times Python stored on the last day of the data, against these computed from the stored tables.
+    /// The stored rows were made from transport and prepare stats of another state of the deliveries, which the tables no
+    /// longer hold (in 12 vendor groups their transport means differ, in 61 rows the prepare stats have a batch more), so
+    /// only what does not hang on their values is compared: which rows come out, their source and level, and air flag. (Python's analyzer itself, run once on the
+    /// stored tables, gave these 3208 rows to the last digit.)
+    /// </summary>
+    [WarehouseFact]
+    public void The_stored_smart_lead_times_come_out_again_as_far_as_their_inputs_are_kept()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
+        using DataFrame preferences = warehouse.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE"), prepare = warehouse.Query("SELECT * FROM ITEM_PREPARE_LT_STATS");
+        using DataFrame vendors = warehouse.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
+        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_SMART_LEADTIME");
+
+        IQueryable<SmartLeadTime> query = SmartLeadTimes.Of(
+            preferences.AsQueryable<TransportPreference>(), prepare.AsQueryable<PrepareStats>(), stats.AsQueryable<TransportStats>(),
+            vendors.AsQueryable<VendorLeadTime>(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<SmartLeadTime> computed = query.ToList(), expected = stored.AsQueryable<SmartLeadTime>().ToList();
+        Dictionary<(string, string, string, string), SmartLeadTime> byKey = computed.ToDictionary(s => (s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode));
+
+        List<SmartLeadTime> latest = [.. expected.Where(e => e.LastUpdated == AsOf)];
+        List<string> differing = [.. latest
+            .Where(e => !byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.VendorCode, e.TransportMode), out SmartLeadTime? c)
+                || (c.Source, c.TransportFallbackLevel, c.AirFlag) != (e.Source, e.TransportFallbackLevel, e.AirFlag))
+            .Select(e => $"{e}\n  {byKey.GetValueOrDefault((e.ITEMNUM, e.Warehouse, e.VendorCode, e.TransportMode))}")];
+        Assert.True(differing.Count == 0, $"{computed.Count} computed, {latest.Count} stored last, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
+    }
+
+    /// <summary>
+    /// A run writes what differs, and a second nothing; the freight charges in the transport stats stay, their sample
+    /// counts become the shipments' again (15 rows).
+    /// </summary>
+    [WarehouseFact]
+    public void The_tables_are_updated_once_and_the_freight_charges_kept()
+    {
+        using DuckDbAdbc warehouse = Warehouse();
+        using DataFrame before = warehouse.Query("SELECT count(CostPerKg) AS costs, sum(CostPerKg) AS total FROM VENDOR_TRANSPORT_STATS");
+        DateTime at = new(2026, 12, 17, 23, 0, 0);
+
+        using (LeadTimeRun first = LeadTimeTables.Update(warehouse, AsOf, at))
+            Assert.Equal(44, first.Transport.Changed.Height); // 15 sample counts, 29 values in their last digits only
+        using (LeadTimeRun second = LeadTimeTables.Update(warehouse, AsOf, at.AddHours(1)))
+            Assert.Equal((0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
+                (second.Transport.New.Height, second.Transport.Changed.Height, second.Prepare.New.Height, second.Prepare.Changed.Height,
+                 second.Preferences.New.Height, second.Preferences.Changed.Height, second.Smart.New.Height, second.Smart.Changed.Height));
+
+        using DataFrame after = warehouse.Query("SELECT count(CostPerKg) AS costs, sum(CostPerKg) AS total FROM VENDOR_TRANSPORT_STATS");
+        Assert.Equal((before["costs"][0], before["total"][0]), (after["costs"][0], after["total"][0]));
+    }
+}
