@@ -69,6 +69,23 @@ public sealed class EtaTests : IDisposable
             rows.Select(r => $"{r.POLINE} {r.InTransitQty} {r.ETA_Date:yyyy-MM-dd} {r.ETA_Flag} {r.IsFinalBatch}"));
     }
 
+    [Fact]
+    public void Movements_come_in_with_the_etas_and_go_out_with_the_forecast()
+    {
+        EtaRow Eta(string line, DateOnly date, double quantity) =>
+            new("a", "1", "p", line, "v", "Air", quantity, date, Etas.WeekOf(date), Etas.Single, null, "N", null, 0, null, date < new DateOnly(2025, 7, 14) ? "True" : "False");
+        EtaRow[] etas = [Eta("1", new(2025, 7, 1), 3), Eta("2", new(2025, 7, 16), 4), Eta("3", new(2025, 7, 22), 5), Eta("4", new(2025, 7, 23), 6)];
+        ForecastWeek[] forecast = [new("a", "1", "Steady Demand", 1, 2), new("a", "1", "Steady Demand", 2, 0), new("a", "1", "Steady Demand", 3, null)];
+
+        IQueryable<VirtualTransaction> query = VirtualTransactions.Of(etas.AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+
+        // The overdue ETA comes this week with the one due; the forecast's first week is the next; nothing is no movement.
+        Assert.Equal(
+            ["2025-29W ETAInbound 7", "2025-30W ETAInbound 11", "2025-30W ForecastDemand -2"],
+            query.ToList().Select(m => $"{m.YearWeek} {m.StockChangeType} {m.QtyChange}"));
+    }
+
     /// <summary>
     /// The ETAs Python stored on the last day of the data, computed again from the open lines and the tables it read. One
     /// line is likely split: Python shipped its first batch on the PO date, as the prepare time it meant to add was never
