@@ -1,3 +1,4 @@
+using Polars.CSharp;
 using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
@@ -72,5 +73,20 @@ public static class WeeklyDemand
             select new DemandWeek(f.ITEMNUM, f.Warehouse, m.Week, m.WeeksAgo, w == null ? 0 : w.Quantity);
     }
 
-    private static DateOnly MondayOf(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+    /// <summary>Each week's demand, capped at the <paramref name="quantile"/> of its item's weeks (linear between two).</summary>
+    /// <remarks>Before anything is counted: an item ordered in fewer weeks than the quantile leaves out has no demand left.</remarks>
+    public static IQueryable<DemandWeek> Capped(IQueryable<DemandWeek> weeks, double quantile)
+    {
+        var caps =
+            from w in weeks
+            group w by new { w.ITEMNUM, w.Warehouse } into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Cap = g.Select(w => w.Quantity).Quantile(quantile, QuantileMethod.Linear) ?? 0 };
+
+        return
+            from w in weeks
+            join c in caps on new { w.ITEMNUM, w.Warehouse } equals new { c.ITEMNUM, c.Warehouse }
+            select new DemandWeek(w.ITEMNUM, w.Warehouse, w.Week, w.WeeksAgo, w.Quantity > c.Cap ? c.Cap : w.Quantity);
+    }
+
+    internal static DateOnly MondayOf(DateOnly date) => date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
 }

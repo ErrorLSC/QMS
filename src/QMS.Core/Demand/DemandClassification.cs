@@ -66,15 +66,7 @@ public static class DemandClassification
 
         IQueryable<DemandWeek> weeks = WeeklyDemand.Of(lines, replacements, asOf);
 
-        var caps =
-            from w in weeks
-            group w by new { w.ITEMNUM, w.Warehouse } into g
-            select new { g.Key.ITEMNUM, g.Key.Warehouse, Cap = g.Select(w => w.Quantity).Quantile(p.CapQuantile, QuantileMethod.Linear) ?? 0 };
-
-        IQueryable<DemandWeek> capped =
-            from w in weeks
-            join c in caps on new { w.ITEMNUM, w.Warehouse } equals new { c.ITEMNUM, c.Warehouse }
-            select new DemandWeek(w.ITEMNUM, w.Warehouse, w.Week, w.WeeksAgo, w.Quantity > c.Cap ? c.Cap : w.Quantity);
+        IQueryable<DemandWeek> capped = WeeklyDemand.Capped(weeks, p.CapQuantile);
 
         var weighted =
             from w in capped
