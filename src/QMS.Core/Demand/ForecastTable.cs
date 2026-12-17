@@ -42,6 +42,7 @@ public static class ForecastTable
                     (t, f) => t.ForecastModel != f.ForecastModel || t.ForecastSeriesJSON != f.ForecastSeriesJSON || t.Forecast_monthly != f.Forecast_monthly,
                     then => then.Update())
                 .WhenNotMatchedByTarget(then => then.Insert())
+                .IncludeNulls() // a whole row's null is written too, not passed over
                 .ToDataFrame();
 
             database.Execute($"DELETE FROM {Name}");

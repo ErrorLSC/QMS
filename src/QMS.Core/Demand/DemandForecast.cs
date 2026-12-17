@@ -58,9 +58,7 @@ public static class DemandForecast
     /// <list type="bullet">
     /// <item>Steady: the least weekly demand whose weeks up to it hold <see cref="ForecastParams.SteadyQuantile"/> of the
     /// weight. Python drew 1000 weeks by their weight and took their quantile, which comes to this as the draws grow.</item>
-    /// <item>Intermittent: Croston's method (SBA) over the weeks with demand. Its smoothing, a running sum in Python, is
-    /// summed at once here: a demand's weight is alpha times (1 - alpha) to the power of the demands after it, the first's
-    /// without alpha.</item>
+    /// <item>Intermittent: Croston's method (SBA) over the weeks with demand, see <see cref="Croston"/>.</item>
     /// <item>Burst: <see cref="ForecastParams.BurstQuantile"/> of the weeks.</item>
     /// <item>Trended: the least-squares line through the weeks, unweighted, carried on, and no lower than zero.</item>
     /// <item>Seasonal: the weighted mean of the last weeks, times the mean of the item's ISO week of the year against the
@@ -94,7 +92,6 @@ public static class DemandForecast
                 g.Key.ITEMNUM,
                 g.Key.Warehouse,
                 Weeks = g.Count(),
-                Oldest = g.Max(w => w.WeeksAgo),
                 Mean = g.Sum(w => w.Quantity * w.Weight) / g.Sum(w => w.Weight),
                 Burst = g.Select(w => w.Quantity).Quantile(p.BurstQuantile, QuantileMethod.Linear) ?? 0,
                 Baseline = g.Where(w => w.WeeksAgo < p.SeasonalBaselineWeeks).Sum(w => w.Quantity * w.Weight)
@@ -109,7 +106,7 @@ public static class DemandForecast
         var fits =
             from s in stats
             let slope = s.Weeks < 2 ? 0 : (s.Weeks * s.XY - s.X * s.Y) / (s.Weeks * s.XX - s.X * s.X)
-            select new { s.ITEMNUM, s.Warehouse, s.Weeks, s.Oldest, s.Mean, s.Burst, s.Baseline, Slope = slope, Intercept = (s.Y - slope * s.X) / s.Weeks };
+            select new { s.ITEMNUM, s.Warehouse, s.Weeks, s.Mean, s.Burst, s.Baseline, Slope = slope, Intercept = (s.Y - slope * s.X) / s.Weeks };
 
         var shares =
             from w in weighted
@@ -122,28 +119,9 @@ public static class DemandForecast
             group s.Quantity by new { s.ITEMNUM, s.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Level = g.Min() };
 
-        // Each week with demand, with the week of the demand before it (null for the first) and the number of those after it.
-        var demanded =
-            from w in capped
-            where w.Quantity > 0
-            let key = new { w.ITEMNUM, w.Warehouse }
-            select new
-            {
-                w.ITEMNUM,
-                w.Warehouse,
-                w.WeeksAgo,
-                w.Quantity,
-                Before = ((int?)w.WeeksAgo).Shift(-1).Over(key, w.WeeksAgo),
-                After = w.WeeksAgo.Rank(RankMethod.Ordinal).Over(key) - 1,
-            };
-
-        // A first demand's interval counts the weeks from the item's first, itself included.
         var croston =
-            from d in demanded
-            join s in stats on new { d.ITEMNUM, d.Warehouse } equals new { s.ITEMNUM, s.Warehouse }
-            let weight = (d.Before == null ? 1 : alpha) * Math.Pow(1 - alpha, d.After)
-            group new { Size = weight * d.Quantity, Interval = weight * ((d.Before ?? s.Oldest + 1) - d.WeeksAgo) } by new { d.ITEMNUM, d.Warehouse } into g
-            select new { g.Key.ITEMNUM, g.Key.Warehouse, Level = (1 - alpha / 2) * g.Sum(x => x.Size) / g.Sum(x => x.Interval) };
+            from c in Croston.Of(capped, alpha)
+            select new { c.ITEMNUM, c.Warehouse, Level = (1 - alpha / 2) * c.Size / c.Interval };
 
         var byWeekOfYear =
             from w in capped

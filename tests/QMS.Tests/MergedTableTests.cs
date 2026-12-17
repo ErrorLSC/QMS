@@ -4,7 +4,7 @@ using QMS.Core.Storage;
 
 namespace QMS.Tests;
 
-public sealed class ForecastTableTests : IDisposable
+public sealed class MergedTableTests : IDisposable
 {
     private static readonly DateOnly AsOf = new(2025, 7, 18);
 
@@ -50,5 +50,42 @@ public sealed class ForecastTableTests : IDisposable
                 "gone|8|2025-07-01|Steady Demand|[2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]",
             ],
             Show(database, "SELECT ITEMNUM, Forecast_monthly, ForecastDate::VARCHAR, ForecastModel, ForecastSeriesJSON FROM ITEM_FORECAST ORDER BY ITEMNUM"));
+    }
+
+    [Fact]
+    public void Only_what_differs_in_the_safety_stock_is_written()
+    {
+        using var database = new DuckDbAdbc(Path.Combine(_folder, "s.duckdb"));
+        foreach (string sql in new[]
+        {
+            "CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE)",
+            "CREATE TABLE DPS (ITEMNUM_PARENT VARCHAR, ITEMNUM_CHILD VARCHAR, TYPE VARCHAR, USING_EXISTING VARCHAR)",
+            """
+            CREATE TABLE ITEM_DEMAND_TYPE (ITEMNUM VARCHAR, Warehouse VARCHAR, DemandType VARCHAR, WeeksWithDemand BIGINT, ZeroRatio DOUBLE, CV DOUBLE,
+                TrendSlope DOUBLE, SeasonalStrength DOUBLE, ActivityLevel VARCHAR, ClassifyDate DATE)
+            """,
+            "CREATE TABLE IIM (ITEMNUM VARCHAR, ISCST DOUBLE)",
+            "CREATE TABLE IWI (ITEMNUM VARCHAR, Warehouse VARCHAR, WLEAD BIGINT, WSAFE BIGINT)",
+            """
+            CREATE TABLE ITEM_SAFETY (ITEMNUM VARCHAR, Warehouse VARCHAR, RecommendedServiceLevel DOUBLE, DynamicSafetyStock DOUBLE,
+                FinalSafetyStock DOUBLE, SafetyCalcDate DATE, PRIMARY KEY (ITEMNUM, Warehouse))
+            """,
+            "INSERT INTO DEMANDHISTORY VALUES ('a', '1', '2025-07-07', 4), ('a', '1', '2025-07-14', 6), ('b', '1', '2025-07-15', 5)",
+            """
+            INSERT INTO ITEM_DEMAND_TYPE VALUES ('a', '1', 'Steady Demand', 2, 0, 0.2, NULL, NULL, 'Active', '2025-07-18'),
+                ('b', '1', 'New Item', 1, 0, 0, NULL, NULL, 'Active', '2025-07-18')
+            """,
+            "INSERT INTO IIM VALUES ('a', 10), ('b', 10)",
+            "INSERT INTO IWI VALUES ('a', '1', 14, 0), ('b', '1', 14, 3)",
+            "INSERT INTO ITEM_SAFETY VALUES ('b', '1', 0.9, 1, 3, '2025-07-01'), ('gone', '1', 0.9, 1, 1, '2025-07-01')",
+        }) database.Execute(sql);
+
+        Assert.Equal((1, 1), SafetyTable.Update(database, AsOf));
+        Assert.Equal((0, 0), SafetyTable.Update(database, AsOf.AddDays(-1)));
+
+        // b, now new, loses its service level. a: Z of 0.901 times the deviation of 4 and 5.9 (the cap), rounded. As Python with scipy.
+        Assert.Equal(
+            ["a|0.901|1.73|1.73|2025-07-18", "b|null|0|3|2025-07-18", "gone|0.9|1|1|2025-07-01"],
+            Show(database, "SELECT ITEMNUM, RecommendedServiceLevel, DynamicSafetyStock, FinalSafetyStock, SafetyCalcDate::VARCHAR FROM ITEM_SAFETY ORDER BY ITEMNUM"));
     }
 }
