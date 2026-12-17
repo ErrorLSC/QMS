@@ -49,22 +49,20 @@ public static class Routes
              join f in data.Preferences on new { o.ITEMNUM, o.Warehouse } equals new { f.ITEMNUM, f.Warehouse }
              where f.Confidence >= MinConfidence
              select new { o.ITEMNUM, o.Warehouse, f.VendorCode })
-            .Concat(
+            .Union(
                 from o in places
                 join i in data.Items on o.ITEMNUM equals i.ITEMNUM
                 where i.IVEND != null
-                select new { o.ITEMNUM, o.Warehouse, VendorCode = i.IVEND! })
-            .Distinct();
+                select new { o.ITEMNUM, o.Warehouse, VendorCode = i.IVEND! });
 
         var routes =
             (from v in vendors
              join s in data.Transport on new { v.VendorCode, v.Warehouse } equals new { s.VendorCode, s.Warehouse }
              select new { v.ITEMNUM, v.Warehouse, v.VendorCode, s.TransportMode })
-            .Concat(
+            .Union(
                 from v in vendors
                 join m in data.Vendors on v.VendorCode equals m.VendorCode
-                select new { v.ITEMNUM, v.Warehouse, v.VendorCode, m.TransportMode })
-            .Distinct();
+                select new { v.ITEMNUM, v.Warehouse, v.VendorCode, m.TransportMode });
 
         var otherWarehouses =
             from p in data.Prepare
