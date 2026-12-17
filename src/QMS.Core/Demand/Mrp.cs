@@ -37,6 +37,12 @@ public sealed record MrpParams
 }
 
 /// <summary>The lead time an item is ordered with, in days and in the weeks the forecast counts, and the mode.</summary>
+/// <summary>The weeks of an item's lead time.</summary>
+internal sealed record LeadWindow(string ITEMNUM, string Warehouse, int Weeks);
+
+/// <summary>An item's forecast over its lead time.</summary>
+internal sealed record LeadDemand(string ITEMNUM, string Warehouse, double Within);
+
 internal sealed record OrderLead(string ITEMNUM, string Warehouse, long Days, int Weeks, string TransportMode);
 
 public static class Mrp
@@ -170,17 +176,7 @@ public static class Mrp
                 f.FinalSafetyStock,
             };
 
-        var withinLead =
-            from i in items
-            join w in forecast on new { i.ITEMNUM, i.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
-            group new { Quantity = w.Quantity ?? 0, w.Step, i.LeadWeeks } by new { i.ITEMNUM, i.Warehouse } into g
-            select new
-            {
-                g.Key.ITEMNUM,
-                g.Key.Warehouse,
-                Within = g.Where(w => w.Step <= w.LeadWeeks).Sum(w => w.Quantity)
-                    + Math.Max(g.Max(w => w.LeadWeeks) - g.Max(w => w.Step), 0) * g.OrderBy(w => w.Step).Last().Quantity,
-            };
+        IQueryable<LeadDemand> withinLead = OverLead(forecast, items.Select(i => new LeadWindow(i.ITEMNUM, i.Warehouse, i.LeadWeeks)));
 
         var needs =
             from i in items
@@ -226,4 +222,17 @@ public static class Mrp
                     : null,
                 asOf);
     }
+
+    /// <summary>
+    /// The forecast over each item's lead time: its weeks up to the lead weeks, and beyond the forecast its last week
+    /// again for each week more. An item without a forecast has none.
+    /// </summary>
+    internal static IQueryable<LeadDemand> OverLead(IQueryable<ForecastWeek> forecast, IQueryable<LeadWindow> windows) =>
+        from i in windows
+        join w in forecast on new { i.ITEMNUM, i.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
+        group new { Quantity = w.Quantity ?? 0, w.Step, i.Weeks } by new { i.ITEMNUM, i.Warehouse } into g
+        select new LeadDemand(
+            g.Key.ITEMNUM,
+            g.Key.Warehouse,
+            g.Where(w => w.Step <= w.Weeks).Sum(w => w.Quantity) + Math.Max(g.Max(w => w.Weeks) - g.Max(w => w.Step), 0) * g.OrderBy(w => w.Step).Last().Quantity);
 }

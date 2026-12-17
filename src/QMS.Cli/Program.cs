@@ -2,6 +2,7 @@ using System.Globalization;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.LeadTime;
+using Polars.CSharp.Linq;
 using QMS.Core.Storage;
 
 switch (args)
@@ -38,6 +39,37 @@ switch (args)
             Console.WriteLine($"{MrpTable.Name}: {statics:N0} static orders, {dynamics:N0} dynamic.");
         }
         return 0;
+    // Measures the chain at a cut every four weeks from the first, against the data up to the last day. Writes nothing.
+    case ["backtest", var path, var first, var last] when File.Exists(path)
+        && DateOnly.TryParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly firstCut) && firstCut.DayOfWeek == DayOfWeek.Sunday
+        && DateOnly.TryParseExact(last, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly dataEnd):
+        using (var database = new DuckDbAdbc(path))
+        {
+            using var lines = database.Query("SELECT ITEMNUM, Warehouse, LODTE, LQORD FROM DEMANDHISTORY");
+            using var replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
+            using var items = database.Query("SELECT ITEMNUM, RPFLAG FROM IIM");
+            using var costs = database.Query("SELECT ITEMNUM, ISCST FROM IIM");
+            using var warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
+            BacktestData data = new(
+                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), costs.AsQueryable<ItemCost>(),
+                warehouseItems.AsQueryable<WarehouseItem>());
+            DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(i => firstCut.AddDays(28 * i)).TakeWhile(c => c < dataEnd)];
+            using var rows = Backtest.Run(data, cuts, dataEnd);
+            Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}; {rows.Height:N0} items measured, each over its lead time.");
+            Console.WriteLine("Items per cut: " + string.Join(", ", Backtest.PerCut(rows.AsQueryable<BacktestRow>()).Select(c => $"{c.Cut:MM-dd} {c.Rows:N0}")));
+            Console.WriteLine("Master data (lead times, costs, replacements) are today's. Errors and stock relative to the actual demand.\n");
+            Print("Demand type", Backtest.Summary(rows.AsQueryable<BacktestRow>()));
+            Print("Service level", Backtest.ByServiceLevel(rows.AsQueryable<BacktestRow>()));
+        }
+        return 0;
+
+        static void Print(string title, IEnumerable<BacktestSummary> summary)
+        {
+            Console.WriteLine($"{title,-22}{"Rows",8}{"Actual",12}{"WAPE",8}{"Bias",8}{"Naive",8}{"Stocked",9}{"Covered",9}{"Target",8}{"Stock",8}");
+            foreach (BacktestSummary s in summary)
+                Console.WriteLine($"{s.Group,-22}{s.Rows,8:N0}{s.Actual,12:N0}{s.Wape,8:P0}{s.Bias,8:P0}{s.NaiveWape,8:P0}{s.Stocked,9:N0}{s.Coverage,9:P1}{s.TargetService,8:P1}{s.StockToDemand,8:P0}");
+            Console.WriteLine();
+        }
     case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
             foreach (var (name, replaced) in LeadTimeTables.Update(database, asOf).Tables)
@@ -51,6 +83,7 @@ switch (args)
                    qms safety <database.duckdb> <as-of date, yyyy-MM-dd>     (by the classification stored)
                    qms leadtime <database.duckdb> <as-of date, yyyy-MM-dd>   (from the deliveries)
                    qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification, safety stock and lead times stored)
+                   qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data>   (a cut every four weeks; writes nothing)
             """);
         return 2;
 }

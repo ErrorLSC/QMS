@@ -1,0 +1,202 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+
+namespace QMS.Core.Demand;
+
+/// <summary>What the backtest reads: the orders and the master data.</summary>
+public sealed record BacktestData(
+    IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<ItemMaster> Items, IQueryable<ItemCost> Costs,
+    IQueryable<WarehouseItem> WarehouseItems);
+
+/// <summary>The settings the chain runs with at each cut; null for the defaults.</summary>
+public sealed record BacktestSettings(ClassifierParams? Classifier = null, ForecastParams? Forecast = null, SafetyParams? Safety = null)
+{
+    /// <summary>The weeks whose mean demand is the naive forecast to compare with.</summary>
+    public int NaiveWeeks { get; init; } = 13;
+}
+
+/// <summary>
+/// An item at a cut: how it was classified, its forecast, the naive forecast and its actual demand over its lead time,
+/// and whether the forecast and the safety stock covered that demand. <paramref name="ServiceLevel"/> is null where no
+/// safety stock is computed (Single, New, Dormant, Inactive).
+/// </summary>
+public sealed record BacktestRow(
+    DateOnly Cut, string ITEMNUM, string Warehouse, string DemandType, string ActivityLevel, long LeadWeeks, double Forecast, double Naive,
+    double Actual, double? ServiceLevel, double SafetyStock, bool Covered);
+
+/// <summary>
+/// Measures the forecast and the safety stock against what happened: at each cut, the chain runs on the orders up to it
+/// (classification, forecast, safety stock), and its forecast over each item's lead time is set against the demand of
+/// those weeks.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A cut should be a Sunday, so that its week is whole and the lead time starts on the next Monday. An item is measured
+/// at a cut only if its lead time ends within the data, in its last whole week: long lead times are measured at early
+/// cuts only. The lead time counts in weeks begun, as in MRP and the safety stock; the forecast over it is MRP's,
+/// beyond the forecast's weeks its last again.
+/// </para>
+/// <para>
+/// The actual demand is uncapped, and a replaced item's goes where it went at the cut: to the replacement the forecast
+/// was made for. The master data are today's: lead times (IWI), costs and replacement flags (IIM) and replacements (DPS)
+/// were what they were at the cut only as far as they have not changed since.
+/// </para>
+/// <para>
+/// The Python version (ForecastEvaluator) cut once, set the forecast of four weeks against the demand of four weeks that
+/// began with the cut's own, counted it once in the history and once in what came after, and weighed errors, trends and
+/// coverage into a score.
+/// </para>
+/// </remarks>
+public static class Backtest
+{
+    /// <summary>The items measured at <paramref name="cut"/>, from the data up to <paramref name="dataEnd"/>.</summary>
+    /// <param name="classes">The classification at the cut (<see cref="DemandClassification.Of"/>), computed once by the caller.</param>
+    /// <exception cref="ArgumentException">The cut is not a Sunday.</exception>
+    public static IQueryable<BacktestRow> At(
+        BacktestData data, IQueryable<DemandClass> classes, DateOnly cut, DateOnly dataEnd, BacktestSettings? settings = null)
+    {
+        if (cut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {cut} is a {cut.DayOfWeek}.", nameof(cut));
+        BacktestSettings p = settings ?? new();
+        DateOnly week = WeeklyDemand.MondayOf(cut), naiveFrom = week.AddDays(-7 * (p.NaiveWeeks - 1));
+        // The Monday of the last whole week.
+        DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
+        int naiveWeeks = p.NaiveWeeks;
+
+        var leads =
+            from c in classes
+            join w in data.WarehouseItems on new { c.ITEMNUM, c.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into found
+            from w in found.DefaultIfEmpty()
+            let days = w == null ? 0 : w.WLEAD ?? 0
+            let weeks = (int)Math.Max(Math.Ceiling(days / 7.0), 1)
+            where week.AddDays(7 * weeks) <= lastWeek
+            select new LeadWindow(c.ITEMNUM, c.Warehouse, weeks);
+
+        IQueryable<Succession> successors = WeeklyDemand.Successors(data.Lines, data.Replacements, cut);
+        var demand =
+            from l in data.Lines
+            where l.LODTE >= naiveFrom
+            join s in successors on new { l.ITEMNUM, l.Warehouse } equals new { ITEMNUM = s.ITEMNUM_PARENT, s.Warehouse } into found
+            from s in found.DefaultIfEmpty()
+            select new
+            {
+                ITEMNUM = s == null ? l.ITEMNUM : s.Successor,
+                l.Warehouse,
+                Step = l.LODTE < week ? -1 : (l.LODTE.DayNumber - week.DayNumber) / 7, // weeks after the cut's; before it, below 0
+                l.LQORD,
+            };
+
+        var measured =
+            from d in demand
+            join w in leads on new { d.ITEMNUM, d.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
+            group new { d.Step, d.LQORD, w.Weeks } by new { d.ITEMNUM, d.Warehouse } into g
+            select new
+            {
+                g.Key.ITEMNUM,
+                g.Key.Warehouse,
+                Recent = g.Where(x => x.Step <= 0).Sum(x => x.LQORD),
+                Actual = g.Where(x => x.Step >= 1 && x.Step <= x.Weeks).Sum(x => x.LQORD),
+            };
+
+        IQueryable<DemandKind> kinds = classes.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel));
+        IQueryable<LeadDemand> forecast = Mrp.OverLead(DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, p.Forecast), leads);
+        IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, data.WarehouseItems, cut, p.Safety, p.Forecast);
+
+        return
+            from c in classes
+            join w in leads on new { c.ITEMNUM, c.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
+            join f in forecast on new { c.ITEMNUM, c.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into forecasts
+            from f in forecasts.DefaultIfEmpty()
+            join m in measured on new { c.ITEMNUM, c.Warehouse } equals new { m.ITEMNUM, m.Warehouse } into happened
+            from m in happened.DefaultIfEmpty()
+            join s in safeties on new { c.ITEMNUM, c.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into safe
+            from s in safe.DefaultIfEmpty()
+            let within = f == null ? 0 : f.Within
+            let actual = m == null ? 0 : m.Actual
+            let stock = s == null ? 0 : s.DynamicSafetyStock
+            orderby c.ITEMNUM, c.Warehouse
+            select new BacktestRow(
+                cut,
+                c.ITEMNUM,
+                c.Warehouse,
+                c.DemandType,
+                c.ActivityLevel,
+                w.Weeks,
+                within,
+                (m == null ? 0 : m.Recent) / naiveWeeks * w.Weeks,
+                actual,
+                s == null ? null : s.RecommendedServiceLevel,
+                stock,
+                actual <= within + stock);
+    }
+
+    /// <summary>The items measured at each of <paramref name="cuts"/>, one cut after another.</summary>
+    public static DataFrame Run(BacktestData data, IEnumerable<DateOnly> cuts, DateOnly dataEnd, BacktestSettings? settings = null)
+    {
+        List<DataFrame> parts = [];
+        try
+        {
+            foreach (DateOnly cut in cuts)
+            {
+                using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut, settings?.Classifier).ToDataFrame();
+                parts.Add(At(data, classes.AsQueryable<DemandClass>(), cut, dataEnd, settings).ToDataFrame());
+            }
+            return DataFrame.Concat(parts);
+        }
+        finally
+        {
+            foreach (DataFrame part in parts) part.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The measures of <paramref name="rows"/> by demand type and in all: the weighted absolute error of the forecast and of
+    /// the naive one, and the bias, relative to the actual demand; of the items with a safety stock, the share whose
+    /// demand the forecast and the stock covered, against the service level they aimed at, and the stock relative to the
+    /// demand.
+    /// </summary>
+    public static List<BacktestSummary> Summary(IQueryable<BacktestRow> rows)
+    {
+        List<BacktestSummary> types = [.. Measure(rows.Select(r => new Grouped(r.DemandType, r))).OrderBy(s => s.Group)];
+        return [.. types, .. Measure(rows.Select(r => new Grouped("All", r)))];
+    }
+
+    /// <summary>Of the items with a safety stock, the share covered by the service level they aimed at, by the hundredth.</summary>
+    public static List<BacktestSummary> ByServiceLevel(IQueryable<BacktestRow> rows) =>
+        [.. Measure(
+            from r in rows
+            where r.ServiceLevel != null
+            // Service levels have four places: in hundredths, 0.85 is 85 and not 84.999….
+            let band = Math.Floor(Math.Round(r.ServiceLevel!.Value * 10_000) / 100) / 100
+            select new Grouped(band.ToString("0.00"), r)).OrderBy(s => s.Group)];
+
+    /// <summary>The items measured at each cut.</summary>
+    public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>
+        [.. rows.GroupBy(r => r.Cut).Select(g => new { Cut = g.Key, Rows = (long)g.Count() }).OrderBy(c => c.Cut).ToList().Select(c => (c.Cut, c.Rows))];
+
+    private sealed record Grouped(string Group, BacktestRow Row);
+
+    private static IEnumerable<BacktestSummary> Measure(IQueryable<Grouped> rows) =>
+        from x in rows
+        group x.Row by x.Group into g
+        let actual = g.Sum(r => r.Actual)
+        let stocked = g.Where(r => r.ServiceLevel != null)
+        select new BacktestSummary(
+            g.Key,
+            g.Count(),
+            actual,
+            actual > 0 ? g.Sum(r => Math.Abs(r.Forecast - r.Actual)) / actual : null,
+            actual > 0 ? g.Sum(r => r.Forecast - r.Actual) / actual : null,
+            actual > 0 ? g.Sum(r => Math.Abs(r.Naive - r.Actual)) / actual : null,
+            stocked.Count(),
+            stocked.Average(r => (double?)(r.Covered ? 1 : 0)),
+            stocked.Average(r => r.ServiceLevel),
+            actual > 0 ? stocked.Sum(r => r.SafetyStock) / actual : null);
+}
+
+/// <summary>
+/// The measures of a group of backtest rows. Errors and stock are relative to the group's actual demand: WAPE is the sum
+/// of absolute errors over it, Bias the sum of errors (above 0: too much forecast).
+/// </summary>
+public sealed record BacktestSummary(
+    string Group, long Rows, double Actual, double? Wape, double? Bias, double? NaiveWape, long Stocked, double? Coverage, double? TargetService,
+    double? StockToDemand);

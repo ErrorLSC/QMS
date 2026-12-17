@@ -7,9 +7,9 @@ namespace QMS.Core.LeadTime;
 
 /// <summary>What one run of the lead-time analysis did to each of its tables, in the order they are written.</summary>
 public sealed record LeadTimeRun(
-    Replacement Transport, Replacement Prepare, Replacement Preferences, Replacement Behaviors, Replacement Profiles, Replacement Smart)
+    TableReplacement Transport, TableReplacement Prepare, TableReplacement Preferences, TableReplacement Behaviors, TableReplacement Profiles, TableReplacement Smart)
 {
-    public IEnumerable<(string Table, Replacement Replaced)> Tables =>
+    public IEnumerable<(string Table, TableReplacement Replaced)> Tables =>
     [
         (LeadTimeTables.Transport, Transport), (LeadTimeTables.Prepare, Prepare), (LeadTimeTables.Preferences, Preferences),
         (LeadTimeTables.Behaviors, Behaviors), (LeadTimeTables.Profiles, Profiles), (LeadTimeTables.Smart, Smart),

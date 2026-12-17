@@ -5,7 +5,7 @@ using Pl = Polars.CSharp.Polars;
 namespace QMS.Core.Changes;
 
 /// <summary>What <see cref="TableWriter.Replace"/> did: the rows written, and of them those new and changed; the rows gone.</summary>
-public sealed record Replacement(long Rows, long New, long Changed, long Removed);
+public sealed record TableReplacement(long Rows, long New, long Changed, long Removed);
 
 /// <summary>
 /// Brings tables up to date. <see cref="Update"/> inserts and updates rows, never deletes them: columns the incoming rows
@@ -47,9 +47,9 @@ public sealed class TableWriter(DuckDbAdbc database)
     /// </summary>
     /// <param name="rules">How the rows are compared with those they replace, for the count only.</param>
     /// <returns>How the new rows differ from the old.</returns>
-    public Replacement Replace(string table, DataFrame incoming, DeltaRules rules)
+    public TableReplacement Replace(string table, DataFrame incoming, DeltaRules rules)
     {
-        Replacement? replaced = null;
+        TableReplacement? replaced = null;
         Atomically(() =>
         {
             using DataFrame existing = database.Query($"SELECT * FROM {Sql.Name(table)}");
