@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Changes;
 using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 
@@ -213,29 +214,65 @@ public sealed class LeadTimeTests : IDisposable
         Assert.True(differing.Count == 0, $"{computed.Count} computed, {latest.Count} stored last, {differing.Count} differ:\n" + string.Join("\n", differing.Take(8)));
     }
 
+    private static readonly (string Table, string[] Key)[] Tables =
+    [
+        (LeadTimeTables.Transport, ["VendorCode", "TransportMode", "Warehouse"]), (LeadTimeTables.Prepare, ["ITEMNUM", "VendorCode", "Warehouse"]),
+        (LeadTimeTables.Preferences, ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"]),
+        (LeadTimeTables.Behaviors, ["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"]),
+        (LeadTimeTables.Profiles, ["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"]),
+        (LeadTimeTables.Smart, ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"]),
+    ];
+
     /// <summary>
-    /// A run writes what differs, and a second nothing; the freight charges in the transport stats are fitted again
-    /// (12 change), their sample counts become the shipments' again (15 rows).
+    /// A run replaces the rows Python left: those of modes, items and vendors that no longer come out go (117 preferences,
+    /// the smart lead times on them; 10 behaviors and their profiles, 2 prepare stats and a preference of items whose
+    /// deliveries are no longer in the history), the freight charges stay on their routes, and every row is dated the
+    /// as-of day. A second run changes nothing.
     /// </summary>
     [WarehouseFact]
-    public void The_tables_are_updated_once()
+    public void A_run_replaces_the_rows_python_left()
     {
         using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame before = warehouse.Query("SELECT count(CostPerKg) AS costs, sum(CostPerKg) AS total FROM VENDOR_TRANSPORT_STATS");
-        DateTime at = new(2026, 12, 17, 23, 0, 0);
 
-        using (LeadTimeRun first = LeadTimeTables.Update(warehouse, AsOf, at))
+        LeadTimeRun first = LeadTimeTables.Update(warehouse, AsOf);
+        Assert.Equal(
+            [(111L, 0L), (3024, 2), (3092, 117), (3082, 11), (3082, 11), (3092, 118)],
+            first.Tables.Select(t => (t.Replaced.Rows, t.Replaced.Removed)));
+        Assert.Equal((0L, 16L), (first.Transport.New, first.Transport.Changed)); // the shipments' counts, and the fits that come out better
+
+        using (DataFrame costs = warehouse.Query($"SELECT count(CostPerKg) AS costs FROM {LeadTimeTables.Transport}"))
+            Assert.Equal(16L, costs["costs"][0]);
+        foreach (var (table, _) in Tables)
         {
-            Assert.Equal((15L, 0L), (first.Transport.Changed.Height, first.Behaviors.Changed.Height)); // the sample counts; the behavior as stored
-            Assert.Equal((0L, 12L), (first.Freight.New.Height, first.Freight.Changed.Height)); // the fits that come out better
+            using DataFrame dates = warehouse.Query($"SELECT DISTINCT LastUpdated FROM {table}");
+            Assert.Equal([AsOf], dates.AsQueryable<Dated>().ToList().Select(d => d.LastUpdated));
         }
-        using (LeadTimeRun second = LeadTimeTables.Update(warehouse, AsOf, at.AddHours(1)))
-            Assert.Equal((0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
-                (second.Transport.New.Height, second.Transport.Changed.Height, second.Prepare.New.Height, second.Prepare.Changed.Height,
-                 second.Preferences.New.Height, second.Preferences.Changed.Height, second.Smart.New.Height, second.Smart.Changed.Height));
 
-        using DataFrame after = warehouse.Query("SELECT count(CostPerKg) AS costs FROM VENDOR_TRANSPORT_STATS");
-        Assert.Equal(before["costs"][0], after["costs"][0]);
+        LeadTimeRun second = LeadTimeTables.Update(warehouse, AsOf);
+        Assert.All(second.Tables, t => Assert.Equal((0L, 0L, 0L), (t.Replaced.New, t.Replaced.Changed, t.Replaced.Removed)));
+    }
+
+    private sealed record Dated(DateOnly LastUpdated);
+
+    /// <summary>The tables hang on the deliveries alone: after a run on an earlier day, a run comes out as it does alone.</summary>
+    [WarehouseFact]
+    public void A_run_does_not_hang_on_earlier_runs()
+    {
+        using DuckDbAdbc once = Warehouse();
+        string path = Path.Combine(_folder, "twice.duckdb");
+        File.Copy(Path.Combine(_folder, "warehouse.duckdb"), path);
+        using var twice = new DuckDbAdbc(path);
+
+        LeadTimeTables.Update(twice, AsOf.AddDays(-60));
+        LeadTimeTables.Update(twice, AsOf);
+        LeadTimeTables.Update(once, AsOf);
+
+        foreach (var (table, key) in Tables)
+        {
+            using DataFrame alone = once.Query($"SELECT * FROM {table}"), after = twice.Query($"SELECT * FROM {table}");
+            using TableDelta delta = TableDelta.Between(after, alone, new(key), default, "");
+            Assert.True((delta.New.Height, delta.Changed.Height, alone.Height) == (0, 0, after.Height), $"{table}: {delta.New.Height} new, {delta.Changed.Height} changed, {alone.Height} against {after.Height} rows");
+        }
     }
 
     /// <summary>The delivery behavior Python stored on the last day of the data, computed again from the deliveries.</summary>

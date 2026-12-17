@@ -57,6 +57,19 @@ public sealed class TableWriterTests : IDisposable
     private static readonly string[] Untouched = ["a|1|kept|2025-01-01", "b|2|kept|2025-01-01", "c|null|kept|2025-01-01"];
 
     [Fact]
+    public void A_replacement_puts_the_rows_in_place_of_all_and_counts_what_differs()
+    {
+        using DataFrame incoming = Frame(("a", 1), ("b", 3), ("d", 4));
+        Replacement replaced = _writer.Replace("T", incoming, Rules);
+
+        // a only by its date (excluded): the same; b changed; c gone; d new. Note was not given: its default.
+        Assert.Equal(new Replacement(3, 1, 1, 1), replaced);
+        Assert.Equal(["a|1|by default|2025-07-18", "b|3|by default|2025-07-18", "d|4|by default|2025-07-18"], Table());
+        Assert.Empty(Log());
+        Assert.DoesNotContain("__qms_stage", Tables());
+    }
+
+    [Fact]
     public void Rows_are_updated_and_inserted_and_changes_logged()
     {
         Update(Morning, ("d", 4), ("a", 10), ("b", 2), ("c", 3));

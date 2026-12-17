@@ -81,8 +81,8 @@ public static class Mrp
     /// </summary>
     /// <remarks>
     /// Of the vendor's modes, the one of the least rank in <paramref name="preferences"/> (none ranks last); on a tie, as
-    /// old preference rows that were never deleted make them, the latest updated, then by name: Python took the first in
-    /// the table's order. The lead time counts in whole weeks, rounded down, one at least; an item of 0 days has none.
+    /// old preference rows that Python never deleted made them, the latest updated, then by name: Python took the first in
+    /// the table's order. Preferences written as a snapshot (<see cref="LeadTimeTables"/>) have no ties. The lead time counts in whole weeks, rounded down, one at least; an item of 0 days has none.
     /// </remarks>
     public static IQueryable<MrpOrder> WithSmartLeadTimes(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ForecastWeek> forecast,

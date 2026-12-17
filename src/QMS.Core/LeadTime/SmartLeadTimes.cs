@@ -25,7 +25,7 @@ public static class SmartLeadTimes
     /// there was: SMART (both measured, level 0), SEMI_SMART_STATIC (prepare time measured, transport time set by hand,
     /// 1), MISSING_TRANSPORT (prepare time only, 2), FALLBACK_WLEAD (no prepare time, 3).
     /// </para>
-    /// <para>As Python, from the tables as they are, older rows included.</para>
+    /// <para>Python read the tables as they were, older rows included; <see cref="LeadTimeTables"/> passes this run's rows.</para>
     /// </remarks>
     public static IQueryable<SmartLeadTime> Of(
         IQueryable<TransportPreference> preferences, IQueryable<PrepareStats> prepare, IQueryable<TransportStats> transport,

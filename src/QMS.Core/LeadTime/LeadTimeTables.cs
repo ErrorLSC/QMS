@@ -5,29 +5,27 @@ using QMS.Core.Storage;
 
 namespace QMS.Core.LeadTime;
 
-/// <summary>What one run of the lead-time analysis wrote to each of its tables.</summary>
+/// <summary>What one run of the lead-time analysis did to each of its tables, in the order they are written.</summary>
 public sealed record LeadTimeRun(
-    TableDelta Transport, TableDelta Prepare, TableDelta Preferences, TableDelta Behaviors, TableDelta Profiles, TableDelta Smart, TableDelta Freight)
-    : IDisposable
+    Replacement Transport, Replacement Prepare, Replacement Preferences, Replacement Behaviors, Replacement Profiles, Replacement Smart)
 {
-    /// <summary>The tables in the order they were written, with what was written to each.</summary>
-    public IEnumerable<(string Table, TableDelta Delta)> Tables =>
+    public IEnumerable<(string Table, Replacement Replaced)> Tables =>
     [
         (LeadTimeTables.Transport, Transport), (LeadTimeTables.Prepare, Prepare), (LeadTimeTables.Preferences, Preferences),
-        (LeadTimeTables.Behaviors, Behaviors), (LeadTimeTables.Profiles, Profiles), (LeadTimeTables.Smart, Smart), (LeadTimeTables.Transport + " (freight)", Freight),
+        (LeadTimeTables.Behaviors, Behaviors), (LeadTimeTables.Profiles, Profiles), (LeadTimeTables.Smart, Smart),
     ];
-
-    public void Dispose()
-    {
-        foreach (var (_, delta) in Tables) delta.Dispose();
-    }
 }
 
 /// <summary>
 /// The tables of the lead-time analysis: VENDOR_TRANSPORT_STATS (with the freight charges), ITEM_PREPARE_LT_STATS,
-/// ITEM_TRANSPORT_PREFERENCE, ITEM_DELIVERY_BEHAVIOR_STATS, ITEM_BATCH_PROFILE and ITEM_SMART_LEADTIME. Rows are inserted
-/// and updated, never deleted, as Python wrote them; they have no log.
+/// ITEM_TRANSPORT_PREFERENCE, ITEM_DELIVERY_BEHAVIOR_STATS, ITEM_BATCH_PROFILE and ITEM_SMART_LEADTIME. Each is a
+/// snapshot of the deliveries up to a day, replaced on each run; they have no log.
 /// </summary>
+/// <remarks>
+/// Python upserted these tables and never deleted a row, and its transport stats read the table they then wrote: what
+/// they held hung on the days and the order of earlier runs, and rows of modes, items and vendors that no longer came out
+/// stayed (and were picked by the dynamic MRP on a tie). Here they hang on the deliveries alone.
+/// </remarks>
 public static class LeadTimeTables
 {
     public const string Transport = "VENDOR_TRANSPORT_STATS", Prepare = "ITEM_PREPARE_LT_STATS", Preferences = "ITEM_TRANSPORT_PREFERENCE",
@@ -36,75 +34,73 @@ public static class LeadTimeTables
     private static readonly string[] Updated = ["LastUpdated"];
 
     /// <summary>
-    /// Analyses the deliveries up to <paramref name="asOf"/> and writes what differs, in one transaction, each step reading
-    /// the tables as the steps before left them, in Python's order: transport stats (from themselves as they were),
-    /// prepare stats, transport preferences, delivery behavior, batch profiles (from the behavior table), the smart lead
-    /// times from the first three and the vendors' lead times, and the freight charges, into the transport stats' CostPerKg
-    /// and BaseCharge only. A row that comes out the same keeps its LastUpdated.
+    /// Analyses the deliveries up to <paramref name="asOf"/> and puts the results in place of the tables' rows, all in one
+    /// transaction: the transport stats, their mode correction by no earlier stats (on the warehouse's deliveries it comes
+    /// out the same with Python's), with the freight charges fitted to the routes; the prepare stats; the transport
+    /// preferences and the delivery behavior by these transport stats; the batch profiles from this behavior; and the smart
+    /// lead times from the three and the vendors' lead times. Every row is dated <paramref name="asOf"/>.
     /// </summary>
-    /// <param name="changedAt">See <see cref="TableDelta.Between"/>.</param>
-    public static LeadTimeRun Update(DuckDbAdbc database, DateOnly asOf, DateTime changedAt)
+    public static LeadTimeRun Update(DuckDbAdbc database, DateOnly asOf)
     {
         LeadTimeRun? run = null;
         database.InTransaction(() =>
         {
-            var writer = new TableWriter(database);
             using DataFrame deliveries = database.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW");
             IQueryable<Delivery> delivered = deliveries.AsQueryable<Delivery>();
 
-            TableDelta transport;
-            using (DataFrame previous = database.Query($"SELECT * FROM {Transport}"))
-            using (DataFrame stats = TransportLeadTimes.Of(delivered, previous.AsQueryable<TransportStats>(), asOf)
-                .Select(s => new
-                {
-                    s.VendorCode, s.TransportMode, s.Warehouse, s.MeanTransportLeadTime, s.TransportLeadTimeStd, s.ModeTransportLeadTime,
-                    s.Q60TransportLeadTime, s.Q90TransportLeadTime, s.SmoothedTransportLeadTime, s.SampleCount, s.LastUpdated,
-                })
-                .ToDataFrame())
-                transport = writer.Update(Transport, stats, new(["VendorCode", "TransportMode", "Warehouse"], Excluded: Updated), changedAt, "Transport lead time analysed");
+            using DataFrame shipped = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf).ToDataFrame();
+            IQueryable<TransportStats> stats = shipped.AsQueryable<TransportStats>();
+            using DataFrame prepared = PrepareLeadTimes.Of(delivered, asOf).ToDataFrame();
+            using DataFrame preferred = TransportPreferences.Of(delivered, stats, asOf).ToDataFrame();
+            using DataFrame behaved = DeliveryBehaviors.Of(delivered, stats, asOf).ToDataFrame();
+            using DataFrame profiles = DeliveryBehaviors.Profiles(behaved.AsQueryable<DeliveryBehavior>(), asOf).ToDataFrame();
 
-            TableDelta prepare;
-            using (DataFrame stats = PrepareLeadTimes.Of(delivered, asOf).ToDataFrame())
-                prepare = writer.Update(Prepare, stats, new(["ITEMNUM", "VendorCode", "Warehouse"], Excluded: Updated), changedAt, "Prepare lead time analysed");
-
-            TableDelta preferences;
-            using (DataFrame stats = database.Query($"SELECT * FROM {Transport}"))
-            using (DataFrame found = TransportPreferences.Of(delivered, stats.AsQueryable<TransportStats>(), asOf).ToDataFrame())
-                preferences = writer.Update(
-                    Preferences, found, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated), changedAt, "Transport preference analysed");
-
-            TableDelta behaviors;
-            using (DataFrame stats = database.Query($"SELECT * FROM {Transport}"))
-            using (DataFrame found = DeliveryBehaviors.Of(delivered, stats.AsQueryable<TransportStats>(), asOf).ToDataFrame())
-                behaviors = writer.Update(
-                    Behaviors, found, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated), changedAt, "Delivery behavior analysed");
-
-            TableDelta profiles;
-            using (DataFrame behaved = database.Query($"SELECT * FROM {Behaviors}"))
-            using (DataFrame found = DeliveryBehaviors.Profiles(behaved.AsQueryable<DeliveryBehavior>(), asOf).ToDataFrame())
-                profiles = writer.Update(
-                    Profiles, found, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated), changedAt, "Batch profile analysed");
-
-            using DataFrame preferred = database.Query($"SELECT * FROM {Preferences}"), prepared = database.Query($"SELECT * FROM {Prepare}");
-            using DataFrame shipped = database.Query($"SELECT * FROM {Transport}");
             using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
             using DataFrame smart = SmartLeadTimes.Of(
-                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), shipped.AsQueryable<TransportStats>(),
-                vendors.AsQueryable<VendorLeadTime>(), asOf).ToDataFrame();
-            TableDelta smartDelta = writer.Update(
-                Smart, smart, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated), changedAt, "Smart lead time analysed");
+                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), stats, vendors.AsQueryable<VendorLeadTime>(), asOf).ToDataFrame();
 
             using DataFrame invoices = database.Query("SELECT * FROM PO_FREIGHT_CHARGE"), rates = database.Query("SELECT * FROM MULTICURRENCY");
             using DataFrame codes = database.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
-            // A route whose global code has no vendor code has no row to go in.
-            using DataFrame charges = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>())
-                .Where(f => f.VendorCode != null)
-                .Select(f => new { VendorCode = f.VendorCode!, f.TransportMode, f.Warehouse, f.BaseCharge, f.CostPerKg })
+            using DataFrame transport = WithFreight(
+                stats, FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>()), asOf)
                 .ToDataFrame();
-            TableDelta freight = writer.Update(Transport, charges, new(["VendorCode", "TransportMode", "Warehouse"]), changedAt, "Freight charge fitted");
 
-            run = new(transport, prepare, preferences, behaviors, profiles, smartDelta, freight);
+            var writer = new TableWriter(database);
+            run = new(
+                writer.Replace(Transport, transport, new(["VendorCode", "TransportMode", "Warehouse"], Excluded: Updated)),
+                writer.Replace(Prepare, prepared, new(["ITEMNUM", "VendorCode", "Warehouse"], Excluded: Updated)),
+                writer.Replace(Preferences, preferred, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated)),
+                writer.Replace(Behaviors, behaved, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated)),
+                writer.Replace(Profiles, profiles, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated)),
+                writer.Replace(Smart, smart, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated)));
         });
         return run!;
+    }
+
+    /// <summary>
+    /// The transport stats with the freight charges of their routes, and a row of its own for each route fitted that has
+    /// no stats. A route whose global code has no vendor code has no row to go in.
+    /// </summary>
+    public static IQueryable<TransportStats> WithFreight(IQueryable<TransportStats> stats, IQueryable<FreightFit> charges, DateOnly asOf)
+    {
+        IQueryable<FreightFit> routed = charges.Where(f => f.VendorCode != null);
+
+        IQueryable<TransportStats> charged =
+            from s in stats
+            join f in routed on new { s.VendorCode, s.TransportMode, s.Warehouse } equals new { VendorCode = f.VendorCode!, f.TransportMode, f.Warehouse } into fitted
+            from f in fitted.DefaultIfEmpty()
+            select new TransportStats(
+                s.VendorCode, s.TransportMode, s.Warehouse, s.MeanTransportLeadTime, s.TransportLeadTimeStd, s.ModeTransportLeadTime,
+                s.Q60TransportLeadTime, s.Q90TransportLeadTime, s.SmoothedTransportLeadTime, s.SampleCount,
+                f == null ? null : f.CostPerKg, f == null ? null : f.BaseCharge, s.LastUpdated);
+
+        IQueryable<TransportStats> alone =
+            from f in routed
+            join s in stats on new { VendorCode = f.VendorCode!, f.TransportMode, f.Warehouse } equals new { s.VendorCode, s.TransportMode, s.Warehouse } into found
+            from s in found.DefaultIfEmpty()
+            where s == null
+            select new TransportStats(f.VendorCode!, f.TransportMode, f.Warehouse, null, null, null, null, null, null, null, f.CostPerKg, f.BaseCharge, asOf);
+
+        return charged.Concat(alone).OrderBy(s => s.VendorCode).ThenBy(s => s.TransportMode).ThenBy(s => s.Warehouse);
     }
 }
