@@ -61,6 +61,7 @@ switch (args)
                     ("Steady", new() { ForecastMethod = "Steady Demand" }),
                     ("Median", new() { ForecastMethod = "Steady Demand", Forecast = new() { SteadyQuantile = 0.5 } }),
                     ("Croston", new() { ForecastMethod = "Intermittent Demand" }),
+                    ("TSB", new() { ForecastMethod = DemandForecast.Tsb, Forecast = new() { TsbBeta = 0.2 } }),
                     ("Burst", new() { ForecastMethod = "Burst Demand" }),
                     ("Trend", new() { ForecastMethod = "Trended Demand" }),
                     ("Season", new() { ForecastMethod = "Seasonal Demand" }),
@@ -68,7 +69,7 @@ switch (args)
                 ];
                 List<MethodScore> scores = Backtest.CompareMethods(data, cuts, dataEnd, methods);
                 string[] names = [.. scores.Select(s => s.Method).Distinct()];
-                Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}. Each method forecasts every item (Steady: weighted 0.6 quantile; Median: 0.5;");
+                Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}. Each method forecasts every item (Steady: weighted 0.6 quantile; Median: 0.5; TSB: beta 0.2;");
                 Console.WriteLine("Mean: weighted mean; Naive: mean of the last 13 weeks). By each item's own type, Dormant and Inactive apart (idle).\n");
                 foreach (var (title, measure) in new (string, Func<MethodScore, double?>)[] { ("WAPE", s => s.Wape), ("Bias", s => s.Bias) })
                 {

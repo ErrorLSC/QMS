@@ -9,6 +9,9 @@ namespace QMS.Core.Demand;
 /// </summary>
 internal sealed record CrostonFit(string ITEMNUM, string Warehouse, double Size, double Interval, long Demands, double? SizeDeviation);
 
+/// <summary>The smoothed share of an item's weeks with demand, by TSB (see <see cref="Croston.Probabilities"/>).</summary>
+internal sealed record DemandProbability(string ITEMNUM, string Warehouse, double Probability);
+
 internal static class Croston
 {
     /// <summary>The fit of each item with a week of demand; the weeks of an item start with its first order.</summary>
@@ -47,4 +50,17 @@ internal static class Croston
             group new { Size = weight * d.Quantity, Interval = weight * ((d.Before ?? o.WeeksAgo + 1) - d.WeeksAgo), d.Deviation } by new { d.ITEMNUM, d.Warehouse } into g
             select new CrostonFit(g.Key.ITEMNUM, g.Key.Warehouse, g.Sum(x => x.Size), g.Sum(x => x.Interval), g.Count(), g.Max(x => x.Deviation));
     }
+
+    /// <summary>
+    /// The probability of demand in a week by Teunter, Syntetos and Babai (TSB): smoothed every week, with demand or not,
+    /// so that it falls through weeks without demand, where Croston's interval waits for the next demand. Starting at 1
+    /// in the item's first week (that of its first order), each later week moves it <paramref name="beta"/> of the way to
+    /// 1 or 0.
+    /// </summary>
+    public static IQueryable<DemandProbability> Probabilities(IQueryable<DemandWeek> weeks, double beta) =>
+        from w in weeks
+        let key = new { w.ITEMNUM, w.Warehouse }
+        let first = w.WeeksAgo == w.WeeksAgo.Max().Over(key)
+        group (first ? 1 : w.Quantity > 0 ? beta : 0) * Math.Pow(1 - beta, w.WeeksAgo) by key into g
+        select new DemandProbability(g.Key.ITEMNUM, g.Key.Warehouse, g.Sum());
 }

@@ -76,6 +76,19 @@ public sealed class DemandForecastTests : IDisposable
     }
 
     [Fact]
+    public void Tsb_lets_the_forecast_fall_through_weeks_without_demand()
+    {
+        // 10, 0, 10, then four weeks without: the probability starts at 1, falls by a tenth each week, and rises a tenth of
+        // the way to 1 in the week of the second demand. The size is 10 throughout.
+        double probability = Math.Pow(0.9, 4) * (Math.Pow(0.9, 2) * 1 + 0.1);
+        double[] tsb = Series(Forecast(DemandForecast.Tsb, [10, 0, 10, 0, 0, 0, 0]));
+
+        Assert.Equal(Math.Round(10 * probability, 2), tsb[0]); // the series in cents
+        // Croston waits for the next demand: 10 every 2 weeks, whatever came since.
+        Assert.True(Series(Forecast("Intermittent Demand", [10, 0, 10, 0, 0, 0, 0]))[0] > 10 * probability);
+    }
+
+    [Fact]
     public void Intermittent_demand_capped_to_nothing_is_a_whole_zero()
     {
         ItemForecast found = Forecast("Intermittent Demand", [10, .. Enumerable.Repeat(0.0, 39)]);

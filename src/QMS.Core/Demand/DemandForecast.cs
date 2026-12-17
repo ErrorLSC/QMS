@@ -43,11 +43,17 @@ public sealed record ForecastParams
 
     /// <summary>The smoothing of Croston's method for intermittent demand.</summary>
     public double IntermittentAlpha { get; init; } = 0.1;
+
+    /// <summary>The smoothing of the probability of demand in TSB's method, each week.</summary>
+    public double TsbBeta { get; init; } = 0.1;
 }
 
 public static class DemandForecast
 {
     public const string Empty = "empty", ColdStart = "cold_start";
+
+    /// <summary>A method no demand type has yet: TSB, Croston's size times the probability of demand (see <see cref="Croston.Probabilities"/>).</summary>
+    public const string Tsb = "TSB";
 
     private sealed record Ahead(int Step, int WeekOfYear);
 
@@ -146,7 +152,8 @@ public static class DemandForecast
 
         var croston =
             from c in Croston.Of(capped, alpha)
-            select new { c.ITEMNUM, c.Warehouse, Level = (1 - alpha / 2) * c.Size / c.Interval };
+            join q in Croston.Probabilities(capped, p.TsbBeta) on new { c.ITEMNUM, c.Warehouse } equals new { q.ITEMNUM, q.Warehouse }
+            select new { c.ITEMNUM, c.Warehouse, Level = (1 - alpha / 2) * c.Size / c.Interval, Tsb = q.Probability * c.Size };
 
         var byWeekOfYear =
             from w in capped
@@ -182,6 +189,7 @@ public static class DemandForecast
                 Level = model == Empty || model == ColdStart ? null
                     : model == "Steady Demand" ? (double?)t.Level
                     : model == "Intermittent Demand" ? (c == null ? null : (double?)c.Level)
+                    : model == Tsb ? (c == null ? null : (double?)c.Tsb)
                     : model == "Burst Demand" ? s.Burst
                     : s.Mean,
                 Slope = s == null ? 0 : s.Slope,
