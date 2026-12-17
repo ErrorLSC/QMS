@@ -1,6 +1,7 @@
 using System.Globalization;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
+using QMS.Core.Eta;
 using QMS.Core.LeadTime;
 using Polars.CSharp.Linq;
 using QMS.Core.Storage;
@@ -100,6 +101,13 @@ switch (args)
                 Console.WriteLine($"{s.Group,-22}{s.Rows,8:N0}{s.Actual,12:N0}{s.Wape,8:P0}{s.Bias,8:P0}{s.NaiveWape,8:P0}{s.Stocked,9:N0}{s.Coverage,9:P1}{s.TargetService,8:P1}{s.StockToDemand,8:P0}");
             Console.WriteLine();
         }
+    case ["eta", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
+        using (var database = new DuckDbAdbc(path))
+        {
+            TableReplacement replaced = EtaTable.Update(database, asOf);
+            Console.WriteLine($"{EtaTable.Name}: {replaced.Rows:N0} rows, {replaced.New:N0} new, {replaced.Changed:N0} changed; {replaced.Removed:N0} removed.");
+        }
+        return 0;
     case ["leadtime", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
             foreach (var (name, replaced) in LeadTimeTables.Update(database, asOf).Tables)
@@ -113,6 +121,7 @@ switch (args)
                    qms safety <database.duckdb> <as-of date, yyyy-MM-dd>     (by the classification stored)
                    qms leadtime <database.duckdb> <as-of date, yyyy-MM-dd>   (from the deliveries)
                    qms mrp <database.duckdb> <as-of date, yyyy-MM-dd>        (by the classification, safety stock and lead times stored)
+                   qms eta <database.duckdb> <as-of date, yyyy-MM-dd>        (the open PO lines, by the lead times stored)
                    qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods]   (a cut every four weeks; writes nothing)
             """);
         return 2;

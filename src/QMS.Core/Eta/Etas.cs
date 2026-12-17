@@ -1,0 +1,263 @@
+using System.Globalization;
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.LeadTime;
+
+namespace QMS.Core.Eta;
+
+/// <summary>
+/// An open PO line, from PO_INTRANSIT_RAW. <paramref name="InvoiceDate"/> is the shipment's invoice date once shipped
+/// (<paramref name="InTransitQty"/> above 0), before that the date the vendor gave, if any, as the comment says.
+/// </summary>
+public sealed record OpenLine(
+    string PONUM, string POLINE, string ITEMNUM, string Warehouse, string VendorCode, double OrderedQty, double RemainingQty, double InTransitQty,
+    DateOnly POEntryDate, DateOnly? InvoiceDate, string TransportMode, string? Comment);
+
+/// <summary>A row of PO_ETA_RECOMMENDATION: when (part of) an open PO line is expected, and how that was found.</summary>
+public sealed record EtaRow(
+    string ITEMNUM, string Warehouse, string PONUM, string POLINE, string VendorCode, string TransportMode, double InTransitQty, DateOnly ETA_Date,
+    string ETA_Week, string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex,
+    string? IsFinalBatch, string ETA_Overdue);
+
+/// <summary>What the ETAs are computed from.</summary>
+public sealed record EtaData(
+    IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
+    IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries);
+
+public static class Etas
+{
+    public const string Confirmed = "ConfirmedDate", Shipped = "TransportEstimatedDate", Single = "SimulatedSingle", StaticLead = "StaticWLEAD",
+        Tail = "TailBatchSimulated", TailSelfBoot = "TailBatchSimulated_FB_SelfBoot", TailDefault = "TailBatchSimulated_FB_Default";
+
+    /// <summary>The days a shipment by a fast mode (air, courier) takes at most: one out longer is at sea.</summary>
+    public const int FastDays = 14;
+
+    private const string Overdue = "ETA overdue! Contact supplier.";
+
+    private sealed record Draft(
+        string ITEMNUM, string Warehouse, string PONUM, string POLINE, string VendorCode, string TransportMode, double InTransitQty, DateOnly ETA_Date,
+        string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex, string? IsFinalBatch);
+
+    private sealed record Step(int Index);
+
+    /// <summary>
+    /// The ETA of each open line as of <paramref name="asOf"/>, by what is known of it, in this order:
+    /// </summary>
+    /// <remarks>
+    /// <list type="number">
+    /// <item>Confirmed (the comment says DELIVERY DATE CONFIRMED or ESTIMATED DELIVERY DATE): the date the vendor gave; an
+    /// overdue one says so in the comment.</item>
+    /// <item>Shipped (some in transit): the invoice date and the vendor's 60th percentile transport time by the mode,
+    /// else the vendor's transport time as set by hand (VENDOR_MASTER), else 7 days (<c>Fallback_TransportUsed</c>). A
+    /// fast shipment out more than <see cref="FastDays"/> days is put down to the sea.</item>
+    /// <item>Split in progress (some received, some left): the rest in the batches the delivery behavior predicts, the
+    /// first an interval after the line's last invoice, each adding the transport time. Without a behavior, one batch
+    /// after the interval of the line's other shipments, or after 7 days.</item>
+    /// <item>Likely split (none received, the item batch-prone): the batches of the profile from the PO date.</item>
+    /// <item>Else single: the PO date and the smart lead time's 60th percentile, else IWI's lead time (StaticWLEAD).</item>
+    /// </list>
+    /// <para>
+    /// Days are whole, the fraction cut off. A week is the ISO week, as 2025-29W; an ETA is overdue in a week before
+    /// that of <paramref name="asOf"/>.
+    /// </para>
+    /// </remarks>
+    public static IQueryable<EtaRow> Of(EtaData data, DateOnly asOf)
+    {
+        DateOnly monday = WeeklyDemand.MondayOf(asOf); // an ETA before the week of the as-of date is overdue
+        DateOnly today = asOf;
+
+        var prepared =
+            from l in data.Lines
+            join s in data.Smart on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into smart
+            from s in smart.DefaultIfEmpty()
+            join w in data.WarehouseItems on new { l.ITEMNUM, l.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
+            from w in items.DefaultIfEmpty()
+            join b in data.Profiles on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { b.ITEMNUM, b.Warehouse, b.VendorCode, b.TransportMode } into profiled
+            from b in profiled.DefaultIfEmpty()
+            join h in data.Behaviors on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { h.ITEMNUM, h.Warehouse, h.VendorCode, h.TransportMode } into behaved
+            from h in behaved.DefaultIfEmpty()
+            join t in data.Transport on new { l.VendorCode, l.TransportMode, l.Warehouse } equals new { t.VendorCode, t.TransportMode, t.Warehouse } into shipped
+            from t in shipped.DefaultIfEmpty()
+            join v in data.Vendors on new { l.VendorCode, l.TransportMode } equals new { v.VendorCode, v.TransportMode } into set
+            from v in set.DefaultIfEmpty()
+            let comment = (l.Comment ?? "").ToUpper()
+            let smartLead = s == null ? null : s.Q60LeadTime
+            let measured = t == null ? null : t.Q60TransportLeadTime
+            select new
+            {
+                l.PONUM,
+                l.POLINE,
+                Base = l.POLINE.Split('-')[0],
+                l.ITEMNUM,
+                l.Warehouse,
+                l.VendorCode,
+                l.TransportMode,
+                l.OrderedQty,
+                l.RemainingQty,
+                l.InTransitQty,
+                l.POEntryDate,
+                l.InvoiceDate,
+                l.Comment,
+                Lead = smartLead ?? (w == null ? null : (double?)w.WLEAD),
+                FallbackTotal = smartLead == null ? "Y" : "N",
+                Count = b == null ? null : (long?)b.PredictedBatchCount,
+                Interval = b == null ? null : (double?)b.PredictedBatchIntervalDays,
+                TailRate = b == null ? null : (double?)b.PredictedTailQtyRate,
+                MaxBatch = h == null ? null : (double?)h.MaxSingleBatchQty,
+                // A batch's transport: measured, else set by hand, else the most of the mode's usual days.
+                TransportDays = measured != null ? (int)measured.Value
+                    : v != null ? (int)v.TransportLeadTimeDays
+                    : l.TransportMode == TransportModes.Air ? 14 : l.TransportMode == TransportModes.Courier || l.TransportMode == TransportModes.Truck ? 7
+                    : l.TransportMode == TransportModes.Train ? 10 : 14,
+                Case = comment == "DELIVERY DATE CONFIRMED" || comment == "ESTIMATED DELIVERY DATE" ? 1
+                    : l.InTransitQty > 0 ? 2
+                    : l.RemainingQty > 0 && l.RemainingQty < l.OrderedQty ? 3
+                    : b != null && b.IsBatchProne == "Y" ? 4
+                    : 5,
+            };
+
+        IQueryable<Draft> confirmed =
+            from p in prepared
+            where p.Case == 1 && p.InvoiceDate != null
+            select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.InvoiceDate!.Value,
+                Confirmed, null, null, p.Comment ?? "", 0, null);
+
+        var atSea =
+            from p in prepared
+            where p.Case == 2 && p.InvoiceDate != null
+            let fast = p.TransportMode == TransportModes.Air || p.TransportMode == TransportModes.Courier || p.TransportMode == "International Truck"
+            select new
+            {
+                p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.InTransitQty, Invoiced = p.InvoiceDate!.Value,
+                Mode = fast && today.DayNumber - p.InvoiceDate!.Value.DayNumber > FastDays ? TransportModes.Vessel : p.TransportMode,
+            };
+
+        IQueryable<Draft> inTransit =
+            from a in atSea
+            join t in data.Transport on new { a.VendorCode, TransportMode = a.Mode, a.Warehouse } equals new { t.VendorCode, t.TransportMode, t.Warehouse } into shipped
+            from t in shipped.DefaultIfEmpty()
+            join v in data.Vendors on new { a.VendorCode, TransportMode = a.Mode } equals new { v.VendorCode, v.TransportMode } into set
+            from v in set.DefaultIfEmpty()
+            let measured = t == null ? null : t.Q60TransportLeadTime
+            let days = measured ?? (v == null ? 7 : (double)v.TransportLeadTimeDays)
+            select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)days),
+                Shipped, measured == null ? "Y" : "N", null, null, 0, null);
+
+        IQueryable<Draft> single =
+            from p in prepared
+            where p.Case == 5 && p.Lead != null
+            select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.POEntryDate.AddDays((int)p.Lead!.Value),
+                p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null);
+
+        // The last invoice of each line (its number before a dash), delivered or vendor's date.
+        var invoiced =
+            (from d in data.Deliveries select new { d.PONUM, Base = d.POLINE.Split('-')[0], Invoiced = d.InvoiceDate })
+            .Concat(from l in data.Lines where l.InvoiceDate != null select new { l.PONUM, Base = l.POLINE.Split('-')[0], Invoiced = l.InvoiceDate!.Value });
+        var lastInvoiced =
+            from i in invoiced
+            group i.Invoiced by new { i.PONUM, i.Base } into g
+            select new { g.Key.PONUM, g.Key.Base, Last = g.Max() };
+
+        // The interval between the first two invoices of a line's other shipments, for a tail without a behavior.
+        var others =
+            from p in prepared
+            where p.Case == 3
+            join l in data.Lines on new { p.PONUM, p.Base } equals new { l.PONUM, Base = l.POLINE.Split('-')[0] }
+            where l.POLINE != p.POLINE && l.InvoiceDate != null
+            select new { p.PONUM, p.POLINE, Invoiced = l.InvoiceDate!.Value };
+        var firsts =
+            from o in others
+            group o.Invoiced by new { o.PONUM, o.POLINE } into g
+            select new { g.Key.PONUM, g.Key.POLINE, Count = g.Count(), First = g.Min() };
+        var selfBoot =
+            from f in firsts
+            where f.Count >= 2
+            join o in others on new { f.PONUM, f.POLINE } equals new { o.PONUM, o.POLINE }
+            group new { o.Invoiced, f.First } by new { f.PONUM, f.POLINE } into g
+            let ties = g.Count(x => x.Invoiced == x.First)
+            select new
+            {
+                g.Key.PONUM,
+                g.Key.POLINE,
+                Interval = ties >= 2 ? 0 : g.Where(x => x.Invoiced > x.First).Min(x => x.Invoiced).DayNumber - g.Max(x => x.First).DayNumber,
+            };
+
+        var tails =
+            from p in prepared
+            where p.Case == 3
+            join d in lastInvoiced on new { p.PONUM, p.Base } equals new { d.PONUM, d.Base } into lasts
+            from d in lasts.DefaultIfEmpty()
+            join s in selfBoot on new { p.PONUM, p.POLINE } equals new { s.PONUM, s.POLINE } into booted
+            from s in booted.DefaultIfEmpty()
+            let behaves = p.Count != null && p.FallbackTotal != "Y"
+            let total = (long)Math.Round(p.RemainingQty)
+            let count = behaves ? Math.Max(p.Count ?? 1, 1) : 1
+            let least = behaves ? (long)(p.MaxBatch ?? 0) : 10
+            let batches = total <= least || count <= 1 || total / count == 0 ? 1 : count
+            where total > 0
+            select new
+            {
+                p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.TransportDays,
+                From = d != null ? d.Last : p.POEntryDate.AddDays(p.Lead == null || p.Lead == 0 ? 14 : (int)p.Lead!.Value),
+                Interval = behaves ? (p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value) : s != null ? s.Interval : 7,
+                Flag = behaves ? Tail : s != null ? TailSelfBoot : TailDefault,
+                Total = total,
+                Batches = batches,
+                Each = total / batches,
+            };
+
+        int most = 64;
+        IQueryable<Step> steps = Enumerable.Range(1, most).Select(i => new Step(i)).AsPolarsQueryable();
+
+        IQueryable<Draft> tailBatches =
+            from t in tails
+            from i in steps
+            where i.Index <= t.Batches
+            let last = i.Index == t.Batches
+            select new Draft(t.ITEMNUM, t.Warehouse, t.PONUM, t.POLINE + "-" + i.Index, t.VendorCode, t.TransportMode,
+                last ? t.Total - t.Each * (t.Batches - 1) : t.Each,
+                t.From.AddDays(t.Interval * i.Index + t.TransportDays),
+                t.Flag, null, null, null, i.Index, last ? "Y" : "N");
+
+        var likely =
+            from p in prepared
+            where p.Case == 4 && p.RemainingQty > 0 && (p.Count ?? 1) >= 1
+            let count = (int)(p.Count ?? 1)
+            let rate = p.TailRate ?? 0
+            let tailQty = rate > 0 && count >= 2 ? Math.Round(p.RemainingQty * rate) : 0
+            select new
+            {
+                p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.POEntryDate, p.TransportDays,
+                Count = count,
+                Interval = p.Interval == null || (int)p.Interval!.Value == 0 ? 7 : (int)p.Interval!.Value,
+                Split = rate > 0 && count >= 2,
+                TailQty = tailQty,
+                Each = rate > 0 && count >= 2 ? (p.RemainingQty - tailQty) / (count - 1) : p.RemainingQty / count,
+            };
+
+        IQueryable<Draft> likelyBatches =
+            from b in likely
+            from i in steps
+            where i.Index <= b.Count
+            let last = i.Index == b.Count
+            select new Draft(b.ITEMNUM, b.Warehouse, b.PONUM, b.Count > 1 ? b.POLINE + "-" + i.Index : b.POLINE, b.VendorCode, b.TransportMode,
+                Math.Round(last && b.Split ? b.TailQty : b.Each),
+                b.POEntryDate.AddDays((i.Index - 1) * b.Interval + b.TransportDays),
+                Tail, null, null, null, i.Index, last ? "Y" : "N");
+
+        return
+            from r in confirmed.Concat(inTransit).Concat(tailBatches).Concat(likelyBatches).Concat(single)
+            let thursday = r.ETA_Date.AddDays(3 - ((int)r.ETA_Date.DayOfWeek + 6) % 7)
+            let week = thursday.Year.ToString() + "-" + ((thursday.DayOfYear - 1) / 7 + 1).ToString("D2") + "W"
+            let overdue = r.ETA_Date < monday
+            orderby r.PONUM, r.POLINE, r.ITEMNUM, r.Warehouse
+            select new EtaRow(
+                r.ITEMNUM, r.Warehouse, r.PONUM, r.POLINE, r.VendorCode, r.TransportMode, r.InTransitQty, r.ETA_Date, week, r.ETA_Flag,
+                r.Fallback_TransportUsed, r.Fallback_TotalLeadUsed, r.ETA_Flag == Confirmed && overdue ? r.Comment + Overdue : r.Comment,
+                r.BatchIndex, r.IsFinalBatch, overdue ? "True" : "False");
+    }
+
+    /// <summary>The ISO week of <paramref name="date"/>, as 2025-29W.</summary>
+    public static string WeekOf(DateOnly date) =>
+        $"{ISOWeek.GetYear(date.ToDateTime(TimeOnly.MinValue))}-{ISOWeek.GetWeekOfYear(date.ToDateTime(TimeOnly.MinValue)):D2}W";
+}
