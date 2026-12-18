@@ -21,13 +21,10 @@ public static class DemandTypeTable
     /// </summary>
     /// <param name="changedAt">See <see cref="TableDelta.Between"/>.</param>
     /// <returns>What was written.</returns>
-    public static TableDelta Update(DuckDbAdbc database, DateOnly asOf, DateTime changedAt, ClassifierParams? thresholds = null)
+    public static TableDelta Update(ITableStore store, DateOnly asOf, DateTime changedAt, ClassifierParams? thresholds = null)
     {
-        using DataFrame lines = database.Query(DemandHistory.Lines);
-        using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-        using DataFrame items = database.Query("SELECT ITEMNUM, RPFLAG FROM IIM");
-        using DataFrame classes = DemandClassification.Of(
-            lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), asOf, thresholds).ToDataFrame();
-        return new TableWriter(database).Update(Name, classes, Rules, changedAt, "Demand classification updated", Log);
+        using Sources source = new(store);
+        using DataFrame classes = DemandClassification.Of(source.Lines(), source.Replacements(), source.ItemMasters(), asOf, thresholds).ToDataFrame();
+        return store.Update(Name, classes, Rules, changedAt, "Demand classification updated", Log);
     }
 }

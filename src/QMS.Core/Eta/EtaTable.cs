@@ -19,21 +19,18 @@ public static class EtaTable
     /// Computes the ETAs as of <paramref name="asOf"/> from PO_INTRANSIT_RAW and the lead-time tables, and puts them in
     /// place of the table's rows. A missing text is null, where Python wrote "None".
     /// </summary>
-    public static TableReplacement Update(DuckDbAdbc database, DateOnly asOf)
+    public static TableReplacement Update(ITableStore store, DateOnly asOf)
     {
         TableReplacement? replaced = null;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            using DataFrame lines = database.Query("SELECT * FROM PO_INTRANSIT_RAW"), smart = database.Query($"SELECT * FROM {LeadTimeTables.Smart}");
-            using DataFrame profiles = database.Query($"SELECT * FROM {LeadTimeTables.Profiles}"), behaviors = database.Query($"SELECT * FROM {LeadTimeTables.Behaviors}");
-            using DataFrame transport = database.Query($"SELECT * FROM {LeadTimeTables.Transport}");
-            using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
-            using DataFrame items = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI"), deliveries = database.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW");
+            using Sources source = new(store);
             EtaData data = new(
-                lines.AsQueryable<OpenLine>(), smart.AsQueryable<SmartLeadTime>(), profiles.AsQueryable<BatchProfile>(), behaviors.AsQueryable<DeliveryBehavior>(),
-                transport.AsQueryable<TransportStats>(), vendors.AsQueryable<VendorLeadTime>(), items.AsQueryable<WarehouseItem>(), deliveries.AsQueryable<Delivery>());
+                source.OpenLines(), source.Table(LeadTimeTables.Smart).AsQueryable<SmartLeadTime>(), source.Table(LeadTimeTables.Profiles).AsQueryable<BatchProfile>(),
+                source.Table(LeadTimeTables.Behaviors).AsQueryable<DeliveryBehavior>(), source.Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
+                source.Vendors(activeOnly: false), source.WarehouseItems(), source.Deliveries());
             using DataFrame etas = Etas.Of(data, asOf).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, etas, new(Key));
+            replaced = store.Replace(Name, etas, new(Key));
         });
         return replaced!;
     }

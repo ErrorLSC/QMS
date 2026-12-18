@@ -1,0 +1,31 @@
+using Polars.CSharp;
+using QMS.Core.Changes;
+
+namespace QMS.Core.Storage;
+
+/// <summary>
+/// Where the chain reads its tables and writes its own, by name: the raw tables of the warehouse and the tables the
+/// steps compute. No SQL crosses it: a read is a table and its columns, a write puts rows in place of a table's, merges
+/// them, or overwrites it. One step's writes are kept whole or not at all (<see cref="Step"/>).
+/// </summary>
+public interface ITableStore
+{
+    /// <summary>A table's rows: every column, or those named, in that order.</summary>
+    DataFrame Read(string table, params string[] columns);
+
+    /// <summary>Runs one step: what it writes is kept when it returns, and nothing when it throws. Steps do not nest: a step within one is part of it.</summary>
+    void Step(Action work);
+
+    /// <summary>Puts <paramref name="rows"/> in place of the table's: a snapshot, the same whatever it held. Counts the difference by <paramref name="rules"/>.</summary>
+    TableReplacement Replace(string table, DataFrame rows, DeltaRules rules);
+
+    /// <summary>
+    /// Merges <paramref name="incoming"/> into the table: rows new by the key inserted, rows that differ updated, none
+    /// deleted; the changes of monitored columns go to <paramref name="logTable"/>.
+    /// </summary>
+    /// <param name="changedAt">See <see cref="TableDelta.Between"/>.</param>
+    TableDelta Update(string table, DataFrame incoming, DeltaRules rules, DateTime changedAt, string changeReason, string? logTable = null);
+
+    /// <summary>Puts <paramref name="rows"/> in place of the table's, counting nothing: for a merge computed before.</summary>
+    void Overwrite(string table, DataFrame rows);
+}

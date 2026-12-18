@@ -292,7 +292,7 @@ public sealed class LeadTimeTests : IDisposable
     {
         using DuckDbAdbc warehouse = Warehouse();
 
-        LeadTimeRun first = LeadTimeTables.Update(warehouse, AsOf);
+        LeadTimeRun first = LeadTimeTables.Update(new DuckDbStore(warehouse), AsOf);
         Assert.Equal(
             [(111L, 0L), (3024, 2), (3092, 117), (3082, 11), (3082, 11), (3092, 118)],
             first.Tables.Select(t => (t.Replaced.Rows, t.Replaced.Removed)));
@@ -307,7 +307,7 @@ public sealed class LeadTimeTests : IDisposable
             Assert.Equal([AsOf], dates.AsQueryable<Dated>().ToList().Select(d => d.LastUpdated));
         }
 
-        LeadTimeRun second = LeadTimeTables.Update(warehouse, AsOf);
+        LeadTimeRun second = LeadTimeTables.Update(new DuckDbStore(warehouse), AsOf);
         Assert.All(second.Tables, t => Assert.Equal((0L, 0L, 0L), (t.Replaced.New, t.Replaced.Changed, t.Replaced.Removed)));
     }
 
@@ -322,9 +322,9 @@ public sealed class LeadTimeTests : IDisposable
         File.Copy(Path.Combine(_folder, "warehouse.duckdb"), path);
         using var twice = new DuckDbAdbc(path);
 
-        LeadTimeTables.Update(twice, AsOf.AddDays(-60));
-        LeadTimeTables.Update(twice, AsOf);
-        LeadTimeTables.Update(once, AsOf);
+        LeadTimeTables.Update(new DuckDbStore(twice), AsOf.AddDays(-60));
+        LeadTimeTables.Update(new DuckDbStore(twice), AsOf);
+        LeadTimeTables.Update(new DuckDbStore(once), AsOf);
 
         foreach (var (table, key) in Tables)
         {

@@ -18,17 +18,15 @@ public static class ForecastTable
     /// without orders its row.
     /// </summary>
     /// <returns>The rows inserted and those updated.</returns>
-    public static (int New, int Changed) Update(DuckDbAdbc database, DateOnly asOf, ForecastParams? settings = null)
+    public static (int New, int Changed) Update(ITableStore store, DateOnly asOf, ForecastParams? settings = null)
     {
         (int, int) counts = default;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            using DataFrame lines = database.Query(DemandHistory.Lines);
-            using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame kinds = database.Query($"SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM {DemandTypeTable.Name}");
-            using DataFrame stored = database.Query($"SELECT ITEMNUM, Warehouse, Forecast_monthly, ForecastDate, ForecastModel, ForecastSeriesJSON FROM {Name}");
-            using DataFrame computed = DemandForecast.Of(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds.AsQueryable<DemandKind>(), asOf, settings).ToDataFrame();
+            using Sources source = new(store);
+            IQueryable<DemandKind> kinds = source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>();
+            using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "Forecast_monthly", "ForecastDate", "ForecastModel", "ForecastSeriesJSON");
+            using DataFrame computed = DemandForecast.Of(source.Lines(), source.Replacements(), kinds, asOf, settings).ToDataFrame();
 
             IQueryable<ItemForecast> table = stored.AsQueryable<ItemForecast>(), forecasts = computed.AsQueryable<ItemForecast>();
 
@@ -41,8 +39,7 @@ public static class ForecastTable
                 .ToDataFrame(out MergeCounts merge); // inserted: new rows; updated: those the clause took, which differ
             counts = ((int)merge.Inserted, (int)merge.Updated);
 
-            database.Execute($"DELETE FROM {Name}");
-            database.Append(Name, merged);
+            store.Overwrite(Name, merged);
         });
         return counts;
     }

@@ -15,7 +15,7 @@ internal sealed record Written(string Table, long? Rows, long New, long Changed,
 /// <summary>The import and the chain: each step writes its tables, and `run` does them all in order.</summary>
 internal static class ChainCommands
 {
-    private sealed record Step(string Name, string Description, Func<DuckDbAdbc, DateOnly, QmsConfig, IEnumerable<Written>> Work);
+    private sealed record Step(string Name, string Description, Func<DuckDbStore, DateOnly, QmsConfig, IEnumerable<Written>> Work);
 
     private static readonly Step[] Steps =
     [
@@ -58,7 +58,7 @@ internal static class ChainCommands
                 DateOnly day = parsed.GetValue(asOf);
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
-                using DuckDbAdbc db = new(path.FullName);
+                using DuckDbStore db = new(path.FullName);
                 Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(db, day, file).ToList(), file, db, day)));
                 return 0;
             });
@@ -93,7 +93,7 @@ internal static class ChainCommands
                 parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety));
             Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
-            using DuckDbAdbc db = new(path.FullName);
+            using DuckDbStore db = new(path.FullName);
             TableReplacement replaced;
             List<ConsolidationLine> lines;
             try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings)); }
@@ -130,7 +130,7 @@ internal static class ChainCommands
     /// What a step wrote, each table the lake keeps (<see cref="PlanTables"/>) copied to the settings' lake after it, its
     /// day replaced (to the draft under review); as it is without [lake].
     /// </summary>
-    private static List<Written> WithLake(List<Written> written, QmsConfig config, DuckDbAdbc db, DateOnly asOf)
+    private static List<Written> WithLake(List<Written> written, QmsConfig config, ITableStore db, DateOnly asOf)
     {
         if (config.PlanLake is not PlanLake lake) return written;
         List<Written> all = [];
@@ -191,7 +191,7 @@ internal static class ChainCommands
             Cli.Note(file.Source == null
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
-            using DuckDbAdbc db = new(path.FullName);
+            using DuckDbStore db = new(path.FullName);
             List<Written> written = [];
             AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
             {
@@ -210,7 +210,7 @@ internal static class ChainCommands
         return command;
     }
 
-    private static IEnumerable<Written> Classify(DuckDbAdbc db, DateOnly asOf)
+    private static IEnumerable<Written> Classify(ITableStore db, DateOnly asOf)
     {
         using TableDelta delta = DemandTypeTable.Update(db, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified));
         return [new Written(DemandTypeTable.Name, null, delta.New.Height, delta.Changed.Height, null, $"{delta.Log.Height:N0} changes logged")];

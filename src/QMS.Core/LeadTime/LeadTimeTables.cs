@@ -51,13 +51,13 @@ public static class LeadTimeTables
     /// preferences and the delivery behavior by these transport stats; the batch profiles from this behavior; and the smart
     /// lead times from the three and the vendors' lead times. Every row is dated <paramref name="asOf"/>.
     /// </summary>
-    public static LeadTimeRun Update(DuckDbAdbc database, DateOnly asOf)
+    public static LeadTimeRun Update(ITableStore store, DateOnly asOf)
     {
         LeadTimeRun? run = null;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            using DataFrame deliveries = database.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW");
-            IQueryable<Delivery> delivered = deliveries.AsQueryable<Delivery>();
+            using Sources source = new(store);
+            IQueryable<Delivery> delivered = source.Deliveries();
 
             using DataFrame shipped = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf).ToDataFrame();
             IQueryable<TransportStats> stats = shipped.AsQueryable<TransportStats>();
@@ -66,24 +66,18 @@ public static class LeadTimeTables
             using DataFrame behaved = DeliveryBehaviors.Of(delivered, stats, asOf).ToDataFrame();
             using DataFrame profiles = DeliveryBehaviors.Profiles(behaved.AsQueryable<DeliveryBehavior>(), asOf).ToDataFrame();
 
-            using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
             using DataFrame smart = SmartLeadTimes.Of(
-                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), stats, vendors.AsQueryable<VendorLeadTime>(), asOf).ToDataFrame();
+                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), stats, source.Vendors(activeOnly: false), asOf).ToDataFrame();
 
-            using DataFrame invoices = database.Query("SELECT * FROM PO_FREIGHT_CHARGE"), rates = database.Query("SELECT * FROM MULTICURRENCY");
-            using DataFrame codes = database.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
-            using DataFrame transport = WithFreight(
-                stats, FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>(), asOf), asOf)
-                .ToDataFrame();
+            using DataFrame transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf).ToDataFrame();
 
-            var writer = new TableWriter(database);
             run = new(
-                writer.Replace(Transport, transport, new(Keys[Transport], Excluded: Updated)),
-                writer.Replace(Prepare, prepared, new(Keys[Prepare], Excluded: Updated)),
-                writer.Replace(Preferences, preferred, new(Keys[Preferences], Excluded: Updated)),
-                writer.Replace(Behaviors, behaved, new(Keys[Behaviors], Excluded: Updated)),
-                writer.Replace(Profiles, profiles, new(Keys[Profiles], Excluded: Updated)),
-                writer.Replace(Smart, smart, new(Keys[Smart], Excluded: Updated)));
+                store.Replace(Transport, transport, new(Keys[Transport], Excluded: Updated)),
+                store.Replace(Prepare, prepared, new(Keys[Prepare], Excluded: Updated)),
+                store.Replace(Preferences, preferred, new(Keys[Preferences], Excluded: Updated)),
+                store.Replace(Behaviors, behaved, new(Keys[Behaviors], Excluded: Updated)),
+                store.Replace(Profiles, profiles, new(Keys[Profiles], Excluded: Updated)),
+                store.Replace(Smart, smart, new(Keys[Smart], Excluded: Updated)));
         });
         return run!;
     }

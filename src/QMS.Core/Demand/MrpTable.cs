@@ -16,7 +16,7 @@ public static class MrpTable
     /// <summary>The columns that identify a row: a PO line.</summary>
     public static readonly string[] Key = ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"];
 
-    private const string Create = $"""
+    internal const string Create = $"""
         CREATE TABLE IF NOT EXISTS {Name} (
             ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, TransportMode VARCHAR NOT NULL, Plan VARCHAR NOT NULL,
             OrderQty BIGINT NOT NULL, LeadDays BIGINT NOT NULL, ArrivalDate DATE NOT NULL, NeedDate DATE, InTime VARCHAR NOT NULL, Freight DOUBLE,
@@ -33,41 +33,22 @@ public static class MrpTable
     /// </summary>
     /// <param name="cargo">Which goods may never fly (none if null).</param>
     public static TableReplacement Update(
-        DuckDbAdbc database, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null)
+        ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null)
     {
         TableReplacement? replaced = null;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            database.Execute(Create);
-            using DataFrame lines = database.Query(DemandHistory.Lines);
-            using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame classes = database.Query($"SELECT * FROM {DemandTypeTable.Name}");
-            using DataFrame safeties = database.Query($"SELECT * FROM {SafetyTable.Name}");
-            using DataFrame descriptions = database.Query("SELECT ITEMNUM, IDESC, IVEND, VNDNAM, CXPPLC FROM IIM");
-            using DataFrame orderings = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE, MOQ, WLOTS FROM IWI");
-            using DataFrame stock = database.Query("SELECT ITEMNUM, Warehouse, AVAIL, IONOD FROM STKOH_IWI_AVAIL");
-            using DataFrame etas = database.Query($"SELECT * FROM {EtaTable.Name}");
-            using DataFrame preferences = database.Query($"SELECT * FROM {LeadTimeTables.Preferences}");
-            using DataFrame prepare = database.Query($"SELECT * FROM {LeadTimeTables.Prepare}");
-            using DataFrame weights = database.Query("SELECT ITEMNUM, IVEND, NETWEIGHT_KG FROM IIM");
-            using DataFrame transport = database.Query($"SELECT * FROM {LeadTimeTables.Transport}");
-            using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER WHERE IS_ACTIVE = 'Y'");
-            using DataFrame warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-            using DataFrame goods = database.Query("SELECT ITEMNUM, CXPPLC, PGC, IDESC, NETWEIGHT_KG, ISCST FROM IIM");
-
-            IQueryable<DemandClass> kinds = classes.AsQueryable<DemandClass>();
+            using Sources source = new(store);
+            IQueryable<DemandLine> lines = source.Lines();
+            IQueryable<Replacement> replacements = source.Replacements();
+            IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(),
-                kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings);
+                lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings);
             MrpData data = new(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast, safeties.AsQueryable<ItemSafety>(),
-                descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(), stock.AsQueryable<Stock>(), etas.AsQueryable<EtaRow>(),
-                new RouteMasters(
-                    preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
-                    vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>()),
-                goods.AsQueryable<QMS.Core.Fcl.ItemGoods>(), cargo);
+                lines, replacements, kinds, forecast, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
+                source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
             using DataFrame orders = SmartMrp.Of(data, asOf, settings).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, orders, new(Key));
+            replaced = store.Replace(Name, orders, new(Key));
         });
         return replaced!;
     }

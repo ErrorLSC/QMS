@@ -56,18 +56,17 @@ public static class VirtualTransactions
     /// Computes the movements as of <paramref name="asOf"/>, from PO_ETA_RECOMMENDATION and the forecast of the
     /// classification stored (as MRP computes it), and puts them in place of the table's rows.
     /// </summary>
-    public static TableReplacement Update(DuckDbAdbc database, DateOnly asOf, ForecastParams? settings = null)
+    public static TableReplacement Update(ITableStore store, DateOnly asOf, ForecastParams? settings = null)
     {
         TableReplacement? replaced = null;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            using DataFrame etas = database.Query($"SELECT * FROM {EtaTable.Name}"), lines = database.Query(DemandHistory.Lines);
-            using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame classes = database.Query($"SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM {DemandTypeTable.Name}");
+            using Sources source = new(store);
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandKind>(), asOf, settings);
-            using DataFrame moves = Of(etas.AsQueryable<EtaRow>(), forecast, asOf).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, moves, new(Key));
+                source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>(),
+                asOf, settings);
+            using DataFrame moves = Of(source.Table(EtaTable.Name).AsQueryable<EtaRow>(), forecast, asOf).ToDataFrame();
+            replaced = store.Replace(Name, moves, new(Key));
         });
         return replaced!;
     }

@@ -91,10 +91,10 @@ public sealed class PlanLake(string root, bool review = false)
         return dated.Height;
     }
 
-    /// <summary>Copies a table of <paramref name="database"/> to the lake as planned as of <paramref name="asOf"/>.</summary>
-    public long Copy(DuckDbAdbc database, string table, DateOnly asOf)
+    /// <summary>Copies a table of <paramref name="store"/> to the lake as planned as of <paramref name="asOf"/>.</summary>
+    public long Copy(ITableStore store, string table, DateOnly asOf)
     {
-        using DataFrame rows = database.Query($"SELECT * FROM {table}");
+        using DataFrame rows = store.Read(table);
         return Write(table, rows, asOf);
     }
 

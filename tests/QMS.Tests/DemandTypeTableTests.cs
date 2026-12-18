@@ -22,7 +22,7 @@ public sealed class DemandTypeTableTests : IDisposable
 
     private static (long New, long Changed, long Logged) Update(DuckDbAdbc database, DateOnly asOf, DateTime at)
     {
-        using TableDelta delta = DemandTypeTable.Update(database, asOf, at);
+        using TableDelta delta = DemandTypeTable.Update(new DuckDbStore(database), asOf, at);
         return (delta.New.Height, delta.Changed.Height, delta.Log.Height);
     }
 

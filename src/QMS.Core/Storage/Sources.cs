@@ -1,0 +1,109 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Eta;
+using QMS.Core.Fcl;
+using QMS.Core.LeadTime;
+using QMS.Core.Route;
+
+namespace QMS.Core.Storage;
+
+/// <summary>
+/// The tables of a store as the chain reads them, each kept until this is disposed: the warehouse's raw tables by what
+/// the steps take of them, and any table by name (<see cref="Table"/>).
+/// </summary>
+public sealed class Sources(ITableStore store) : IDisposable
+{
+    private sealed record DemandRow(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT);
+
+    private sealed record VendorRow(string VendorCode, string TransportMode, long TransportLeadTimeDays, string? IS_ACTIVE);
+
+    private sealed record PlannedLine(string ITEMNUM, string Warehouse, long OrderQty, string Plan);
+
+    private readonly List<DataFrame> _frames = [];
+
+    /// <summary>A table's rows, every column or those named, kept until this is disposed.</summary>
+    public DataFrame Table(string table, params string[] columns) => Keep(store.Read(table, columns));
+
+    /// <summary>
+    /// The order lines that are demand (<see cref="DemandHistory"/>): all of DEMANDHISTORY but the kits received from
+    /// assembly, negative lines of work type ASX. A line without a work type is demand.
+    /// </summary>
+    public IQueryable<DemandLine> Lines() =>
+        from l in Table("DEMANDHISTORY", "ITEMNUM", "Warehouse", "LODTE", "LQORD", "SBSWKT").AsQueryable<DemandRow>()
+        where l.SBSWKT != "ASX" || l.LQORD >= 0 // C#'s !=: a null work type is not ASX
+        select new DemandLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LQORD);
+
+    /// <summary>The items replaced by others (DPS).</summary>
+    public IQueryable<Replacement> Replacements() =>
+        Table("DPS", "ITEMNUM_PARENT", "ITEMNUM_CHILD", "TYPE", "USING_EXISTING").AsQueryable<Replacement>();
+
+    /// <summary>The vendors' lead time by mode (VENDOR_MASTER), of the active vendors only or of all.</summary>
+    public IQueryable<VendorLeadTime> Vendors(bool activeOnly) =>
+        from v in Table("VENDOR_MASTER", "VendorCode", "TransportMode", "TransportLeadTimeDays", "IS_ACTIVE").AsQueryable<VendorRow>()
+        where !activeOnly || v.IS_ACTIVE == "Y"
+        select new VendorLeadTime(v.VendorCode, v.TransportMode, v.TransportLeadTimeDays);
+
+    /// <summary>Each vendor's code under its group's global code, once (VENDOR_MASTER).</summary>
+    public IQueryable<VendorGlobalCode> VendorCodes() => Table("VENDOR_MASTER", "VendorCode", "GlobalCode").AsQueryable<VendorGlobalCode>().Distinct();
+
+    /// <summary>The freight invoices (PO_FREIGHT_CHARGE); with <paramref name="port"/>, those of a warehouse, every warehouse taken as the one port.</summary>
+    public IQueryable<FreightInvoice> Invoices(bool port = false)
+    {
+        IQueryable<FreightInvoice> all = Table("PO_FREIGHT_CHARGE").AsQueryable<FreightInvoice>();
+        return !port ? all :
+            from f in all
+            where f.Warehouse != null
+            select new FreightInvoice(
+                f.InvoiceDate, f.TransportMode, f.ShipmentNum, f.SupplierGlobalCode, f.InvoiceTotal, f.POCurrency, f.ItemTotal, FclSimulation.Port, f.GrossWeight,
+                f.FreightCharge);
+    }
+
+    /// <summary>The exchange rates (MULTICURRENCY).</summary>
+    public IQueryable<CurrencyRate> Rates() => Table("MULTICURRENCY").AsQueryable<CurrencyRate>();
+
+    /// <summary>What SmartMRP flies of each item (its Bridge lines in SMART_MRP_ORDERS), summed.</summary>
+    public IQueryable<Bridged> Bridges() =>
+        from o in Table(MrpTable.Name, "ITEMNUM", "Warehouse", "OrderQty", "Plan").AsQueryable<PlannedLine>()
+        where o.Plan == SmartMrp.Bridge
+        group o.OrderQty by new { o.ITEMNUM, o.Warehouse } into g
+        select new Bridged(g.Key.ITEMNUM, g.Key.Warehouse, g.Sum());
+
+    public IQueryable<ItemMaster> ItemMasters() => Table("IIM", "ITEMNUM", "RPFLAG").AsQueryable<ItemMaster>();
+
+    public IQueryable<ItemCost> Costs() => Table("IIM", "ITEMNUM", "ISCST").AsQueryable<ItemCost>();
+
+    public IQueryable<ItemDescription> Descriptions() => Table("IIM", "ITEMNUM", "IDESC", "IVEND", "VNDNAM", "CXPPLC").AsQueryable<ItemDescription>();
+
+    public IQueryable<ItemWeight> Weights() => Table("IIM", "ITEMNUM", "IVEND", "NETWEIGHT_KG").AsQueryable<ItemWeight>();
+
+    public IQueryable<ItemGoods> Goods() => Table("IIM", "ITEMNUM", "CXPPLC", "PGC", "IDESC", "NETWEIGHT_KG", "ISCST").AsQueryable<ItemGoods>();
+
+    public IQueryable<WarehouseItem> WarehouseItems() => Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE").AsQueryable<WarehouseItem>();
+
+    public IQueryable<WarehouseOrdering> Orderings() => Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE", "MOQ", "WLOTS").AsQueryable<WarehouseOrdering>();
+
+    public IQueryable<Stock> Stock() => Table("STKOH_IWI_AVAIL", "ITEMNUM", "Warehouse", "AVAIL", "IONOD").AsQueryable<Stock>();
+
+    public IQueryable<Delivery> Deliveries() => Table("PO_DELIVERY_HISTORY_RAW").AsQueryable<Delivery>();
+
+    public IQueryable<OpenLine> OpenLines() => Table("PO_INTRANSIT_RAW").AsQueryable<OpenLine>();
+
+    /// <summary>The routes' master data: preferences, weights, transport and prepare stats, the active vendors' lead times, the warehouse items.</summary>
+    public RouteMasters Routes() =>
+        new(
+            Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
+            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems());
+
+    private DataFrame Keep(DataFrame frame)
+    {
+        _frames.Add(frame);
+        return frame;
+    }
+
+    public void Dispose()
+    {
+        foreach (DataFrame frame in _frames) frame.Dispose();
+        _frames.Clear();
+    }
+}

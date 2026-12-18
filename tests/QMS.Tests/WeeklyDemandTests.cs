@@ -26,12 +26,16 @@ public sealed class WeeklyDemandTests : IDisposable
         database.Execute("CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)");
         database.Execute("""
             INSERT INTO DEMANDHISTORY VALUES ('component', '1', '2025-07-01', 2, 'ASX'), ('kit', '1', '2025-07-01', -2, 'ASX'),
-                ('returned', '1', '2025-07-02', -1, 'REP'), ('sold', '1', '2025-07-03', 3, NULL)
+                ('returned', '1', '2025-07-02', -1, 'REP'), ('sold', '1', '2025-07-03', 3, NULL), ('untyped', '1', '2025-07-04', -4, NULL)
             """);
 
+        // A negative line without a work type is not a kit's receipt: IS DISTINCT FROM keeps it, as the store's reading does.
         using DataFrame lines = database.Query(DemandHistory.Lines);
+        using Sources source = new(new DuckDbStore(database));
 
-        Assert.Equal(["component 2", "returned -1", "sold 3"], lines.AsQueryable<DemandLine>().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
+        string[] expected = ["component 2", "returned -1", "sold 3", "untyped -4"];
+        Assert.Equal(expected, lines.AsQueryable<DemandLine>().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
+        Assert.Equal(expected, source.Lines().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
     }
 
     [Fact]

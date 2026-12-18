@@ -123,7 +123,7 @@ public static class ConsolidationTable
     /// <summary>The columns that identify a row: a line by the week it is due.</summary>
     public static readonly string[] Key = ["ITEMNUM", "Warehouse", "DueWeek"];
 
-    private const string Create = $"""
+    internal const string Create = $"""
         CREATE TABLE IF NOT EXISTS {Consolidation.Name} (
             ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, DueWeek BIGINT NOT NULL, ShipWeek BIGINT NOT NULL,
             ShipWeekStart DATE NOT NULL, Plan VARCHAR NOT NULL, OrderQty BIGINT NOT NULL, Kg DOUBLE NOT NULL, Litres DOUBLE NOT NULL, Value DOUBLE NOT NULL,
@@ -135,60 +135,41 @@ public static class ConsolidationTable
     /// Consolidates as of <paramref name="asOf"/>: the classification, forecast and safety stock stored, the stock, the
     /// lead-time tables and the sea freight fitted with every warehouse one port; the rows put in place of the table's.
     /// </summary>
-    public static (TableReplacement Replaced, List<ConsolidationLine> Lines) Update(DuckDbAdbc database, DateOnly asOf, ConsolidationSettings? settings = null)
+    public static (TableReplacement Replaced, List<ConsolidationLine> Lines) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
     {
         ConsolidationSettings s = settings ?? new();
         TableReplacement? replaced = null;
         List<ConsolidationLine> rows = [];
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            database.Execute(Create);
-            using DataFrame lines = database.Query(DemandHistory.Lines);
-            using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame classes = database.Query($"SELECT * FROM {DemandTypeTable.Name}");
-            using DataFrame safeties = database.Query($"SELECT * FROM {SafetyTable.Name}");
-            using DataFrame descriptions = database.Query("SELECT ITEMNUM, IDESC, IVEND, VNDNAM, CXPPLC FROM IIM");
-            using DataFrame goods = database.Query("SELECT ITEMNUM, CXPPLC, PGC, IDESC, NETWEIGHT_KG, ISCST FROM IIM");
-            using DataFrame orderings = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE, MOQ, WLOTS FROM IWI");
-            using DataFrame stock = database.Query("SELECT ITEMNUM, Warehouse, AVAIL, IONOD FROM STKOH_IWI_AVAIL");
-            using DataFrame preferences = database.Query($"SELECT * FROM {LeadTimeTables.Preferences}");
-            using DataFrame prepare = database.Query($"SELECT * FROM {LeadTimeTables.Prepare}");
-            using DataFrame weights = database.Query("SELECT ITEMNUM, IVEND, NETWEIGHT_KG FROM IIM");
-            using DataFrame transport = database.Query($"SELECT * FROM {LeadTimeTables.Transport}");
-            using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER WHERE IS_ACTIVE = 'Y'");
-            using DataFrame warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-            using DataFrame invoices = database.Query($"SELECT * REPLACE ('{FclSimulation.Port}' AS Warehouse) FROM PO_FREIGHT_CHARGE WHERE Warehouse IS NOT NULL");
-            using DataFrame rates = database.Query("SELECT * FROM MULTICURRENCY");
-            using DataFrame codes = database.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
-            using DataFrame bridges = database.Query(
-                $"SELECT ITEMNUM, Warehouse, sum(OrderQty) AS OrderQty FROM {MrpTable.Name} WHERE Plan = '{SmartMrp.Bridge}' GROUP BY ITEMNUM, Warehouse");
-
-            IQueryable<DemandClass> kinds = classes.AsQueryable<DemandClass>();
+            using Sources source = new(store);
+            IQueryable<DemandLine> lines = source.Lines();
+            IQueryable<Replacement> replacements = source.Replacements();
+            IQueryable<WarehouseOrdering> orderings = source.Orderings();
+            IQueryable<VendorGlobalCode> codes = source.VendorCodes();
+            IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
             using DataFrame forecast = DemandForecast.Weeks(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(),
-                kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, s.Forecast).ToDataFrame();
-            RouteMasters masters = new(
-                preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
-                vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>());
+                lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, s.Forecast).ToDataFrame();
+            RouteMasters masters = source.Routes();
 
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(
-                    FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>(), asOf))
+                    FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
                 .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, BoxPrice = s.BoxPrice ?? l.Value.BoxPrice });
-            string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes.AsQueryable<VendorGlobalCode>(), lanes);
+            string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(
-                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, goods.AsQueryable<ItemGoods>(), orderings.AsQueryable<WarehouseOrdering>(), s.Cargo ?? CargoRules.None, hub)
+                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, source.Goods(), orderings, s.Cargo ?? CargoRules.None, hub)
                 .ToList();
             IQueryable<OrderLead> leads = items
                 .Select(i => new OrderLead(i.ITEMNUM, i.Warehouse, i.SeaLead, RouteSimulation.WeeksOf(i.SeaLead), TransportModes.Vessel)).AsPolarsQueryable();
             Dictionary<(string, string), MrpOrder> orders = Mrp.Orders(
-                    lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast.AsQueryable<ForecastWeek>(),
-                    safeties.AsQueryable<ItemSafety>(), descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(),
-                    stock.AsQueryable<Stock>(), leads, SmartMrp.Algorithm, asOf, s.Mrp)
+                    lines, replacements, kinds, forecast.AsQueryable<ForecastWeek>(),
+                    source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), orderings,
+                    source.Stock(), leads, SmartMrp.Algorithm, asOf, s.Mrp)
                 .ToList().ToDictionary(o => (o.ITEMNUM, o.Warehouse));
             ILookup<ItemPlace, double> weeks = DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>());
 
-            Dictionary<(string, string), long> flown = bridges.AsQueryable<Bridged>().ToList().ToDictionary(b => (b.ITEMNUM, b.Warehouse), b => b.OrderQty);
+            Dictionary<(string, string), long> flown = source.Bridges().ToList().ToDictionary(b => (b.ITEMNUM, b.Warehouse), b => b.OrderQty);
             List<SeaPlanItem> planned =
             [
                 .. from i in items
@@ -201,7 +182,7 @@ public static class ConsolidationTable
             ];
             rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding, s.Mrp);
             using DataFrame frame = rows.AsPolarsQueryable().ToDataFrame();
-            replaced = new TableWriter(database).Replace(Consolidation.Name, frame, new(Key));
+            replaced = store.Replace(Consolidation.Name, frame, new(Key));
         });
         return (replaced!, rows);
     }

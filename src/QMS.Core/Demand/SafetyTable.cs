@@ -18,20 +18,16 @@ public static class SafetyTable
     /// orders its row.
     /// </summary>
     /// <returns>The rows inserted and those updated.</returns>
-    public static (int New, int Changed) Update(DuckDbAdbc database, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
+    public static (int New, int Changed) Update(ITableStore store, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
     {
         (int, int) counts = default;
-        database.InTransaction(() =>
+        store.Step(() =>
         {
-            using DataFrame lines = database.Query(DemandHistory.Lines);
-            using DataFrame replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame classes = database.Query($"SELECT * FROM {DemandTypeTable.Name}");
-            using DataFrame costs = database.Query("SELECT ITEMNUM, ISCST FROM IIM");
-            using DataFrame warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-            using DataFrame stored = database.Query($"SELECT ITEMNUM, Warehouse, RecommendedServiceLevel, DynamicSafetyStock, FinalSafetyStock, SafetyCalcDate FROM {Name}");
+            using Sources source = new(store);
+            using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
             using DataFrame computed = SafetyStock.Of(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandClass>(), costs.AsQueryable<ItemCost>(),
-                warehouseItems.AsQueryable<WarehouseItem>(), asOf, settings, forecastSettings).ToDataFrame();
+                source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>(), source.Costs(),
+                source.WarehouseItems(), asOf, settings, forecastSettings).ToDataFrame();
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 
@@ -44,8 +40,7 @@ public static class SafetyTable
                 .ToDataFrame(out MergeCounts merge); // inserted: new rows; updated: those the clause took, which differ
             counts = ((int)merge.Inserted, (int)merge.Updated);
 
-            database.Execute($"DELETE FROM {Name}");
-            database.Append(Name, merged);
+            store.Overwrite(Name, merged);
         });
         return counts;
     }
