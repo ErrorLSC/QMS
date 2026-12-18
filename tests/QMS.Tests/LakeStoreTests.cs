@@ -94,6 +94,19 @@ public sealed class LakeStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_new_days_draft_is_compared_with_the_newest_day_published_before_it()
+    {
+        PlanLake lake = Seeded();
+        using DataFrame week = DataFrame.From<Kind>([new("a", "1", "Lumpy", 12), new("c", "1", "Steady", 1)]);
+
+        new LakeStore(lake, new Warehouse(), July18).Overwrite(DemandTypeTable.Name, week);
+
+        // Against the seed (a Steady 10, b Lumpy 3): a changed, c new, b gone; not all new.
+        using LakeDiff diff = lake.Diff(DemandTypeTable.Name, July18, ["ITEMNUM", "Warehouse"]);
+        Assert.Equal((2L, 2L, 1L, 1L, 1L), (diff.Published, diff.Drafted, diff.New.Height, diff.Changed.Height, diff.Removed.Height));
+    }
+
+    [Fact]
     public void A_run_that_fails_leaves_what_is_published_and_the_warehouse_serves_its_raw_tables()
     {
         PlanLake lake = Seeded();

@@ -140,12 +140,17 @@ public sealed class PlanLake(string root, bool review = false)
         return scan.Filter(Col(Day) == Lit(day)).Collect();
     }
 
-    /// <summary>The draft of <paramref name="asOf"/> against what is published, line by line by <paramref name="key"/>.</summary>
+    /// <summary>
+    /// The draft of <paramref name="asOf"/> against what is published on the newest day at or before it (what a run reads),
+    /// line by line by <paramref name="key"/>.
+    /// </summary>
     public LakeDiff Diff(string table, DateOnly asOf, IReadOnlyList<string> key)
     {
-        using DataFrame published = Read(table, asOf);
-        using DataFrame drafted = Read(table, asOf, SnapshotOf(table, Draft) == null ? Main : Draft);
-        DeltaRules rules = new(key, Excluded: [Day]);
+        // Against what a run would read as published: the newest day at or before this one.
+        using DataFrame published = LatestDay(table, asOf, Main) is DateOnly before ? ReadDay(table, before, Main) : Shape(table);
+        string drafts = Current(table);
+        using DataFrame drafted = LatestDay(table, asOf, drafts) == asOf ? ReadDay(table, asOf, drafts) : Shape(table);
+        DeltaRules rules = new(key);
         TableDelta forward = TableDelta.Between(published, drafted, rules, default, "");
         TableDelta back = TableDelta.Between(drafted, published, rules, default, "");
         back.Changed.Dispose();
