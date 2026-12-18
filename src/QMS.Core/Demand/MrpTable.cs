@@ -37,7 +37,7 @@ public static class MrpTable
             MrpData data = new(
                 lines, replacements, kinds, forecast, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
                 source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
-            using DataFrame orders = SmartMrp.Of(data, asOf, settings).ToDataFrame();
+            using DataFrame orders = SmartMrp.Of(data, asOf, settings, (forecastSettings ?? new()).HorizonWeeks).ToDataFrame();
             replaced = store.Replace(Name, orders, new(Key));
         });
         return replaced!;

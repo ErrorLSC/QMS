@@ -130,6 +130,9 @@ public static class ConsolidationTable
     public static (TableReplacement Replaced, List<ConsolidationLine> Lines) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
     {
         ConsolidationSettings s = settings ?? new();
+        int planning = (s.Forecast ?? new()).HorizonWeeks;
+        if (s.Horizon > planning)
+            throw new ArgumentException($"Consolidation looks {s.Horizon} weeks ahead, past the planning horizon of {planning} weeks ([forecast] horizon_weeks).", nameof(settings));
         TableReplacement? replaced = null;
         List<ConsolidationLine> rows = [];
         store.Step(() =>

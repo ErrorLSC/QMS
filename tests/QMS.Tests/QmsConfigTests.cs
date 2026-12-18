@@ -50,6 +50,21 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
+    public void The_planning_horizon_is_the_forecasts_and_consolidation_stays_within_it()
+    {
+        Assert.Equal(12, QmsConfig.Parse(Sample).ForecastParams.HorizonWeeks);
+        Assert.Equal(ForecastParams.DefaultHorizonWeeks, QmsConfig.Parse("").ForecastParams.HorizonWeeks);
+        QmsConfig longer = QmsConfig.Parse("[forecast]\nhorizon_weeks = 20\n[consolidation]\nhorizon = 13\n");
+        Assert.Equal((20, 20), (longer.ForecastParams.HorizonWeeks, longer.ConsolidationSettings().Forecast!.HorizonWeeks));
+
+        Assert.Contains("horizon_weeks", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast]\nhorizon_weeks = 0\n")).Message);
+        Assert.Contains("consolidation.horizon", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nhorizon = 13\n")).Message);
+        // An option past it is refused by the step itself.
+        ConsolidationSettings past = QmsConfig.Parse("").ConsolidationSettings(horizon: 13);
+        Assert.Contains("planning horizon", Assert.Throws<ArgumentException>(() => ConsolidationTable.Update(new RawTables(), new(2025, 7, 18), past)).Message);
+    }
+
+    [Fact]
     public void A_typo_is_an_error_not_a_default()
     {
         var unknownKey = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nbox_prize = 1\n"));

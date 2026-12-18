@@ -28,8 +28,14 @@ public sealed record ForecastParams
     /// <summary>An item's demand is capped at this quantile of its weeks, as for the classification.</summary>
     public double CapQuantile { get; init; } = 0.95;
 
-    /// <summary>The weeks forecast.</summary>
-    public int HorizonWeeks { get; init; } = 12;
+    /// <summary>The planning horizon's weeks by default.</summary>
+    public const int DefaultHorizonWeeks = 12;
+
+    /// <summary>
+    /// The planning horizon: the weeks forecast, and so the weeks MRP projects the stock over and the virtual stock
+    /// transactions run to. Lead-time demand beyond it repeats the last week's forecast (MRP, consolidation).
+    /// </summary>
+    public int HorizonWeeks { get; init; } = DefaultHorizonWeeks;
 
     /// <summary>Steady demand is the least weekly demand that this share of the weight is not above.</summary>
     public double SteadyQuantile { get; init; } = 0.6;

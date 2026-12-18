@@ -86,6 +86,16 @@ public sealed class EtaTests : IDisposable
             query.ToList().Select(m => $"{m.YearWeek} {m.StockChangeType} {m.QtyChange}"));
     }
 
+    [Fact]
+    public void The_forecast_goes_out_to_the_planning_horizon_and_no_further()
+    {
+        ForecastWeek[] forecast = [.. Enumerable.Range(1, 4).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, step))];
+
+        List<VirtualTransaction> moves = VirtualTransactions.Of(Array.Empty<EtaRow>().AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf, horizon: 2).ToList();
+
+        Assert.Equal(["2025-30W -1", "2025-31W -2"], moves.Select(m => $"{m.YearWeek} {m.QtyChange}"));
+    }
+
     /// <summary>
     /// The ETAs Python stored on the last day of the data, computed again from the open lines and the tables it read. One
     /// line is likely split: Python shipped its first batch on the PO date, as the prepare time it meant to add was never

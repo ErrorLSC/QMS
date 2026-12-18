@@ -59,15 +59,18 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
 }
 
 /// <summary>
-/// [forecast]: the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default whole:
-/// an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp, virtual, consolidate.
+/// [forecast]: the planning horizon (<c>horizon_weeks</c>: the weeks forecast, MRP's projection and the virtual stock
+/// transactions) and the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default
+/// whole: an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp, virtual,
+/// consolidate.
 /// </summary>
-public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType)
+public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null)
 {
     public ForecastParams ToParams()
     {
         ForecastParams d = new();
-        ForecastParams p = d with { MethodsByType = MethodsByType ?? d.MethodsByType };
+        if (HorizonWeeks is < 1) throw new InvalidDataException($"forecast.horizon_weeks is {HorizonWeeks}: the planning horizon is a week at least.");
+        ForecastParams p = d with { MethodsByType = MethodsByType ?? d.MethodsByType, HorizonWeeks = HorizonWeeks ?? d.HorizonWeeks };
         string[] types = [.. p.MethodsByType.Keys.Where(n => !DemandForecast.Types.Contains(n))];
         string[] methods = [.. p.MethodsByType.Values.Where(n => !DemandForecast.Methods.Contains(n)).Distinct()];
         if (types.Length > 0 || methods.Length > 0)
@@ -186,8 +189,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         ForecastConfig? forecast = null;
         if (Table(root, "forecast") is TomlTable fc)
         {
-            Known(fc, "forecast.", "methods_by_type");
-            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null);
+            Known(fc, "forecast.", "methods_by_type", "horizon_weeks");
+            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null, Whole(fc, "horizon_weeks"));
             forecast.ToParams(); // checked as the file is read
         }
         MrpConfig? mrp = null;
@@ -203,6 +206,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(l, "lake.", "path", "review");
             lake = new(Text(l, "path"), Flag(l, "review"));
         }
+        int planning = forecast?.ToParams().HorizonWeeks ?? ForecastParams.DefaultHorizonWeeks;
+        if (consolidation?.Horizon > planning)
+            throw new InvalidDataException(
+                $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
         return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
     }
 

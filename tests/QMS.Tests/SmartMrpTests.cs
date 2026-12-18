@@ -19,7 +19,7 @@ public sealed class SmartMrpTests
     /// </summary>
     private static string[] Plan(
         double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null,
-        CargoRules? cargo = null)
+        CargoRules? cargo = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
         MrpData data = new(
@@ -37,7 +37,7 @@ public sealed class SmartMrpTests
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
                 new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
             goods == null ? null : new[] { goods }.AsPolarsQueryable(), cargo ?? LotSizingTests.Rules);
-        IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings);
+        IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings, horizonWeeks);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
     }
@@ -47,6 +47,15 @@ public sealed class SmartMrpTests
     {
         // 8 weeks of 5 and no safety stock less 30: 10. Below 0 in the 7th week from now; the sea comes within it.
         Assert.Equal(["Sea Vessel 10 2025-09-06 Y 300"], Plan(30, 0));
+    }
+
+    [Fact]
+    public void The_stock_is_projected_over_the_planning_horizon_only()
+    {
+        // As in the bridge's own test: by the 6th week, before the sea, 20 short; 20 fly.
+        Assert.Equal(["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, horizonWeeks: 6));
+        // Seen 4 weeks ahead only, the stock is 10 at the most short: 10 fly, the rest of the order goes by sea.
+        Assert.Equal(["Bridge Courier 10 2025-07-31 Y 10100", "Sea Vessel 20 2025-09-06 N 500"], Plan(30, 20, horizonWeeks: 4));
     }
 
     [Fact]

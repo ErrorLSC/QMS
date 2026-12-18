@@ -28,7 +28,8 @@ public static class VirtualTransactions
     /// the forecasts stored, of whatever day, and put their first week in the week it ran, where the forecast's first
     /// week is the one after its date.
     /// </remarks>
-    public static IQueryable<VirtualTransaction> Of(IQueryable<EtaRow> etas, IQueryable<ForecastWeek> forecast, DateOnly asOf, int horizon = 52)
+    /// <param name="horizon">The weeks after the as-of's the forecast goes out in: the planning horizon (<see cref="ForecastParams.HorizonWeeks"/>).</param>
+    public static IQueryable<VirtualTransaction> Of(IQueryable<EtaRow> etas, IQueryable<ForecastWeek> forecast, DateOnly asOf, int horizon = ForecastParams.DefaultHorizonWeeks)
     {
         string thisWeek = Etas.WeekOf(asOf);
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
@@ -65,7 +66,7 @@ public static class VirtualTransactions
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
                 source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>(),
                 asOf, settings);
-            using DataFrame moves = Of(source.Table(EtaTable.Name).AsQueryable<EtaRow>(), forecast, asOf).ToDataFrame();
+            using DataFrame moves = Of(source.Table(EtaTable.Name).AsQueryable<EtaRow>(), forecast, asOf, (settings ?? new()).HorizonWeeks).ToDataFrame();
             replaced = store.Replace(Name, moves, new(Key));
         });
         return replaced!;

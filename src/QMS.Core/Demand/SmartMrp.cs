@@ -64,7 +64,8 @@ public static class SmartMrp
     /// charge plus cost per kilogram times the item's net weight and the quantity.
     /// </para>
     /// </remarks>
-    public static IQueryable<SmartOrder> Of(MrpData data, DateOnly asOf, MrpParams? settings = null, int horizonWeeks = 52)
+    /// <param name="horizonWeeks">The weeks the stock is projected over to find when it falls short: the planning horizon (<see cref="ForecastParams.HorizonWeeks"/>).</param>
+    public static IQueryable<SmartOrder> Of(MrpData data, DateOnly asOf, MrpParams? settings = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks)
     {
         MrpParams p = settings ?? new();
         bool useMoq = p.UseMoq;
