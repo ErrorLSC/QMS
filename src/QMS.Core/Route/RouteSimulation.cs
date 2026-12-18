@@ -129,7 +129,7 @@ public static class RouteSimulation
         IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
         IQueryable<DemandKind> kinds = classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel));
         using DataFrame forecast = DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings).ToDataFrame();
-        using DataFrame safety = SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItems, cut, settings, forecastSettings).ToDataFrame();
+        using DataFrame safety = SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItemsAt(cut), cut, settings, forecastSettings).ToDataFrame();
 
         Dictionary<(string, string), double> safeties = [];
         foreach (ItemSafety s in safety.AsQueryable<ItemSafety>().ToList())

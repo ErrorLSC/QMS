@@ -3,10 +3,32 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
 
-/// <summary>What the backtest reads: the orders and the master data.</summary>
+/// <summary>A change of an item's lead time in IWI (CHANGELOG_IWI): <paramref name="WLEAD"/> what it was until then (null: not set).</summary>
+public sealed record LeadTimeChange(string ITEMNUM, string Warehouse, DateTime CHANGE_DATE, long? WLEAD);
+
+/// <summary>
+/// What the backtest reads: the orders and the master data, today's; with <paramref name="LeadTimeChanges"/>, the lead
+/// times as they were at each cut (<see cref="WarehouseItemsAt"/>).
+/// </summary>
 public sealed record BacktestData(
     IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<ItemMaster> Items, IQueryable<ItemCost> Costs,
-    IQueryable<WarehouseItem> WarehouseItems);
+    IQueryable<WarehouseItem> WarehouseItems, IQueryable<LeadTimeChange>? LeadTimeChanges = null)
+{
+    /// <summary>
+    /// IWI's items as they were at the end of <paramref name="cut"/>: an item's lead time is what its first change after
+    /// the cut changed (a forward as-of join, by item), or today's where it has not changed since. Today's without the
+    /// changes; safety stock set by hand is today's always (its changes are not logged).
+    /// </summary>
+    public IQueryable<WarehouseItem> WarehouseItemsAt(DateOnly cut)
+    {
+        if (LeadTimeChanges == null) return WarehouseItems;
+        DateTime after = cut.AddDays(1).ToDateTime(TimeOnly.MinValue);
+        // An as-of join reads the right side in its order: unsorted, it matches the wrong change without a word.
+        return WarehouseItems.JoinAsOf(
+            LeadTimeChanges.OrderBy(c => c.CHANGE_DATE), w => after, c => c.CHANGE_DATE, w => new { w.ITEMNUM, w.Warehouse }, c => new { c.ITEMNUM, c.Warehouse },
+            (w, c) => new WarehouseItem(w.ITEMNUM, w.Warehouse, c == null ? w.WLEAD : c.WLEAD, w.WSAFE), strategy: AsofStrategy.Forward);
+    }
+}
 
 /// <summary>The settings the chain runs with at each cut; null for the defaults.</summary>
 public sealed record BacktestSettings(ClassifierParams? Classifier = null, ForecastParams? Forecast = null, SafetyParams? Safety = null)
@@ -68,8 +90,10 @@ public sealed record BacktestRow(
 /// </para>
 /// <para>
 /// The actual demand is uncapped, and a replaced item's goes where it went at the cut: to the replacement the forecast
-/// was made for. The master data are today's: lead times (IWI), costs and replacement flags (IIM) and replacements (DPS)
-/// were what they were at the cut only as far as they have not changed since.
+/// was made for. Lead times are IWI's as they were at the cut where their changes are logged
+/// (<see cref="BacktestData.WarehouseItemsAt"/>); the other master data are today's: safety stock set by hand (IWI), costs
+/// and replacement flags (IIM) and replacements (DPS) were what they were at the cut only as far as they have not
+/// changed since.
 /// </para>
 /// <para>
 /// The Python version (ForecastEvaluator) cut once, set the forecast of four weeks against the demand of four weeks that
@@ -108,10 +132,11 @@ public static class Backtest
         int naiveWeeks = p.NaiveWeeks;
         bool coldZero = p.ColdStartZero;
         IQueryable<LeadQuantile> learntStock = quantiles ?? Array.Empty<LeadQuantile>().AsPolarsQueryable();
+        IQueryable<WarehouseItem> warehouseItems = data.WarehouseItemsAt(cut);
 
         var leads =
             from c in classes
-            join w in data.WarehouseItems on new { c.ITEMNUM, c.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into found
+            join w in warehouseItems on new { c.ITEMNUM, c.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into found
             from w in found.DefaultIfEmpty()
             let days = w == null ? 0 : w.WLEAD ?? 0
             let weeks = (int)Math.Max(Math.Ceiling(days / 7.0), 1)
@@ -155,7 +180,7 @@ public static class Backtest
         // A method forced on every item is that method: the forecast's own methods by type do not apply.
         ForecastParams? forecastSettings = method == null ? p.Forecast : (p.Forecast ?? new()) with { MethodsByType = new Dictionary<string, string>() };
         IQueryable<LeadDemand> forecast = Mrp.OverLead(learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings), leads);
-        IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, data.WarehouseItems, cut, p.Safety, p.Forecast);
+        IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, warehouseItems, cut, p.Safety, p.Forecast);
 
         return
             from c in classes
@@ -204,9 +229,9 @@ public static class Backtest
                     : MlForecast.Weeks(data.Lines, data.Replacements, data.Costs,
                         classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, MlForecast.Method, "Active")), cut, settings.Ml);
                 using DataFrame? safeties = settings?.LearntSafety == null ? null
-                    : SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItems, cut, settings.Safety, settings.Forecast).ToDataFrame();
+                    : SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItemsAt(cut), cut, settings.Safety, settings.Forecast).ToDataFrame();
                 using DataFrame? quantiles = safeties == null ? null
-                    : MlSafety.Quantiles(data.Lines, data.Replacements, data.Costs, data.WarehouseItems, safeties.AsQueryable<ItemSafety>(), cut, settings!.LearntSafety);
+                    : MlSafety.Quantiles(data.Lines, data.Replacements, data.Costs, data.WarehouseItemsAt(cut), safeties.AsQueryable<ItemSafety>(), cut, settings!.LearntSafety);
                 parts.Add(At(data, classified, cut, dataEnd, settings, learnt?.AsQueryable<ForecastWeek>(), quantiles?.AsQueryable<LeadQuantile>()).ToDataFrame());
             }
             return DataFrame.Concat(parts);

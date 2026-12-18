@@ -97,6 +97,19 @@ public sealed class Sources(ITableStore store) : IDisposable
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
             Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems());
 
+    /// <summary>
+    /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in
+    /// the log, read as whole days; empty where it was not set.
+    /// </summary>
+    public IQueryable<LeadTimeChange> LeadTimeChanges()
+    {
+        DataFrame log = Table("CHANGELOG_IWI", "ITEMNUM", "Warehouse", "FIELD_NAME", "CHANGE_DATE", "OLD_VALUE");
+        return Keep(log.Filter(Polars.CSharp.Polars.Col("FIELD_NAME") == Polars.CSharp.Polars.Lit("WLEAD")).Select(
+                Polars.CSharp.Polars.Col("ITEMNUM"), Polars.CSharp.Polars.Col("Warehouse"), Polars.CSharp.Polars.Col("CHANGE_DATE"),
+                Polars.CSharp.Polars.Col("OLD_VALUE").Cast(DataType.Float64, strict: false).Cast(DataType.Int64).Alias("WLEAD")))
+            .AsQueryable<LeadTimeChange>();
+    }
+
     private DataFrame Keep(DataFrame frame)
     {
         _frames.Add(frame);

@@ -15,7 +15,7 @@ internal sealed class Inputs : IDisposable
     public Inputs(QmsConfig config)
     {
         _sources = new Sources(Stores.Reading(config));
-        Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems());
+        Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges());
     }
 
     /// <summary>The orders and the master data.</summary>

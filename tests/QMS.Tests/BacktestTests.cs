@@ -189,4 +189,34 @@ public sealed class BacktestTests
         using DataFrame run = Backtest.Run(data, [Cut], End, learnt); // the forest trained at the cut
         Assert.Equal(20, run.Height);
     }
+
+    [Fact]
+    public void The_lead_time_at_a_cut_is_what_its_first_change_after_it_changed()
+    {
+        WarehouseItem[] today = [new("a", "1", 24, 5), new("b", "1", 10, null), new("c", "1", 14, null)];
+        LeadTimeChange[] changes =
+        [
+            // Out of order, as a log read from the lake may be: 31 -> 30 -> 24 for a.
+            new("a", "1", new(2025, 6, 29, 0, 0, 0), 30), new("c", "1", new(2025, 6, 2, 9, 30, 0), null), // c not set until 2 June
+            new("a", "1", new(2025, 5, 22, 0, 0, 0), 31),
+        ];
+        BacktestData data = new(
+            Array.Empty<DemandLine>().AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Array.Empty<ItemCost>().AsPolarsQueryable(), today.AsPolarsQueryable(), changes.AsPolarsQueryable());
+
+        string[] At(DateOnly cut)
+        {
+            IQueryable<WarehouseItem> query = data.WarehouseItemsAt(cut);
+            Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+            return [.. query.ToList().OrderBy(w => w.ITEMNUM).Select(w => $"{w.ITEMNUM} {w.WLEAD} {w.WSAFE}")];
+        }
+
+        Assert.Equal(["a 31 5", "b 10 ", "c  "], At(new(2025, 5, 18)));
+        Assert.Equal(["a 30 5", "b 10 ", "c 14 "], At(new(2025, 6, 8)));
+        // A change on the cut's own day was made by its end.
+        Assert.Equal(["a 24 5", "b 10 ", "c 14 "], At(new(2025, 6, 29)));
+        Assert.Equal(["a 24 5", "b 10 ", "c 14 "], At(new(2025, 7, 13)));
+        // Without the log, today's.
+        Assert.Equal([24L, 10, 14], (data with { LeadTimeChanges = null }).WarehouseItemsAt(new(2025, 5, 18)).ToList().OrderBy(w => w.ITEMNUM).Select(w => w.WLEAD!.Value));
+    }
 }

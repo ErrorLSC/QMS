@@ -15,6 +15,7 @@ What using Polars.NET for QMS has turned up, newest last.
 | 9 | LINQ: `Quantile(q, method)` over a window ignored the method and took `Nearest`. Found because the classification did not match the stored one. | Fixed in Polars.NET `f0f7be35` |
 | 10 | LINQ: `let key = new { x.A, x.B }` kept the query out of the engine. Found while naming the key of the windows in the trend of demand. | Fixed in Polars.NET `b8f54674` |
 | 11 | LINQ: names that occur twice in a query (parameters, members, columns) could give another column's values, without an error. Found while testing 10, then measured with random queries. | Fixed in Polars.NET `b8f54674`, `6abf6626` |
+| 12 | LINQ: `JoinAsOf` with group selectors takes the inner sequence in the order it comes: unsorted by the key, it matches the wrong row without an error, and Polars prints a warning on every call that it cannot check the order (the LINQ overloads have no `checkSorted`). Found while giving the backtest the lead times as they were at each cut; QMS sorts the changes first. | Open |
 
 ## 3. SQLite columns of mixed values
 
