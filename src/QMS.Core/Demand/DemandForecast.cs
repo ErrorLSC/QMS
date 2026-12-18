@@ -70,6 +70,12 @@ public static class DemandForecast
     /// <summary>The weighted mean of the weeks, the method of no demand type.</summary>
     public const string WeightedMean = "Weighted Mean";
 
+    /// <summary>The demand types that have a forecast method of their own: the keys <see cref="ForecastParams.MethodsByType"/> may have.</summary>
+    public static readonly IReadOnlyList<string> Types = ["Steady Demand", "Seasonal Demand", "Trended Demand", "Intermittent Demand", "Burst Demand"];
+
+    /// <summary>The methods <see cref="ForecastParams.MethodsByType"/> may name: a type's own, the weighted mean, TSB.</summary>
+    public static readonly IReadOnlyList<string> Methods = [.. Types, WeightedMean, Tsb];
+
     private sealed record TypeMethod(string DemandType, string Method);
 
     private sealed record Ahead(int Step, int WeekOfYear);

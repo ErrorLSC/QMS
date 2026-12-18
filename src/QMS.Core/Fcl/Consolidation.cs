@@ -31,7 +31,7 @@ public sealed record ConsolidationLine(
 /// </summary>
 public sealed record ConsolidationSettings(
     string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
-    CargoRules? Cargo = null);
+    CargoRules? Cargo = null, ForecastParams? Forecast = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -160,7 +160,7 @@ public static class ConsolidationTable
             IQueryable<DemandClass> kinds = classes.AsQueryable<DemandClass>();
             using DataFrame forecast = DemandForecast.Weeks(
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(),
-                kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf).ToDataFrame();
+                kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, s.Forecast).ToDataFrame();
             RouteMasters masters = new(
                 preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
                 vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>());

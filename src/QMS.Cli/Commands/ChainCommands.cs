@@ -20,14 +20,14 @@ internal static class ChainCommands
     private static readonly Step[] Steps =
     [
         new("classify", "Classifies each item's weekly demand and how active it is (ITEM_DEMAND_TYPE, its changes logged).", (db, asOf, _) => Classify(db, asOf)),
-        new("forecast", "Forecasts each item by the method of its demand type (ITEM_FORECAST).", (db, asOf, _) =>
+        new("forecast", "Forecasts each item by the method of its demand type (ITEM_FORECAST).", (db, asOf, config) =>
         {
-            var (added, changed) = ForecastTable.Update(db, asOf);
+            var (added, changed) = ForecastTable.Update(db, asOf, config.ForecastParams);
             return [new Written(ForecastTable.Name, null, added, changed, null)];
         }),
         new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf, config) =>
         {
-            var (added, changed) = SafetyTable.Update(db, asOf, config.SafetyParams);
+            var (added, changed) = SafetyTable.Update(db, asOf, config.SafetyParams, config.ForecastParams);
             return [new Written(SafetyTable.Name, null, added, changed, null)];
         }),
         new("leadtime", "Measures lead times from the deliveries: transport, prepare, modes, preferences, behaviour, freight (six tables).", (db, asOf, _) =>
@@ -35,9 +35,9 @@ internal static class ChainCommands
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
-            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, cargo: config.CargoRules), "PO lines")]),
-        new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, _) =>
-            [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf))]),
+            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, forecastSettings: config.ForecastParams, cargo: config.CargoRules), "PO lines")]),
+        new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, config) =>
+            [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf, config.ForecastParams))]),
     ];
 
     /// <summary>The names of the chain's steps, in the order they run.</summary>

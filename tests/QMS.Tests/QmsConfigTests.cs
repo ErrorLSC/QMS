@@ -40,7 +40,9 @@ public sealed class QmsConfigTests
 
         Assert.Equal(("H", 30_000.0, 8, (double?)null, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.BoxPrice, fromFile.SafetyScale));
         Assert.Equal(("X", 40_000.0), (overridden.Hub, overridden.Domestic));
-        Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), QmsConfig.Empty.ConsolidationSettings());
+        ConsolidationSettings empty = QmsConfig.Empty.ConsolidationSettings();
+        Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null });
+        Assert.Equal(new ForecastParams().MethodsByType, empty.Forecast!.MethodsByType);
     }
 
     [Fact]
@@ -79,6 +81,20 @@ public sealed class QmsConfigTests
         Assert.Contains("\"Trend\"", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety.methods_by_type]\n\"Trend\" = \"Steady Demand\"\n")).Message);
         Assert.Contains("0 < min ≤ max < 1", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nmin_service_level = 0.97\n")).Message);
         Assert.Contains("scale", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nscale = 0\n")).Message);
+    }
+
+    [Fact]
+    public void The_samples_forecast_is_the_codes_default_and_its_names_are_checked()
+    {
+        ForecastParams sample = QmsConfig.Parse(Sample).ForecastParams, code = new();
+
+        Assert.Equal(code.MethodsByType, sample.MethodsByType);
+        Assert.Equal(code with { MethodsByType = sample.MethodsByType }, sample);
+        Assert.Empty(QmsConfig.Parse("[forecast.methods_by_type]\n").ForecastParams.MethodsByType);
+        Assert.Equal(DemandForecast.Tsb, QmsConfig.Parse("[forecast.methods_by_type]\n\"Intermittent Demand\" = \"TSB\"\n").ForecastParams.MethodsByType["Intermittent Demand"]);
+        string bad = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast.methods_by_type]\n\"Steady\" = \"Mean\"\n")).Message;
+        Assert.Contains("\"Steady\"", bad);
+        Assert.Contains("\"Mean\"", bad);
     }
 
     [Fact]

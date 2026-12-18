@@ -383,7 +383,7 @@ internal static class MeasureCommands
             var (masters, orderings) = inputs.Routes();
             List<PolicyOutcome> outcomes = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 RouteSimulation.Run(inputs.Data, masters, orderings, firstCut, dataEnd, warmup, cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), scaleSafety: scaled,
-                    safety: file.SafetyParams));
+                    safety: file.SafetyParams, forecastSettings: file.ForecastParams));
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] items with a sea route and another; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up.");
             Cli.Note("Forecast: forecast at some cut; on demand: never, ordered as customers order. Lead times and freight are today's tables'; "
                 + "orders arrive at the 60th percentile. " + (scaled ? "Safety stock for each policy's planning lead time." : "Safety stock for IWI's lead time."));
@@ -470,7 +470,7 @@ internal static class MeasureCommands
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams));
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."

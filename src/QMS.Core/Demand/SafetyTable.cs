@@ -15,7 +15,7 @@ public static class SafetyTable
     /// orders its row.
     /// </summary>
     /// <returns>The rows inserted and those updated.</returns>
-    public static (int New, int Changed) Update(DuckDbAdbc database, DateOnly asOf, SafetyParams? settings = null)
+    public static (int New, int Changed) Update(DuckDbAdbc database, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
     {
         (int, int) counts = default;
         database.InTransaction(() =>
@@ -28,7 +28,7 @@ public static class SafetyTable
             using DataFrame stored = database.Query($"SELECT ITEMNUM, Warehouse, RecommendedServiceLevel, DynamicSafetyStock, FinalSafetyStock, SafetyCalcDate FROM {Name}");
             using DataFrame computed = SafetyStock.Of(
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandClass>(), costs.AsQueryable<ItemCost>(),
-                warehouseItems.AsQueryable<WarehouseItem>(), asOf, settings).ToDataFrame();
+                warehouseItems.AsQueryable<WarehouseItem>(), asOf, settings, forecastSettings).ToDataFrame();
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 

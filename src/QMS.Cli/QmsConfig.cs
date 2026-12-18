@@ -50,6 +50,27 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
     }
 }
 
+/// <summary>
+/// [forecast]: the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default whole:
+/// an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp, virtual, consolidate.
+/// </summary>
+public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType)
+{
+    public ForecastParams ToParams()
+    {
+        ForecastParams d = new();
+        ForecastParams p = d with { MethodsByType = MethodsByType ?? d.MethodsByType };
+        string[] types = [.. p.MethodsByType.Keys.Where(n => !DemandForecast.Types.Contains(n))];
+        string[] methods = [.. p.MethodsByType.Values.Where(n => !DemandForecast.Methods.Contains(n)).Distinct()];
+        if (types.Length > 0 || methods.Length > 0)
+            throw new InvalidDataException(
+                $"forecast.methods_by_type names {string.Join(", ", types.Concat(methods).Select(n => $"\"{n}\""))}; "
+                + $"the types: {string.Join(", ", DemandForecast.Types.Select(n => $"\"{n}\""))}; the methods: those and "
+                + $"\"{DemandForecast.WeightedMean}\", \"{DemandForecast.Tsb}\".");
+        return p;
+    }
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -65,8 +86,12 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// command's option wins over the file, the file over the code's default. A section or key the file does not know is an
 /// error, so that a typo is not quietly ignored.
 /// </summary>
-public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null)
+public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
+    ForecastConfig? Forecast = null)
 {
+    /// <summary>The forecast's settings of the file; without [forecast], the code's defaults.</summary>
+    public ForecastParams ForecastParams => Forecast?.ToParams() ?? new();
+
     /// <summary>The safety stock's settings of the file; without [safety], the code's defaults.</summary>
     public SafetyParams SafetyParams => Safety?.ToParams() ?? new();
 
@@ -90,7 +115,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -116,12 +141,18 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         {
             Known(f, "safety.", "scale", "min_service_level", "max_service_level", "methods_by_type");
             IReadOnlyDictionary<string, string>? methods = null;
-            if (Table(f, "methods_by_type") is TomlTable m)
-                methods = m.ToDictionary(x => x.Key, x => x.Value as string ?? throw new InvalidDataException($"safety.methods_by_type.\"{x.Key}\" must be text."));
+            if (Table(f, "methods_by_type") is TomlTable m) methods = Methods(m, "safety");
             safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods);
             safety.ToParams(); // checked as the file is read
         }
-        return new(consolidation, holding, source, cargo, safety);
+        ForecastConfig? forecast = null;
+        if (Table(root, "forecast") is TomlTable fc)
+        {
+            Known(fc, "forecast.", "methods_by_type");
+            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null);
+            forecast.ToParams(); // checked as the file is read
+        }
+        return new(consolidation, holding, source, cargo, safety, forecast);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
@@ -131,8 +162,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         return new(
             hub ?? Consolidation?.Hub, boxPrice ?? Consolidation?.BoxPrice, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
             horizon ?? Consolidation?.Horizon ?? defaults.Horizon, Holding?.ToHolding(), safetyScale ?? Consolidation?.SafetyScale ?? defaults.SafetyScale,
-            CargoRules);
+            CargoRules, ForecastParams);
     }
+
+    private static Dictionary<string, string> Methods(TomlTable table, string section) =>
+        table.ToDictionary(x => x.Key, x => x.Value as string ?? throw new InvalidDataException($"{section}.methods_by_type.\"{x.Key}\" must be text."));
 
     private static void Known(TomlTable table, string prefix, params string[] keys)
     {
