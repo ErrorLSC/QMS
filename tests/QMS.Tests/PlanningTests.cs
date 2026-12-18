@@ -214,5 +214,21 @@ public sealed class LakeMigrationTests : IDisposable
         Assert.Empty(LakeMigration.Run(lake));
     }
 
+    [Fact]
+    public void A_draft_that_was_main_moves_with_it_and_can_still_be_published()
+    {
+        DateOnly july18 = new(2025, 7, 18), july25 = new(2025, 7, 25);
+        PlanLake published = new(_root), reviewed = new(_root, review: true);
+        using (DataFrame days = DataFrame.From<OldDay>([new(july18, 0, new(2025, 7, 14), new(2025, 7, 20), Buckets.Week, true, true, 0)]))
+            published.Write(PlanCalendar.Name, days, july18);
+        Iceberg.CreateBranch(published.Location(PlanCalendar.Name), PlanLake.Draft, ifNotExists: true); // a draft just published: main's snapshot
+
+        LakeMigration.Run(published);
+        Assert.Equal(published.SnapshotOf(PlanCalendar.Name, PlanLake.Main), published.SnapshotOf(PlanCalendar.Name, PlanLake.Draft));
+
+        using (DataFrame next = PlanCalendar.Of(july25, 1)) reviewed.WriteDraft(PlanCalendar.Name, next, july25);
+        Assert.True(published.Publish(PlanCalendar.Name, july25));
+    }
+
     private sealed record NewMove(DateOnly BucketStart, DateOnly BucketEnd, DateOnly PlanDate);
 }

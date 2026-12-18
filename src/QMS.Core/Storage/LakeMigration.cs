@@ -36,7 +36,7 @@ public static class LakeMigration
         string[] columns = Columns(lake, PlanCalendar.Name);
         if (!columns.Contains("Partial") || columns.Contains("WeekStart")) yield break;
         string location = lake.Location(PlanCalendar.Name);
-        List<string> branches = [.. Branches(lake, PlanCalendar.Name)];
+
         Iceberg.AddColumns(location,
         [
             new("WeekStart", DataType.Date, After: "Granularity"), new("WeekEnd", DataType.Date, After: "WeekStart"),
@@ -54,7 +54,7 @@ public static class LakeMigration
             ["MonthEnd"] = Col("Date").Dt.MonthEnd(),
             ["MonthIncomplete"] = When(month).Then(Col("Partial")).Otherwise(LitNull().Cast(DataType.Boolean)),
         };
-        foreach (string branch in branches) Iceberg.Update(location, null, set, branch: branch);
+        UpdateBranches(lake, PlanCalendar.Name, set);
         Iceberg.DropColumns(location, ["Partial"]);
         yield return new(PlanCalendar.Name, "each day's week and month, in place; Partial split into WeekIncomplete and MonthIncomplete");
     }
@@ -87,7 +87,7 @@ public static class LakeMigration
             Iceberg.AddColumns(old, [new("BucketStart", DataType.Date, After: "YearWeek"), new("BucketEnd", DataType.Date, After: "BucketStart")]);
             Expr monday = (Col("YearWeek") + Lit("1")).Str.ToDate("%G-%VW%u", strict: true);
             Dictionary<string, Expr> set = new() { ["BucketStart"] = monday, ["BucketEnd"] = (monday.Cast(DataType.Int32) + Lit(6)).Cast(DataType.Date) };
-            foreach (string branch in Branches(lake, VirtualStock).ToList()) Iceberg.Update(old, null, set, branch: branch);
+            UpdateBranches(lake, VirtualStock, set);
             Iceberg.DropColumns(old, ["YearWeek"]);
             yield return new(VirtualStock, "YearWeek as BucketStart and BucketEnd, in place");
         }
@@ -127,6 +127,19 @@ public static class LakeMigration
     {
         using DataFrame shape = lake.Shape(table);
         return [.. shape.Columns];
+    }
+
+    /// <summary>
+    /// Updates every row of each branch with rows of its own; a draft that was main's snapshot moves with main, so that
+    /// main stays its ancestor (else the draft could not be published by fast-forward).
+    /// </summary>
+    private static void UpdateBranches(PlanLake lake, string table, IReadOnlyDictionary<string, Expr> set)
+    {
+        string location = lake.Location(table);
+        long? main = lake.SnapshotOf(table, PlanLake.Main), draft = lake.SnapshotOf(table, PlanLake.Draft);
+        foreach (string branch in Branches(lake, table).ToList()) Iceberg.Update(location, null, set, branch: branch);
+        if (draft != null && draft == main && lake.SnapshotOf(table, PlanLake.Main) is long moved)
+            Iceberg.ReplaceBranch(location, PlanLake.Draft, moved);
     }
 
     /// <summary>The branches of a table that hold rows of their own: main, and the draft where it differs.</summary>
