@@ -420,11 +420,15 @@ internal static class MeasureCommands
         Option<double> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand", DefaultValueFactory = _ => 300 };
         Option<double> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value", DefaultValueFactory = _ => 0.05 };
         Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
+        Option<bool> fitSafety = new("--fit-safety")
+        {
+            Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first box price)",
+        };
         Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact,
+            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety,
         };
         command.SetAction(parsed =>
         {
@@ -452,7 +456,7 @@ internal static class MeasureCommands
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact)));
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety)));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."
@@ -474,6 +478,18 @@ internal static class MeasureCommands
                 if (group.Key != outcomes[^1].BoxFactor) table.AddEmptyRow();
             }
             AnsiConsole.Write(table);
+
+            if (run.Fit is SafetyFit fit)
+            {
+                AnsiConsole.MarkupLine(
+                    $"Safety stock fitted on {fit.EarlyWeeks} weeks: today serves [bold]{fit.TargetFill:P1}[/] of the forecast items' demand; consolidated reaches it "
+                    + $"with [bold]x{fit.Scale:0.00}[/] of the safety stock. Judged on the {fit.LateWeeks} weeks after:");
+                Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Boxes", "Freight", "Domestic", "Holding", "Total", "End stock");
+                foreach (FclOutcome o in new[] { fit.Today, fit.Pooled, fit.Consolidated })
+                    judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Boxes:N0}", $"{o.Freight:N0}",
+                        $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", $"{o.Cost:N0}", $"{o.EndValue:N0}");
+                AnsiConsole.Write(judged);
+            }
             return 0;
         });
         return command;

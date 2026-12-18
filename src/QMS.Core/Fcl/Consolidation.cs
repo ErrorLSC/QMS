@@ -50,19 +50,31 @@ public static class Consolidation
     public const string Due = "Due", Pulled = "Pulled";
 
     /// <summary>The lines MRP would order of each item over the <paramref name="horizon"/>: the week each is due and its quantity.</summary>
-    public static List<(int Due, long Quantity)> Projected(SeaPlanItem p, int horizon)
+    public static List<(int Due, long Quantity)> Projected(SeaPlanItem p, int horizon) =>
+        Project(p.Available + p.OnOrder, p.Safety, p.Forecast, RouteSimulation.WeeksOf(p.Item.SeaLead), p.Item.Moq, horizon, p.NowQty, p.Bridged);
+
+    /// <summary>
+    /// MRP's orders (<see cref="Mrp"/>) week by week from a <paramref name="position"/> (available and on order), the
+    /// forecast coming true: in week j, the forecast over the lead time from week j and the safety stock, less the position
+    /// with the orders before and less the forecast of the weeks before; an order makes up the difference, the MOQ at least,
+    /// rounded. With <paramref name="now"/>, week 0's order is that (MRP's own), of which <paramref name="bridged"/> flies.
+    /// </summary>
+    public static List<(int Due, long Quantity)> Project(
+        double position, double safety, double[] forecast, int leadWeeks, long moq, int horizon, long? now = null, long bridged = 0)
     {
         List<(int, long)> orders = [];
-        int lead = RouteSimulation.WeeksOf(p.Item.SeaLead);
-        double position = p.Available + p.OnOrder;
-        if (p.NowQty - p.Bridged > 0) orders.Add((0, p.NowQty - p.Bridged));
-        position += Math.Max(p.NowQty, 0);
-        for (int j = 1; j < horizon; j++)
+        for (int j = 0; j < horizon; j++)
         {
-            double net = RouteSimulation.Over(p.Forecast, j + 1, j + lead) + p.Safety - (position - RouteSimulation.Over(p.Forecast, 1, j));
-            if (net <= 0) continue;
-            long quantity = (long)Math.Round(Math.Max(net, Math.Max(p.Item.Moq, 1)));
-            orders.Add((j, quantity));
+            long quantity;
+            if (j == 0 && now is long given) quantity = Math.Max(given, 0);
+            else
+            {
+                double net = RouteSimulation.Over(forecast, j + 1, j + leadWeeks) + safety - (position - RouteSimulation.Over(forecast, 1, j));
+                quantity = net > 0 ? (long)Math.Round(Math.Max(net, Math.Max(moq, 1))) : 0;
+            }
+            if (quantity <= 0) continue;
+            long bySea = j == 0 ? quantity - bridged : quantity;
+            if (bySea > 0) orders.Add((j, bySea));
             position += quantity;
         }
         return orders;

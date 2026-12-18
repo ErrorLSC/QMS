@@ -68,6 +68,23 @@ public sealed class FclSimulationTests
     }
 
     [Fact]
+    public void Weeks_measured_in_two_windows_add_up_to_all()
+    {
+        FclItem[] items = [new("a", "1", "v", 35, 100, 50, 200, 1, "v")];
+        IReadOnlyDictionary<(string, string), WeekPlan>[] plans =
+            [.. Enumerable.Range(0, 30).Select(_ => new Dictionary<(string, string), WeekPlan> { [("a", "1")] = new([.. Enumerable.Repeat(6.0, 12)], 12) })];
+        Dictionary<(string, string), double[]> demand = new() { [("a", "1")] = [.. Enumerable.Range(0, 30).Select(k => k % 3 == 0 ? 15.0 : 2.0)] };
+        FclOutcome Play(int? from, int? to) => FclSimulation.Simulate(items, plans, demand, Lanes, new(), FclPolicy.Pooled, warmup: 5, measureFrom: from, measureTo: to);
+
+        FclOutcome all = Play(null, null), early = Play(null, 17), late = Play(17, null);
+
+        Assert.Equal((25L, 12L, 13L), (all.Weeks, early.Weeks, late.Weeks));
+        Assert.Equal(all.Demand, early.Demand + late.Demand, 9);
+        Assert.Equal(all.Served, early.Served + late.Served, 9);
+        Assert.Equal(all.Freight, early.Freight + late.Freight, 6);
+    }
+
+    [Fact]
     public void Dear_stock_is_not_brought_early()
     {
         FclOutcome pooled = Play(FclPolicy.Pooled, 50_000), consolidated = Play(FclPolicy.Consolidated, 50_000);

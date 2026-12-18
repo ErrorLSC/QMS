@@ -15,7 +15,14 @@ namespace QMS.Core.Fcl;
 public sealed record FclItem(string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor);
 
 /// <summary>The items a simulation played and what each policy came to.</summary>
-public sealed record FclRun(List<FclItem> Items, List<FclOutcome> Outcomes);
+public sealed record FclRun(List<FclItem> Items, List<FclOutcome> Outcomes, SafetyFit? Fit = null);
+
+/// <summary>
+/// The safety stock consolidated items need, fitted on the early weeks measured and judged on the late: the forecast items'
+/// fill as shipped today with the plans' safety stock (the service held), the least scale of it with which consolidation
+/// reaches that on the early weeks, and each policy on the late weeks (today and pooled as planned, consolidated scaled).
+/// </summary>
+public sealed record SafetyFit(double TargetFill, double Scale, int EarlyWeeks, int LateWeeks, FclOutcome Today, FclOutcome Pooled, FclOutcome Consolidated);
 
 /// <summary>How the sea orders of a lane are shipped.</summary>
 public enum FclPolicy
@@ -60,7 +67,10 @@ public sealed record FclOutcome(
 /// <remarks>
 /// <para>
 /// The items, plans and demand are <see cref="RouteSimulation"/>'s: at each cut the chain runs on the orders up to it and
-/// MRP orders by the sea's lead time. Warehouses share a port: a vendor's lines to either fill the same boxes.
+/// MRP orders by the sea's lead time with MRP's own formula (<see cref="Consolidation.Project"/>, as <c>qms consolidate</c>
+/// does): the forecast over the lead and the safety stock, less the stock and all on order. Nothing flies here, though
+/// SmartMRP may fly what falls short of anything but a rod. Warehouses share a port: a vendor's lines to either fill the
+/// same boxes.
 /// </para>
 /// <para>
 /// <see cref="FclPolicy.Consolidated"/> (by <see cref="LotSizing.SolveByDue"/>, or line by line if <c>exact</c>) projects each item's MRP forward over the <c>horizon</c> on its forecast: the
@@ -69,7 +79,8 @@ public sealed record FclOutcome(
 /// early), the rest are planned again next week. The last cuts see only the weeks left.
 /// </para>
 /// <para>
-/// Freight counts the orders placed after the warm-up, wherever they arrive; holding the stock on hand each week measured.
+/// Freight counts the orders placed in the weeks measured (after the warm-up, or a window of them), wherever they arrive;
+/// holding the stock on hand each week measured.
 /// In the warm-up every policy orders as MRP does, so that none starts the weeks measured with stock brought early.
 /// </para>
 /// </remarks>
@@ -135,7 +146,7 @@ public static class FclSimulation
     public static FclRun Run(
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
-        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false)
+        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -171,7 +182,20 @@ public static class FclSimulation
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
-        return new(items, outcomes);
+        SafetyFit? fit = null;
+        if (fitSafety)
+        {
+            double factor = (boxFactors ?? [1.0])[0];
+            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
+            int middle = warmup + (cuts.Length - warmup) / 2;
+            FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
+                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to) with { BoxFactor = factor };
+            double target = Play(FclPolicy.Today, 1, warmup, middle).ForecastFill;
+            double scale = AtFill(s => Play(FclPolicy.Consolidated, s, warmup, middle), target).SafetyScale;
+            fit = new(target, scale, middle - warmup, cuts.Length - middle,
+                Play(FclPolicy.Today, 1, middle, cuts.Length), Play(FclPolicy.Pooled, 1, middle, cuts.Length), Play(FclPolicy.Consolidated, scale, middle, cuts.Length));
+        }
+        return new(items, outcomes, fit);
     }
 
     /// <summary>
@@ -206,8 +230,9 @@ public static class FclSimulation
     public static FclOutcome Simulate(
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
         IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1,
-        int todayShipments = 2, bool exact = false)
+        int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null)
     {
+        int from = Math.Max(measureFrom ?? warmup, warmup), to = Math.Min(measureTo ?? plans.Count, plans.Count);
         HashSet<(string, string)> forecast = [.. plans.SelectMany(p => p.Where(x => x.Value.Forecast.Any(f => f > 0)).Select(x => x.Key))];
         int weeks = plans.Count;
         WeekPlan? PlanOf(int k, FclItem item) =>
@@ -233,7 +258,9 @@ public static class FclSimulation
                 {
                     if (PlanOf(k, s.Item) is not WeekPlan plan) continue;
                     int reach = consolidate ? Math.Min(horizon, weeks - k) : 1;
-                    foreach (var (due, quantity) in Projected(s, plan, reach)) candidates.Add((s, quantity, due));
+                    foreach (var (due, quantity) in Consolidation.Project(
+                                 s.Position, plan.Safety, plan.Forecast, RouteSimulation.WeeksOf(s.Item.SeaLead), s.Item.Moq, reach))
+                        candidates.Add((s, quantity, due));
                 }
                 if (candidates.Count == 0) continue;
 
@@ -252,7 +279,7 @@ public static class FclSimulation
                 else now = [.. candidates.Where(c => c.Due == 0).Select(c => (c.State, c.Quantity))];
 
                 foreach (var (s, quantity) in now) s.Pipeline.Add(new(k + RouteSimulation.WeeksOf(s.Item.SeaLead) - 1, quantity));
-                if (k < warmup || now.Count == 0) continue;
+                if (k < from || k >= to || now.Count == 0) continue;
 
                 lines += now.Count;
                 long Kg((State State, double Quantity) l) => (long)Math.Round(l.Quantity * l.State.Item.GrossKg);
@@ -283,7 +310,7 @@ public static class FclSimulation
                 double before = s.Stock;
                 double wanted = demand.GetValueOrDefault((s.Item.ITEMNUM, s.Item.Warehouse))?[k] ?? 0;
                 s.Stock -= wanted;
-                if (k < warmup) continue;
+                if (k < from || k >= to) continue;
                 double met = Math.Min(Math.Max(wanted, 0), Math.Max(before, 0));
                 demanded += Math.Max(wanted, 0);
                 served += met;
@@ -293,29 +320,7 @@ public static class FclSimulation
             }
         }
 
-        return new(policy, items.Count, Math.Max(weeks - warmup, 0), demanded, served, forecastDemanded, forecastServed, lines, shipments, boxes, kg, freight, domestic, holdingCost,
+        return new(policy, items.Count, Math.Max(to - from, 0), demanded, served, forecastDemanded, forecastServed, lines, shipments, boxes, kg, freight, domestic, holdingCost,
             states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven, SafetyScale: safetyScale);
-    }
-
-    /// <summary>
-    /// The orders MRP would place for an item at this cut and the next <paramref name="reach"/> − 1, by the sea's lead time,
-    /// if the forecast comes true: the week each is due (0: now) and its quantity.
-    /// </summary>
-    private static List<(int Due, double Quantity)> Projected(State s, WeekPlan plan, int reach)
-    {
-        List<(int, double)> orders = [];
-        int lead = RouteSimulation.WeeksOf(s.Item.SeaLead);
-        double position = s.Position;
-        for (int j = 0; j < reach; j++)
-        {
-            double now = position - RouteSimulation.Over(plan.Forecast, 1, j);
-            if (now - RouteSimulation.Over(plan.Forecast, j + 1, j + lead) < plan.Safety)
-            {
-                double quantity = Math.Max(Math.Ceiling(plan.Safety + RouteSimulation.Over(plan.Forecast, j + 1, j + lead + 1) - now), s.Item.Moq);
-                orders.Add((j, quantity));
-                position += quantity;
-            }
-        }
-        return orders;
     }
 }
