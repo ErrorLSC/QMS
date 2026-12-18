@@ -36,11 +36,13 @@ public sealed class FclSimulationTests
     [Fact]
     public void Pooling_saves_the_base_charges_and_consolidation_fills_boxes_when_holding_is_cheap()
     {
-        FclOutcome perLine = Play(FclPolicy.PerLine, 2), pooled = Play(FclPolicy.Pooled, 2), consolidated = Play(FclPolicy.Consolidated, 2);
+        FclOutcome today = Play(FclPolicy.Today, 2), pooled = Play(FclPolicy.Pooled, 2), consolidated = Play(FclPolicy.Consolidated, 2);
 
-        Assert.All(new[] { perLine, pooled, consolidated }, o => Assert.Equal(1.0, o.FillRate));
-        Assert.Equal(perLine.Lines, pooled.Lines);
-        Assert.True(pooled.Shipments < perLine.Shipments && pooled.Freight < perLine.Freight, $"{perLine}\n{pooled}");
+        Assert.All([today, pooled, consolidated], o => Assert.Equal((1.0, 1.0), (o.FillRate, o.ForecastFill)));
+        Assert.Equal(today.Lines, pooled.Lines);
+        // Today: two shipments a week where two lines leave, each with its LCL base.
+        Assert.Equal(2 * pooled.Shipments, today.Shipments);
+        Assert.Equal(pooled.Shipments * 12_000.0, today.Freight - pooled.Freight, 6);
         Assert.Equal(0, pooled.Boxes);
         Assert.True(consolidated.Boxes > 0, $"{consolidated}");
         Assert.True(consolidated.Cost < pooled.Cost, $"{pooled}\n{consolidated}");
@@ -49,7 +51,7 @@ public sealed class FclSimulationTests
     [Fact]
     public void Customs_and_delivery_are_charged_a_shipment_apart_from_the_freight()
     {
-        FclOutcome bare = Play(FclPolicy.PerLine, 2), charged = Play(FclPolicy.PerLine, 2, domestic: 35_000);
+        FclOutcome bare = Play(FclPolicy.Today, 2), charged = Play(FclPolicy.Today, 2, domestic: 35_000);
 
         Assert.Equal(bare.Freight, charged.Freight, 6);
         Assert.Equal(charged.Shipments * 35_000.0, charged.Domestic);

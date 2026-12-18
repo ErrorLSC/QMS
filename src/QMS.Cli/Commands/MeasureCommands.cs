@@ -420,8 +420,8 @@ internal static class MeasureCommands
         Option<double> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand", DefaultValueFactory = _ => 300 };
         Option<double> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value", DefaultValueFactory = _ => 0.05 };
         Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
-        Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of demand (e.g. 0.75)", HelpName = "share" };
-        Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): each PO line alone, a vendor's week pooled, or consolidated into 20GP boxes.")
+        Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
+        Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
             database, first, last, hub, factors, horizon, storage, capital, domestic, fill,
         };
@@ -458,15 +458,15 @@ internal static class MeasureCommands
                 + (through == null ? "" : $" {foreign:N0} have no sea route of {Markup.Escape(through)}'s and take its median lead time."));
             Cli.Note($"Holding: {holding.StoragePerM3Week:N0} yen a m³ a week and {holding.CapitalPerYear:P0} a year of the value on hand. "
                 + $"Customs and delivery {perShipment:N0} yen a shipment. Freight of the orders placed in the weeks measured, wherever they arrive."
-                + (targetFill == null ? "" : $" Safety stock scaled for each policy to the least that serves {targetFill:P0}."));
-            Table table = Cli.Table(null, "Box", "Policy", "Safety", "Fill", "Lines", "Shipments", "Boxes", "t", "Freight", "Yen/kg", "Domestic", "Holding", "Total", "End stock", "Unproven");
+                + (targetFill == null ? "" : $" Safety stock scaled for each policy to the least that serves {targetFill:P0} of the forecast items' demand."));
+            Table table = Cli.Table(null, "Box", "Policy", "Safety", "Fill", "Forecast", "On demand", "Lines", "Shipments", "Boxes", "t", "Freight", "Yen/kg", "Domestic", "Holding", "Total", "End stock", "Unproven");
             foreach (var group in outcomes.GroupBy(o => o.BoxFactor))
             {
                 double best = group.Min(o => o.Cost);
                 foreach (FclOutcome o in group)
                     table.AddRow(
                         o == group.First() ? $"[bold]x{o.BoxFactor:0.##}[/]"
-                            + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "", o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.Lines:N0}", $"{o.Shipments:N0}",
+                            + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "", o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.ForecastFill:P1}", $"{o.OnDemandFill:P1}", $"{o.Lines:N0}", $"{o.Shipments:N0}",
                         $"{o.Boxes:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.Domestic:N0}", $"{o.HoldingCost:N0}",
                         o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",
                         o.NotProven == 0 ? "" : $"[yellow]{o.NotProven:N0}[/]");
