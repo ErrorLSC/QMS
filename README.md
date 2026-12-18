@@ -12,16 +12,14 @@ What using Polars.NET here has turned up is listed in [docs/polars-net-findings.
 
 ## What it does
 
-- **Demand classification.** Each item at each warehouse is classified by its weekly demand (steady, intermittent, burst, trended, seasonal, single, new, replaced) and by how active it is. Demand of a replaced item counts for its replacement. Kits received from assembly jobs are not counted as demand; returns are.
-- **Forecast.** A method per demand type: a weighted quantile, Croston's method, a trend line, a seasonal profile, a weighted mean. TSB is available as well.
-- **Safety stock.** By demand type and a service level that rises with the variability of demand and the lead time, and falls with the item's cost.
-- **Lead times.** From the deliveries: transport times by vendor, warehouse and mode; prepare times by item; the modes items really came by (a shipment booked by sea but delivered in days went by air); delivery behaviour and batch profiles; freight charges fitted per route.
-- **ETA.** When each open purchase order line is expected: the vendor's confirmed date, the invoice date plus the transport time, or a simulation of the batches still to come.
-- **SmartMRP.** What to order now. Each item is planned by its sea route's lead time; what would fall short of the safety stock before the sea shipment arrives is flown, as part of the order, and the rest goes by sea; goods too long for air never fly. Every line names the vendor, the mode, the quantity, the expected arrival and the freight.
-- **Container consolidation.** For the heavy goods of the business lines named in the settings, which go by sea: the lines SmartMRP orders now and those it would order in the coming weeks are shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight, customs and holding, so that lines due later come now where they fill a box. Lines due the same week differ only in what they cost to hold, so the model sizes kilograms by due week and deals them back to lines; an exact dynamic programme checks it. Weight and volume come from the net weight, packing and a density by kind of goods. Which business lines are consolidated and which goods may never fly are the business's and live in the settings (`[cargo]`), not in the code.
-- **Virtual stock transactions.** The ETAs coming in and the forecast going out, week by week.
-- **Backtest.** At a cut every four weeks, the chain runs on the data up to the cut, and its forecast and safety stock are set against the demand that followed. Forecast methods can be compared on every item, among them a learnt one: an ML.NET gradient-boosted tree model (FastTree, Tweedie loss) for all items at once, trained at each cut on the items' history at earlier weeks and fed from Polars through `Polars.NET.ML`'s `IDataView`. It is not part of the stored forecast. `qms explain` shows what its features do: the model trained at a cut, each feature shuffled on the weeks after it (permutation importance), next to the trees' own gain. `qms backtest ... --safety` sets safety stock policies against each other on the items that have one: the formula, the formula scaled by a factor fitted on the early cuts and judged on the late ones, and a stock learnt by a quantile regression forest (ML.NET's FastForest, its trees walked for the quantiles); covered against aimed, and forecast plus stock against demand.
-- **Shipping simulation.** The weeks played again with three policies (always the quickest route, always by sea, sea first with air when needed), against the demand that came. `qms fcl` plays them again for the consolidated lines: shipped as today (two shipments a week), a week pooled, or consolidated into boxes; at box prices to try, at a fill to reach, or with the safety stock fitted on the early weeks and judged on the late.
+- **Demand classification.** Each item at each warehouse by the shape of its weekly demand (steady, intermittent, burst, trended, seasonal, …) and how active it is; a replaced item's demand counts for its replacement.
+- **Forecast.** A method per demand type: weighted mean, Croston's method, a trend line, a seasonal profile; TSB as an option.
+- **Safety stock.** By demand type and a service level set by the variability of demand, the lead time and the item's cost.
+- **Lead times and ETAs.** Transport and prepare times measured from the deliveries, the mode a shipment really came by, freight per route; when each open purchase order line will arrive.
+- **SmartMRP.** What to order now, from which vendor, by sea or by air: planned by the sea's lead time, flying only what would fall short before the sea arrives.
+- **Container consolidation.** The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding.
+- **Backtest and simulations.** The chain run again at past cuts against the demand that followed, to compare forecast methods (an ML.NET model among them, fed through `Polars.NET.ML`) and safety-stock policies; shipping and consolidation policies played again week by week.
+- **Plans and decisions.** Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. Planners approve, change or reject published order lines, each change with a reason, in an append-only SQLite log.
 
 ## Running it
 
@@ -32,28 +30,20 @@ dotnet build
 dotnet test
 ```
 
-The data live in a DuckDB database, imported from a SQLite source. Each step of the chain takes the database and an as-of date (yyyy-MM-dd), and the steps run in this order; `run` does them all:
+The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record:
 
 ```
-qms import    <source.db> <qms.duckdb> [--replace]
-qms classify  <qms.duckdb> <as-of>
-qms forecast  <qms.duckdb> <as-of>
-qms safety    <qms.duckdb> <as-of>
-qms leadtime  <qms.duckdb> <as-of>
-qms eta       <qms.duckdb> <as-of>
-qms mrp       <qms.duckdb> <as-of>
-qms consolidate <qms.duckdb> <as-of> [--hub <vendor>] [--box-price <yen>] [--config <qms.toml>]
-qms virtual   <qms.duckdb> <as-of>
-qms run       <qms.duckdb> <as-of> [--from <step>] [--config <qms.toml>]
-qms backtest  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--compare methods|ml|safety]
-qms explain   <qms.duckdb> <cut, a Sunday> <last day of the data>
-qms simulate  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]
-qms fcl       <qms.duckdb> <first cut, a Sunday> <last day of the data> [--hub <vendor>] [--box-factors <x>...] [--target-fill <share>] [--fit-safety]
+qms lake import <WHMaster.db>
+qms run       <database> <as-of> [--from <step>] [--config <qms.toml>]
+qms lake diff <as-of>
+qms lake publish <as-of>
 ```
 
-Run them with `dotnet run --project src/QMS.Cli -- <command> ...`; `qms --help` lists them, `qms <command> --help` explains one. The command line is parsed by System.CommandLine (typed arguments; a cut that is not a Sunday is refused with the Sunday before it offered) and drawn with Spectre.Console. Tab completion works through `dotnet-suggest` (`dotnet tool install -g dotnet-suggest`, then its shell script). The backtest, the explanation and the simulation only print; the other commands write their tables.
+The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate` and `virtual`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. The `<database>` argument is left over from DuckDB, which is being retired: with `[lake] raw` it is not opened, though it must still name an existing file. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
 
-Settings live in `qms.toml` in the working directory (or the file given with `--config`): copy `qms.sample.toml`, which names every key. The real file is kept out of git, as it names vendors. A command's option wins over the file, the file over the code's defaults; an unknown key is an error. Sections so far: `[consolidation]` (with it, `run` consolidates after `mrp`), `[holding]`, `[cargo]` and `[safety]` (the safety stock's scale, service levels and the formula of each demand type; read by `safety`, `simulate` and `fcl`) and `[forecast]` (the method each demand type is forecast by; read by every step that forecasts: `forecast`, `safety`, `mrp`, `virtual`, `consolidate`, and the simulations) and `[mrp]` (MOQ and lot rounding; read by `mrp`, `consolidate` and `fcl`). The backtest compares settings of its own.
+Settings live in `qms.toml` in the working directory (or the file given with `--config`): copy `qms.sample.toml`, which explains every key. The real file is kept out of git, as it names vendors. A command's option wins over the file, the file over the code's defaults; an unknown key is an error.
+
+The HTTP API (`src/QMS.Api`) serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) and their decisions (`GET`/`POST /api/decisions`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file.
 
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 
@@ -66,7 +56,7 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Eta` | ETAs of open purchase order lines, virtual stock transactions |
 | `src/QMS.Core/Route` | candidate routes of an item, shipping simulation |
 | `src/QMS.Core/Fcl` | weight and volume of goods, container lot sizing (CP-SAT), consolidation, its simulation |
-| `src/QMS.Core/Changes`, `Storage` | comparing and writing tables, DuckDB access, SQLite import |
+| `src/QMS.Core/Changes`, `Storage` | comparing tables, the plan lake (Iceberg), reading the SQLite warehouse, the DuckDB store being retired |
 | `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
 | `src/QMS.Cli` | the `qms` command |
 | `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |
