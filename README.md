@@ -31,23 +31,24 @@ dotnet build
 dotnet test
 ```
 
-The data live in a DuckDB database, imported from a SQLite source. Each command takes the database and an as-of date, and the commands run in this order:
+The data live in a DuckDB database, imported from a SQLite source. Each step of the chain takes the database and an as-of date (yyyy-MM-dd), and the steps run in this order; `run` does them all:
 
 ```
-qms import    <source.db> <qms.duckdb>
-qms classify  <qms.duckdb> <as-of date>
-qms forecast  <qms.duckdb> <as-of date>
-qms safety    <qms.duckdb> <as-of date>
-qms leadtime  <qms.duckdb> <as-of date>
-qms eta       <qms.duckdb> <as-of date>
-qms mrp       <qms.duckdb> <as-of date>
-qms virtual   <qms.duckdb> <as-of date>
-qms backtest  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--methods | --ml | --safety]
+qms import    <source.db> <qms.duckdb> [--replace]
+qms classify  <qms.duckdb> <as-of>
+qms forecast  <qms.duckdb> <as-of>
+qms safety    <qms.duckdb> <as-of>
+qms leadtime  <qms.duckdb> <as-of>
+qms eta       <qms.duckdb> <as-of>
+qms mrp       <qms.duckdb> <as-of>
+qms virtual   <qms.duckdb> <as-of>
+qms run       <qms.duckdb> <as-of> [--from <step>]
+qms backtest  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--compare methods|ml|safety]
 qms explain   <qms.duckdb> <cut, a Sunday> <last day of the data>
 qms simulate  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]
 ```
 
-Run them with `dotnet run --project src/QMS.Cli -- <command> ...`. The backtest, the explanation and the simulation only print; the other commands write their tables.
+Run them with `dotnet run --project src/QMS.Cli -- <command> ...`; `qms --help` lists them, `qms <command> --help` explains one. The command line is parsed by System.CommandLine (typed arguments; a cut that is not a Sunday is refused with the Sunday before it offered) and drawn with Spectre.Console. Tab completion works through `dotnet-suggest` (`dotnet tool install -g dotnet-suggest`, then its shell script). The backtest, the explanation and the simulation only print; the other commands write their tables.
 
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 
