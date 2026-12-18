@@ -9,6 +9,12 @@ namespace QMS.Cli;
 /// <summary>[consolidation]: how `qms consolidate` (and `run` after mrp) consolidates; a key left out takes the code's default.</summary>
 public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? Domestic, int? Horizon, double? SafetyScale);
 
+/// <summary>
+/// [lake]: where the plans are kept as Iceberg tables, a directory (relative to the settings file); without it, only in
+/// the database.
+/// </summary>
+public sealed record LakeConfig(string? Path);
+
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
     IReadOnlyList<string>? ConsolidatedLines, IReadOnlyList<string>? NeverFlyGroups, string? NeverFlyWord, double? GrossFactor, double? NeverFlyDensity,
@@ -109,8 +115,14 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// error, so that a typo is not quietly ignored.
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
-    ForecastConfig? Forecast = null, MrpConfig? Mrp = null)
+    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null)
 {
+    /// <summary>The lake the plans are kept in, its path taken from the settings file's directory; none without [lake].</summary>
+    public QMS.Core.Storage.PlanLake? PlanLake =>
+        Lake?.Path is string path
+            ? new(System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path))
+            : null;
+
     /// <summary>MRP's settings of the file; without [mrp], the code's defaults.</summary>
     public MrpParams MrpParams => Mrp?.ToParams() ?? new();
 
@@ -140,7 +152,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -184,7 +196,13 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"));
             mrp.ToParams(); // checked as the file is read
         }
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp);
+        LakeConfig? lake = null;
+        if (Table(root, "lake") is TomlTable l)
+        {
+            Known(l, "lake.", "path");
+            lake = new(Text(l, "path"));
+        }
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

@@ -35,7 +35,7 @@ internal static class ChainCommands
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
-            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines")]),
+            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines"), .. ToLake(config, db, MrpTable.Name, asOf)]),
         new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, config) =>
             [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf, config.ForecastParams))]),
     ];
@@ -103,7 +103,7 @@ internal static class ChainCommands
                 return 1;
             }
             ShowShipments(lines);
-            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
+            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), .. ToLake(file, db, Consolidation.Name, day)]);
             return 0;
         });
         return command;
@@ -123,8 +123,16 @@ internal static class ChainCommands
 
     /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
-        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, _) =>
-            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
+        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, config) =>
+            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon"), .. ToLake(config, db, Consolidation.Name, asOf)]);
+
+    /// <summary>A plan table copied to the settings' lake (<see cref="PlanLake"/>), its day replaced; nothing without [lake].</summary>
+    private static IEnumerable<Written> ToLake(QmsConfig config, DuckDbAdbc db, string table, DateOnly asOf)
+    {
+        if (config.PlanLake is not PlanLake lake) return [];
+        long rows = lake.Publish(db, table, asOf);
+        return [new Written($"lake/{table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg, {asOf:yyyy-MM-dd} replaced")];
+    }
 
     private static Command Import()
     {

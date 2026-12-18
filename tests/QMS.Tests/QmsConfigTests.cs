@@ -21,6 +21,7 @@ public sealed class QmsConfigTests
         QmsConfig config = QmsConfig.Parse(Sample);
 
         Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0), config.Consolidation);
+        Assert.Equal(new LakeConfig("data/lake"), config.Lake);
         Assert.Equal(new Holding(300, 0.05, 52), config.Holding!.ToHolding());
         CargoRules cargo = config.CargoRules;
         Assert.Equal(["LINE_A", "LINE_B"], cargo.ConsolidatedLines);
@@ -97,6 +98,16 @@ public sealed class QmsConfigTests
         string bad = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast.methods_by_type]\n\"Steady\" = \"Mean\"\n")).Message;
         Assert.Contains("\"Steady\"", bad);
         Assert.Contains("\"Mean\"", bad);
+    }
+
+    [Fact]
+    public void The_lake_lies_where_the_settings_file_says_from_its_folder()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "settings", "qms.toml");
+
+        Assert.Equal(Path.Combine(Path.GetTempPath(), "settings", "data", "lake"), QmsConfig.Parse("[lake]\npath = \"data/lake\"\n", file).PlanLake!.Root);
+        Assert.Null(QmsConfig.Parse("[mrp]\nmin_moq = 1\n", file).PlanLake);
+        Assert.Contains("lake.where", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[lake]\nwhere = \"x\"\n")).Message);
     }
 
     [Fact]
