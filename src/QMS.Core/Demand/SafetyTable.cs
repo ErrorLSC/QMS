@@ -32,21 +32,14 @@ public static class SafetyTable
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 
-            var differing =
-                from s in safeties
-                join t in table on new { s.ITEMNUM, s.Warehouse } equals new { t.ITEMNUM, t.Warehouse } into found
-                from t in found.DefaultIfEmpty()
-                where t == null || t.RecommendedServiceLevel != s.RecommendedServiceLevel || t.DynamicSafetyStock != s.DynamicSafetyStock || t.FinalSafetyStock != s.FinalSafetyStock
-                select new { IsNew = t == null };
-            counts = (differing.Count(d => d.IsNew), differing.Count(d => !d.IsNew));
-
             using DataFrame merged = table.Merge(safeties, t => new { t.ITEMNUM, t.Warehouse }, s => new { s.ITEMNUM, s.Warehouse })
                 .WhenMatched(
                     (t, s) => t.RecommendedServiceLevel != s.RecommendedServiceLevel || t.DynamicSafetyStock != s.DynamicSafetyStock || t.FinalSafetyStock != s.FinalSafetyStock,
                     then => then.Update())
                 .WhenNotMatchedByTarget(then => then.Insert())
                 .IncludeNulls() // a whole row's null is written too, not passed over
-                .ToDataFrame();
+                .ToDataFrame(out MergeCounts merge); // inserted: new rows; updated: those the clause took, which differ
+            counts = ((int)merge.Inserted, (int)merge.Updated);
 
             database.Execute($"DELETE FROM {Name}");
             database.Append(Name, merged);

@@ -29,21 +29,14 @@ public static class ForecastTable
 
             IQueryable<ItemForecast> table = stored.AsQueryable<ItemForecast>(), forecasts = computed.AsQueryable<ItemForecast>();
 
-            var differing =
-                from f in forecasts
-                join t in table on new { f.ITEMNUM, f.Warehouse } equals new { t.ITEMNUM, t.Warehouse } into found
-                from t in found.DefaultIfEmpty()
-                where t == null || t.ForecastModel != f.ForecastModel || t.ForecastSeriesJSON != f.ForecastSeriesJSON || t.Forecast_monthly != f.Forecast_monthly
-                select new { IsNew = t == null };
-            counts = (differing.Count(d => d.IsNew), differing.Count(d => !d.IsNew));
-
             using DataFrame merged = table.Merge(forecasts, t => new { t.ITEMNUM, t.Warehouse }, f => new { f.ITEMNUM, f.Warehouse })
                 .WhenMatched(
                     (t, f) => t.ForecastModel != f.ForecastModel || t.ForecastSeriesJSON != f.ForecastSeriesJSON || t.Forecast_monthly != f.Forecast_monthly,
                     then => then.Update())
                 .WhenNotMatchedByTarget(then => then.Insert())
                 .IncludeNulls() // a whole row's null is written too, not passed over
-                .ToDataFrame();
+                .ToDataFrame(out MergeCounts merge); // inserted: new rows; updated: those the clause took, which differ
+            counts = ((int)merge.Inserted, (int)merge.Updated);
 
             database.Execute($"DELETE FROM {Name}");
             database.Append(Name, merged);
