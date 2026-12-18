@@ -38,8 +38,9 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     public MlParams? Ml { get; init; }
 
     /// <summary>
-    /// Forecast methods in place of the demand types' own, by type (as <see cref="DemandForecast.Weeks"/> takes them);
-    /// items keep their activity, so Dormant and Inactive ones still have none. Their safety stock is their own.
+    /// Forecast methods in place of the demand types' own, by type (as <see cref="DemandForecast.Weeks"/> takes them),
+    /// before the forecast's own <see cref="ForecastParams.MethodsByType"/>; items keep their activity, so Dormant and
+    /// Inactive ones still have none. Their safety stock is their own.
     /// </summary>
     public IReadOnlyDictionary<string, string>? MethodsByType { get; init; }
 }
@@ -151,7 +152,9 @@ public static class Backtest
               join m in instead on c.DemandType equals m.DemandType into mapped
               from m in mapped.DefaultIfEmpty()
               select new DemandKind(c.ITEMNUM, c.Warehouse, m == null ? c.DemandType : m.Method, c.ActivityLevel);
-        IQueryable<LeadDemand> forecast = Mrp.OverLead(learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, p.Forecast), leads);
+        // A method forced on every item is that method: the forecast's own methods by type do not apply.
+        ForecastParams? forecastSettings = method == null ? p.Forecast : (p.Forecast ?? new()) with { MethodsByType = new Dictionary<string, string>() };
+        IQueryable<LeadDemand> forecast = Mrp.OverLead(learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings), leads);
         IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, data.WarehouseItems, cut, p.Safety, p.Forecast);
 
         return
@@ -268,6 +271,29 @@ public static class Backtest
             : rows.Select(r => new BacktestRow(
                 r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
                 r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale));
+
+    /// <summary>The scale of the safety stock of each demand type with one, by <see cref="ScaleFor"/> on its rows (1 where none is enough).</summary>
+    public static Dictionary<string, double> ScalesByType(IQueryable<BacktestRow> rows)
+    {
+        string[] types = [.. rows.Where(r => r.ServiceLevel != null).Select(r => r.DemandType).Distinct().ToList().Order()];
+        return types.ToDictionary(t => t, t => ScaleFor(rows.Where(r => r.DemandType == t)) ?? 1);
+    }
+
+    /// <summary><paramref name="rows"/> with their safety stock times their demand type's scale (1 for a type not given), and covered or not.</summary>
+    public static IQueryable<BacktestRow> ScaledByType(IQueryable<BacktestRow> rows, IReadOnlyDictionary<string, double> scales)
+    {
+        IQueryable<TypeScale> given = scales.Select(s => new TypeScale(s.Key, s.Value)).AsPolarsQueryable();
+        return
+            from r in rows
+            join s in given on r.DemandType equals s.DemandType into found
+            from s in found.DefaultIfEmpty()
+            let scale = s == null ? 1 : s.Scale
+            select new BacktestRow(
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
+                r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale);
+    }
+
+    private sealed record TypeScale(string DemandType, double Scale);
 
     /// <summary>The items measured at each cut.</summary>
     public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>

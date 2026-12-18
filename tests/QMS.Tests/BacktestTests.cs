@@ -49,7 +49,7 @@ public sealed class BacktestTests
             Array.Empty<ItemCost>().AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 7, 0) }.AsPolarsQueryable());
         IQueryable<DemandClass> classes = new[] { Steady("a") }.AsPolarsQueryable();
 
-        BacktestRow own = Assert.Single(Backtest.At(data, classes, Cut, End).ToList());
+        BacktestRow own = Assert.Single(Backtest.At(data, classes, Cut, End, new() { Forecast = AsPython.Forecast }).ToList());
         BacktestRow mapped = Assert.Single(Backtest.At(data, classes, Cut, End, new() { MethodsByType = new Dictionary<string, string> { ["Steady Demand"] = "Weighted Mean" } }).ToList());
 
         Assert.Equal((10.0, "Steady Demand"), (own.Forecast, own.DemandType));

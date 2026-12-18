@@ -25,6 +25,12 @@ public sealed record SafetyParams
     /// <summary>The lead time, in days, at which the service level stops rising with it.</summary>
     public int MaxLeadTime { get; init; } = 360;
 
+    /// <summary>
+    /// The safety stock of the formula times this: what the backtest found the formula short of the service level aimed
+    /// at (`qms backtest ... --safety`). 1 is the formula as it was, and Python's.
+    /// </summary>
+    public double Scale { get; init; } = 1.2;
+
     public double MinServiceLevel { get; init; } = 0.85;
     public double MaxServiceLevel { get; init; } = 0.95;
 }
@@ -77,7 +83,7 @@ public static class SafetyStock
         SafetyParams p = settings ?? new();
         // As Python: a range it cannot use is that of the defaults, with no more than 0.99.
         (double least, double most) = p.MaxServiceLevel <= p.MinServiceLevel || p.MaxServiceLevel > 0.99 ? (0.85, 0.99) : (p.MinServiceLevel, p.MaxServiceLevel);
-        double alpha = p.IntermittentAlpha, maxLead = Math.Log(1 + p.MaxLeadTime);
+        double alpha = p.IntermittentAlpha, maxLead = Math.Log(1 + p.MaxLeadTime), scale = p.Scale;
 
         IQueryable<ServiceZ> zs = Enumerable.Range((int)Math.Round(least * ServiceSteps), (int)Math.Round((most - least) * ServiceSteps) + 1)
             .Select(key => new ServiceZ(key, Normal.Quantile((double)key / ServiceSteps))).AsPolarsQueryable();
@@ -155,14 +161,15 @@ public static class SafetyStock
                 : r.Method == "Intermittent Demand" ? intermittent
                 : r.Method == "Burst Demand" ? Math.Round((v == null ? 0 : v.Highest) * 0.8 * 100) / 100
                 : 0
-            let rounded = Math.Round(dynamic * 100) / 100
+            let scaled = dynamic * scale
+            let rounded = Math.Round(scaled * 100) / 100
             orderby r.ITEMNUM, r.Warehouse
             select new ItemSafety(
                 r.ITEMNUM,
                 r.Warehouse,
                 r.Method == null ? null : (double)r.ServiceKey / ServiceSteps,
                 rounded,
-                Math.Max(r.Method == "Intermittent Demand" ? dynamic : rounded, r.Manual),
+                Math.Max(r.Method == "Intermittent Demand" ? scaled : rounded, r.Manual),
                 asOf);
     }
 }

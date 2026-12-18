@@ -40,8 +40,8 @@ public sealed class MergedTableTests : IDisposable
             """,
         }) database.Execute(sql);
 
-        Assert.Equal((1, 0), ForecastTable.Update(database, AsOf));
-        Assert.Equal((0, 0), ForecastTable.Update(database, AsOf.AddDays(-1))); // the same week: nothing but the date differs
+        Assert.Equal((1, 0), ForecastTable.Update(database, AsOf, AsPython.Forecast));
+        Assert.Equal((0, 0), ForecastTable.Update(database, AsOf.AddDays(-1), AsPython.Forecast)); // the same week: nothing but the date differs
 
         Assert.Equal(
             [
@@ -80,8 +80,8 @@ public sealed class MergedTableTests : IDisposable
             "INSERT INTO ITEM_SAFETY VALUES ('b', '1', 0.9, 1, 3, '2025-07-01'), ('gone', '1', 0.9, 1, 1, '2025-07-01')",
         }) database.Execute(sql);
 
-        Assert.Equal((1, 1), SafetyTable.Update(database, AsOf));
-        Assert.Equal((0, 0), SafetyTable.Update(database, AsOf.AddDays(-1)));
+        Assert.Equal((1, 1), SafetyTable.Update(database, AsOf, AsPython.Safety));
+        Assert.Equal((0, 0), SafetyTable.Update(database, AsOf.AddDays(-1), AsPython.Safety));
 
         // b, now new, loses its service level. a: Z of 0.8519 times the deviation of 4 and 5.9 (the cap), 1.3435, times the
         // square root of two weeks, rounded.

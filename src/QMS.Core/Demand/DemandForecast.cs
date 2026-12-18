@@ -44,6 +44,12 @@ public sealed record ForecastParams
     /// <summary>The smoothing of Croston's method for intermittent demand.</summary>
     public double IntermittentAlpha { get; init; } = 0.1;
 
+    /// <summary>
+    /// Methods in place of the demand types' own, by type: steady demand by the weighted mean, which the backtest found to
+    /// cover it as often with less forecast and stock (`qms backtest ... --safety`). Empty for each type's own, as Python.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string> { ["Steady Demand"] = DemandForecast.WeightedMean };
+
     /// <summary>The smoothing of the probability of demand in TSB's method, each week.</summary>
     public double TsbBeta { get; init; } = 0.1;
 }
@@ -54,6 +60,11 @@ public static class DemandForecast
 
     /// <summary>A method no demand type has yet: TSB, Croston's size times the probability of demand (see <see cref="Croston.Probabilities"/>).</summary>
     public const string Tsb = "TSB";
+
+    /// <summary>The weighted mean of the weeks, the method of no demand type.</summary>
+    public const string WeightedMean = "Weighted Mean";
+
+    private sealed record TypeMethod(string DemandType, string Method);
 
     private sealed record Ahead(int Step, int WeekOfYear);
 
@@ -68,7 +79,8 @@ public static class DemandForecast
     /// zero, written as Python wrote whole numbers, and so is intermittent demand capped to nothing.
     /// </para>
     /// <list type="bullet">
-    /// <item>Steady: the least weekly demand whose weeks up to it hold <see cref="ForecastParams.SteadyQuantile"/> of the
+    /// <item>Steady, by default, the weighted mean instead (<see cref="ForecastParams.MethodsByType"/>); by its own method:
+    /// the least weekly demand whose weeks up to it hold <see cref="ForecastParams.SteadyQuantile"/> of the
     /// weight. Python drew 1000 weeks by their weight and took their quantile, which comes to this as the draws grow.</item>
     /// <item>Intermittent: Croston's method (SBA) over the weeks with demand, see <see cref="Croston"/>.</item>
     /// <item>Burst: <see cref="ForecastParams.BurstQuantile"/> of the weeks.</item>
@@ -109,6 +121,12 @@ public static class DemandForecast
     {
         ForecastParams p = settings ?? new();
         double alpha = p.IntermittentAlpha;
+        IQueryable<TypeMethod> instead = p.MethodsByType.Select(m => new TypeMethod(m.Key, m.Value)).AsPolarsQueryable();
+        kinds =
+            from k in kinds
+            join m in instead on k.DemandType equals m.DemandType into mapped
+            from m in mapped.DefaultIfEmpty()
+            select new DemandKind(k.ITEMNUM, k.Warehouse, m == null ? k.DemandType : m.Method, k.ActivityLevel);
 
         DateOnly last = WeeklyDemand.MondayOf(asOf);
         IQueryable<Ahead> ahead = Enumerable.Range(1, p.HorizonWeeks)

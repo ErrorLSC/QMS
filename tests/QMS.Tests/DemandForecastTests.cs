@@ -26,7 +26,7 @@ public sealed class DemandForecastTests : IDisposable
         Assert.Single(Forecast(Weekly("a", quantities), [], [new("a", "1", type, activity)], settings));
 
     private static ItemForecast[] Forecast(DemandLine[] lines, Replacement[] replacements, DemandKind[] kinds, ForecastParams? settings = null) =>
-        [.. DemandForecast.Of(lines.AsPolarsQueryable(), replacements.AsPolarsQueryable(), kinds.AsPolarsQueryable(), AsOf, settings)];
+        [.. DemandForecast.Of(lines.AsPolarsQueryable(), replacements.AsPolarsQueryable(), kinds.AsPolarsQueryable(), AsOf, (settings ?? new()) with { MethodsByType = AsPython.Methods })];
 
     private static double[] Series(ItemForecast forecast) => JsonSerializer.Deserialize<double[]>(forecast.ForecastSeriesJSON)!;
 
@@ -104,6 +104,18 @@ public sealed class DemandForecastTests : IDisposable
 
         Assert.Equal(("Steady Demand", "[5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0]", 20.0), (found.ForecastModel, found.ForecastSeriesJSON, found.Forecast_monthly));
         Assert.Equal("[2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]", Forecast("Steady Demand", [5, 1, 8, 2], settings: new() { SteadyQuantile = 0.5 }).ForecastSeriesJSON);
+    }
+
+    [Fact]
+    public void By_default_steady_demand_is_the_weighted_mean()
+    {
+        // As the backtest found cheaper to cover; the others keep their own. Capped at 7.55: (5 × 0.729 + 1 × 0.81 + 7.55 × 0.9 + 2) / 3.439.
+        ItemForecast[] found = [.. DemandForecast.Of(
+            Weekly("a", [5, 1, 8, 2]).Concat(Weekly("b", [5, 1, 8, 2])).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
+            new DemandKind[] { new("a", "1", "Steady Demand", "Active"), new("b", "1", "Burst Demand", "Active") }.AsPolarsQueryable(), AsOf).OrderBy(f => f.ITEMNUM)];
+
+        Assert.Equal((DemandForecast.WeightedMean, "Burst Demand"), (found[0].ForecastModel, found[1].ForecastModel));
+        Assert.Equal(Math.Round((5 * 0.729 + 0.81 + 7.55 * 0.9 + 2) / 3.439 * 100) / 100, JsonSerializer.Deserialize<double[]>(found[0].ForecastSeriesJSON)![0]);
     }
 
     [Fact]
@@ -201,7 +213,7 @@ public sealed class DemandForecastTests : IDisposable
         using DataFrame kinds = warehouse.Query("SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM ITEM_DEMAND_TYPE");
         using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_FORECAST ORDER BY ITEMNUM, Warehouse");
 
-        IQueryable<ItemForecast> query = DemandForecast.Of(lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds.AsQueryable<DemandKind>(), asOf);
+        IQueryable<ItemForecast> query = DemandForecast.Of(lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds.AsQueryable<DemandKind>(), asOf, AsPython.Forecast);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         Dictionary<(string, string), ItemForecast> computed = query.ToList().ToDictionary(f => (f.ITEMNUM, f.Warehouse));
         List<ItemForecast> expected = stored.AsQueryable<ItemForecast>().ToList();

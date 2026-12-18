@@ -26,7 +26,7 @@ public sealed class SafetyStockTests : IDisposable
         WarehouseItem[] stocked = lead == null && manual == null ? [] : [new("a", "1", lead, manual)];
         return Assert.Single(SafetyStock.Of(
             Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { kind }.AsPolarsQueryable(),
-            new[] { new ItemCost("a", cost) }.AsPolarsQueryable(), stocked.AsPolarsQueryable(), AsOf));
+            new[] { new ItemCost("a", cost) }.AsPolarsQueryable(), stocked.AsPolarsQueryable(), AsOf, AsPython.Safety, AsPython.Forecast));
     }
 
     /// <summary>The service level from 0.85 to 0.95 by 2 × sigmoid(score) - 1.</summary>
@@ -35,7 +35,7 @@ public sealed class SafetyStockTests : IDisposable
 
     private static double[] Forecast(string type, double[] weeks) =>
         [.. DemandForecast.Weeks(Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
-            new[] { new DemandKind("a", "1", type, "Active") }.AsPolarsQueryable(), AsOf).ToList().Select(w => w.Quantity ?? 0)];
+            new[] { new DemandKind("a", "1", type, "Active") }.AsPolarsQueryable(), AsOf, AsPython.Forecast).ToList().Select(w => w.Quantity ?? 0)];
 
     private static double Deviation(IEnumerable<double> values)
     {
@@ -79,6 +79,20 @@ public sealed class SafetyStockTests : IDisposable
         // 20 days: 3 weeks.
         Assert.Equal(Round(z * Deviation(weeks.Select(w => Math.Min(w, 7.55))) * Math.Sqrt(3)), Safety("Steady Demand", weeks, lead: 20).DynamicSafetyStock);
         Assert.Equal(100, Safety("Steady Demand", weeks, manual: 100).FinalSafetyStock);
+    }
+
+    [Fact]
+    public void By_default_the_formula_is_scaled_by_what_the_backtest_found_short()
+    {
+        double[] weeks = [5, 1, 8, 2, 4, 6, 3, 5, 7, 2];
+        DemandClass kind = new("a", "1", "Steady Demand", 0, 0, 1, null, null, "Active", AsOf);
+        ItemSafety scaled = Assert.Single(SafetyStock.Of(
+            Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { kind }.AsPolarsQueryable(),
+            new[] { new ItemCost("a", 100) }.AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(), AsOf));
+
+        double formula = Normal.Quantile(Service(1, 100, 20)) * Deviation(weeks.Select(w => Math.Min(w, 7.55))) * Math.Sqrt(3);
+        Assert.Equal(1.2, new SafetyParams().Scale);
+        Assert.Equal(Round(Round(formula) * 1.2), scaled.DynamicSafetyStock);
     }
 
     [Fact]
@@ -177,7 +191,7 @@ public sealed class SafetyStockTests : IDisposable
 
         IQueryable<ItemSafety> query = SafetyStock.Of(
             lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandClass>(), costs.AsQueryable<ItemCost>(),
-            warehouseItems.AsQueryable<WarehouseItem>(), asOf);
+            warehouseItems.AsQueryable<WarehouseItem>(), asOf, AsPython.Safety, AsPython.Forecast);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         Dictionary<(string, string), ItemSafety> computed = query.ToList().ToDictionary(s => (s.ITEMNUM, s.Warehouse));
         List<StoredSafety> expected = stored.AsQueryable<StoredSafety>().ToList();
