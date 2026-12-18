@@ -427,7 +427,7 @@ internal static class MeasureCommands
         };
         Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
-        Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
+        Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
             database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config,
         };
@@ -466,7 +466,7 @@ internal static class MeasureCommands
             AnsiConsole.Write(rates);
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
-                FclSimulation.Run(inputs.Data, masters, inputs.Goods(), orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
+                FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
                     cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety)));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);

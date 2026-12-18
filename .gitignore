@@ -90,3 +90,6 @@ TestResults/
 
 # QMS settings: they name vendors (the sample is qms.sample.toml)
 qms.toml
+
+# Private lists the tests read (the names of the business QMS was built on): never published
+.secrets/

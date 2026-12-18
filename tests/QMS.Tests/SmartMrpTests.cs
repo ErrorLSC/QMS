@@ -25,7 +25,7 @@ public sealed class SmartMrpTests
             new[] { new DemandClass("a", "1", "Steady Demand", 20, 0, 0.3, null, null, "Active", AsOf) }.AsPolarsQueryable(),
             Enumerable.Range(1, 12).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, 5)).AsPolarsQueryable(),
             new[] { new ItemSafety("a", "1", 0.9, safety, safety, AsOf) }.AsPolarsQueryable(),
-            new[] { new ItemDescription("a", "desc", "main", "vendor", "MRS") }.AsPolarsQueryable(),
+            new[] { new ItemDescription("a", "desc", "main", "vendor", "LIGHT") }.AsPolarsQueryable(),
             new[] { new WarehouseOrdering("a", "1", 20, 0, 1, 1) }.AsPolarsQueryable(),
             new[] { new Stock("a", "1", available, onOrder) }.AsPolarsQueryable(),
             (etas ?? []).AsPolarsQueryable(),
@@ -34,7 +34,7 @@ public sealed class SmartMrpTests
                 Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
                 new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
-            goods == null ? null : new[] { goods }.AsPolarsQueryable());
+            goods == null ? null : new[] { goods }.AsPolarsQueryable(), LotSizingTests.Rules);
         IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
@@ -56,12 +56,12 @@ public sealed class SmartMrpTests
     }
 
     [Fact]
-    public void A_drill_rod_never_flies_a_drill_bit_may()
+    public void Goods_barred_from_flying_never_fly_other_consolidated_goods_may()
     {
-        // As above, 20 would fly; a rod goes all by sea, late. A bit (RDT, but no rod) still flies the shortfall.
-        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, goods: new("a", "RDT", "362", "DRILL ROD T45", 2, 1000)));
+        // As above, 20 would fly; a long bar goes all by sea, late. A block (consolidated, but no bar) still flies the shortfall.
+        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, goods: new("a", "HEAVY", "A13", "LONG BAR", 2, 1000)));
         Assert.Equal(
-            ["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, goods: new("a", "RDT", "371", "BUTTON BIT", 2, 1000)));
+            ["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, goods: new("a", "HEAVY", "C21", "BLOCK", 2, 1000)));
     }
 
     [Fact]

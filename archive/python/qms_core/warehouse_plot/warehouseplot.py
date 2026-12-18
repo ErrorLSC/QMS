@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 from qms_core.warehouse_plot.datacleaning import read_db
 import pandas as pd
 # 仓库数据（多对多关系）
-dblink = r"C:\Users\jpeqz\OneDrive - Epiroc\QMS\data\WHMaster.db"
+dblink = r"C:\Users\user\OneDrive - Company\QMS\data\WHMaster.db"
 data = read_db(dblink)
 # Dash App
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])

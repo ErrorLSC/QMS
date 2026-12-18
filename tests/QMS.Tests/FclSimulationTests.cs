@@ -113,32 +113,32 @@ public sealed class FclSimulationTests
     public void Items_ship_on_the_hub_lane_by_its_route_where_it_has_one_natively()
     {
         DateOnly asOf = new(2025, 7, 18);
-        // "bit" comes from the hub and a factory by sea, "rod" from the factory only; "filter" is MRS, not sea-only.
+        // "block" comes from the hub and a factory by sea, "bar" from the factory only; "filter" is of a line not consolidated.
         TransportStats[] transport =
         [
             new("hub", "Vessel", "1", 30, 2, 30, 30, 35, 30, 9, 40, 12_000, asOf),
             new("factory", "Vessel", "1", 20, 2, 20, 20, 25, 20, 9, 15, 17_000, asOf),
         ];
         RouteMasters masters = new(
-            new[] { new TransportPreference("bit", "1", "hub", "Vessel", 1, 5, 0.5, asOf, asOf) }.AsPolarsQueryable(),
-            new[] { new ItemWeight("bit", "factory", 4), new ItemWeight("rod", "factory", 40), new ItemWeight("filter", "hub", 1) }.AsPolarsQueryable(),
+            new[] { new TransportPreference("block", "1", "hub", "Vessel", 1, 5, 0.5, asOf, asOf) }.AsPolarsQueryable(),
+            new[] { new ItemWeight("block", "factory", 4), new ItemWeight("bar", "factory", 40), new ItemWeight("filter", "hub", 1) }.AsPolarsQueryable(),
             transport.AsPolarsQueryable(), Array.Empty<VendorLeadTime>().AsPolarsQueryable(), Array.Empty<PrepareStats>().AsPolarsQueryable(),
-            new[] { new WarehouseItem("bit", "1", 40, 0), new WarehouseItem("rod", "1", 25, 0), new WarehouseItem("filter", "1", 40, 0) }.AsPolarsQueryable());
+            new[] { new WarehouseItem("block", "1", 40, 0), new WarehouseItem("bar", "1", 25, 0), new WarehouseItem("filter", "1", 40, 0) }.AsPolarsQueryable());
         IQueryable<ItemGoods> goods = new ItemGoods[]
         {
-            new("bit", "RDT", "371", "BUTTON BIT", 4, 20_000), new("rod", "RDT", "362", "DRILL ROD", 40, 50_000), new("filter", "MRS", "500", "FILTER", 1, 3_000),
+            new("block", "HEAVY", "C21", "BLOCK", 4, 20_000), new("bar", "HEAVY", "A13", "LONG BAR", 40, 50_000), new("filter", "LIGHT", "500", "FILTER", 1, 3_000),
         }.AsPolarsQueryable();
-        IQueryable<ItemPlace> places = new[] { new ItemPlace("bit", "1"), new ItemPlace("rod", "1"), new ItemPlace("filter", "1") }.AsPolarsQueryable();
+        IQueryable<ItemPlace> places = new[] { new ItemPlace("block", "1"), new ItemPlace("bar", "1"), new ItemPlace("filter", "1") }.AsPolarsQueryable();
 
-        IQueryable<FclItem> query = FclSimulation.Items(places, masters, goods, Array.Empty<WarehouseOrdering>().AsPolarsQueryable(), "hub");
+        IQueryable<FclItem> query = FclSimulation.Items(places, masters, goods, Array.Empty<WarehouseOrdering>().AsPolarsQueryable(), LotSizingTests.Rules, "hub");
         Dictionary<string, FclItem> items = query.ToList().ToDictionary(i => i.ITEMNUM);
 
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        Assert.Equal(["bit", "rod"], items.Keys.Order());
-        // The bit by the hub's route, though the factory's is cheaper; the rod by its own, on the hub's lane.
-        Assert.Equal(("hub", "hub"), (items["bit"].VendorCode, items["bit"].RouteVendor));
-        Assert.Equal(("hub", "factory"), (items["rod"].VendorCode, items["rod"].RouteVendor));
-        // The rod in the hub's lead time (30 days by sea, 10 to prepare), not its factory's 25 days.
-        Assert.Equal((40L, 40L), (items["bit"].SeaLead, items["rod"].SeaLead));
+        Assert.Equal(["bar", "block"], items.Keys.Order());
+        // The block by the hub's route, though the factory's is cheaper; the bar by its own, on the hub's lane.
+        Assert.Equal(("hub", "hub"), (items["block"].VendorCode, items["block"].RouteVendor));
+        Assert.Equal(("hub", "factory"), (items["bar"].VendorCode, items["bar"].RouteVendor));
+        // The bar in the hub's lead time (30 days by sea, 10 to prepare), not its factory's 25 days.
+        Assert.Equal((40L, 40L), (items["block"].SeaLead, items["bar"].SeaLead));
     }
 }

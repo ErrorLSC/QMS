@@ -28,7 +28,7 @@ public sealed record SafetyFit(double TargetFill, double Scale, int EarlyWeeks, 
 public enum FclPolicy
 {
     /// <summary>
-    /// As shipped today: a vendor's week in a few shipments (Singapore's two a week), its lines dealt out by weight, each
+    /// As shipped today: a vendor's week in a few shipments (the hub's two a week), its lines dealt out by weight, each
     /// shipment at its best charge and cleared on its own.
     /// </summary>
     Today,
@@ -62,14 +62,14 @@ public sealed record FclOutcome(
 }
 
 /// <summary>
-/// Plays the weeks again for the sea-only items (RDT), all their orders by sea, with each <see cref="FclPolicy"/>.
+/// Plays the weeks again for the consolidated items (<see cref="CargoRules"/>), all their orders by sea, with each <see cref="FclPolicy"/>.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The items, plans and demand are <see cref="RouteSimulation"/>'s: at each cut the chain runs on the orders up to it and
 /// MRP orders by the sea's lead time with MRP's own formula (<see cref="Consolidation.Project"/>, as <c>qms consolidate</c>
 /// does): the forecast over the lead and the safety stock, less the stock and all on order. Nothing flies here, though
-/// SmartMRP may fly what falls short of anything but a rod. Warehouses share a port: a vendor's lines to either fill the
+/// SmartMRP may fly what falls short of goods that may fly. Warehouses share a port: a vendor's lines to either fill the
 /// same boxes.
 /// </para>
 /// <para>
@@ -91,7 +91,8 @@ public static class FclSimulation
     /// the hub's lane: by the hub's sea route where it has one, else in the hub's median lead time to the warehouse.
     /// </summary>
     public static IQueryable<FclItem> Items(
-        IQueryable<ItemPlace> places, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, string? hub = null)
+        IQueryable<ItemPlace> places, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, CargoRules rules,
+        string? hub = null)
     {
         string first = hub ?? "";
         var ranked =
@@ -114,7 +115,7 @@ public static class FclSimulation
             where r.Best
             join h in hubLeads on r.c.Warehouse equals h.Warehouse into led
             from h in led.DefaultIfEmpty()
-            join g in Cargo.Of(goods) on r.c.ITEMNUM equals g.ITEMNUM
+            join g in Cargo.Of(goods, rules) on r.c.ITEMNUM equals g.ITEMNUM
             where g.Consolidated
             join o in orderings on new { r.c.ITEMNUM, r.c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
@@ -163,7 +164,7 @@ public static class FclSimulation
 
     /// <summary>Plans the cuts (see <see cref="RouteSimulation.Run"/>) and plays each policy on them, at each box price.</summary>
     public static FclRun Run(
-        BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
+        BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, CargoRules rules, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
         IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false)
     {
@@ -181,7 +182,7 @@ public static class FclSimulation
         }
 
         List<ItemPlace> places = [.. demand.Keys.Select(k => new ItemPlace(k.Item1, k.Item2))];
-        List<FclItem> items = [.. Items(places.AsPolarsQueryable(), masters, goods, orderings, hub).ToList().Where(i => lanes.ContainsKey(i.VendorCode))];
+        List<FclItem> items = [.. Items(places.AsPolarsQueryable(), masters, goods, orderings, rules, hub).ToList().Where(i => lanes.ContainsKey(i.VendorCode))];
         HashSet<(string, string)> simulated = [.. items.Select(i => (i.ITEMNUM, i.Warehouse))];
 
         var plans = new Dictionary<(string, string), WeekPlan>[cuts.Length];

@@ -19,11 +19,11 @@ public sealed record SmartOrder(
     DateOnly? NeedDate, string InTime, double? Freight, string? OrderReason, string DemandType, string ActivityLevel, long AvailableStock, long OnOrder,
     double SafetyStock, double Forecast_within_LT, double NetRequirement, long MOQ, string? ITEMDESC, string? CXPPLC, DateOnly CalcDate);
 
-/// <summary>What the smart MRP plans from; without <paramref name="Goods"/>, no item is known to be a drill rod.</summary>
+/// <summary>What the smart MRP plans from; without <paramref name="Goods"/> and <paramref name="Cargo"/>, no item is barred from flying.</summary>
 public sealed record MrpData(
     IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<DemandClass> Classes, IQueryable<ForecastWeek> Forecast,
     IQueryable<ItemSafety> Safeties, IQueryable<ItemDescription> Descriptions, IQueryable<WarehouseOrdering> Orderings, IQueryable<Stock> Stock,
-    IQueryable<EtaRow> Etas, RouteMasters Routes, IQueryable<ItemGoods>? Goods = null);
+    IQueryable<EtaRow> Etas, RouteMasters Routes, IQueryable<ItemGoods>? Goods = null, CargoRules? Cargo = null);
 
 public static class SmartMrp
 {
@@ -52,8 +52,8 @@ public static class SmartMrp
     /// The stock is projected week by week from what is available, the ETAs (an overdue one this week) and the forecast.
     /// Where the sea route's order comes after the week the stock falls below the safety stock, the most it falls short
     /// until the sea comes flies by the other route (<see cref="Bridge"/>), the MOQ at least, as part of the order, and
-    /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. Drill rods (<see cref="Cargo.Rods"/>)
-    /// never fly: too long for air. So the sea carries what it can, and
+    /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. Goods that may never fly
+    /// (<see cref="Cargo.NeverFly"/>, too long for air) go all by sea. So the sea carries what it can, and
     /// what follows is back on its rhythm. Planned by the sea, the order comes earlier than by IWI's lead time, which most
     /// items have shorter than the sea's.
     /// </para>
@@ -140,11 +140,11 @@ public static class SmartMrp
             group x.Week by new { x.ITEMNUM, x.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Week = g.Min() };
 
-        IQueryable<ItemKey> rods = data.Goods == null ? Array.Empty<ItemKey>().AsPolarsQueryable() : Cargo.Rods(data.Goods);
+        IQueryable<ItemKey> grounded = data.Goods == null || data.Cargo == null ? Array.Empty<ItemKey>().AsPolarsQueryable() : Cargo.NeverFly(data.Goods, data.Cargo);
         var weighed =
             from o in orders
-            join r in rods on o.ITEMNUM equals r.ITEMNUM into rodded
-            from r in rodded.DefaultIfEmpty()
+            join r in grounded on o.ITEMNUM equals r.ITEMNUM into barred
+            from r in barred.DefaultIfEmpty()
             join x in planned on new { o.ITEMNUM, o.Warehouse } equals new { x.ITEMNUM, x.Warehouse }
             join n in needed on new { o.ITEMNUM, o.Warehouse } equals new { n.ITEMNUM, n.Warehouse } into wanted
             from n in wanted.DefaultIfEmpty()
@@ -158,7 +158,8 @@ public static class SmartMrp
                 Need = need,
                 SeaWeek = (seaArrives.DayNumber - monday.DayNumber) / 7,
                 OtherWeek = (otherArrives.DayNumber - monday.DayNumber) / 7,
-                // A bridge where the sea comes after the week needed and another route can come before it; never of a rod.
+                // A bridge where the sea comes after the week needed and another route can come before it; never of goods
+                // that may not fly.
                 Bridges = x.HasSea && x.HasOther && need != null && seaArrives >= need.Value.AddDays(7) && r == null,
             };
 

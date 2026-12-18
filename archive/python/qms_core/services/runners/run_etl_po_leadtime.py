@@ -8,7 +8,7 @@ def main(dry_run=False):
     config = MRPConfig()
 
     # Step 1: 注册 Job 类
-    load_job_registry_from_yaml(r"C:\Users\JPEQZ\OneDrive - Epiroc\QMS\python\qms_core\config\ETL\job_registry.yaml")
+    load_job_registry_from_yaml(r"C:\Users\user\OneDrive - Company\QMS\python\qms_core\config\ETL\job_registry.yaml")
 
     active_warehouses = get_active_warehouses(config, WMFAC="JPE")
     job_configs ={

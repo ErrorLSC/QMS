@@ -3,7 +3,7 @@ from typing import List
 
 class IIMParams(BaseModel):
     item_types: List[str] = Field(default_factory=lambda: ["S", "E", "K", "A"])
-    plcs: List[str] = Field(default_factory=lambda: ["MRS", "SMT", "RDT", "REX", "RGU", "EDB", "HAT"])
+    plcs: List[str] = Field(default_factory=list)  # the business lines to extract: set in the job registry
 
 class IWIParams(BaseModel):
     warehouses: List[str] = Field(default_factory=lambda: ["5", "6"])

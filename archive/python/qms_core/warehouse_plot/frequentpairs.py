@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import community  # pip install python-louvain
 
 # 读取 SQL 导出的数据
-df = pd.read_csv(r"C:\Users\jpeqz\OneDrive - Epiroc\SCX\QRYs\OUTBOUND\frequent_pairs.csv")  
+df = pd.read_csv(r"C:\Users\user\OneDrive - Company\SCX\QRYs\OUTBOUND\frequent_pairs.csv")  
 
 # 限制显示前 100 组最高频的件号对
 df = df.nlargest(100, "CO_OCCURRENCE")  

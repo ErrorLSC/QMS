@@ -8,7 +8,7 @@ def main(dry_run):
     config = MRPConfig()
     # Step 1: 动态参数
     active_warehouses = get_active_warehouses(config, WMFAC='JPE')
-    load_job_registry_from_yaml(r"C:\Users\JPEQZ\OneDrive - Epiroc\QMS\python\qms_core\config\ETL\job_registry.yaml")
+    load_job_registry_from_yaml(r"C:\Users\user\OneDrive - Company\QMS\python\qms_core\config\ETL\job_registry.yaml")
 
     job_configs ={
     name: {"extract_params": {"warehouses": active_warehouses}}

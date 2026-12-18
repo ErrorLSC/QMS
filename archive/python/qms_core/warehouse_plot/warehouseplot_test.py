@@ -10,7 +10,7 @@ import io
 import base64
 
 # 仓库数据
-dblink = r"C:\Users\jpeqz\OneDrive - Epiroc\QMS\data\WHMaster.db"
+dblink = r"C:\Users\user\OneDrive - Company\QMS\data\WHMaster.db"
 # Dash App
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP],suppress_callback_exceptions=True)
 app.title = "Qinglei Warehouse Management System"

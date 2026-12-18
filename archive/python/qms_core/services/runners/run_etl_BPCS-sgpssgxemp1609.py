@@ -11,7 +11,7 @@ def main(dry_run=False):
     dsn="JPNPRDF"
 
     # 🧩 Step 1: 注册 Job 类
-    load_job_registry_from_yaml(r"C:\Users\JPEQZ\OneDrive - Epiroc\QMS\python\qms_core\config\ETL\job_registry.yaml")
+    load_job_registry_from_yaml(r"C:\Users\user\OneDrive - Company\QMS\python\qms_core\config\ETL\job_registry.yaml")
     active_warehouses = get_active_warehouses(config=config,WMFAC="JPE")
 
     # ✅ Step 2: 定义 Job 名组 & 参数生成器

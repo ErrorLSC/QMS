@@ -30,7 +30,8 @@ public sealed record ConsolidationLine(
 /// the weeks looked ahead, holding, and the consolidated items' safety stock as a share of ITEM_SAFETY's.
 /// </summary>
 public sealed record ConsolidationSettings(
-    string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1);
+    string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
+    CargoRules? Cargo = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -45,7 +46,7 @@ public sealed record ConsolidationSettings(
 /// week 0's shipments are to be ordered; the rest is planned again next week.
 /// </para>
 /// <para>
-/// The items are those of the consolidated business lines (<see cref="Cargo.SeaLines"/>) with a sea route, on their vendor's lane or a hub's
+/// The items are those of the consolidated business lines (<see cref="CargoRules"/>) with a sea route, on their vendor's lane or a hub's
 /// (<see cref="FclSimulation.Items"/>), planned by that lane's lead time.
 /// </para>
 /// </remarks>
@@ -170,7 +171,7 @@ public static class ConsolidationTable
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes.AsQueryable<VendorGlobalCode>(), lanes);
 
             List<FclItem> items = FclSimulation.Items(
-                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, goods.AsQueryable<ItemGoods>(), orderings.AsQueryable<WarehouseOrdering>(), hub)
+                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, goods.AsQueryable<ItemGoods>(), orderings.AsQueryable<WarehouseOrdering>(), s.Cargo ?? CargoRules.None, hub)
                 .ToList();
             IQueryable<OrderLead> leads = items
                 .Select(i => new OrderLead(i.ITEMNUM, i.Warehouse, i.SeaLead, RouteSimulation.WeeksOf(i.SeaLead), TransportModes.Vessel)).AsPolarsQueryable();

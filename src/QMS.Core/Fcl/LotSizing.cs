@@ -46,7 +46,7 @@ public sealed record LotPlan(bool Optimal, double Freight, double Holding, int[]
 /// litres and yen cents as integers.
 /// </para>
 /// <para>
-/// In a week the boxes take kilograms and litres apart, as if the cargo split at will between box and LCL: for RDT, which is
+/// In a week the boxes take kilograms and litres apart, as if the cargo split at will between box and LCL: for heavy goods, which are
 /// weight-bound, it is the weight that decides. <see cref="WeekCost"/> is the same charge in closed form.
 /// </para>
 /// </remarks>
@@ -133,7 +133,7 @@ public static class LotSizing
     /// Lines due the same week differ only in what they cost to hold a week a kilogram; the cheapest to hold go earliest.
     /// So the holding of a due week is, for each week early, a convex piecewise-linear function of the kilograms that left
     /// that early or earlier: the sum of the cheapest lines' holding up to them. The litres of a due week go with its
-    /// kilograms at its mean litres a kilogram (RDT is weight-bound).
+    /// kilograms at its mean litres a kilogram (heavy goods are weight-bound).
     /// </para>
     /// <para>
     /// The kilograms of each week are then dealt to whole lines, the cheapest to hold first into the earliest week, a line

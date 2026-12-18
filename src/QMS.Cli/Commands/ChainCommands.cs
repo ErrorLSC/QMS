@@ -15,28 +15,28 @@ internal sealed record Written(string Table, long? Rows, long New, long Changed,
 /// <summary>The import and the chain: each step writes its tables, and `run` does them all in order.</summary>
 internal static class ChainCommands
 {
-    private sealed record Step(string Name, string Description, Func<DuckDbAdbc, DateOnly, IEnumerable<Written>> Work);
+    private sealed record Step(string Name, string Description, Func<DuckDbAdbc, DateOnly, QmsConfig, IEnumerable<Written>> Work);
 
     private static readonly Step[] Steps =
     [
-        new("classify", "Classifies each item's weekly demand and how active it is (ITEM_DEMAND_TYPE, its changes logged).", Classify),
-        new("forecast", "Forecasts each item by the method of its demand type (ITEM_FORECAST).", (db, asOf) =>
+        new("classify", "Classifies each item's weekly demand and how active it is (ITEM_DEMAND_TYPE, its changes logged).", (db, asOf, _) => Classify(db, asOf)),
+        new("forecast", "Forecasts each item by the method of its demand type (ITEM_FORECAST).", (db, asOf, _) =>
         {
             var (added, changed) = ForecastTable.Update(db, asOf);
             return [new Written(ForecastTable.Name, null, added, changed, null)];
         }),
-        new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf) =>
+        new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf, _) =>
         {
             var (added, changed) = SafetyTable.Update(db, asOf);
             return [new Written(SafetyTable.Name, null, added, changed, null)];
         }),
-        new("leadtime", "Measures lead times from the deliveries: transport, prepare, modes, preferences, behaviour, freight (six tables).", (db, asOf) =>
+        new("leadtime", "Measures lead times from the deliveries: transport, prepare, modes, preferences, behaviour, freight (six tables).", (db, asOf, _) =>
             LeadTimeTables.Update(db, asOf).Tables.Select(t => Replaced(t.Table, t.Replaced))),
-        new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf) =>
+        new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
-        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf) =>
-            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf), "PO lines")]),
-        new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf) =>
+        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
+            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, cargo: config.CargoRules), "PO lines")]),
+        new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, _) =>
             [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf))]),
     ];
 
@@ -50,14 +50,16 @@ internal static class ChainCommands
         {
             Argument<FileInfo> database = Cli.Database();
             Argument<DateOnly> asOf = Cli.AsOf();
-            Command command = new(step.Name, step.Description) { database, asOf };
+            Option<FileInfo?> config = Cli.Config();
+            Command command = new(step.Name, step.Description) { database, asOf, config };
             command.SetAction(parsed =>
             {
                 FileInfo path = parsed.GetRequiredValue(database);
                 DateOnly day = parsed.GetValue(asOf);
+                QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
                 using DuckDbAdbc db = new(path.FullName);
-                Show(Cli.Spin($"{step.Name}…", () => step.Work(db, day).ToList()));
+                Show(Cli.Spin($"{step.Name}…", () => step.Work(db, day, file).ToList()));
                 return 0;
             });
             yield return command;
@@ -121,7 +123,7 @@ internal static class ChainCommands
 
     /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
-        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf) =>
+        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, _) =>
             [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
 
     private static Command Import()
@@ -179,7 +181,7 @@ internal static class ChainCommands
                 {
                     context.Status($"[cyan]{i}/{steps.Length}[/] {step.Name}…");
                     var started = System.Diagnostics.Stopwatch.StartNew();
-                    List<Written> rows = [.. step.Work(db, day)];
+                    List<Written> rows = [.. step.Work(db, day, file)];
                     written.AddRange(rows);
                     AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
                 }

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 
@@ -8,9 +9,9 @@ public sealed record ItemGoods(string ITEMNUM, string? CXPPLC, string? PGC, stri
 
 /// <summary>
 /// A piece of an item as freight: its gross weight in kilograms and its volume in litres (dm³), the density it is taken at
-/// (kg/m³), whether its business line is consolidated into boxes (<see cref="Cargo.SeaLines"/>), whether it may never fly
-/// (a drill rod), and where its weight came from (<see cref="Cargo.FromMaster"/>,
-/// <see cref="Cargo.FromGroup"/>, or <see cref="Cargo.Unknown"/>: no weight at all, gross and litres 0).
+/// (kg/m³), whether its business line is consolidated into boxes, whether it may never fly, and where its weight came from
+/// (<see cref="Cargo.FromMaster"/>, <see cref="Cargo.FromGroup"/>, or <see cref="Cargo.Unknown"/>: no weight at all, gross
+/// and litres 0).
 /// </summary>
 public sealed record ItemCargo(
     string ITEMNUM, string? CXPPLC, double GrossKg, double Litres, double Density, bool Consolidated, bool SeaOnly, string WeightSource, double Cost);
@@ -18,34 +19,42 @@ public sealed record ItemCargo(
 /// <summary>An item, by its number.</summary>
 public sealed record ItemKey(string ITEMNUM);
 
+/// <summary>
+/// Which goods are which, as freight: the business lines (IIM.CXPPLC) that go by sea as a rule and are consolidated into
+/// boxes; of those, the goods that may never fly, by product group prefix and a word in the description (goods too long
+/// for air: the ERP's own mark was not exported); the packing factor; and the densities of never-flown, consolidated and
+/// other goods (kg/m³). The real values are the business's and live in the settings, not in the code.
+/// </summary>
+public sealed record CargoRules(
+    IReadOnlyList<string> ConsolidatedLines, IReadOnlyList<string> NeverFlyGroups, string? NeverFlyWord, double GrossFactor = 1.15,
+    double NeverFlyDensity = 1_400, double ConsolidatedDensity = 2_000, double OtherDensity = 250)
+{
+    /// <summary>Nothing consolidated, nothing barred from flying.</summary>
+    public static readonly CargoRules None = new([], [], null);
+}
+
 /// <summary>How heavy and how big an item's pieces are, when nothing but the net weight is recorded.</summary>
 /// <remarks>
-/// <para>
-/// Gross weight is the net weight times <see cref="GrossFactor"/> (packing). An item without a net weight takes the median
-/// net weight of its product group's items that have one. The volume is the gross weight over a density chosen by
-/// business line: RDT is heavy alloy steel in small volume, drill rods long bars crated (1,400 kg/m³ by their crate's
-/// bounding box), other RDT pieces 2,000; MRS spare parts are light and bulky (250). SMT counts as MRS, RGU as RDT.
-/// </para>
-/// <para>
-/// RDT (and RGU) goes by sea as a rule, the group's policy, and is consolidated; what falls short before the sea comes may
-/// still fly. Drill rods never fly: too long for air. A rod is an item of a product group starting 36 or 38 whose
-/// description says ROD: the ERP's own sea-only mark was not exported.
-/// </para>
+/// Gross weight is the net weight times the rules' packing factor. An item without a net weight takes the median net weight
+/// of its product group's items that have one. The volume is the gross weight over the density of its kind: consolidated
+/// goods are heavy and small, long goods crated by their bounding box, the rest light and bulky.
 /// </remarks>
 public static class Cargo
 {
-    public const double GrossFactor = 1.15;
-    public const double RodDensity = 1_400, RdtDensity = 2_000, MrsDensity = 250;
     public const string FromMaster = "IIM", FromGroup = "PGC median", Unknown = "Unknown";
 
-    /// <summary>The business lines that go by sea as a rule and are consolidated into containers.</summary>
-    public static readonly string[] SeaLines = ["RDT", "RGU"];
+    /// <summary>The goods of <paramref name="items"/> that may never fly.</summary>
+    public static IQueryable<ItemKey> NeverFly(IQueryable<ItemGoods> items, CargoRules rules) =>
+        Of(items, rules).Where(c => c.SeaOnly).Select(c => new ItemKey(c.ITEMNUM));
 
-    /// <summary>The drill rods of <paramref name="items"/>: never flown.</summary>
-    public static IQueryable<ItemKey> Rods(IQueryable<ItemGoods> items) => Of(items).Where(c => c.SeaOnly).Select(c => new ItemKey(c.ITEMNUM));
-
-    public static IQueryable<ItemCargo> Of(IQueryable<ItemGoods> items)
+    public static IQueryable<ItemCargo> Of(IQueryable<ItemGoods> items, CargoRules rules)
     {
+        string[] lines = [.. rules.ConsolidatedLines];
+        bool anyNeverFly = rules.NeverFlyGroups.Count > 0 && !string.IsNullOrEmpty(rules.NeverFlyWord);
+        string groups = "^(" + string.Join("|", rules.NeverFlyGroups.Select(Regex.Escape)) + ")";
+        string word = (rules.NeverFlyWord ?? "").ToUpperInvariant();
+        double factor = rules.GrossFactor, neverFly = rules.NeverFlyDensity, consolidated = rules.ConsolidatedDensity, other = rules.OtherDensity;
+
         var medians =
             from i in items
             where i.PGC != null && i.NETWEIGHT_KG > 0
@@ -58,11 +67,11 @@ public static class Cargo
             from m in grouped.DefaultIfEmpty()
             let own = i.NETWEIGHT_KG > 0
             let net = own ? i.NETWEIGHT_KG!.Value : m == null ? 0 : m.Net ?? 0
-            let sea = SeaLines.Contains(i.CXPPLC)
-            let rod = sea && i.PGC != null && (i.PGC!.StartsWith("36") || i.PGC!.StartsWith("38")) && i.IDESC != null && i.IDESC!.ToUpper().Contains("ROD")
-            let density = rod ? RodDensity : sea ? RdtDensity : MrsDensity
-            let gross = net * GrossFactor
+            let sea = lines.Contains(i.CXPPLC)
+            let grounded = anyNeverFly && sea && i.PGC != null && Regex.IsMatch(i.PGC!, groups) && i.IDESC != null && i.IDESC!.ToUpper().Contains(word)
+            let density = grounded ? neverFly : sea ? consolidated : other
+            let gross = net * factor
             select new ItemCargo(
-                i.ITEMNUM, i.CXPPLC, gross, gross / density * 1000, density, sea, rod, own ? FromMaster : net > 0 ? FromGroup : Unknown, i.ISCST ?? 0);
+                i.ITEMNUM, i.CXPPLC, gross, gross / density * 1000, density, sea, grounded, own ? FromMaster : net > 0 ? FromGroup : Unknown, i.ISCST ?? 0);
     }
 }

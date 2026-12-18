@@ -28,7 +28,9 @@ public static class MrpTable
     /// the safety stock in ITEM_SAFETY, the stock, the ETAs in PO_ETA_RECOMMENDATION and the lead-time tables, and puts
     /// them in place of the table's rows, created if it is not there.
     /// </summary>
-    public static TableReplacement Update(DuckDbAdbc database, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null)
+    /// <param name="cargo">Which goods may never fly (none if null).</param>
+    public static TableReplacement Update(
+        DuckDbAdbc database, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null)
     {
         TableReplacement? replaced = null;
         database.InTransaction(() =>
@@ -60,7 +62,7 @@ public static class MrpTable
                 new RouteMasters(
                     preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
                     vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>()),
-                goods.AsQueryable<QMS.Core.Fcl.ItemGoods>());
+                goods.AsQueryable<QMS.Core.Fcl.ItemGoods>(), cargo);
             using DataFrame orders = SmartMrp.Of(data, asOf, settings).ToDataFrame();
             replaced = new TableWriter(database).Replace(Name, orders, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"]));
         });

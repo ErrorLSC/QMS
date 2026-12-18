@@ -52,7 +52,7 @@ public sealed class LotSizingTests
         Lane lane = Lane with { Domestic = domestic };
         Random random = new(seed);
         int[] demand = [.. Enumerable.Range(0, 8).Select(_ => random.Next(0, 7))];
-        // A unit: a tonne of RDT, 500 litres.
+        // A unit: a tonne of heavy goods, 500 litres.
         Holding holding = new(MaxEarlyWeeks: maxEarly);
         List<CargoLine> lines = Units(demand, 1000, 500, 1000 * valuePerKg);
         long holdCents = (long)Math.Round(holding.PerWeek(500, 1000 * valuePerKg) * 100);
@@ -173,33 +173,48 @@ public sealed class LotSizingTests
         Assert.Equal(0, plan.LineWeeks[0]);
     }
 
+    /// <summary>Neutral rules: lines HEAVY and DENSE consolidated; a BAR of groups A1 and B2 never flies.</summary>
+    internal static readonly CargoRules Rules = new(["HEAVY", "DENSE"], ["A1", "B2"], "bar");
+
     [Fact]
-    public void Cargo_takes_gross_weight_and_volume_by_business_line_natively()
+    public void Cargo_takes_gross_weight_and_volume_by_its_rules_natively()
     {
         IQueryable<ItemGoods> goods = new ItemGoods[]
         {
-            new("rod", "RDT", "362", "DRILL ROD T45", 40, 50_000),
-            new("bit", "RDT", "371", "BUTTON BIT", 4, 20_000),
-            new("bit2", "RDT", "371", "BUTTON BIT", null, 20_000),
-            new("filter", "MRS", "500", "OIL FILTER", 1, 3_000),
-            new("nothing", "MRS", "999", "BOLT", null, null),
-            new("guide", "RGU", "150", "ROD GUIDE", 2, 1_000),
+            new("bar", "HEAVY", "A13", "LONG BAR 4M", 40, 50_000),
+            new("block", "HEAVY", "C21", "BLOCK", 4, 20_000),
+            new("block2", "HEAVY", "C21", "BLOCK", null, 20_000),
+            new("filter", "LIGHT", "500", "FILTER", 1, 3_000),
+            new("nothing", "LIGHT", "999", "BOLT", null, null),
+            new("guide", "DENSE", "D15", "BAR GUIDE", 2, 1_000),
+            new("lightbar", "LIGHT", "A13", "LONG BAR", 2, 1_000),
         }.AsPolarsQueryable();
 
-        IQueryable<ItemCargo> query = Cargo.Of(goods);
+        IQueryable<ItemCargo> query = Cargo.Of(goods, Rules);
         Dictionary<string, ItemCargo> cargo = query.ToList().ToDictionary(c => c.ITEMNUM);
 
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        Assert.Equal((46.0, Cargo.RodDensity, true, true, Cargo.FromMaster),
-            (Math.Round(cargo["rod"].GrossKg, 6), cargo["rod"].Density, cargo["rod"].Consolidated, cargo["rod"].SeaOnly, cargo["rod"].WeightSource));
-        // A bit is consolidated but may fly.
-        Assert.Equal((true, false), (cargo["bit"].Consolidated, cargo["bit"].SeaOnly));
-        Assert.Equal(46.0 / 1.4, cargo["rod"].Litres, 9);
+        Assert.Equal((46.0, Rules.NeverFlyDensity, true, true, Cargo.FromMaster),
+            (Math.Round(cargo["bar"].GrossKg, 6), cargo["bar"].Density, cargo["bar"].Consolidated, cargo["bar"].SeaOnly, cargo["bar"].WeightSource));
+        // A block is consolidated but may fly.
+        Assert.Equal((true, false), (cargo["block"].Consolidated, cargo["block"].SeaOnly));
+        Assert.Equal(46.0 / 1.4, cargo["bar"].Litres, 9);
         // No weight: the group's median, 4 kg.
-        Assert.Equal((4.6, Cargo.RdtDensity, Cargo.FromGroup), (Math.Round(cargo["bit2"].GrossKg, 6), cargo["bit2"].Density, cargo["bit2"].WeightSource));
-        Assert.Equal((Cargo.MrsDensity, false, false), (cargo["filter"].Density, cargo["filter"].Consolidated, cargo["filter"].SeaOnly));
+        Assert.Equal((4.6, Rules.ConsolidatedDensity, Cargo.FromGroup), (Math.Round(cargo["block2"].GrossKg, 6), cargo["block2"].Density, cargo["block2"].WeightSource));
+        Assert.Equal((Rules.OtherDensity, false, false), (cargo["filter"].Density, cargo["filter"].Consolidated, cargo["filter"].SeaOnly));
         Assert.Equal((0.0, 0.0, Cargo.Unknown), (cargo["nothing"].GrossKg, cargo["nothing"].Litres, cargo["nothing"].WeightSource));
-        // RGU counts as RDT, but a rod only in groups 36 and 38.
-        Assert.Equal((Cargo.RdtDensity, true, false), (cargo["guide"].Density, cargo["guide"].Consolidated, cargo["guide"].SeaOnly));
+        // The word alone does not bar flying: only in the groups given, and only of a consolidated line.
+        Assert.Equal((Rules.ConsolidatedDensity, true, false), (cargo["guide"].Density, cargo["guide"].Consolidated, cargo["guide"].SeaOnly));
+        Assert.Equal((false, false), (cargo["lightbar"].Consolidated, cargo["lightbar"].SeaOnly));
+    }
+
+    [Fact]
+    public void Without_rules_nothing_is_consolidated_nor_barred_from_flying()
+    {
+        IQueryable<ItemGoods> goods = new ItemGoods[] { new("bar", "HEAVY", "A13", "LONG BAR", 40, 50_000) }.AsPolarsQueryable();
+
+        ItemCargo cargo = Assert.Single(Cargo.Of(goods, CargoRules.None).ToList());
+
+        Assert.Equal((false, false, CargoRules.None.OtherDensity), (cargo.Consolidated, cargo.SeaOnly, cargo.Density));
     }
 }

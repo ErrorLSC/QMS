@@ -111,9 +111,9 @@ def warehouseplot(csv_data):
     fig.show()
 
 if __name__ == "__main__":
-    rawdata_path = r"C:\Users\jpeqz\OneDrive - Epiroc\SCX\QRYs\Master File\Location_Coodinate.csv"
-    converteddata_path = r"C:\Users\jpeqz\OneDrive - Epiroc\SCX\QRYs\Master File\Location_Coodinate_converted_uniqueloc.csv"
-    dblink = r"C:\Users\jpeqz\OneDrive - Epiroc\Python\Warehouse\Database\WHMaster.db"
+    rawdata_path = r"C:\Users\user\OneDrive - Company\SCX\QRYs\Master File\Location_Coodinate.csv"
+    converteddata_path = r"C:\Users\user\OneDrive - Company\SCX\QRYs\Master File\Location_Coodinate_converted_uniqueloc.csv"
+    dblink = r"C:\Users\user\OneDrive - Company\Python\Warehouse\Database\WHMaster.db"
     # coordinate_convert_uniqueloc(rawdata_path,to_csv=True,savepath=converteddata_path)
     # warehouseplot(converteddata_path)
     # read_db_community(dblink,200)
