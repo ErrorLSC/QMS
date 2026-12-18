@@ -26,6 +26,9 @@ public static class PlanTables
         new(VirtualTransactions.Name, VirtualTransactions.Key),
     ];
 
+    /// <summary>The logs the chain appends to, which the lake keeps whole, not by day.</summary>
+    public static readonly IReadOnlyList<string> Logs = [DemandTypeTable.Log];
+
     /// <summary>The table of that name, or null where the lake does not keep it.</summary>
     public static PlanTable? Of(string name) => All.FirstOrDefault(t => t.Name == name);
 }

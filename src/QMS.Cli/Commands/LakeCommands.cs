@@ -11,11 +11,13 @@ internal static class LakeCommands
 
     public static Command Lake() => new("lake", "The plans kept in the lake ([lake] in the settings): history, the draft against what is published, publish, discard, upkeep.")
     {
-        History(), Diff(), Publish(), Discard(), Maintain(),
+        Seed(), History(), Diff(), Publish(), Discard(), Maintain(),
     };
 
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
-    private static Command On(string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work)
+    private static Command On(
+        string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work,
+        bool empty = false)
     {
         Option<FileInfo?> config = Cli.Config();
         Command command = new(name, description);
@@ -31,8 +33,10 @@ internal static class LakeCommands
                 return 1;
             }
             Cli.Title($"qms lake {name}", $"{lake.Root}{(lake.Review ? ", plans reviewed" : "")}");
-            (string, IReadOnlyList<string>)[] tables = [.. PlanTables.All.Where(t => lake.Has(t.Name)).Select(t => (t.Name, t.Key))];
-            if (tables.Length == 0)
+            // The logs too, without a key: they are published and discarded with the tables, never compared.
+            (string, IReadOnlyList<string>)[] tables =
+                [.. PlanTables.All.Select(t => (t.Name, t.Key)).Concat(PlanTables.Logs.Select(l => (l, (IReadOnlyList<string>)[]))).Where(t => lake.Has(t.Item1))];
+            if (tables.Length == 0 && !empty)
             {
                 AnsiConsole.MarkupLine("[yellow]The lake has no plans yet: mrp and consolidate write them.[/]");
                 return 0;
@@ -40,6 +44,39 @@ internal static class LakeCommands
             return work(parsed, lake, tables);
         });
         return command;
+    }
+
+    private static Command Seed()
+    {
+        Argument<FileInfo> database = Cli.Database("the DuckDB database the warehouse was imported into");
+        return On("seed", "Puts the chain's tables and logs as the database holds them into an empty lake: the day before any run, published, tagged seed.", [database], [],
+            (parsed, lake, tables) =>
+            {
+                if (tables.Any())
+                {
+                    AnsiConsole.MarkupLine("[red]The lake has tables already: a lake is seeded once (delete its folder to seed it again).[/]");
+                    return 1;
+                }
+                using DuckDbStore db = new(parsed.GetRequiredValue(database).FullName);
+                Table shown = Cli.Table(null, "Table", "Rows", "");
+                foreach (string table in PlanTables.All.Select(t => t.Name).Concat(PlanTables.Logs))
+                {
+                    DataFrame rows;
+                    try { rows = db.Read(table); }
+                    catch (Exception) // a table the database does not have: the chain makes it
+                    {
+                        shown.AddRow(table.ToLowerInvariant(), "[grey]-[/]", "[grey]not in the database: the chain makes it[/]");
+                        continue;
+                    }
+                    using (rows)
+                    {
+                        Cli.Spin($"{table.ToLowerInvariant()}…", () => { lake.Seed(table, rows, byDay: !PlanTables.Logs.Contains(table)); return 0; });
+                        shown.AddRow(table.ToLowerInvariant(), $"{rows.Height:N0}", "[grey]seeded[/]");
+                    }
+                }
+                AnsiConsole.Write(shown);
+                return 0;
+            }, empty: true);
     }
 
     private static Command History() => On("history", "Each table's snapshots, branches and tagged days.", [], [], (_, lake, tables) =>
@@ -76,7 +113,7 @@ internal static class LakeCommands
             int most = parsed.GetValue(show);
             Table summary = Cli.Table(null, "Table", "Published", "Draft", "New", "Changed", "Gone");
             List<(string Table, string Kind, string Line)> lines = [];
-            foreach (var (table, key) in tables)
+            foreach (var (table, key) in tables.Where(t => t.Key.Count > 0))
             {
                 using LakeDiff diff = lake.Diff(table, day, key);
                 summary.AddRow(

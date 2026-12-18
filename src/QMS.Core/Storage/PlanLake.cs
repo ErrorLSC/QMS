@@ -163,6 +163,109 @@ public sealed class PlanLake(string root, bool review = false)
         return found.Height == 0 ? null : found.GetValue<long>(0, "snapshot_id");
     }
 
+    /// <summary>The day a table is kept under as the warehouse held it before any run (<see cref="Seed"/>): before every as-of.</summary>
+    public static readonly DateOnly SeedDay = new(1970, 1, 1);
+
+    /// <summary>The tag of a table as seeded.</summary>
+    public const string SeedTag = "seed";
+
+    /// <summary>The branch the chain reads: the draft where there is one, else what is published.</summary>
+    public string Current(string table) => SnapshotOf(table, Draft) != null ? Draft : Main;
+
+    /// <summary>The newest day kept at or before <paramref name="asOf"/> on <paramref name="reference"/>; null where there is none.</summary>
+    public DateOnly? LatestDay(string table, DateOnly asOf, string reference)
+    {
+        if (SnapshotOf(table, reference) == null) return null;
+        using LazyFrame scan = LazyFrame.ScanIceberg(Location(table), reference: reference);
+        using LazyFrame days = scan.Select(Col(Day)).Filter(Col(Day) <= Lit(asOf)).Select(Col(Day).Max());
+        using DataFrame newest = days.Collect();
+        return newest.GetValue<DateOnly?>(0, Day);
+    }
+
+    /// <summary>A day's rows of a table, without <see cref="Day"/>.</summary>
+    public DataFrame ReadDay(string table, DateOnly day, string reference)
+    {
+        using LazyFrame scan = LazyFrame.ScanIceberg(Location(table), reference: reference);
+        using DataFrame rows = scan.Filter(Col(Day) == Lit(day)).Collect();
+        return rows.Drop(Day);
+    }
+
+    /// <summary>Every row of a table that is not kept by day (a log), as <paramref name="reference"/> has it.</summary>
+    public DataFrame ReadAll(string table, string reference) =>
+        SnapshotOf(table, reference) == null ? Shape(table) : DataFrame.ReadIceberg(Location(table), reference: reference);
+
+    /// <summary>A table's columns and their types: no rows, without <see cref="Day"/>.</summary>
+    public DataFrame Shape(string table)
+    {
+        using LazyFrame scan = LazyFrame.ScanIceberg(Location(table));
+        using LazyFrame none = scan.Limit(0);
+        using DataFrame empty = none.Collect();
+        return empty.Columns.Contains(Day) ? empty.Drop(Day) : empty.Clone();
+    }
+
+    /// <summary>
+    /// Puts <paramref name="rows"/> in place of <paramref name="asOf"/>'s rows of the table in the draft, cast to the
+    /// table's columns (one the rows lack is null). A table not in the lake is made by <paramref name="shape"/>'s
+    /// columns, partitioned by the day.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The lake has no such table and no shape is given: it is to be seeded.</exception>
+    public void WriteDraft(string table, DataFrame rows, DateOnly asOf, DataFrame? shape = null)
+    {
+        string location = Location(table);
+        if (!Has(table))
+        {
+            if (shape == null) throw new InvalidOperationException($"{table} is not in the lake: seed the lake from the warehouse first (qms lake seed).");
+            using DataFrame dated = shape.Slice(0, 0).WithColumns(Lit(asOf).Alias(Day));
+            dated.WriteIceberg(location, partitionBy: [IcebergPartitionField.Identity(Day)]);
+        }
+        if (SnapshotOf(table, Draft) == null) Iceberg.CreateBranch(location, Draft, ifNotExists: true);
+        using DataFrame columns = Shape(table);
+        using DataFrame typed = Conform(rows, columns, table);
+        using DataFrame day = typed.WithColumns(Lit(asOf).Alias(Day));
+        day.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf), branch: Draft);
+    }
+
+    /// <summary>Appends <paramref name="rows"/> to a table not kept by day (a log), in the draft, cast to its columns.</summary>
+    public void AppendDraft(string table, DataFrame rows)
+    {
+        string location = Location(table);
+        if (!Has(table)) throw new InvalidOperationException($"{table} is not in the lake: seed the lake from the warehouse first (qms lake seed).");
+        if (SnapshotOf(table, Draft) == null) Iceberg.CreateBranch(location, Draft, ifNotExists: true);
+        using DataFrame columns = Shape(table);
+        using DataFrame typed = Conform(rows, columns, table);
+        typed.WriteIceberg(location, IcebergSaveMode.Append, branch: Draft);
+    }
+
+    /// <summary>
+    /// Puts a table as the warehouse holds it in the lake before any run, published and tagged <see cref="SeedTag"/>: by
+    /// day (<see cref="SeedDay"/>) unless <paramref name="byDay"/> is false (a log).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The lake has the table already.</exception>
+    public void Seed(string table, DataFrame rows, bool byDay = true)
+    {
+        if (Has(table)) throw new InvalidOperationException($"{table} is in the lake already: a lake is seeded once.");
+        string location = Location(table);
+        if (byDay)
+        {
+            using DataFrame dated = rows.WithColumns(Lit(SeedDay).Alias(Day));
+            dated.WriteIceberg(location, partitionBy: [IcebergPartitionField.Identity(Day)]);
+        }
+        else rows.WriteIceberg(location);
+        Iceberg.ReplaceTag(location, SeedTag, orCreate: true);
+    }
+
+    /// <summary>
+    /// <paramref name="rows"/> as the table's columns, in their order and of their types (cast strictly); a column the
+    /// rows lack is null, one the table lacks is refused.
+    /// </summary>
+    public static DataFrame Conform(DataFrame rows, DataFrame columns, string table)
+    {
+        string[] extra = [.. rows.Columns.Except(columns.Columns)];
+        if (extra.Length > 0) throw new ArgumentException($"{table} has no column {string.Join(", ", extra)}.", nameof(rows));
+        using PolarsSchema schema = columns.Schema;
+        return rows.Select([.. columns.Columns.Select(c => (IntoExprColumn)(rows.Columns.Contains(c) ? Col(c).Cast(schema[c]) : Lit((string?)null).Cast(schema[c]).Alias(c)))]);
+    }
+
     /// <summary>
     /// Keeps the table lean: snapshots older than <paramref name="keep"/> expire (each branch's newest and every tagged
     /// day stay), small data files and the manifests are compacted, and files no snapshot reaches are deleted.

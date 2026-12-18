@@ -15,7 +15,7 @@ internal sealed record Written(string Table, long? Rows, long New, long Changed,
 /// <summary>The import and the chain: each step writes its tables, and `run` does them all in order.</summary>
 internal static class ChainCommands
 {
-    private sealed record Step(string Name, string Description, Func<DuckDbStore, DateOnly, QmsConfig, IEnumerable<Written>> Work);
+    private sealed record Step(string Name, string Description, Func<ITableStore, DateOnly, QmsConfig, IEnumerable<Written>> Work);
 
     private static readonly Step[] Steps =
     [
@@ -59,7 +59,9 @@ internal static class ChainCommands
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
                 using DuckDbStore db = new(path.FullName);
-                Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(db, day, file).ToList(), file, db, day)));
+                ITableStore store = Store(db, file, day);
+                Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(store, day, file).ToList(), file, store, day)));
+                Finish(store);
                 return 0;
             });
             yield return command;
@@ -94,16 +96,18 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             using DuckDbStore db = new(path.FullName);
+            ITableStore store = Store(db, file, day);
             TableReplacement replaced;
             List<ConsolidationLine> lines;
-            try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings)); }
+            try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
             catch (ArgumentException e)
             {
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
                 return 1;
             }
             ShowShipments(lines);
-            Show(WithLake([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")], file, db, day));
+            Show(WithLake([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")], file, store, day));
+            Finish(store);
             return 0;
         });
         return command;
@@ -132,7 +136,7 @@ internal static class ChainCommands
     /// </summary>
     private static List<Written> WithLake(List<Written> written, QmsConfig config, ITableStore db, DateOnly asOf)
     {
-        if (config.PlanLake is not PlanLake lake) return written;
+        if (config.PlanLake is not PlanLake lake || db is LakeStore) return written;
         List<Written> all = [];
         foreach (Written w in written)
         {
@@ -192,6 +196,7 @@ internal static class ChainCommands
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
             using DuckDbStore db = new(path.FullName);
+            ITableStore store = Store(db, file, day);
             List<Written> written = [];
             AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
             {
@@ -199,15 +204,40 @@ internal static class ChainCommands
                 {
                     context.Status($"[cyan]{i}/{steps.Length}[/] {step.Name}…");
                     var started = System.Diagnostics.Stopwatch.StartNew();
-                    List<Written> rows = WithLake([.. step.Work(db, day, file)], file, db, day);
+                    List<Written> rows = WithLake([.. step.Work(store, day, file)], file, store, day);
                     written.AddRange(rows);
                     AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
                 }
             });
             Show(written);
+            Finish(store);
             return 0;
         });
         return command;
+    }
+
+    /// <summary>
+    /// Where a run reads and writes: the lake where the settings make it the plans' store ([lake] primary), the
+    /// database's raw tables beside it; else the database.
+    /// </summary>
+    private static ITableStore Store(DuckDbStore db, QmsConfig config, DateOnly asOf) =>
+        config.Lake?.Primary == true && config.PlanLake is PlanLake lake ? new LakeStore(lake, db, asOf) : db;
+
+    /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed.</summary>
+    private static void Finish(ITableStore store)
+    {
+        if (store is not LakeStore lake) return;
+        if (lake.DaysRead.Count > 0)
+            Cli.Note("Read from the lake as of " + string.Join(", ", lake.DaysRead
+                .GroupBy(d => d.Value)
+                .Select(g => $"{(g.Key is DateOnly d ? d == PlanLake.SeedDay ? "the seed" : d.ToString("yyyy-MM-dd") : "nothing yet")}: {string.Join(", ", g.Select(t => t.Key.ToLowerInvariant()))}")) + ".");
+        if (lake.Lake.Review)
+        {
+            Cli.Note($"The plans wait in the draft: qms lake diff {lake.AsOf:yyyy-MM-dd}, then publish or discard.");
+            return;
+        }
+        List<string> published = lake.Publish();
+        Cli.Note($"Published {published.Count} tables of the lake, tagged {PlanLake.Tag(lake.AsOf)}.");
     }
 
     private static IEnumerable<Written> Classify(ITableStore db, DateOnly asOf)

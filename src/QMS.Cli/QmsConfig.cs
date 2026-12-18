@@ -14,7 +14,8 @@ public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? 
 /// the database.
 /// </summary>
 /// <param name="Review">Whether plans go to the draft and wait to be published (<c>qms lake publish</c>).</param>
-public sealed record LakeConfig(string? Path, bool? Review = null);
+/// <param name="Primary">Whether the lake is where the chain reads and writes its tables (the database keeping the warehouse's raw tables), rather than a copy of the database's.</param>
+public sealed record LakeConfig(string? Path, bool? Review = null, bool? Primary = null);
 
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
@@ -200,8 +201,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
-            Known(l, "lake.", "path", "review");
-            lake = new(Text(l, "path"), Flag(l, "review"));
+            Known(l, "lake.", "path", "review", "primary");
+            lake = new(Text(l, "path"), Flag(l, "review"), Flag(l, "primary"));
         }
         return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
     }
