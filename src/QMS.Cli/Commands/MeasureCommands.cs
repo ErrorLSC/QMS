@@ -420,10 +420,11 @@ internal static class MeasureCommands
         Option<double> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand", DefaultValueFactory = _ => 300 };
         Option<double> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value", DefaultValueFactory = _ => 0.05 };
         Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
+        Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill,
+            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact,
         };
         command.SetAction(parsed =>
         {
@@ -451,7 +452,7 @@ internal static class MeasureCommands
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill));
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact)));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."

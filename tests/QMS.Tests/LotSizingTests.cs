@@ -64,6 +64,65 @@ public sealed class LotSizingTests
         Assert.All(lines.Zip(plan.LineWeeks), x => Assert.InRange(x.Second, Math.Max(x.First.LatestWeek - maxEarly, 0), x.First.LatestWeek));
     }
 
+    private static List<CargoLine> Mixed(int perWeek, int seed)
+    {
+        Random random = new(seed);
+        return
+        [
+            .. Enumerable.Range(0, 8).SelectMany(w => Enumerable.Range(0, perWeek).Select(i =>
+            {
+                double kg = Math.Exp(random.NextDouble() * Math.Log(400)) + 5;
+                return new CargoLine($"{w}.{i}", kg, kg / 2, kg * (100 + random.Next(2000)), w);
+            })),
+        ];
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void By_due_week_the_plan_costs_within_a_percent_of_the_line_by_line_optimum(int seed)
+    {
+        Lane lane = new(17_201, 37_480, 167_048, Domestic: 35_000);
+        List<CargoLine> lines = Mixed(20, seed);
+
+        LotPlan exact = LotSizing.Solve(lines, 8, lane, new(), workers: 1, seed: 1);
+        LotPlan byDue = LotSizing.SolveByDue(lines, 8, lane, new(), workers: 1, seed: 1);
+
+        Assert.True(exact.Optimal && byDue.Optimal);
+        Assert.InRange(byDue.Cost, exact.Cost - 0.01, exact.Cost * 1.01);
+        Assert.All(lines.Zip(byDue.LineWeeks), x => Assert.InRange(x.Second, 0, x.First.LatestWeek));
+        // Costed line by line: its weeks' freight and holding are the plan's.
+        Assert.Equal(LotSizing.Plan(lines, byDue.LineWeeks, 8, lane, new(), true).Cost, byDue.Cost, 6);
+    }
+
+    [Fact]
+    public void By_due_week_whole_units_come_to_the_exact_optimum()
+    {
+        Random random = new(4);
+        int[] demand = [.. Enumerable.Range(0, 8).Select(_ => random.Next(0, 7))];
+        List<CargoLine> lines = Units(demand, 1000, 500, 1000 * 2);
+        long holdCents = (long)Math.Round(new Holding().PerWeek(500, 2000) * 100);
+
+        LotPlan byDue = LotSizing.SolveByDue(lines, 8, Lane, new(), workers: 1, seed: 1);
+
+        Assert.Equal(Exact(Lane, demand, 1000, 500, holdCents, 52), (long)Math.Round(byDue.Cost * 100));
+    }
+
+    [Fact]
+    public void A_hint_does_not_change_the_optimum()
+    {
+        Lane lane = new(17_201, 37_480, 167_048, Domestic: 35_000);
+        List<CargoLine> lines = Mixed(10, 5);
+
+        LotPlan plain = LotSizing.Solve(lines, 8, lane, new(), workers: 1, seed: 1);
+        LotPlan hinted = LotSizing.Solve(lines, 8, lane, new(), workers: 1, seed: 1, hint: [.. lines.Select(l => l.LatestWeek)]);
+        LotPlan byDue = LotSizing.SolveByDue(lines, 8, lane, new(), workers: 1, seed: 1, hint: plain.LineWeeks);
+
+        Assert.Equal(plain.Cost, hinted.Cost, 6);
+        Assert.True(byDue.Optimal);
+    }
+
     [Fact]
     public void A_week_charges_the_best_number_of_boxes_and_LCL_for_the_rest()
     {

@@ -63,7 +63,7 @@ public sealed record FclOutcome(
 /// MRP orders by the sea's lead time. Warehouses share a port: a vendor's lines to either fill the same boxes.
 /// </para>
 /// <para>
-/// <see cref="FclPolicy.Consolidated"/> projects each item's MRP forward over the <c>horizon</c> on its forecast: the
+/// <see cref="FclPolicy.Consolidated"/> (by <see cref="LotSizing.SolveByDue"/>, or line by line if <c>exact</c>) projects each item's MRP forward over the <c>horizon</c> on its forecast: the
 /// orders it would place at the coming cuts, each due the week it would be placed. <see cref="LotSizing"/> chooses each
 /// line's week; the lines of week 0 are ordered now (the projected ones with their projected quantity, so they arrive
 /// early), the rest are planned again next week. The last cuts see only the weeks left.
@@ -135,7 +135,7 @@ public static class FclSimulation
     public static FclRun Run(
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
-        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null)
+        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -167,7 +167,7 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
-                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale) with { BoxFactor = factor };
+                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact) with { BoxFactor = factor };
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
@@ -206,7 +206,7 @@ public static class FclSimulation
     public static FclOutcome Simulate(
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
         IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1,
-        int todayShipments = 2)
+        int todayShipments = 2, bool exact = false)
     {
         HashSet<(string, string)> forecast = [.. plans.SelectMany(p => p.Where(x => x.Value.Forecast.Any(f => f > 0)).Select(x => x.Key))];
         int weeks = plans.Count;
@@ -243,7 +243,9 @@ public static class FclSimulation
                 {
                     List<CargoLine> cargo = [.. candidates.Select((c, i) => new CargoLine(
                         $"{i}", c.Quantity * c.State.Item.GrossKg, c.Quantity * c.State.Item.Litres, c.Quantity * c.State.Item.Value, c.Due))];
-                    LotPlan lot = LotSizing.Solve(cargo, Math.Min(horizon, weeks - k), rates, holding, seconds: 5);
+                    LotPlan lot = exact
+                        ? LotSizing.Solve(cargo, Math.Min(horizon, weeks - k), rates, holding, seconds: 5)
+                        : LotSizing.SolveByDue(cargo, Math.Min(horizon, weeks - k), rates, holding, seconds: 5);
                     now = [.. candidates.Where((c, i) => lot.LineWeeks[i] == 0).Select(c => (c.State, c.Quantity))];
                     if (!lot.Optimal) notProven++;
                 }

@@ -72,19 +72,19 @@ public static class LotSizing
         return best + domestic;
     }
 
-    /// <summary>Plans <paramref name="lines"/> over weeks 0 to <paramref name="horizon"/> − 1.</summary>
+    /// <summary>Plans <paramref name="lines"/> over weeks 0 to <paramref name="horizon"/> − 1, a choice for each line.</summary>
     /// <param name="workers">CP-SAT's workers; with 1 and a <paramref name="seed"/> it is deterministic.</param>
-    public static LotPlan Solve(IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0)
+    /// <param name="hint">A week for each line to start the search from, such as last week's plan a week on.</param>
+    public static LotPlan Solve(
+        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0,
+        IReadOnlyList<int>? hint = null)
     {
         if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
         if (lines.Count == 0) return new(true, 0, 0, [], []);
-        (long boxCents, long baseCents, long tonCents) = Cents(lane);
 
         long[] kg = [.. lines.Select(l => (long)Math.Round(l.Kg))];
         long[] litres = [.. lines.Select(l => (long)Math.Round(l.Litres))];
-        long[] holdCents = [.. lines.Select(l => (long)Math.Round(holding.PerWeek(l.Litres, l.Value) * 100))];
-        long totalKg = kg.Sum(), totalLitres = litres.Sum();
-        long boxes = Math.Max(Ceiling(totalKg, lane.BoxKg), Ceiling(totalLitres, lane.BoxLitres));
+        long[] holdCents = HoldCents(lines, holding);
 
         CpModel model = new();
         var leaves = new Dictionary<int, BoolVar>[lines.Count];
@@ -98,46 +98,181 @@ public static class LotSizing
                 BoolVar b = model.NewBoolVar($"l{i}w{s}");
                 leaves[i][s] = b;
                 objective.AddTerm(b, holdCents[i] * Math.Max(lines[i].LatestWeek - s, 0));
+                if (hint != null) model.AddHint(b, Math.Clamp(hint[i], first, last) == s);
             }
             model.AddExactlyOne(leaves[i].Values);
         }
 
-        IntVar[] boxVars = new IntVar[horizon];
-        IntVar[] inBoxKg = new IntVar[horizon], inBoxLitres = new IntVar[horizon], revenue = new IntVar[horizon];
+        Bounds bounds = new(kg.Sum(), litres.Sum(), 1);
         for (int s = 0; s < horizon; s++)
         {
             LinearExprBuilder weekKg = LinearExpr.NewBuilder(), weekLitres = LinearExpr.NewBuilder();
-            for (int i = 0; i < lines.Count; i++)
-                if (leaves[i].TryGetValue(s, out BoolVar? b)) { weekKg.AddTerm(b, kg[i]); weekLitres.AddTerm(b, litres[i]); }
-
-            boxVars[s] = model.NewIntVar(0, boxes, $"n{s}");
-            inBoxKg[s] = model.NewIntVar(0, totalKg, $"bk{s}");
-            inBoxLitres[s] = model.NewIntVar(0, totalLitres, $"bl{s}");
-            revenue[s] = model.NewIntVar(0, Math.Max(totalKg, totalLitres), $"r{s}");
-            BoolVar lcl = model.NewBoolVar($"z{s}");
-            model.Add(inBoxKg[s] <= weekKg);
-            model.Add(inBoxKg[s] <= lane.BoxKg * boxVars[s]);
-            model.Add(inBoxLitres[s] <= weekLitres);
-            model.Add(inBoxLitres[s] <= lane.BoxLitres * boxVars[s]);
-            model.Add(revenue[s] >= weekKg - inBoxKg[s]);
-            model.Add(revenue[s] >= weekLitres - inBoxLitres[s]);
-            model.Add(revenue[s] == 0).OnlyEnforceIf(lcl.Not());
             BoolVar ships = model.NewBoolVar($"y{s}");
             for (int i = 0; i < lines.Count; i++)
-                if (leaves[i].TryGetValue(s, out BoolVar? b)) model.AddImplication(b, ships);
-
-            objective.AddTerm(boxVars[s], boxCents).AddTerm(lcl, baseCents).AddTerm(ships, (long)Math.Round(lane.Domestic * 100));
-            // Cents a kilogram of revenue: a ton's over a thousand, the remainder spread as a ton's charge is.
-            objective.AddTerm(revenue[s], tonCents / 1000);
+                if (leaves[i].TryGetValue(s, out BoolVar? b))
+                {
+                    weekKg.AddTerm(b, kg[i]);
+                    weekLitres.AddTerm(b, litres[i]);
+                    model.AddImplication(b, ships);
+                }
+            Charge(model, objective, lane, bounds, s, weekKg, weekLitres, ships);
         }
         model.Minimize(objective);
 
-        CpSolver solver = new() { StringParameters = $"num_workers:{workers},random_seed:{seed},max_time_in_seconds:{seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}" };
+        (CpSolver solver, CpSolverStatus status) = Run(model, seconds, workers, seed);
+        int[] weeks = [.. leaves.Select(l => l.First(x => solver.BooleanValue(x.Value)).Key)];
+        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal);
+    }
+
+    /// <summary>
+    /// Plans <paramref name="lines"/> as <see cref="Solve"/> does, but by the kilograms of each due week that leave in each
+    /// week rather than line by line: a model of a few dozen variables whatever the lines, then dealt back to whole lines.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Lines due the same week differ only in what they cost to hold a week a kilogram; the cheapest to hold go earliest.
+    /// So the holding of a due week is, for each week early, a convex piecewise-linear function of the kilograms that left
+    /// that early or earlier: the sum of the cheapest lines' holding up to them. The litres of a due week go with its
+    /// kilograms at its mean litres a kilogram (RDT is weight-bound).
+    /// </para>
+    /// <para>
+    /// The kilograms of each week are then dealt to whole lines, the cheapest to hold first into the earliest week, a line
+    /// to the week its middle kilogram falls in; the plan is costed again line by line. Optimal means the kilograms' model
+    /// was solved to optimality, not that the lines' plan is <see cref="Solve"/>'s.
+    /// </para>
+    /// </remarks>
+    public static LotPlan SolveByDue(
+        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0,
+        IReadOnlyList<int>? hint = null)
+    {
+        if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
+        if (lines.Count == 0) return new(true, 0, 0, [], []);
+
+        long[] kg = [.. lines.Select(l => Math.Max((long)Math.Round(l.Kg), 1))];
+        long[] holdCents = HoldCents(lines, holding);
+        int[] due = [.. lines.Select(l => Window(l, horizon, holding).Last)];
+        int[] earliest = [.. lines.Select(l => Window(l, horizon, holding).First)];
+
+        // Each due week's lines, the cheapest to hold a kilogram first.
+        var groups = Enumerable.Range(0, lines.Count).GroupBy(i => due[i])
+            .ToDictionary(g => g.Key, g => g.OrderBy(i => (double)holdCents[i] / kg[i]).ThenBy(i => i).ToArray());
+
+        CpModel model = new();
+        LinearExprBuilder objective = LinearExpr.NewBuilder();
+        var leave = new Dictionary<(int Due, int Week), IntVar>();
+        var weekKg = Enumerable.Range(0, horizon).Select(_ => LinearExpr.NewBuilder()).ToArray();
+        var weekLitres = Enumerable.Range(0, horizon).Select(_ => LinearExpr.NewBuilder()).ToArray();
+        BoolVar[] ships = [.. Enumerable.Range(0, horizon).Select(s => model.NewBoolVar($"y{s}"))];
+        foreach (var (t, members) in groups)
+        {
+            long total = members.Sum(i => kg[i]);
+            long milliLitres = (long)Math.Round(members.Sum(i => lines[i].Litres) * 1000.0 / total);
+            int first = members.Min(i => earliest[i]);
+
+            for (int s = first; s <= t; s++)
+            {
+                IntVar x = model.NewIntVar(0, total, $"x{t}w{s}");
+                leave[(t, s)] = x;
+                weekKg[s].Add(x);
+                weekLitres[s].AddTerm(x, milliLitres);
+                model.Add(x <= total * ships[s]);
+            }
+            model.Add(LinearExpr.Sum(Enumerable.Range(first, t - first + 1).Select(s => leave[(t, s)])) == total);
+
+            // The cumulative holding of the cheapest kilograms, at each line's end: a convex curve through (0, 0).
+            long[] atKg = new long[members.Length + 1], atCents = new long[members.Length + 1];
+            for (int j = 0; j < members.Length; j++) { atKg[j + 1] = atKg[j] + kg[members[j]]; atCents[j + 1] = atCents[j] + holdCents[members[j]]; }
+            for (int d = 1; d <= t - first; d++)
+            {
+                // The kilograms that left d weeks early or more, and their holding for that week.
+                LinearExpr early = LinearExpr.Sum(Enumerable.Range(first, t - d - first + 1).Select(s => leave[(t, s)]));
+                IntVar held = model.NewIntVar(0, atCents[^1], $"h{t}d{d}");
+                for (int j = 0; j < members.Length; j++)
+                {
+                    long width = atKg[j + 1] - atKg[j], rise = atCents[j + 1] - atCents[j];
+                    // width · held ≥ width · atCents[j] + rise · (early − atKg[j])
+                    model.Add(width * held >= width * atCents[j] + rise * (early - atKg[j]));
+                }
+                objective.Add(held);
+            }
+            if (hint != null)
+                for (int s = first; s <= t; s++)
+                    model.AddHint(leave[(t, s)], members.Where(i => Math.Clamp(hint[i], first, t) == s).Sum(i => kg[i]));
+        }
+
+        Bounds bounds = new(kg.Sum(), (long)Math.Ceiling(lines.Sum(l => l.Litres) * 1000) + kg.Sum(), 1000);
+        for (int s = 0; s < horizon; s++) Charge(model, objective, lane, bounds, s, weekKg[s], weekLitres[s], ships[s]);
+        model.Minimize(objective);
+
+        (CpSolver solver, CpSolverStatus status) = Run(model, seconds, workers, seed);
+
+        // Deal the kilograms out: the cheapest to hold first, into the earliest week, by each line's middle kilogram.
+        int[] weeks = new int[lines.Count];
+        foreach (var (t, members) in groups)
+        {
+            int first = members.Min(i => earliest[i]);
+            long[] upTo = new long[t - first + 1];
+            long sum = 0;
+            for (int s = first; s <= t; s++) upTo[s - first] = sum += solver.Value(leave[(t, s)]);
+            long at = 0;
+            foreach (int i in members)
+            {
+                double middle = at + kg[i] / 2.0;
+                int s = first;
+                while (s < t && middle > upTo[s - first]) s++;
+                weeks[i] = Math.Max(s, earliest[i]);
+                at += kg[i];
+            }
+        }
+        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal);
+    }
+
+    /// <summary>The upper bounds of a week's variables: kilograms, litres (in <paramref name="LitreScale"/>ths of a litre).</summary>
+    private sealed record Bounds(long Kg, long Litres, long LitreScale);
+
+    /// <summary>A week's charge: the boxes, the LCL by revenue ton (W/M), its base if any, and the domestic charge if it ships.</summary>
+    private static void Charge(CpModel model, LinearExprBuilder objective, Lane lane, Bounds bounds, int s, LinearExpr kg, LinearExpr litres, BoolVar ships)
+    {
+        (long boxCents, long baseCents, long tonCents) = Cents(lane);
+        long most = Math.Max(Ceiling(bounds.Kg, lane.BoxKg), Ceiling(bounds.Litres, lane.BoxLitres * bounds.LitreScale));
+        IntVar boxes = model.NewIntVar(0, most, $"n{s}");
+        IntVar inBoxKg = model.NewIntVar(0, bounds.Kg, $"bk{s}");
+        IntVar inBoxLitres = model.NewIntVar(0, bounds.Litres, $"bl{s}");
+        IntVar revenue = model.NewIntVar(0, Math.Max(bounds.Kg, bounds.Litres / bounds.LitreScale + 1), $"r{s}");
+        BoolVar lcl = model.NewBoolVar($"z{s}");
+        model.Add(inBoxKg <= kg);
+        model.Add(inBoxKg <= lane.BoxKg * boxes);
+        model.Add(inBoxLitres <= litres);
+        model.Add(inBoxLitres <= lane.BoxLitres * bounds.LitreScale * boxes);
+        model.Add(revenue >= kg - inBoxKg);
+        model.Add(bounds.LitreScale * revenue >= litres - inBoxLitres);
+        model.Add(revenue == 0).OnlyEnforceIf(lcl.Not());
+        objective.AddTerm(boxes, boxCents).AddTerm(lcl, baseCents).AddTerm(ships, (long)Math.Round(lane.Domestic * 100));
+        // Cents a kilogram of revenue: a ton's over a thousand, the remainder spread as a ton's charge is.
+        objective.AddTerm(revenue, tonCents / 1000);
+    }
+
+    private static (CpSolver, CpSolverStatus) Run(CpModel model, double seconds, int workers, int seed)
+    {
+        CpSolver solver = new()
+        {
+            StringParameters = $"num_workers:{workers},random_seed:{seed},max_time_in_seconds:{seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+        };
         CpSolverStatus status = solver.Solve(model);
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
             throw new InvalidOperationException($"CP-SAT found no plan: {status}.");
+        return (solver, status);
+    }
 
-        int[] weeks = [.. leaves.Select(l => l.First(x => solver.BooleanValue(x.Value)).Key)];
+    private static long[] HoldCents(IReadOnlyList<CargoLine> lines, Holding holding) =>
+        [.. lines.Select(l => (long)Math.Round(holding.PerWeek(l.Litres, l.Value) * 100))];
+
+    /// <summary>The plan of lines leaving in <paramref name="weeks"/>, costed line by line.</summary>
+    public static LotPlan Plan(IReadOnlyList<CargoLine> lines, int[] weeks, int horizon, Lane lane, Holding holding, bool optimal)
+    {
+        long[] kg = [.. lines.Select(l => (long)Math.Round(l.Kg))];
+        long[] litres = [.. lines.Select(l => (long)Math.Round(l.Litres))];
+        long[] holdCents = HoldCents(lines, holding);
         List<ShipWeek> shipped = [];
         long freightCents = 0, holdingCents = 0;
         for (int i = 0; i < lines.Count; i++) holdingCents += holdCents[i] * Math.Max(lines[i].LatestWeek - weeks[i], 0);
@@ -151,7 +286,7 @@ public static class LotSizing
             freightCents += cents;
             shipped.Add(new(s, n, k, l, rev, cents / 100.0));
         }
-        return new(status == CpSolverStatus.Optimal, freightCents / 100.0, holdingCents / 100.0, weeks, [.. shipped]);
+        return new(optimal, freightCents / 100.0, holdingCents / 100.0, weeks, [.. shipped]);
     }
 
     /// <summary>The weeks a line may leave in: not after its last (week 0 if that has passed), not more than the guard's weeks before it.</summary>
