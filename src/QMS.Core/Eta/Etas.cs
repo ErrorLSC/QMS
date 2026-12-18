@@ -17,7 +17,7 @@ public sealed record OpenLine(
 /// <summary>A row of PO_ETA_RECOMMENDATION: when (part of) an open PO line is expected, and how that was found.</summary>
 public sealed record EtaRow(
     string ITEMNUM, string Warehouse, string PONUM, string POLINE, string VendorCode, string TransportMode, double InTransitQty, DateOnly ETA_Date,
-    string ETA_Week, string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex,
+    string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex,
     string? IsFinalBatch, string ETA_Overdue);
 
 /// <summary>What the ETAs are computed from.</summary>
@@ -301,17 +301,11 @@ public static partial class Etas
 
         return
             from r in confirmed.Concat(inTransit).Concat(tailBatches).Concat(likelyBatches).Concat(single)
-            let thursday = r.ETA_Date.AddDays(3 - ((int)r.ETA_Date.DayOfWeek + 6) % 7)
-            let week = thursday.Year.ToString() + "-" + ((thursday.DayOfYear - 1) / 7 + 1).ToString("D2") + "W"
             let overdue = r.ETA_Date < monday
             orderby r.PONUM, r.POLINE, r.ITEMNUM, r.Warehouse
             select new EtaRow(
-                r.ITEMNUM, r.Warehouse, r.PONUM, r.POLINE, r.VendorCode, r.TransportMode, r.InTransitQty, r.ETA_Date, week, r.ETA_Flag,
+                r.ITEMNUM, r.Warehouse, r.PONUM, r.POLINE, r.VendorCode, r.TransportMode, r.InTransitQty, r.ETA_Date, r.ETA_Flag,
                 r.Fallback_TransportUsed, r.Fallback_TotalLeadUsed, r.ETA_Flag == Confirmed && overdue ? r.Comment + Overdue : r.Comment,
                 r.BatchIndex, r.IsFinalBatch, overdue ? "True" : "False");
     }
-
-    /// <summary>The ISO week of <paramref name="date"/>, as 2025-29W.</summary>
-    public static string WeekOf(DateOnly date) =>
-        $"{ISOWeek.GetYear(date.ToDateTime(TimeOnly.MinValue))}-{ISOWeek.GetWeekOfYear(date.ToDateTime(TimeOnly.MinValue)):D2}W";
 }

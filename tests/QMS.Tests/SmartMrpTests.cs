@@ -102,7 +102,7 @@ public sealed class SmartMrpTests
         // 20.9 of safety stock, 30 available, 9.8 coming in the 7th week (after the bridge's weeks): by the 6th week the
         // stock would be 20.9 short, 21 fly; the order is 40 + 20.9 - 30 - 9.8 = 21.1, 22 whole pieces. The 22nd is only
         // the rounding up: it flies too, rather than alone by sea.
-        EtaRow late = new("a", "1", "p", "1", "main", "Vessel", 9.8, new(2025, 9, 2), Etas.WeekOf(new(2025, 9, 2)), Etas.Shipped, "N", null, null, 0, null, "False");
+        EtaRow late = new("a", "1", "p", "1", "main", "Vessel", 9.8, new(2025, 9, 2), Etas.Shipped, "N", null, null, 0, null, "False");
         Assert.Equal(["Bridge Courier 22 2025-07-31 Y 22100"], Plan(30, 20.9, etas: [late], onOrder: 9.8));
         // A whole piece wanted later still goes by sea: 21.1 + 1 wanted, 23, of which 21 fly and 2 by sea.
         Assert.Equal(["Bridge Courier 21 2025-07-31 Y 21100", "Sea Vessel 2 2025-09-06 N 140"], Plan(30, 20.9, etas: [late with { InTransitQty = 8.8 }], onOrder: 8.8));
@@ -123,7 +123,7 @@ public sealed class SmartMrpTests
         // the stock would be -20, 40 short: 40 fly, 10 by sea.
         Assert.Equal(["Bridge Courier 40 2025-07-31 N 40100", "Sea Vessel 10 2025-09-06 N 300"], Plan(10, 20));
         // 20 on order, coming in the 2nd week: 30 to order, by the 6th week the stock would be 0, 20 short: 20 fly.
-        EtaRow eta = new("a", "1", "p", "1", "main", "Vessel", 20, new(2025, 7, 30), Etas.WeekOf(new(2025, 7, 30)), Etas.Shipped, "N", null, null, 0, null, "False");
+        EtaRow eta = new("a", "1", "p", "1", "main", "Vessel", 20, new(2025, 7, 30), Etas.Shipped, "N", null, null, 0, null, "False");
         Assert.Equal(["Bridge Courier 20 2025-07-31 N 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(10, 20, etas: [eta], onOrder: 20));
     }
 }

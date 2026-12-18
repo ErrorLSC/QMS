@@ -19,6 +19,7 @@ What using Polars.NET here has turned up is listed in [docs/polars-net-findings.
 - **SmartMRP.** What to order now, from which vendor, by sea or by air: planned by the sea's lead time, flying only what would fall short before the sea arrives.
 - **Container consolidation.** The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding.
 - **Backtest and simulations.** The chain run again at past cuts against the demand that followed, to compare forecast methods (an ML.NET model among them, fed through `Polars.NET.ML`) and safety-stock policies; shipping and consolidation policies played again week by week.
+- **Inventory plan.** The ETAs coming in and the forecast going out over the planning horizon (26 weeks by default), in the buckets of a plan calendar: days, weeks (beginning on any day) or calendar months. The statistics stay weekly; a week is shared by the buckets its days fall in, and a bucket the horizon cuts short is marked partial.
 - **Plans and decisions.** Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. Planners approve, change or reject published order lines, each change with a reason, in an append-only SQLite log.
 
 ## Running it
@@ -30,7 +31,7 @@ dotnet build
 dotnet test
 ```
 
-The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake: there is no other database. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record:
+The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake: there is no other database. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record (a lake an earlier version wrote is brought up to date with `qms lake migrate`):
 
 ```
 qms lake import <WHMaster.db>
@@ -39,7 +40,7 @@ qms lake diff <as-of>
 qms lake publish <as-of>
 ```
 
-The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate` and `virtual`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
+The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate` and `inventory`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
 
 Settings live in `qms.toml` in the working directory (or the file given with `--config`): copy `qms.sample.toml`, which explains every key. The real file is kept out of git, as it names vendors. A command's option wins over the file, the file over the code's defaults; an unknown key is an error.
 
@@ -53,7 +54,8 @@ The business data QMS was built on are not part of this repository. Tests that n
 |---|---|
 | `src/QMS.Core/Demand` | weekly demand, classification, forecast, safety stock, MRP, SmartMRP, backtest |
 | `src/QMS.Core/LeadTime` | transport and prepare times, transport modes, preferences, delivery behaviour, freight |
-| `src/QMS.Core/Eta` | ETAs of open purchase order lines, virtual stock transactions |
+| `src/QMS.Core/Eta` | ETAs of open purchase order lines |
+| `src/QMS.Core/Planning` | the plan calendar (buckets, business days), the inventory plan |
 | `src/QMS.Core/Route` | candidate routes of an item, shipping simulation |
 | `src/QMS.Core/Fcl` | weight and volume of goods, container lot sizing (CP-SAT), consolidation, its simulation |
 | `src/QMS.Core/Changes`, `Storage` | comparing tables, the lake (Iceberg) and the chain's store on it, reading the SQLite warehouse |

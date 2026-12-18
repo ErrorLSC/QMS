@@ -11,7 +11,7 @@ internal static class LakeCommands
 
     public static Command Lake() => new("lake", "The lake ([lake] in the settings): the warehouse imported, the history of the plans, the draft against what is published, publish, discard, upkeep.")
     {
-        Import(), History(), Diff(), Publish(), Discard(), Maintain(),
+        Import(), Migrate(), History(), Diff(), Publish(), Discard(), Maintain(),
     };
 
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
@@ -60,14 +60,30 @@ internal static class LakeCommands
                         t.Done switch
                         {
                             LakeImport.Kept => "[grey]kept: the chain's[/]",
+                            LakeImport.Retired => "[grey]left out: the chain replaced it[/]",
                             LakeImport.Seeded => "[cyan]seeded[/]",
                             _ => "[green]imported[/]",
                         });
                 AnsiConsole.Write(shown);
-                AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done != LakeImport.Kept)} tables written; every cell compared with the source.");
+                AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done is LakeImport.Imported or LakeImport.Seeded)} tables written; every cell compared with the source.");
                 return 0;
             }, empty: true);
     }
+
+    private static Command Migrate() => On("migrate", "Brings a lake an earlier QMS wrote to this one's tables, in place where Iceberg allows; again, it does nothing.", [], [],
+        (_, lake, _) =>
+        {
+            IReadOnlyList<LakeMigrated> done = Cli.Spin("Migrating…", () => LakeMigration.Run(lake));
+            if (done.Count == 0)
+            {
+                AnsiConsole.MarkupLine("[green]✔[/] The lake is up to date: nothing to migrate.");
+                return 0;
+            }
+            Table shown = Cli.Table(null, "Table", "Done");
+            foreach (LakeMigrated m in done) shown.AddRow(m.Table.ToLowerInvariant(), Markup.Escape(m.Done));
+            AnsiConsole.Write(shown);
+            return 0;
+        }, empty: true);
 
     private static Command History() => On("history", "Each table's snapshots, branches and tagged days.", [], [], (_, lake, tables) =>
     {

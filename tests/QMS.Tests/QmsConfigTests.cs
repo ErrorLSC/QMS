@@ -1,6 +1,7 @@
 using QMS.Cli;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Planning;
 
 namespace QMS.Tests;
 
@@ -62,6 +63,17 @@ public sealed class QmsConfigTests
         // An option past it is refused by the step itself.
         ConsolidationSettings past = QmsConfig.Parse("").ConsolidationSettings(horizon: 27);
         Assert.Contains("planning horizon", Assert.Throws<ArgumentException>(() => ConsolidationTable.Update(new RawTables(), new(2025, 7, 18), past)).Message);
+    }
+
+    [Fact]
+    public void The_calendar_is_cut_by_the_bucket_and_the_day_weeks_begin()
+    {
+        Assert.Equal(new CalendarSettings(), QmsConfig.Parse("").CalendarSettings);
+        Assert.Equal(new CalendarSettings(), QmsConfig.Parse(Sample).CalendarSettings);
+        Assert.Equal(new CalendarSettings { Bucket = Buckets.Month, WeekStart = DayOfWeek.Sunday },
+            QmsConfig.Parse("[calendar]\nbucket = \"month\"\nweek_start = \"Sunday\"\n").CalendarSettings);
+        Assert.Contains("calendar.bucket", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nbucket = \"quarter\"\n")).Message);
+        Assert.Contains("calendar.week_start", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nweek_start = \"3\"\n")).Message);
     }
 
     [Fact]

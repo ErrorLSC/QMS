@@ -2,6 +2,7 @@ using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
+using QMS.Core.Planning;
 
 namespace QMS.Core.Storage;
 
@@ -23,7 +24,8 @@ public static class PlanTables
         new(EtaTable.Name, EtaTable.Key),
         new(MrpTable.Name, MrpTable.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
-        new(VirtualTransactions.Name, VirtualTransactions.Key),
+        new(PlanCalendar.Name, PlanCalendar.Key),
+        new(InventoryPlan.Name, InventoryPlan.Key),
     ];
 
     /// <summary>The logs the chain appends to, which the lake keeps whole, not by day.</summary>

@@ -19,7 +19,15 @@ public static class LakeImport
     /// <summary>The branch an import is written to before it is published.</summary>
     public const string Branch = "import";
 
-    public const string Imported = "imported", Seeded = "seeded", Kept = "kept";
+    public const string Imported = "imported", Seeded = "seeded", Kept = "kept", Retired = "retired";
+
+    /// <summary>
+    /// The warehouse's tables the chain has replaced (Python's, kept in the SQLite file), left out; and the columns of the
+    /// chain's own left out when seeded (see <see cref="LakeMigration"/>).
+    /// </summary>
+    private static readonly HashSet<string> RetiredTables = [LakeMigration.VirtualStock];
+
+    private static readonly Dictionary<string, string[]> RetiredColumns = new() { [Eta.EtaTable.Name] = [LakeMigration.EtaWeek] };
 
     public static IReadOnlyList<LakeImported> Run(string sourcePath, PlanLake lake)
     {
@@ -29,8 +37,16 @@ public static class LakeImport
         List<LakeImported> done = [];
         try
         {
-            foreach (SourceTable table in tables)
+            foreach (SourceTable found in tables)
             {
+                if (RetiredTables.Contains(found.Name))
+                {
+                    done.Add(new(found.Name, 0, found.Columns.Count, Retired));
+                    continue;
+                }
+                SourceTable table = RetiredColumns.TryGetValue(found.Name, out string[]? gone)
+                    ? found with { Columns = [.. found.Columns.Where(c => !gone.Contains(c.Name))] }
+                    : found;
                 bool chain = PlanTables.Of(table.Name) != null || PlanTables.Logs.Contains(table.Name);
                 if (chain && lake.Has(table.Name))
                 {

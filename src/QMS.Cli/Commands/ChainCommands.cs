@@ -3,6 +3,7 @@ using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
+using QMS.Core.Planning;
 using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 using Spectre.Console;
@@ -36,8 +37,8 @@ internal static class ChainCommands
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
             [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines")]),
-        new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, config) =>
-            [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf, config.ForecastParams))]),
+        new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
+            Inventory(db, asOf, config)),
     ];
 
     /// <summary>The names of the chain's steps, in the order they run.</summary>
@@ -187,6 +188,13 @@ internal static class ChainCommands
     {
         using TableDelta delta = DemandTypeTable.Update(db, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified));
         return [new Written(DemandTypeTable.Name, null, delta.New.Height, delta.Changed.Height, null, $"{delta.Log.Height:N0} changes logged")];
+    }
+
+    private static IEnumerable<Written> Inventory(ITableStore db, DateOnly asOf, QmsConfig config)
+    {
+        InventoryPlanRun run = InventoryPlan.Update(db, asOf, config.ForecastParams, config.CalendarSettings);
+        string beyond = run.EtasBeyond == 0 ? "" : $"{run.EtasBeyond:N0} ETAs after the horizon ({run.HorizonEnd:yyyy-MM-dd}, the last {run.LastEta:yyyy-MM-dd}) left out";
+        return [Replaced(PlanCalendar.Name, run.Calendar, $"days, {config.CalendarSettings.Bucket} buckets"), Replaced(InventoryPlan.Name, run.Plan, beyond)];
     }
 
     private static Written Replaced(string table, TableReplacement replaced, string? rows = null) =>

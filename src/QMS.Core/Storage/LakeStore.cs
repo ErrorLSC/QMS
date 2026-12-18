@@ -2,6 +2,7 @@ using Polars.CSharp;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Planning;
 using static Polars.CSharp.Polars;
 
 namespace QMS.Core.Storage;
@@ -26,6 +27,8 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     {
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
         [Consolidation.Name] = () => DataFrame.From<ConsolidationLine>([]),
+        [PlanCalendar.Name] = () => DataFrame.From<CalendarDay>([]),
+        [InventoryPlan.Name] = () => DataFrame.From<InventoryMove>([]),
     };
 
     private readonly Dictionary<string, DateOnly?> _read = [];

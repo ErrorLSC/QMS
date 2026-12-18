@@ -15,13 +15,6 @@ public sealed class EtaTests : IDisposable
 
     private static readonly DateOnly AsOf = new(2025, 7, 18);
 
-    [Fact]
-    public void A_week_is_the_iso_week()
-    {
-        // 2021-01-01 is in the last week of 2020, its 53rd; 2024-12-30 in the first of 2025.
-        Assert.Equal(["2020-53W", "2025-01W", "2025-29W"], new DateOnly[] { new(2021, 1, 1), new(2024, 12, 30), AsOf }.Select(Etas.WeekOf));
-    }
-
     [Theory]
     [InlineData("DELIVERY DATE CONFIRMED", true)]
     [InlineData("DELIVERY DATE COFIRMED", true)]
@@ -67,33 +60,6 @@ public sealed class EtaTests : IDisposable
              // Nothing shipped of the line yet: its rest ships when prepared, not a whole lead time later.
              "2-1 4 2025-06-20 TailBatchSimulated_FB_Default Y"],
             rows.Select(r => $"{r.POLINE} {r.InTransitQty} {r.ETA_Date:yyyy-MM-dd} {r.ETA_Flag} {r.IsFinalBatch}"));
-    }
-
-    [Fact]
-    public void Movements_come_in_with_the_etas_and_go_out_with_the_forecast()
-    {
-        EtaRow Eta(string line, DateOnly date, double quantity) =>
-            new("a", "1", "p", line, "v", "Air", quantity, date, Etas.WeekOf(date), Etas.Single, null, "N", null, 0, null, date < new DateOnly(2025, 7, 14) ? "True" : "False");
-        EtaRow[] etas = [Eta("1", new(2025, 7, 1), 3), Eta("2", new(2025, 7, 16), 4), Eta("3", new(2025, 7, 22), 5), Eta("4", new(2025, 7, 23), 6)];
-        ForecastWeek[] forecast = [new("a", "1", "Steady Demand", 1, 2), new("a", "1", "Steady Demand", 2, 0), new("a", "1", "Steady Demand", 3, null)];
-
-        IQueryable<VirtualTransaction> query = VirtualTransactions.Of(etas.AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf);
-        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-
-        // The overdue ETA comes this week with the one due; the forecast's first week is the next; nothing is no movement.
-        Assert.Equal(
-            ["2025-29W ETAInbound 7", "2025-30W ETAInbound 11", "2025-30W ForecastDemand -2"],
-            query.ToList().Select(m => $"{m.YearWeek} {m.StockChangeType} {m.QtyChange}"));
-    }
-
-    [Fact]
-    public void The_forecast_goes_out_to_the_planning_horizon_and_no_further()
-    {
-        ForecastWeek[] forecast = [.. Enumerable.Range(1, 4).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, step))];
-
-        List<VirtualTransaction> moves = VirtualTransactions.Of(Array.Empty<EtaRow>().AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf, horizon: 2).ToList();
-
-        Assert.Equal(["2025-30W -1", "2025-31W -2"], moves.Select(m => $"{m.YearWeek} {m.QtyChange}"));
     }
 
     /// <summary>
@@ -143,7 +109,7 @@ public sealed class EtaTests : IDisposable
             if (!byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE), out EtaRow? c)) { differing.Add($"{e}\n  gone"); continue; }
             int days = c.ETA_Date.DayNumber - e.ETA_Date.DayNumber;
             if (days > 0) later++;
-            if (days < 0 || days > 1 + (c.ETA_Flag.StartsWith(Etas.Tail) ? c.BatchIndex : 0) || c with { ETA_Date = e.ETA_Date, ETA_Week = e.ETA_Week, ETA_Overdue = e.ETA_Overdue } != e) differing.Add($"{e}\n  {c}");
+            if (days < 0 || days > 1 + (c.ETA_Flag.StartsWith(Etas.Tail) ? c.BatchIndex : 0) || c with { ETA_Date = e.ETA_Date, ETA_Overdue = e.ETA_Overdue } != e) differing.Add($"{e}\n  {c}");
         }
         Assert.True(differing.Count == 0 && computed.Count == expected.Count,
             $"{computed.Count} computed, {expected.Count} stored, {differing.Count} differ:\n" + string.Join("\n", differing.Take(12)));

@@ -35,8 +35,8 @@ public sealed record ForecastParams
     public const int DefaultHorizonWeeks = 26;
 
     /// <summary>
-    /// The planning horizon: the weeks forecast, and so the weeks MRP projects the stock over and the virtual stock
-    /// transactions run to. Lead-time demand beyond it repeats the last week's forecast (MRP, consolidation).
+    /// The planning horizon: the weeks forecast, and so the weeks MRP projects the stock over and the inventory plan
+    /// (<see cref="Planning.InventoryPlan"/>) runs to. Lead-time demand beyond it repeats the last week's forecast (MRP, consolidation).
     /// </summary>
     public int HorizonWeeks { get; init; } = DefaultHorizonWeeks;
 

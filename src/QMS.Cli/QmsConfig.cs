@@ -1,6 +1,7 @@
 using System.Globalization;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Planning;
 using Tomlyn;
 using Tomlyn.Model;
 
@@ -59,10 +60,10 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
 }
 
 /// <summary>
-/// [forecast]: the planning horizon (<c>horizon_weeks</c>: the weeks forecast, MRP's projection and the virtual stock
-/// transactions) and the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default
-/// whole: an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp, virtual,
-/// consolidate.
+/// [forecast]: the planning horizon (<c>horizon_weeks</c>: the weeks forecast, MRP's projection and the inventory
+/// plan) and the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default
+/// whole: an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp,
+/// consolidate, inventory.
 /// </summary>
 public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null)
 {
@@ -79,6 +80,29 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
                 + $"the types: {string.Join(", ", DemandForecast.Types.Select(n => $"\"{n}\""))}; the methods: those and "
                 + $"\"{DemandForecast.WeightedMean}\", \"{DemandForecast.Tsb}\".");
         return p;
+    }
+}
+
+/// <summary>
+/// [calendar]: the buckets plans are kept in (<c>bucket</c>: day, week or month) and the day a week begins on
+/// (<c>week_start</c>, monday to sunday). The statistics stay weekly; this is how their results are shown.
+/// </summary>
+public sealed record CalendarConfig(string? Bucket, string? WeekStart)
+{
+    public CalendarSettings ToSettings()
+    {
+        CalendarSettings d = new();
+        if (Bucket is string b && !Buckets.All.Contains(b))
+            throw new InvalidDataException($"calendar.bucket is \"{b}\": {string.Join(", ", Buckets.All.Select(k => $"\"{k}\""))}.");
+        DayOfWeek start = d.WeekStart;
+        if (WeekStart is string w)
+        {
+            // By name only: Enum.TryParse takes "3" too.
+            DayOfWeek[] named = [.. Enum.GetValues<DayOfWeek>().Where(day => string.Equals(day.ToString(), w, StringComparison.OrdinalIgnoreCase))];
+            if (named.Length == 0) throw new InvalidDataException($"calendar.week_start is \"{w}\": a day of the week, \"monday\" to \"sunday\".");
+            start = named[0];
+        }
+        return d with { Bucket = Bucket ?? d.Bucket, WeekStart = start };
     }
 }
 
@@ -119,8 +143,11 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// error, so that a typo is not quietly ignored.
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
-    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null)
+    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null)
 {
+    /// <summary>How the plan's calendar is cut; without [calendar], weeks from Monday.</summary>
+    public CalendarSettings CalendarSettings => Calendar?.ToSettings() ?? new();
+
     /// <summary>The lake the plans are kept in, its path taken from the settings file's directory; none without [lake].</summary>
     public QMS.Core.Storage.PlanLake? PlanLake =>
         Lake?.Path is string path
@@ -156,7 +183,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake", "calendar");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -206,11 +233,18 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(l, "lake.", "path", "review");
             lake = new(Text(l, "path"), Flag(l, "review"));
         }
+        CalendarConfig? calendar = null;
+        if (Table(root, "calendar") is TomlTable cl)
+        {
+            Known(cl, "calendar.", "bucket", "week_start");
+            calendar = new(Text(cl, "bucket"), Text(cl, "week_start"));
+            calendar.ToSettings(); // checked as the file is read
+        }
         int planning = forecast?.ToParams().HorizonWeeks ?? ForecastParams.DefaultHorizonWeeks;
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
