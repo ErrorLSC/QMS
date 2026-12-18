@@ -236,4 +236,15 @@ public static class DemandForecast
                     : m.Model == "Seasonal Demand" ? (f == null ? p.SeasonalFillProfile : f.Shape) * m.Baseline
                     : m.Level);
     }
+
+    /// <summary>
+    /// Each item's forecast as an array, step 1 (the week after the cut) first, a missing quantity 0: grouped by item and
+    /// warehouse in the engine (Polars.NET's ToLookup keeps the rows' order within a group).
+    /// </summary>
+    public static Dictionary<(string, string), double[]> ByItem(IQueryable<ForecastWeek> forecast) =>
+        forecast.OrderBy(f => f.Step)
+            .ToLookup(f => new ItemKeyAt(f.ITEMNUM, f.Warehouse), f => f.Quantity ?? 0)
+            .ToDictionary(g => (g.Key.ITEMNUM, g.Key.Warehouse), g => g.ToArray());
+
+    private sealed record ItemKeyAt(string ITEMNUM, string Warehouse);
 }

@@ -168,14 +168,7 @@ public static class FclSimulation
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
         DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(k => firstCut.AddDays(7 * k)).TakeWhile(c => c.AddDays(1) <= lastWeek)];
 
-        DateOnly firstWeek = firstCut.AddDays(1);
-        using DataFrame weekly = WeeklyDemand.Of(data.Lines, data.Replacements, lastWeek.AddDays(6)).Where(w => w.Week >= firstWeek).ToDataFrame();
-        Dictionary<(string, string), double[]> demand = [];
-        foreach (DemandWeek w in weekly.AsQueryable<DemandWeek>().ToList())
-        {
-            if (!demand.TryGetValue((w.ITEMNUM, w.Warehouse), out double[]? weeks)) demand[(w.ITEMNUM, w.Warehouse)] = weeks = new double[cuts.Length];
-            weeks[(w.Week.DayNumber - firstWeek.DayNumber) / 7] = w.Quantity;
-        }
+        Dictionary<(string, string), double[]> demand = RouteSimulation.DemandByItem(data, firstCut.AddDays(1), lastWeek, cuts.Length);
 
         List<ItemPlace> places = [.. demand.Keys.Select(k => new ItemPlace(k.Item1, k.Item2))];
         List<FclItem> items = [.. Items(places.AsPolarsQueryable(), masters, goods, orderings, rules, hub).ToList().Where(i => lanes.ContainsKey(i.VendorCode))];

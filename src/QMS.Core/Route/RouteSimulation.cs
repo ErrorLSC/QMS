@@ -97,15 +97,7 @@ public static class RouteSimulation
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
         DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(k => firstCut.AddDays(7 * k)).TakeWhile(c => c.AddDays(1) <= lastWeek)];
 
-        // The demand of each week, as it came: a replaced item's where it went in the end.
-        DateOnly firstWeek = firstCut.AddDays(1);
-        using DataFrame weekly = WeeklyDemand.Of(data.Lines, data.Replacements, lastWeek.AddDays(6)).Where(w => w.Week >= firstWeek).ToDataFrame();
-        Dictionary<(string, string), double[]> demand = [];
-        foreach (DemandWeek w in weekly.AsQueryable<DemandWeek>().ToList())
-        {
-            if (!demand.TryGetValue((w.ITEMNUM, w.Warehouse), out double[]? weeks)) demand[(w.ITEMNUM, w.Warehouse)] = weeks = new double[cuts.Length];
-            weeks[(w.Week.DayNumber - firstWeek.DayNumber) / 7] = w.Quantity;
-        }
+        Dictionary<(string, string), double[]> demand = DemandByItem(data, firstCut.AddDays(1), lastWeek, cuts.Length);
 
         List<ItemPlace> places = [.. demand.Keys.Select(k => new ItemPlace(k.Item1, k.Item2))];
         List<SimItem> items = Items(places.AsPolarsQueryable(), masters, orderings).ToList();
@@ -142,11 +134,31 @@ public static class RouteSimulation
         foreach (ItemSafety s in safety.AsQueryable<ItemSafety>().ToList())
             if (items.Contains((s.ITEMNUM, s.Warehouse))) safeties[(s.ITEMNUM, s.Warehouse)] = s.FinalSafetyStock;
 
-        Dictionary<(string, string), WeekPlan> plans = [];
-        foreach (var g in forecast.AsQueryable<ForecastWeek>().ToList().Where(f => items.Contains((f.ITEMNUM, f.Warehouse))).GroupBy(f => (f.ITEMNUM, f.Warehouse)))
-            plans[g.Key] = new([.. g.OrderBy(f => f.Step).Select(f => f.Quantity ?? 0)], safeties.GetValueOrDefault(g.Key));
-        return plans;
+        return DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>())
+            .Where(f => items.Contains(f.Key))
+            .ToDictionary(f => f.Key, f => new WeekPlan(f.Value, safeties.GetValueOrDefault(f.Key)));
     }
+
+    private sealed record WeekQuantity(int Week, double Quantity);
+
+    /// <summary>
+    /// Each item's demand in the <paramref name="weeks"/> weeks from <paramref name="firstWeek"/>, as it came: a replaced
+    /// item's where it went in the end. Grouped by item in the engine (ToLookup), in arrays by week.
+    /// </summary>
+    internal static Dictionary<(string, string), double[]> DemandByItem(BacktestData data, DateOnly firstWeek, DateOnly lastWeek, int weeks)
+    {
+        using DataFrame weekly = WeeklyDemand.Of(data.Lines, data.Replacements, lastWeek.AddDays(6)).Where(w => w.Week >= firstWeek).ToDataFrame();
+        int first = firstWeek.DayNumber;
+        return weekly.AsQueryable<DemandWeek>()
+            .ToLookup(w => new ItemPlace(w.ITEMNUM, w.Warehouse), w => new WeekQuantity((w.Week.DayNumber - first) / 7, w.Quantity))
+            .ToDictionary(g => (g.Key.ITEMNUM, g.Key.Warehouse), g =>
+            {
+                double[] quantities = new double[weeks];
+                foreach (WeekQuantity w in g) quantities[w.Week] = w.Quantity;
+                return quantities;
+            });
+    }
+
 
     private sealed record Arrival(int Week, double Quantity);
 

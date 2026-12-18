@@ -235,4 +235,21 @@ public sealed class DemandForecastTests : IDisposable
         Assert.Equal((10, 8), (steady.Count, steady.Count(s => s.Stored == s.Computed)));
         Assert.All(steady, s => Assert.InRange(s.Computed - s.Stored, -1, 1));
     }
+
+    [Fact]
+    public void By_item_the_steps_come_in_order_a_missing_quantity_0()
+    {
+        ForecastWeek[] weeks =
+        [
+            new("b", "1", "Steady Demand", 2, 4), new("a", "1", "Steady Demand", 3, 3), new("a", "1", "Steady Demand", 1, 1),
+            new("b", "1", "Steady Demand", 1, null), new("a", "1", "Steady Demand", 2, 2), new("a", "2", "Steady Demand", 1, 9),
+        ];
+
+        Dictionary<(string, string), double[]> byItem = DemandForecast.ByItem(weeks.AsPolarsQueryable());
+
+        Assert.Equal(3, byItem.Count);
+        Assert.Equal([1.0, 2, 3], byItem[("a", "1")]);
+        Assert.Equal([0.0, 4], byItem[("b", "1")]);
+        Assert.Equal([9.0], byItem[("a", "2")]);
+    }
 }

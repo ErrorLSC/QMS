@@ -180,8 +180,7 @@ public static class ConsolidationTable
                     safeties.AsQueryable<ItemSafety>(), descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(),
                     stock.AsQueryable<Stock>(), leads, SmartMrp.Algorithm, asOf, null)
                 .ToList().ToDictionary(o => (o.ITEMNUM, o.Warehouse));
-            Dictionary<(string, string), double[]> weeks = forecast.AsQueryable<ForecastWeek>().ToList()
-                .GroupBy(f => (f.ITEMNUM, f.Warehouse)).ToDictionary(g => g.Key, g => g.OrderBy(f => f.Step).Select(f => f.Quantity ?? 0).ToArray());
+            Dictionary<(string, string), double[]> weeks = DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>());
 
             Dictionary<(string, string), long> flown = bridges.AsQueryable<Bridged>().ToList().ToDictionary(b => (b.ITEMNUM, b.Warehouse), b => b.OrderQty);
             List<SeaPlanItem> planned =
