@@ -183,7 +183,7 @@ public static class ConsolidationTable
                     safeties.AsQueryable<ItemSafety>(), descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(),
                     stock.AsQueryable<Stock>(), leads, SmartMrp.Algorithm, asOf, s.Mrp)
                 .ToList().ToDictionary(o => (o.ITEMNUM, o.Warehouse));
-            Dictionary<(string, string), double[]> weeks = DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>());
+            ILookup<ItemPlace, double> weeks = DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>());
 
             Dictionary<(string, string), long> flown = bridges.AsQueryable<Bridged>().ToList().ToDictionary(b => (b.ITEMNUM, b.Warehouse), b => b.OrderQty);
             List<SeaPlanItem> planned =
@@ -194,7 +194,7 @@ public static class ConsolidationTable
                    // With the safety stock scaled, MRP's order now is no longer the one to take: it is projected anew.
                    select new SeaPlanItem(
                        i, o.AvailableStock, o.InTransitStock, o.FinalSafetyStock * s.SafetyScale, s.SafetyScale == 1 ? o.RecommendedQty : null,
-                       weeks.GetValueOrDefault((i.ITEMNUM, i.Warehouse)) ?? [], flown.GetValueOrDefault((i.ITEMNUM, i.Warehouse))),
+                       [.. weeks[new ItemPlace(i.ITEMNUM, i.Warehouse)]], flown.GetValueOrDefault((i.ITEMNUM, i.Warehouse))),
             ];
             rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding, s.Mrp);
             using DataFrame frame = rows.AsPolarsQueryable().ToDataFrame();

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Route;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -245,11 +246,13 @@ public sealed class DemandForecastTests : IDisposable
             new("b", "1", "Steady Demand", 1, null), new("a", "1", "Steady Demand", 2, 2), new("a", "2", "Steady Demand", 1, 9),
         ];
 
-        Dictionary<(string, string), double[]> byItem = DemandForecast.ByItem(weeks.AsPolarsQueryable());
+        ILookup<ItemPlace, double> byItem = DemandForecast.ByItem(weeks.AsPolarsQueryable());
 
         Assert.Equal(3, byItem.Count);
-        Assert.Equal([1.0, 2, 3], byItem[("a", "1")]);
-        Assert.Equal([0.0, 4], byItem[("b", "1")]);
-        Assert.Equal([9.0], byItem[("a", "2")]);
+        Assert.Equal([1.0, 2, 3], byItem[new("a", "1")]);
+        Assert.Equal([0.0, 4], byItem[new("b", "1")]);
+        Assert.Equal([9.0], byItem[new("a", "2")]);
+        // An item without a forecast has an empty one.
+        Assert.Empty(byItem[new("c", "1")]);
     }
 }

@@ -136,8 +136,9 @@ public static class RouteSimulation
             if (items.Contains((s.ITEMNUM, s.Warehouse))) safeties[(s.ITEMNUM, s.Warehouse)] = s.FinalSafetyStock;
 
         return DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>())
+            .Select(f => (Key: (f.Key.ITEMNUM, f.Key.Warehouse), Weeks: f))
             .Where(f => items.Contains(f.Key))
-            .ToDictionary(f => f.Key, f => new WeekPlan(f.Value, safeties.GetValueOrDefault(f.Key)));
+            .ToDictionary(f => f.Key, f => new WeekPlan([.. f.Weeks], safeties.GetValueOrDefault(f.Key)));
     }
 
     private sealed record WeekQuantity(int Week, double Quantity);

@@ -2,6 +2,8 @@ using System.Globalization;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 
+using QMS.Core.Route;
+
 namespace QMS.Core.Demand;
 
 /// <summary>How an item's demand is classified, from ITEM_DEMAND_TYPE, as far as the forecast needs it.</summary>
@@ -244,13 +246,9 @@ public static class DemandForecast
     }
 
     /// <summary>
-    /// Each item's forecast as an array, step 1 (the week after the cut) first, a missing quantity 0: grouped by item and
-    /// warehouse in the engine (Polars.NET's ToLookup keeps the rows' order within a group).
+    /// Each item's forecast, step 1 (the week after the cut) first, a missing quantity 0: grouped by item and warehouse in
+    /// the engine (Polars.NET's ToLookup keeps the rows' order within a group). An item without a forecast has none.
     /// </summary>
-    public static Dictionary<(string, string), double[]> ByItem(IQueryable<ForecastWeek> forecast) =>
-        forecast.OrderBy(f => f.Step)
-            .ToLookup(f => new ItemKeyAt(f.ITEMNUM, f.Warehouse), f => f.Quantity ?? 0)
-            .ToDictionary(g => (g.Key.ITEMNUM, g.Key.Warehouse), g => g.ToArray());
-
-    private sealed record ItemKeyAt(string ITEMNUM, string Warehouse);
+    public static ILookup<ItemPlace, double> ByItem(IQueryable<ForecastWeek> forecast) =>
+        forecast.OrderBy(f => f.Step).ToLookup(f => new ItemPlace(f.ITEMNUM, f.Warehouse), f => f.Quantity ?? 0);
 }
