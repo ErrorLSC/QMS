@@ -6,7 +6,10 @@ namespace QMS.Tests;
 
 public sealed class PlanLakeTests : IDisposable
 {
-    private sealed record Line(string ITEMNUM, long OrderQty, DateOnly CalcDate);
+    private sealed record Line(string ITEMNUM, long OrderQty);
+
+    /// <summary>A line as the lake keeps it: with the day of the run.</summary>
+    private sealed record Kept(string ITEMNUM, long OrderQty, DateOnly PlanDate);
 
     private static readonly DateOnly Monday = new(2025, 7, 14), Friday = new(2025, 7, 18);
 
@@ -17,17 +20,17 @@ public sealed class PlanLakeTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
-    private static List<Line> Lines(DataFrame frame) => [.. frame.AsQueryable<Line>().OrderBy(l => l.CalcDate).ThenBy(l => l.ITEMNUM).ToList()];
+    private static List<Kept> Lines(DataFrame frame) => [.. frame.AsQueryable<Kept>().OrderBy(l => l.PlanDate).ThenBy(l => l.ITEMNUM).ToList()];
 
-    private static string[] Show(IEnumerable<Line> lines) => [.. lines.Select(l => $"{l.CalcDate:MM-dd} {l.ITEMNUM} {l.OrderQty}")];
+    private static string[] Show(IEnumerable<Kept> lines) => [.. lines.Select(l => $"{l.PlanDate:MM-dd} {l.ITEMNUM} {l.OrderQty}")];
 
     [Fact]
     public void A_day_planned_again_replaces_that_day_and_the_others_stay()
     {
         PlanLake lake = new(_root);
-        using DataFrame monday = DataFrame.From<Line>([new("a", 1, Monday), new("b", 2, Monday)]);
-        using DataFrame friday = DataFrame.From<Line>([new("a", 3, Friday)]);
-        using DataFrame again = DataFrame.From<Line>([new("c", 4, Friday), new("d", 5, Friday)]);
+        using DataFrame monday = DataFrame.From<Line>([new("a", 1), new("b", 2)]);
+        using DataFrame friday = DataFrame.From<Line>([new("a", 3)]);
+        using DataFrame again = DataFrame.From<Line>([new("c", 4), new("d", 5)]);
 
         Assert.Equal(2, lake.Write("PLAN", monday, Monday));
         lake.Write("PLAN", friday, Friday);
@@ -48,7 +51,7 @@ public sealed class PlanLakeTests : IDisposable
     public void A_day_planned_again_with_nothing_to_order_is_left_empty()
     {
         PlanLake lake = new(_root);
-        using DataFrame friday = DataFrame.From<Line>([new("a", 3, Friday)]);
+        using DataFrame friday = DataFrame.From<Line>([new("a", 3)]);
         using DataFrame none = DataFrame.From<Line>([]);
 
         lake.Write("PLAN", friday, Friday);
@@ -59,14 +62,12 @@ public sealed class PlanLakeTests : IDisposable
     }
 
     [Fact]
-    public void Rows_of_another_day_or_without_one_are_refused()
+    public void A_table_with_a_column_of_the_lakes_name_is_refused()
     {
         PlanLake lake = new(_root);
-        using DataFrame mixed = DataFrame.From<Line>([new("a", 1, Monday), new("b", 2, Friday)]);
-        using DataFrame undated = DataFrame.From<Line>([new("a", 1, Monday)]).Drop("CalcDate");
+        using DataFrame dated = DataFrame.From<Kept>([new("a", 1, Monday)]);
 
-        Assert.Contains("not planned as of 2025-07-18", Assert.Throws<ArgumentException>(() => lake.Write("PLAN", mixed, Friday)).Message);
-        Assert.Contains("no CalcDate", Assert.Throws<ArgumentException>(() => lake.Write("PLAN", undated, Friday)).Message);
+        Assert.Contains("column PlanDate of its own", Assert.Throws<ArgumentException>(() => lake.Write("PLAN", dated, Friday)).Message);
         Assert.False(Directory.Exists(lake.Location("PLAN")));
     }
 
@@ -76,8 +77,8 @@ public sealed class PlanLakeTests : IDisposable
     public void A_day_published_is_tagged_and_the_tag_keeps_that_plan()
     {
         PlanLake lake = new(_root);
-        using DataFrame first = DataFrame.From<Line>([new("a", 1, Friday)]);
-        using DataFrame second = DataFrame.From<Line>([new("b", 2, Friday)]);
+        using DataFrame first = DataFrame.From<Line>([new("a", 1)]);
+        using DataFrame second = DataFrame.From<Line>([new("b", 2)]);
 
         lake.Write("PLAN", first, Friday);
         long? tagged = lake.SnapshotOf("PLAN", PlanLake.Tag(Friday));
@@ -95,7 +96,7 @@ public sealed class PlanLakeTests : IDisposable
     public void Under_review_a_plan_waits_in_the_draft_until_published()
     {
         PlanLake lake = new(_root, review: true);
-        using DataFrame first = DataFrame.From<Line>([new("a", 1, Friday), new("b", 2, Friday)]);
+        using DataFrame first = DataFrame.From<Line>([new("a", 1), new("b", 2)]);
 
         lake.Write("PLAN", first, Friday);
 
@@ -109,7 +110,7 @@ public sealed class PlanLakeTests : IDisposable
         Assert.Equal(lake.SnapshotOf("PLAN", PlanLake.Main), lake.SnapshotOf("PLAN", PlanLake.Tag(Friday)));
 
         // Planned again: b changed, a gone, c new; main keeps the published plan until this is published or discarded.
-        using DataFrame again = DataFrame.From<Line>([new("b", 5, Friday), new("c", 3, Friday)]);
+        using DataFrame again = DataFrame.From<Line>([new("b", 5), new("c", 3)]);
         lake.Write("PLAN", again, Friday);
         using (LakeDiff diff = lake.Diff("PLAN", Friday, ["ITEMNUM"]))
             Assert.Equal(("c", "b", "a"), (Keys(diff.New), Keys(diff.Changed), Keys(diff.Removed)));
@@ -131,7 +132,7 @@ public sealed class PlanLakeTests : IDisposable
         foreach (int i in Enumerable.Range(0, 6))
         {
             DateOnly day = Monday.AddDays(-7 * (i % 2));
-            using DataFrame rows = DataFrame.From<Line>([new($"x{i}", i, day)]);
+            using DataFrame rows = DataFrame.From<Line>([new($"x{i}", i)]);
             lake.Write("PLAN", rows, day);
         }
 

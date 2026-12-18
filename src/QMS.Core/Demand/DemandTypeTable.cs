@@ -10,7 +10,10 @@ public static class DemandTypeTable
 {
     public const string Name = "ITEM_DEMAND_TYPE", Log = "CHANGELOG_ITEM_DEMANDTYPE";
 
-    private static readonly DeltaRules Rules = new(["ITEMNUM", "Warehouse"], Monitored: ["DemandType", "ActivityLevel"], Excluded: ["ClassifyDate"]);
+    /// <summary>The columns that identify a row: an item at a warehouse.</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse"];
+
+    private static readonly DeltaRules Rules = new(Key, Monitored: ["DemandType", "ActivityLevel"], Excluded: ["ClassifyDate"]);
 
     /// <summary>
     /// Classifies the demand up to <paramref name="asOf"/> and writes what differs from the table, with its log, in one

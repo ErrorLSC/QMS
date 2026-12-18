@@ -9,6 +9,9 @@ public static class SafetyTable
 {
     public const string Name = "ITEM_SAFETY";
 
+    /// <summary>The columns that identify a row: an item at a warehouse (merged on them).</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse"];
+
     /// <summary>
     /// Computes the safety stock as of <paramref name="asOf"/> by the classification in ITEM_DEMAND_TYPE and merges it
     /// into the table, in one transaction. A row that comes out the same keeps its SafetyCalcDate, and an item without

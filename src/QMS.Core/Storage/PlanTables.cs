@@ -1,0 +1,31 @@
+using QMS.Core.Demand;
+using QMS.Core.Eta;
+using QMS.Core.Fcl;
+using QMS.Core.LeadTime;
+
+namespace QMS.Core.Storage;
+
+/// <summary>A table the chain writes and the lake keeps, with the columns that identify a row.</summary>
+public sealed record PlanTable(string Name, IReadOnlyList<string> Key);
+
+/// <summary>
+/// The tables the chain writes and the lake keeps (<see cref="PlanLake"/>), in the order the chain writes them. Logs
+/// are not among them: the lake's snapshots are the history.
+/// </summary>
+public static class PlanTables
+{
+    public static readonly IReadOnlyList<PlanTable> All =
+    [
+        new(DemandTypeTable.Name, DemandTypeTable.Key),
+        new(ForecastTable.Name, ForecastTable.Key),
+        new(SafetyTable.Name, SafetyTable.Key),
+        .. LeadTimeTables.Keys.Select(k => new PlanTable(k.Key, k.Value)),
+        new(EtaTable.Name, EtaTable.Key),
+        new(MrpTable.Name, MrpTable.Key),
+        new(Consolidation.Name, ConsolidationTable.Key),
+        new(VirtualTransactions.Name, VirtualTransactions.Key),
+    ];
+
+    /// <summary>The table of that name, or null where the lake does not keep it.</summary>
+    public static PlanTable? Of(string name) => All.FirstOrDefault(t => t.Name == name);
+}

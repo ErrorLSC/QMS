@@ -9,6 +9,9 @@ public static class ForecastTable
 {
     public const string Name = "ITEM_FORECAST";
 
+    /// <summary>The columns that identify a row: an item at a warehouse (merged on them).</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse"];
+
     /// <summary>
     /// Forecasts the demand after <paramref name="asOf"/> by the classification in ITEM_DEMAND_TYPE and merges it into
     /// the table, in one transaction. A forecast that comes out the same keeps its row and ForecastDate, and an item

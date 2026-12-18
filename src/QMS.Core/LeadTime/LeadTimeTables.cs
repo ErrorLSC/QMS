@@ -33,6 +33,17 @@ public static class LeadTimeTables
 
     private static readonly string[] Updated = ["LastUpdated"];
 
+    /// <summary>The columns that identify a row of each table.</summary>
+    public static readonly IReadOnlyDictionary<string, string[]> Keys = new Dictionary<string, string[]>
+    {
+        [Transport] = ["VendorCode", "TransportMode", "Warehouse"],
+        [Prepare] = ["ITEMNUM", "VendorCode", "Warehouse"],
+        [Preferences] = ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"],
+        [Behaviors] = ["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"],
+        [Profiles] = ["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"],
+        [Smart] = ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"],
+    };
+
     /// <summary>
     /// Analyses the deliveries up to <paramref name="asOf"/> and puts the results in place of the tables' rows, all in one
     /// transaction: the transport stats, their mode correction by no earlier stats (on the warehouse's deliveries it comes
@@ -67,12 +78,12 @@ public static class LeadTimeTables
 
             var writer = new TableWriter(database);
             run = new(
-                writer.Replace(Transport, transport, new(["VendorCode", "TransportMode", "Warehouse"], Excluded: Updated)),
-                writer.Replace(Prepare, prepared, new(["ITEMNUM", "VendorCode", "Warehouse"], Excluded: Updated)),
-                writer.Replace(Preferences, preferred, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated)),
-                writer.Replace(Behaviors, behaved, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated)),
-                writer.Replace(Profiles, profiles, new(["VendorCode", "TransportMode", "Warehouse", "ITEMNUM"], Excluded: Updated)),
-                writer.Replace(Smart, smart, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"], Excluded: Updated)));
+                writer.Replace(Transport, transport, new(Keys[Transport], Excluded: Updated)),
+                writer.Replace(Prepare, prepared, new(Keys[Prepare], Excluded: Updated)),
+                writer.Replace(Preferences, preferred, new(Keys[Preferences], Excluded: Updated)),
+                writer.Replace(Behaviors, behaved, new(Keys[Behaviors], Excluded: Updated)),
+                writer.Replace(Profiles, profiles, new(Keys[Profiles], Excluded: Updated)),
+                writer.Replace(Smart, smart, new(Keys[Smart], Excluded: Updated)));
         });
         return run!;
     }

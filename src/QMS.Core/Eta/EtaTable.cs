@@ -12,6 +12,9 @@ public static class EtaTable
 {
     public const string Name = "PO_ETA_RECOMMENDATION";
 
+    /// <summary>The columns that identify a row: a PO line of an item at a warehouse.</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse", "PONUM", "POLINE"];
+
     /// <summary>
     /// Computes the ETAs as of <paramref name="asOf"/> from PO_INTRANSIT_RAW and the lead-time tables, and puts them in
     /// place of the table's rows. A missing text is null, where Python wrote "None".
@@ -30,7 +33,7 @@ public static class EtaTable
                 lines.AsQueryable<OpenLine>(), smart.AsQueryable<SmartLeadTime>(), profiles.AsQueryable<BatchProfile>(), behaviors.AsQueryable<DeliveryBehavior>(),
                 transport.AsQueryable<TransportStats>(), vendors.AsQueryable<VendorLeadTime>(), items.AsQueryable<WarehouseItem>(), deliveries.AsQueryable<Delivery>());
             using DataFrame etas = Etas.Of(data, asOf).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, etas, new(["ITEMNUM", "Warehouse", "PONUM", "POLINE"]));
+            replaced = new TableWriter(database).Replace(Name, etas, new(Key));
         });
         return replaced!;
     }

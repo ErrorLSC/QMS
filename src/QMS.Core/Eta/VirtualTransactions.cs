@@ -14,6 +14,9 @@ public static class VirtualTransactions
 {
     public const string Name = "VIRTUAL_STOCK_TRANSACTION", Inbound = "ETAInbound", Demand = "ForecastDemand";
 
+    /// <summary>The columns that identify a row: an item's move of a kind in a week.</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse", "YearWeek", "StockChangeType"];
+
     private sealed record Ahead(int Step, string YearWeek);
 
     /// <summary>
@@ -64,7 +67,7 @@ public static class VirtualTransactions
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandKind>(), asOf, settings);
             using DataFrame moves = Of(etas.AsQueryable<EtaRow>(), forecast, asOf).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, moves, new(["ITEMNUM", "Warehouse", "YearWeek", "StockChangeType"]));
+            replaced = new TableWriter(database).Replace(Name, moves, new(Key));
         });
         return replaced!;
     }

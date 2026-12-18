@@ -35,7 +35,7 @@ internal static class ChainCommands
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
-            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines"), .. ToLake(config, db, MrpTable.Name, asOf)]),
+            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines")]),
         new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, config) =>
             [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf, config.ForecastParams))]),
     ];
@@ -59,7 +59,7 @@ internal static class ChainCommands
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
                 using DuckDbAdbc db = new(path.FullName);
-                Show(Cli.Spin($"{step.Name}…", () => step.Work(db, day, file).ToList()));
+                Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(db, day, file).ToList(), file, db, day)));
                 return 0;
             });
             yield return command;
@@ -103,7 +103,7 @@ internal static class ChainCommands
                 return 1;
             }
             ShowShipments(lines);
-            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), .. ToLake(file, db, Consolidation.Name, day)]);
+            Show(WithLake([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")], file, db, day));
             return 0;
         });
         return command;
@@ -124,14 +124,24 @@ internal static class ChainCommands
     /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
         new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, config) =>
-            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon"), .. ToLake(config, db, Consolidation.Name, asOf)]);
+            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
 
-    /// <summary>A plan table copied to the settings' lake (<see cref="PlanLake"/>), its day replaced; nothing without [lake].</summary>
-    private static IEnumerable<Written> ToLake(QmsConfig config, DuckDbAdbc db, string table, DateOnly asOf)
+    /// <summary>
+    /// What a step wrote, each table the lake keeps (<see cref="PlanTables"/>) copied to the settings' lake after it, its
+    /// day replaced (to the draft under review); as it is without [lake].
+    /// </summary>
+    private static List<Written> WithLake(List<Written> written, QmsConfig config, DuckDbAdbc db, DateOnly asOf)
     {
-        if (config.PlanLake is not PlanLake lake) return [];
-        long rows = lake.Copy(db, table, asOf);
-        return [new Written($"lake/{table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg, {asOf:yyyy-MM-dd} replaced")];
+        if (config.PlanLake is not PlanLake lake) return written;
+        List<Written> all = [];
+        foreach (Written w in written)
+        {
+            all.Add(w);
+            if (PlanTables.Of(w.Table) == null) continue;
+            long rows = lake.Copy(db, w.Table, asOf);
+            all.Add(new Written($"lake/{w.Table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg{(lake.Review ? " draft" : "")}, {asOf:yyyy-MM-dd} replaced"));
+        }
+        return all;
     }
 
     private static Command Import()
@@ -189,7 +199,7 @@ internal static class ChainCommands
                 {
                     context.Status($"[cyan]{i}/{steps.Length}[/] {step.Name}…");
                     var started = System.Diagnostics.Stopwatch.StartNew();
-                    List<Written> rows = [.. step.Work(db, day, file)];
+                    List<Written> rows = WithLake([.. step.Work(db, day, file)], file, db, day);
                     written.AddRange(rows);
                     AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
                 }

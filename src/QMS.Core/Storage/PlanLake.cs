@@ -19,9 +19,9 @@ public sealed record LakeDiff(long Published, long Drafted, DataFrame New, DataF
 public sealed record LakeUpkeep(string Table, int SnapshotsBefore, int SnapshotsAfter, long FilesBefore, long FilesAfter, int Orphans);
 
 /// <summary>
-/// The plans kept in a local lake: each output table of the chain as an Apache Iceberg table under <see cref="Root"/>,
-/// partitioned by the day it was planned as of (<see cref="Day"/>). A day planned again replaces that day's rows; the
-/// other days stay, and every write is a snapshot of its own (time travel).
+/// The plans kept in a local lake: each table of the chain (<see cref="PlanTables"/>) as an Apache Iceberg table under
+/// <see cref="Root"/>, as it was after the run of a day, a column <see cref="Day"/> added and partitioned by. A day
+/// planned again replaces that day's rows; the other days stay, and every write is a snapshot of its own (time travel).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,8 +36,8 @@ public sealed record LakeUpkeep(string Table, int SnapshotsBefore, int Snapshots
 /// </remarks>
 public sealed class PlanLake(string root, bool review = false)
 {
-    /// <summary>The column every output table has: the day it was planned as of.</summary>
-    public const string Day = "CalcDate";
+    /// <summary>The column the lake adds to every table: the day of the run, the as-of date.</summary>
+    public const string Day = "PlanDate";
 
     /// <summary>The branch plans are written to before they are published, with review.</summary>
     public const string Draft = "draft";
@@ -59,18 +59,16 @@ public sealed class PlanLake(string root, bool review = false)
     public bool Has(string table) => Directory.Exists(Path.Combine(Location(table), "metadata"));
 
     /// <summary>
-    /// Puts <paramref name="rows"/>, all planned as of <paramref name="asOf"/>, in place of that day's rows of the table,
-    /// which is made (partitioned by the day) if it is not there: in the draft with <see cref="Review"/>, else published.
-    /// No rows leave the day empty.
+    /// Puts <paramref name="table"/>'s rows after the run of <paramref name="asOf"/> (<see cref="Day"/> added) in place of
+    /// that day's, the table made (partitioned by the day) if it is not there: in the draft with <see cref="Review"/>,
+    /// else published. No rows leave the day empty.
     /// </summary>
     /// <returns>The rows written.</returns>
     public long Write(string table, DataFrame rows, DateOnly asOf)
     {
-        if (!rows.Columns.Contains(Day))
-            throw new ArgumentException($"{table} has no {Day} column: the lake keeps each table by the day it was planned as of.", nameof(rows));
-        using DataFrame others = rows.Filter(Col(Day) != Lit(asOf));
-        if (others.Height > 0)
-            throw new ArgumentException($"{table} has {others.Height} rows not planned as of {asOf:yyyy-MM-dd}.", nameof(rows));
+        if (rows.Columns.Contains(Day))
+            throw new ArgumentException($"{table} has a column {Day} of its own: the lake adds it, the day of the run.", nameof(rows));
+        using DataFrame dated = rows.WithColumns(Lit(asOf).Alias(Day));
 
         string location = Location(table);
         IcebergPartitionField[] byDay = [IcebergPartitionField.Identity(Day)];
@@ -78,19 +76,19 @@ public sealed class PlanLake(string root, bool review = false)
         {
             // The table is made empty, so that a plan never reaches main unpublished.
             if (!Has(table))
-                using (PolarsSchema schema = rows.Schema)
+                using (PolarsSchema schema = dated.Schema)
                     Iceberg.CreateTable(location, schema, byDay);
             if (SnapshotOf(table, Draft) == null) Iceberg.CreateBranch(location, Draft, ifNotExists: true);
-            rows.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf), branch: Draft);
-            return rows.Height;
+            dated.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf), branch: Draft);
+            return dated.Height;
         }
 
         if (Has(table))
-            rows.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf));
+            dated.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf));
         else
-            rows.WriteIceberg(location, partitionBy: byDay);
+            dated.WriteIceberg(location, partitionBy: byDay);
         Iceberg.ReplaceTag(location, Tag(asOf), orCreate: true);
-        return rows.Height;
+        return dated.Height;
     }
 
     /// <summary>Copies a table of <paramref name="database"/> to the lake as planned as of <paramref name="asOf"/>.</summary>

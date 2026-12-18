@@ -1,7 +1,5 @@
 using System.CommandLine;
 using Polars.CSharp;
-using QMS.Core.Demand;
-using QMS.Core.Fcl;
 using QMS.Core.Storage;
 using Spectre.Console;
 
@@ -10,8 +8,6 @@ namespace QMS.Cli.Commands;
 /// <summary>`qms lake`: the plans kept in the lake ([lake] in the settings), their drafts published or discarded, the tables kept lean.</summary>
 internal static class LakeCommands
 {
-    /// <summary>The tables the chain keeps in the lake, with the columns that identify a line.</summary>
-    private static readonly (string Table, string[] Key)[] Tables = [(MrpTable.Name, MrpTable.Key), (Consolidation.Name, ConsolidationTable.Key)];
 
     public static Command Lake() => new("lake", "The plans kept in the lake ([lake] in the settings): history, the draft against what is published, publish, discard, upkeep.")
     {
@@ -19,7 +15,7 @@ internal static class LakeCommands
     };
 
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
-    private static Command On(string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, string[] Key)>, int> work)
+    private static Command On(string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work)
     {
         Option<FileInfo?> config = Cli.Config();
         Command command = new(name, description);
@@ -35,7 +31,7 @@ internal static class LakeCommands
                 return 1;
             }
             Cli.Title($"qms lake {name}", $"{lake.Root}{(lake.Review ? ", plans reviewed" : "")}");
-            (string, string[])[] tables = [.. Tables.Where(t => lake.Has(t.Table))];
+            (string, IReadOnlyList<string>)[] tables = [.. PlanTables.All.Where(t => lake.Has(t.Name)).Select(t => (t.Name, t.Key))];
             if (tables.Length == 0)
             {
                 AnsiConsole.MarkupLine("[yellow]The lake has no plans yet: mrp and consolidate write them.[/]");
