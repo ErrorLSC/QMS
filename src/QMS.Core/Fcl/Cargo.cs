@@ -50,7 +50,7 @@ public static class Cargo
             from m in grouped.DefaultIfEmpty()
             let own = i.NETWEIGHT_KG > 0
             let net = own ? i.NETWEIGHT_KG!.Value : m == null ? 0 : m.Net ?? 0
-            let sea = i.CXPPLC == "RDT" || i.CXPPLC == "RGU"
+            let sea = SeaLines.Contains(i.CXPPLC)
             let rod = sea && i.PGC != null && (i.PGC!.StartsWith("36") || i.PGC!.StartsWith("38")) && i.IDESC != null && i.IDESC!.ToUpper().Contains("ROD")
             let density = rod ? RodDensity : sea ? RdtDensity : MrsDensity
             let gross = net * GrossFactor
