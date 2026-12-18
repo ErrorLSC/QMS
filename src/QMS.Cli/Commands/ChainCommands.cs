@@ -35,7 +35,7 @@ internal static class ChainCommands
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row).", (db, asOf, config) =>
-            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, forecastSettings: config.ForecastParams, cargo: config.CargoRules), "PO lines")]),
+            [Replaced(MrpTable.Name, MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules), "PO lines")]),
         new("virtual", "The ETAs coming in and the forecast going out, week by week (VIRTUAL_STOCK_TRANSACTION).", (db, asOf, config) =>
             [Replaced(VirtualTransactions.Name, VirtualTransactions.Update(db, asOf, config.ForecastParams))]),
     ];

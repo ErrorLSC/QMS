@@ -62,3 +62,12 @@ max_service_level = 0.95
 [forecast.methods_by_type]
 "Steady Demand" = "Weighted Mean"
 "Trended Demand" = "Weighted Mean"
+
+[mrp]
+# How MRP rounds an order (mrp, consolidate and fcl read it; the shipping simulation orders up to its own level).
+# Up to the item's MOQ (IWI.MOQ), and at least min_moq.
+use_moq = true
+min_moq = 1
+# To a multiple of the item's lot size (IWI.WLOTS): the nearest, or the next with round_up_to_lots.
+use_lots = false
+round_up_to_lots = false

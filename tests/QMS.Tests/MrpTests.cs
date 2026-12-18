@@ -100,4 +100,35 @@ public sealed class MrpTests
         // 6.003 wanted of each over two weeks; newer, the highest number, has old's 5 besides its 1, and orders the MOQ.
         Assert.Equal(["new 1 5", "newer 6 1"], orders.Select(o => $"{o.ITEMNUM} {o.AvailableStock} {o.OrderQty}"));
     }
+
+    public static TheoryData<bool, bool, bool> Settings() => new()
+    {
+        { true, false, false }, { false, false, false }, { true, true, false }, { true, true, true }, { false, true, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(Settings))]
+    public void Quantity_rounds_as_MRPs_query_does_halves_included(bool useMoq, bool useLots, bool roundUp)
+    {
+        MrpParams settings = new() { UseMoq = useMoq, MinMoq = 2, UseLots = useLots, RoundUpToLots = roundUp };
+        // No forecast: the net requirement is the safety stock less the stock, here 0.4 to 12.5, halves among them.
+        double[] nets = [0.4, 2.5, 3.5, 7.5, 12.5, -1];
+        (long Moq, long Lots)[] rules = [(1, 1), (5, 1), (1, 3), (4, 5)];
+        Case[] cases =
+        [
+            .. from n in nets.Select((net, i) => (net, i))
+               from r in rules.Select((rule, j) => (rule, j))
+               select new Case($"i{n.i}r{r.j}", Weekly: 0, Safety: n.net + 1, Available: 1, OnOrder: 0, Moq: r.rule.Moq, Lots: r.rule.Lots),
+        ];
+
+        Dictionary<string, long> ordered = Orders(cases, settings).ToDictionary(o => o.ITEMNUM, o => o.OrderQty);
+
+        Assert.All(cases, c =>
+        {
+            long expected = Mrp.Quantity(c.Safety - c.Available, c.Moq ?? 1, c.Lots ?? 1, settings);
+            Assert.True(ordered.GetValueOrDefault(c.Item) == expected, $"{c}: MRP ordered {ordered.GetValueOrDefault(c.Item)}, Quantity says {expected}");
+        });
+        // Halves go to even in both: 2.5 → 2 without MOQ or lots.
+        if (!useMoq && !useLots) Assert.Equal(2, Mrp.Quantity(2.5, 1, 1, settings));
+    }
 }

@@ -71,6 +71,21 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
     }
 }
 
+/// <summary>
+/// [mrp]: how MRP rounds an order: up to the MOQ (and at least <c>min_moq</c>) or not, to the lot size or not (the
+/// nearest multiple, or the next with <c>round_up_to_lots</c>). mrp, consolidate and fcl take it.
+/// </summary>
+public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots)
+{
+    public MrpParams ToParams()
+    {
+        MrpParams d = new();
+        MrpParams p = d with { UseMoq = UseMoq ?? d.UseMoq, MinMoq = MinMoq ?? d.MinMoq, UseLots = UseLots ?? d.UseLots, RoundUpToLots = RoundUpToLots ?? d.RoundUpToLots };
+        if (p.MinMoq < 1) throw new InvalidDataException($"mrp.min_moq must be 1 at least, not {p.MinMoq}.");
+        return p;
+    }
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -87,8 +102,11 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// error, so that a typo is not quietly ignored.
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
-    ForecastConfig? Forecast = null)
+    ForecastConfig? Forecast = null, MrpConfig? Mrp = null)
 {
+    /// <summary>MRP's settings of the file; without [mrp], the code's defaults.</summary>
+    public MrpParams MrpParams => Mrp?.ToParams() ?? new();
+
     /// <summary>The forecast's settings of the file; without [forecast], the code's defaults.</summary>
     public ForecastParams ForecastParams => Forecast?.ToParams() ?? new();
 
@@ -115,7 +133,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -152,7 +170,14 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null);
             forecast.ToParams(); // checked as the file is read
         }
-        return new(consolidation, holding, source, cargo, safety, forecast);
+        MrpConfig? mrp = null;
+        if (Table(root, "mrp") is TomlTable r)
+        {
+            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots");
+            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"));
+            mrp.ToParams(); // checked as the file is read
+        }
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
@@ -162,7 +187,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         return new(
             hub ?? Consolidation?.Hub, boxPrice ?? Consolidation?.BoxPrice, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
             horizon ?? Consolidation?.Horizon ?? defaults.Horizon, Holding?.ToHolding(), safetyScale ?? Consolidation?.SafetyScale ?? defaults.SafetyScale,
-            CargoRules, ForecastParams);
+            CargoRules, ForecastParams, MrpParams);
     }
 
     private static Dictionary<string, string> Methods(TomlTable table, string section) =>
@@ -194,6 +219,9 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             double d => d,
             _ => throw new InvalidDataException($"{key} must be a number, not {Convert.ToString(value, CultureInfo.InvariantCulture)}."),
         };
+
+    private static bool? Flag(TomlTable table, string key) =>
+        !table.TryGetValue(key, out object? value) ? null : value is bool b ? b : throw new InvalidDataException($"{key} must be true or false.");
 
     private static int? Whole(TomlTable table, string key) =>
         !table.TryGetValue(key, out object? value) ? null : value is long l ? (int)l : throw new InvalidDataException($"{key} must be a whole number.");

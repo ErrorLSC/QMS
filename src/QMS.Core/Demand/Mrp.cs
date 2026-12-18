@@ -45,6 +45,22 @@ internal sealed record OrderLead(string ITEMNUM, string Warehouse, long Days, in
 public static class Mrp
 {
     /// <summary>
+    /// What MRP orders for a <paramref name="net"/> requirement: nothing where there is none; else at least the MOQ (and
+    /// <see cref="MrpParams.MinMoq"/>) where <see cref="MrpParams.UseMoq"/>, a multiple of the lot size where
+    /// <see cref="MrpParams.UseLots"/> (the nearest, or the next with <see cref="MrpParams.RoundUpToLots"/>), rounded to a
+    /// whole piece. The same as <see cref="Orders"/> computes in its query, for the weeks projected ahead.
+    /// </summary>
+    public static long Quantity(double net, long moq, long lots, MrpParams? settings = null)
+    {
+        MrpParams p = settings ?? new();
+        moq = moq < 1 ? 1 : moq;
+        lots = lots < 1 ? 1 : lots;
+        double atLeast = net > 0 ? (p.UseMoq ? Math.Max(net, Math.Max(moq, p.MinMoq)) : net) : 0;
+        double lotted = p.UseLots && atLeast > 0 ? (p.RoundUpToLots ? Math.Ceiling(atLeast / lots) : Math.Round(atLeast / lots)) * lots : atLeast;
+        return (long)Math.Round(lotted);
+    }
+
+    /// <summary>
     /// What to order of each item planned by <paramref name="leads"/>: the forecast over the lead time and the safety
     /// stock, less the stock available and on order, at least the MOQ; every classified item with a safety stock and a
     /// lead, with nothing to order too.

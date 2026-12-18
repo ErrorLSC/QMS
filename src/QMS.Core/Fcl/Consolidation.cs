@@ -31,7 +31,7 @@ public sealed record ConsolidationLine(
 /// </summary>
 public sealed record ConsolidationSettings(
     string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
-    CargoRules? Cargo = null, ForecastParams? Forecast = null);
+    CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -56,17 +56,19 @@ public static class Consolidation
     public const string Due = "Due", Pulled = "Pulled";
 
     /// <summary>The lines MRP would order of each item over the <paramref name="horizon"/>: the week each is due and its quantity.</summary>
-    public static List<(int Due, long Quantity)> Projected(SeaPlanItem p, int horizon) =>
-        Project(p.Available + p.OnOrder, p.Safety, p.Forecast, RouteSimulation.WeeksOf(p.Item.SeaLead), p.Item.Moq, horizon, p.NowQty, p.Bridged);
+    public static List<(int Due, long Quantity)> Projected(SeaPlanItem p, int horizon, MrpParams? mrp = null) =>
+        Project(p.Available + p.OnOrder, p.Safety, p.Forecast, RouteSimulation.WeeksOf(p.Item.SeaLead), p.Item.Moq, horizon, p.NowQty, p.Bridged, p.Item.Lots, mrp);
 
     /// <summary>
     /// MRP's orders (<see cref="Mrp"/>) week by week from a <paramref name="position"/> (available and on order), the
     /// forecast coming true: in week j, the forecast over the lead time from week j and the safety stock, less the position
-    /// with the orders before and less the forecast of the weeks before; an order makes up the difference, the MOQ at least,
-    /// rounded. With <paramref name="now"/>, week 0's order is that (MRP's own), of which <paramref name="bridged"/> flies.
+    /// with the orders before and less the forecast of the weeks before; an order makes up the difference as MRP orders it
+    /// (<see cref="Mrp.Quantity"/>: the MOQ, the lot size). With <paramref name="now"/>, week 0's order is that (MRP's own),
+    /// of which <paramref name="bridged"/> flies.
     /// </summary>
     public static List<(int Due, long Quantity)> Project(
-        double position, double safety, double[] forecast, int leadWeeks, long moq, int horizon, long? now = null, long bridged = 0)
+        double position, double safety, double[] forecast, int leadWeeks, long moq, int horizon, long? now = null, long bridged = 0, long lots = 1,
+        MrpParams? mrp = null)
     {
         List<(int, long)> orders = [];
         for (int j = 0; j < horizon; j++)
@@ -76,7 +78,7 @@ public static class Consolidation
             else
             {
                 double net = RouteSimulation.Over(forecast, j + 1, j + leadWeeks) + safety - (position - RouteSimulation.Over(forecast, 1, j));
-                quantity = net > 0 ? (long)Math.Round(Math.Max(net, Math.Max(moq, 1))) : 0;
+                quantity = Mrp.Quantity(net, moq, lots, mrp);
             }
             if (quantity <= 0) continue;
             long bySea = j == 0 ? quantity - bridged : quantity;
@@ -87,12 +89,13 @@ public static class Consolidation
     }
 
     /// <summary>The lines of <paramref name="items"/> over the horizon, each vendor's shipped by its lane in <paramref name="lanes"/>.</summary>
-    public static List<ConsolidationLine> Plan(IReadOnlyList<SeaPlanItem> items, IReadOnlyDictionary<string, Lane> lanes, DateOnly asOf, int horizon = 8, Holding? holding = null)
+    public static List<ConsolidationLine> Plan(
+        IReadOnlyList<SeaPlanItem> items, IReadOnlyDictionary<string, Lane> lanes, DateOnly asOf, int horizon = 8, Holding? holding = null, MrpParams? mrp = null)
     {
         holding ??= new();
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
         List<ConsolidationLine> rows = [];
-        foreach (var lane in items.SelectMany(p => Projected(p, horizon).Select(o => (p.Item, o.Due, o.Quantity))).GroupBy(l => l.Item.VendorCode))
+        foreach (var lane in items.SelectMany(p => Projected(p, horizon, mrp).Select(o => (p.Item, o.Due, o.Quantity))).GroupBy(l => l.Item.VendorCode))
         {
             var lines = lane.ToList();
             List<CargoLine> cargo = [.. lines.Select((l, i) => new CargoLine($"{i}", l.Quantity * l.Item.GrossKg, l.Quantity * l.Item.Litres, l.Quantity * l.Item.Value, l.Due))];
@@ -178,7 +181,7 @@ public static class ConsolidationTable
             Dictionary<(string, string), MrpOrder> orders = Mrp.Orders(
                     lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds, forecast.AsQueryable<ForecastWeek>(),
                     safeties.AsQueryable<ItemSafety>(), descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(),
-                    stock.AsQueryable<Stock>(), leads, SmartMrp.Algorithm, asOf, null)
+                    stock.AsQueryable<Stock>(), leads, SmartMrp.Algorithm, asOf, s.Mrp)
                 .ToList().ToDictionary(o => (o.ITEMNUM, o.Warehouse));
             Dictionary<(string, string), double[]> weeks = DemandForecast.ByItem(forecast.AsQueryable<ForecastWeek>());
 
@@ -193,7 +196,7 @@ public static class ConsolidationTable
                        i, o.AvailableStock, o.InTransitStock, o.FinalSafetyStock * s.SafetyScale, s.SafetyScale == 1 ? o.RecommendedQty : null,
                        weeks.GetValueOrDefault((i.ITEMNUM, i.Warehouse)) ?? [], flown.GetValueOrDefault((i.ITEMNUM, i.Warehouse))),
             ];
-            rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding);
+            rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding, s.Mrp);
             using DataFrame frame = rows.AsPolarsQueryable().ToDataFrame();
             replaced = new TableWriter(database).Replace(Consolidation.Name, frame, new(["ITEMNUM", "Warehouse", "DueWeek"]));
         });

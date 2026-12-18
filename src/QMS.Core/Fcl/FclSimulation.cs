@@ -12,7 +12,9 @@ namespace QMS.Core.Fcl;
 /// ordered in.
 /// </summary>
 /// <param name="RouteVendor">The vendor of its own best sea route: not <paramref name="VendorCode"/> where a hub has no route for it.</param>
-public sealed record FclItem(string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor);
+/// <param name="Lots">The lot size it is ordered in multiples of, where MRP rounds to lots (IWI.WLOTS, 1 without).</param>
+public sealed record FclItem(
+    string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor, long Lots = 1);
 
 /// <summary>The items a simulation played and what each policy came to.</summary>
 public sealed record FclRun(List<FclItem> Items, List<FclOutcome> Outcomes, SafetyFit? Fit = null);
@@ -118,7 +120,7 @@ public static class FclSimulation
             select new FclItem(
                 r.Route.ITEMNUM, r.Route.Warehouse, hub ?? r.Route.VendorCode,
                 hub == null || r.Route.VendorCode == first || h == null || h.Days == null ? r.Route.LeadDays : (long)Math.Ceiling(h.Days!.Value), g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
-                r.Route.VendorCode);
+                r.Route.VendorCode, o == null || (o.WLOTS ?? 0) < 1 ? 1 : o.WLOTS!.Value);
     }
 
     /// <summary>
@@ -162,7 +164,7 @@ public static class FclSimulation
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, CargoRules rules, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
         IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false,
-        SafetyParams? safety = null, ForecastParams? forecast = null)
+        SafetyParams? safety = null, ForecastParams? forecast = null, MrpParams? mrp = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -187,7 +189,7 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
-                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact) with { BoxFactor = factor };
+                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp) with { BoxFactor = factor };
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
@@ -198,7 +200,7 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             int middle = warmup + (cuts.Length - warmup) / 2;
             FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
-                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to) with { BoxFactor = factor };
+                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp) with { BoxFactor = factor };
             double target = Play(FclPolicy.Today, 1, warmup, middle).ForecastFill;
             double scale = AtFill(s => Play(FclPolicy.Consolidated, s, warmup, middle), target).SafetyScale;
             fit = new(target, scale, middle - warmup, cuts.Length - middle,
@@ -239,7 +241,7 @@ public static class FclSimulation
     public static FclOutcome Simulate(
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
         IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1,
-        int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null)
+        int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null, MrpParams? mrp = null)
     {
         int from = Math.Max(measureFrom ?? warmup, warmup), to = Math.Min(measureTo ?? plans.Count, plans.Count);
         HashSet<(string, string)> forecast = [.. plans.SelectMany(p => p.Where(x => x.Value.Forecast.Any(f => f > 0)).Select(x => x.Key))];
@@ -268,7 +270,7 @@ public static class FclSimulation
                     if (PlanOf(k, s.Item) is not WeekPlan plan) continue;
                     int reach = consolidate ? Math.Min(horizon, weeks - k) : 1;
                     foreach (var (due, quantity) in Consolidation.Project(
-                                 s.Position, plan.Safety, plan.Forecast, RouteSimulation.WeeksOf(s.Item.SeaLead), s.Item.Moq, reach))
+                                 s.Position, plan.Safety, plan.Forecast, RouteSimulation.WeeksOf(s.Item.SeaLead), s.Item.Moq, reach, lots: s.Item.Lots, mrp: mrp))
                         candidates.Add((s, quantity, due));
                 }
                 if (candidates.Count == 0) continue;

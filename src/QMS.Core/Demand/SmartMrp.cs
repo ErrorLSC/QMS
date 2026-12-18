@@ -65,6 +65,8 @@ public static class SmartMrp
     public static IQueryable<SmartOrder> Of(MrpData data, DateOnly asOf, MrpParams? settings = null, int horizonWeeks = 52)
     {
         MrpParams p = settings ?? new();
+        bool useMoq = p.UseMoq;
+        long minMoq = Math.Max(p.MinMoq, 1);
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
 
         IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(data.Classes.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), data.Routes));
@@ -170,7 +172,7 @@ public static class SmartMrp
             join s in shortfalls on new { w.o.ITEMNUM, w.o.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into fell
             from s in fell.DefaultIfEmpty()
             let shortfall = s == null || s.Short <= 0 ? 0 : (long)Math.Ceiling(s.Short)
-            let least = Math.Max(w.o.MOQ, 1)
+            let least = useMoq ? Math.Max(w.o.MOQ, minMoq) : 1
             let bridge = shortfall == 0 ? 0 : w.o.RecommendedQty > 0 ? Math.Min(Math.Max(shortfall, least), w.o.RecommendedQty) : Math.Max(shortfall, least)
             select new { w.o, w.x, w.Need, Bridge = bridge, Rest = Math.Max(w.o.RecommendedQty - bridge, 0) };
 

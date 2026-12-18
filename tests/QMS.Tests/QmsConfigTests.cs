@@ -41,7 +41,8 @@ public sealed class QmsConfigTests
         Assert.Equal(("H", 30_000.0, 8, (double?)null, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.BoxPrice, fromFile.SafetyScale));
         Assert.Equal(("X", 40_000.0), (overridden.Hub, overridden.Domestic));
         ConsolidationSettings empty = QmsConfig.Empty.ConsolidationSettings();
-        Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null });
+        Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null, Mrp = null });
+        Assert.Equal(new MrpParams(), empty.Mrp);
         Assert.Equal(new ForecastParams().MethodsByType, empty.Forecast!.MethodsByType);
     }
 
@@ -95,6 +96,15 @@ public sealed class QmsConfigTests
         string bad = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast.methods_by_type]\n\"Steady\" = \"Mean\"\n")).Message;
         Assert.Contains("\"Steady\"", bad);
         Assert.Contains("\"Mean\"", bad);
+    }
+
+    [Fact]
+    public void The_samples_mrp_is_the_codes_default_and_its_values_are_checked()
+    {
+        Assert.Equal(new MrpParams(), QmsConfig.Parse(Sample).MrpParams);
+        Assert.Equal(new MrpParams() { UseLots = true, RoundUpToLots = true }, QmsConfig.Parse("[mrp]\nuse_lots = true\nround_up_to_lots = true\n").MrpParams);
+        Assert.Contains("min_moq", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\nmin_moq = 0\n")).Message);
+        Assert.Contains("use_moq", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\nuse_moq = \"yes\"\n")).Message);
     }
 
     [Fact]
