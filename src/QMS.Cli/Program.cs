@@ -68,11 +68,13 @@ switch (args)
                     ("Trend", new() { ForecastMethod = "Trended Demand" }),
                     ("Season", new() { ForecastMethod = "Seasonal Demand" }),
                     ("Mean", new() { ForecastMethod = "Weighted Mean" }),
+                    ("ML", new() { ForecastMethod = MlForecast.Method }),
                 ];
                 List<MethodScore> scores = Backtest.CompareMethods(data, cuts, dataEnd, methods);
                 string[] names = [.. scores.Select(s => s.Method).Distinct()];
                 Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}. Each method forecasts every item (Steady: weighted 0.6 quantile; Median: 0.5; TSB: beta 0.2;");
-                Console.WriteLine("Mean: weighted mean; Naive: mean of the last 13 weeks). By each item's own type, Dormant and Inactive apart (idle).\n");
+                Console.WriteLine("Mean: weighted mean; Naive: mean of the last 13 weeks; ML: ML.NET FastTree (Tweedie), one model for all items, trained at each cut).");
+                Console.WriteLine("By each item's own type, Dormant and Inactive apart (idle).\n");
                 foreach (var (title, measure) in new (string, Func<MethodScore, double?>)[] { ("WAPE", s => s.Wape), ("Bias", s => s.Bias) })
                 {
                     Console.WriteLine($"{title,-30}{"Rows",8}{"Actual",9}" + string.Concat(names.Select(n => $"{n,9}")));

@@ -15,10 +15,14 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     public int NaiveWeeks { get; init; } = 13;
 
     /// <summary>
-    /// A forecast method (a demand type, as <see cref="DemandForecast.Weeks"/> takes it) to forecast every item by,
-    /// active, in place of its own; null for its own. The rows keep the item's own type, and its safety stock is its own.
+    /// A forecast method (a demand type, as <see cref="DemandForecast.Weeks"/> takes it, or <see cref="MlForecast.Method"/>)
+    /// to forecast every item by, active, in place of its own; null for its own. The rows keep the item's own type, and its
+    /// safety stock is its own.
     /// </summary>
     public string? ForecastMethod { get; init; }
+
+    /// <summary>The settings of <see cref="MlForecast"/>, where it is the <see cref="ForecastMethod"/>; null for the defaults.</summary>
+    public MlParams? Ml { get; init; }
 
     /// <summary>
     /// Forecast methods in place of the demand types' own, by type (as <see cref="DemandForecast.Weeks"/> takes them);
@@ -63,12 +67,21 @@ public static class Backtest
 {
     /// <summary>The items measured at <paramref name="cut"/>, from the data up to <paramref name="dataEnd"/>.</summary>
     /// <param name="classes">The classification at the cut (<see cref="DemandClassification.Of"/>), computed once by the caller.</param>
-    /// <exception cref="ArgumentException">The cut is not a Sunday.</exception>
+    /// <param name="learnt">
+    /// Where the <see cref="BacktestSettings.ForecastMethod"/> is <see cref="MlForecast.Method"/>: its forecast at the cut
+    /// (<see cref="MlForecast.Weeks"/>), which the caller trains, keeps and disposes; <see cref="Run"/> does.
+    /// </param>
+    /// <exception cref="ArgumentException">The cut is not a Sunday, or the learnt forecast is missing or not asked for.</exception>
     public static IQueryable<BacktestRow> At(
-        BacktestData data, IQueryable<DemandClass> classes, DateOnly cut, DateOnly dataEnd, BacktestSettings? settings = null)
+        BacktestData data, IQueryable<DemandClass> classes, DateOnly cut, DateOnly dataEnd, BacktestSettings? settings = null,
+        IQueryable<ForecastWeek>? learnt = null)
     {
         if (cut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {cut} is a {cut.DayOfWeek}.", nameof(cut));
         BacktestSettings p = settings ?? new();
+        if ((p.ForecastMethod == MlForecast.Method) != (learnt != null))
+            throw new ArgumentException($"The learnt forecast goes with the forecast method {MlForecast.Method} and only with it.", nameof(learnt));
+        if (p.MethodsByType?.Values.Contains(MlForecast.Method) == true)
+            throw new ArgumentException($"{MlForecast.Method} forecasts every item or none: give it as the forecast method.", nameof(settings));
         DateOnly week = WeeklyDemand.MondayOf(cut), naiveFrom = week.AddDays(-7 * (p.NaiveWeeks - 1));
         // The Monday of the last whole week.
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -117,7 +130,7 @@ public static class Backtest
               join m in instead on c.DemandType equals m.DemandType into mapped
               from m in mapped.DefaultIfEmpty()
               select new DemandKind(c.ITEMNUM, c.Warehouse, m == null ? c.DemandType : m.Method, c.ActivityLevel);
-        IQueryable<LeadDemand> forecast = Mrp.OverLead(DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, p.Forecast), leads);
+        IQueryable<LeadDemand> forecast = Mrp.OverLead(learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, p.Forecast), leads);
         IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, data.WarehouseItems, cut, p.Safety, p.Forecast);
 
         return
@@ -157,7 +170,15 @@ public static class Backtest
             foreach (DateOnly cut in cuts)
             {
                 using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut, settings?.Classifier).ToDataFrame();
-                parts.Add(At(data, classes.AsQueryable<DemandClass>(), cut, dataEnd, settings).ToDataFrame());
+                IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
+                if (settings?.ForecastMethod != MlForecast.Method)
+                {
+                    parts.Add(At(data, classified, cut, dataEnd, settings).ToDataFrame());
+                    continue;
+                }
+                IQueryable<DemandKind> kinds = classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, MlForecast.Method, "Active"));
+                using DataFrame learnt = MlForecast.Weeks(data.Lines, data.Replacements, data.Costs, kinds, cut, settings.Ml);
+                parts.Add(At(data, classified, cut, dataEnd, settings, learnt.AsQueryable<ForecastWeek>()).ToDataFrame());
             }
             return DataFrame.Concat(parts);
         }
@@ -219,10 +240,23 @@ public static class Backtest
         return scores;
     }
 
-    private static IEnumerable<MethodScore> Score(string method, IQueryable<BacktestRow> rows) =>
-        from r in rows
-        let idle = r.ActivityLevel == "Dormant" || r.ActivityLevel == "Inactive"
-        group r by idle ? r.DemandType + " (idle)" : r.DemandType into g
+    /// <summary>The scores by type, idle apart, and over all active items and over all items.</summary>
+    private static IEnumerable<MethodScore> Score(string method, IQueryable<BacktestRow> rows)
+    {
+        var labelled =
+            from r in rows
+            let idle = r.ActivityLevel == "Dormant" || r.ActivityLevel == "Inactive"
+            select new Grouped(idle ? r.DemandType + " (idle)" : r.DemandType, r);
+        return [
+            .. Scores(method, labelled),
+            .. Scores(method, labelled.Where(x => x.Row.ActivityLevel != "Dormant" && x.Row.ActivityLevel != "Inactive").Select(x => new Grouped("All active", x.Row))),
+            .. Scores(method, rows.Select(r => new Grouped("All", r))),
+        ];
+    }
+
+    private static IEnumerable<MethodScore> Scores(string method, IQueryable<Grouped> rows) =>
+        from x in rows
+        group x.Row by x.Group into g
         let actual = g.Sum(r => r.Actual)
         select new MethodScore(
             method, g.Key, g.Count(), actual, actual > 0 ? g.Sum(r => Math.Abs(r.Forecast - r.Actual)) / actual : null,

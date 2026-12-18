@@ -114,4 +114,26 @@ public sealed class BacktestTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    [Fact]
+    public void The_learnt_forecast_is_trained_at_each_cut_and_measured_like_the_others()
+    {
+        // Twenty items, 4 to 8 a week (6 on average) for 30 weeks up to the cut, a lead time of one week; then 6 each.
+        DemandLine[] lines =
+        [
+            .. Enumerable.Range(0, 20).SelectMany(i => Enumerable.Range(0, 30).Select(ago => new DemandLine($"i{i}", "1", Monday.AddDays(-7 * ago), 4 + (i + ago) % 5))),
+            .. Enumerable.Range(0, 20).Select(i => new DemandLine($"i{i}", "1", Monday.AddDays(7), 6)),
+        ];
+        BacktestData data = new(
+            lines.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Array.Empty<ItemCost>().AsPolarsQueryable(), Enumerable.Range(0, 20).Select(i => new WarehouseItem($"i{i}", "1", 7, 0)).AsPolarsQueryable());
+        BacktestSettings learnt = new() { ForecastMethod = MlForecast.Method };
+
+        using DataFrame rows = Backtest.Run(data, [Cut], End, learnt);
+        List<BacktestRow> measured = rows.AsQueryable<BacktestRow>().ToList();
+
+        Assert.Equal(20, measured.Count);
+        Assert.All(measured, r => Assert.InRange(r.Forecast, 4, 8));
+        Assert.Throws<ArgumentException>(() => Backtest.At(data, Array.Empty<DemandClass>().AsPolarsQueryable(), Cut, End, learnt)); // no learnt forecast given
+    }
 }
