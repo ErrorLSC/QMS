@@ -24,7 +24,8 @@ public sealed record CalendarSettings
 
 /// <summary>
 /// A day of the plan's calendar (PLAN_CALENDAR): the bucket it falls in (numbered from 0, with its first and last day),
-/// whether that bucket runs past the planning horizon (<see cref="Partial"/>), whether it is a business day, and the
+/// whether the plan holds only part of that bucket (<see cref="Partial"/>: it began before the as-of, or runs past the
+/// planning horizon), whether it is a business day, and the
 /// planning week it is in (<see cref="Step"/>: 0 the as-of's week, 1 the next, as the forecast counts them).
 /// </summary>
 public sealed record CalendarDay(
@@ -83,7 +84,7 @@ public static class PlanCalendar
             Col("BucketStart"),
             bucketEnd.Alias("BucketEnd"),
             Lit(s.Bucket).Alias("Granularity"),
-            (bucketEnd > Lit(end)).Alias("Partial"),
+            ((Col("BucketStart") < Lit(asOf)) | (bucketEnd > Lit(end))).Alias("Partial"),
             Col("Date").Dt.IsBusinessDay().Alias("IsBusinessDay"),
             (days - Lit(monday)).FloorDiv(Lit(7)).Cast(DataType.Int64).Alias("Step"));
     }

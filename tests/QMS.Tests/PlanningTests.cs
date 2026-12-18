@@ -27,7 +27,8 @@ public sealed class PlanningTests
 
         // From the as-of to the Sunday that ends the horizon's last week.
         Assert.Equal((AsOf, new DateOnly(2025, 8, 3)), (days[0].Date, days[^1].Date));
-        Assert.Equal(["0 07-14 07-20", "1 07-21 07-27", "2 07-28 08-03"], Buckets_(days));
+        // The first week began on Monday, before the as-of: the plan holds only its last days.
+        Assert.Equal(["0 07-14 07-20 partial", "1 07-21 07-27", "2 07-28 08-03"], Buckets_(days));
         Assert.Equal([0L, 0, 0, 1], days.Take(4).Select(d => d.Step));
         Assert.Equal([true, false, false, true], days.Take(4).Select(d => d.IsBusinessDay)); // Friday, the weekend, Monday
         Assert.All(days, d => Assert.Equal(Buckets.Week, d.Granularity));
@@ -36,14 +37,15 @@ public sealed class PlanningTests
     [Fact]
     public void Weeks_may_begin_on_another_day_and_the_last_runs_past_the_horizon()
     {
-        Assert.Equal(["0 07-13 07-19", "1 07-20 07-26", "2 07-27 08-02", "3 08-03 08-09 partial"], Buckets_(Calendar(AsOf, 2, start: DayOfWeek.Sunday)));
+        Assert.Equal(["0 07-13 07-19 partial", "1 07-20 07-26", "2 07-27 08-02", "3 08-03 08-09 partial"], Buckets_(Calendar(AsOf, 2, start: DayOfWeek.Sunday)));
+        // Planned on the day its week begins: the first week is whole.
         Assert.Equal(["0 07-15 07-21", "1 07-22 07-28", "2 07-29 08-04 partial"], Buckets_(Calendar(new(2025, 7, 15), 2, start: DayOfWeek.Tuesday)));
     }
 
     [Fact]
     public void Months_and_days_are_buckets_too()
     {
-        Assert.Equal(["0 07-01 07-31", "1 08-01 08-31 partial"], Buckets_(Calendar(AsOf, 2, Buckets.Month)));
+        Assert.Equal(["0 07-01 07-31 partial", "1 08-01 08-31 partial"], Buckets_(Calendar(AsOf, 2, Buckets.Month)));
         List<CalendarDay> days = Calendar(AsOf, 1, Buckets.Day);
         Assert.Equal(10, days.Count);
         Assert.All(days, d => Assert.Equal((d.Date, d.Date, false), (d.BucketStart, d.BucketEnd, d.Partial)));
