@@ -21,6 +21,13 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     /// </summary>
     public string? ForecastMethod { get; init; }
 
+    /// <summary>
+    /// Whether the items the forecast starts cold by their own classification (Single Demand, New Item, Dormant, Inactive)
+    /// are forecast 0 whatever the <see cref="ForecastMethod"/>, as their own method does: the method then forecasts only
+    /// the active types.
+    /// </summary>
+    public bool ColdStartZero { get; init; }
+
     /// <summary>The settings of <see cref="MlForecast"/>, where it is the <see cref="ForecastMethod"/>; null for the defaults.</summary>
     public MlParams? Ml { get; init; }
 
@@ -86,6 +93,7 @@ public static class Backtest
         // The Monday of the last whole week.
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
         int naiveWeeks = p.NaiveWeeks;
+        bool coldZero = p.ColdStartZero;
 
         var leads =
             from c in classes
@@ -142,7 +150,8 @@ public static class Backtest
             from m in happened.DefaultIfEmpty()
             join s in safeties on new { c.ITEMNUM, c.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into safe
             from s in safe.DefaultIfEmpty()
-            let within = f == null ? 0 : f.Within
+            let cold = coldZero && (c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive")
+            let within = f == null || cold ? 0 : f.Within
             let actual = m == null ? 0 : m.Actual
             let stock = s == null ? 0 : s.DynamicSafetyStock
             orderby c.ITEMNUM, c.Warehouse

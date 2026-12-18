@@ -32,6 +32,9 @@ public sealed record MlParams
     /// </summary>
     public double MaximumTreeOutput { get; init; } = 0.7;
 
+    /// <summary>Features of <see cref="MlSample"/> (by name) the model does not learn from; the warehouse is always one.</summary>
+    public IReadOnlyList<string> Without { get; init; } = [];
+
     /// <summary>The weeks forecast, as in <see cref="ForecastParams.HorizonWeeks"/>.</summary>
     public int HorizonWeeks { get; init; } = 12;
 }
@@ -95,7 +98,8 @@ public static class MlForecast
 
     private sealed record Origin(int Back);
 
-    private static readonly string[] Features =
+    /// <summary>The features the model can learn from, besides the warehouse.</summary>
+    public static readonly IReadOnlyList<string> Features =
         [nameof(MlSample.Sum1), nameof(MlSample.Sum4), nameof(MlSample.Sum13), nameof(MlSample.Sum26), nameof(MlSample.Busy13),
          nameof(MlSample.Busy52), nameof(MlSample.Age), nameof(MlSample.Idle), nameof(MlSample.Size), nameof(MlSample.Weighted), nameof(MlSample.Cost)];
 
@@ -249,9 +253,10 @@ public static class MlForecast
     {
         MLContext ml = new(seed: 0);
         string label = nameof(MlSample.Label);
-        var prepare = ml.Transforms.Conversion.ConvertType([.. Features.Append(label).Select(f => new InputOutputColumnPair(f))], DataKind.Single)
+        string[] features = [.. Features.Except(p.Without)];
+        var prepare = ml.Transforms.Conversion.ConvertType([.. features.Append(label).Select(f => new InputOutputColumnPair(f))], DataKind.Single)
             .Append(ml.Transforms.Categorical.OneHotEncoding("Place", nameof(MlSample.Warehouse)))
-            .Append(ml.Transforms.Concatenate("Features", [.. Features, "Place"]))
+            .Append(ml.Transforms.Concatenate("Features", [.. features, "Place"]))
             .Fit(training.AsDataView());
         var trees = ml.Regression.Trainers.FastTreeTweedie(new FastTreeTweedieTrainer.Options
         {

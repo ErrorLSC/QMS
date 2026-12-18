@@ -43,7 +43,7 @@ switch (args)
         }
         return 0;
     // Measures the chain at a cut every four weeks from the first, against the data up to the last day. Writes nothing.
-    case ["backtest", var path, var first, var last, .. var options] when options is [] or ["--methods"] && File.Exists(path)
+    case ["backtest", var path, var first, var last, .. var options] when options is [] or ["--methods"] or ["--ml"] && File.Exists(path)
         && DateOnly.TryParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly firstCut) && firstCut.DayOfWeek == DayOfWeek.Sunday
         && DateOnly.TryParseExact(last, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly dataEnd):
         using (var database = new DuckDbAdbc(path))
@@ -57,6 +57,23 @@ switch (args)
                 lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), costs.AsQueryable<ItemCost>(),
                 warehouseItems.AsQueryable<WarehouseItem>());
             DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(i => firstCut.AddDays(28 * i)).TakeWhile(c => c < dataEnd)];
+            if (options is ["--ml"])
+            {
+                // Feature sets of the learnt forecast against the weighted mean, each on the active types only (cold starts 0).
+                string[] drift = ["Cost", "Size", "Age", "Busy52"];
+                (string, BacktestSettings)[] learnt =
+                [
+                    ("Mean0", new() { ForecastMethod = "Weighted Mean", ColdStartZero = true }),
+                    ("ML0", new() { ForecastMethod = MlForecast.Method, ColdStartZero = true }),
+                    ("ML0-2", new() { ForecastMethod = MlForecast.Method, ColdStartZero = true, Ml = new() { Without = drift[..2] } }),
+                    ("ML0-4", new() { ForecastMethod = MlForecast.Method, ColdStartZero = true, Ml = new() { Without = drift } }),
+                    ("ML0-4/8", new() { ForecastMethod = MlForecast.Method, ColdStartZero = true, Ml = new() { Without = drift, LabelWeeks = 8 } }),
+                ];
+                Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}. Each method on the active types; Single, New, Dormant and Inactive items 0 (…0).");
+                Console.WriteLine("Mean0: weighted mean; ML0: all features; -2: without Cost, Size; -4: also without Age, Busy52; /8: learns the next 8 weeks, not 4.\n");
+                PrintScores(Backtest.CompareMethods(data, cuts, dataEnd, learnt));
+                return 0;
+            }
             if (options is ["--methods"])
             {
                 (string, BacktestSettings)[] methods =
@@ -72,21 +89,10 @@ switch (args)
                     ("ML", new() { ForecastMethod = MlForecast.Method }),
                 ];
                 List<MethodScore> scores = Backtest.CompareMethods(data, cuts, dataEnd, methods);
-                string[] names = [.. scores.Select(s => s.Method).Distinct()];
                 Console.WriteLine($"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}. Each method forecasts every item (Steady: weighted 0.6 quantile; Median: 0.5; TSB: beta 0.2;");
                 Console.WriteLine("Mean: weighted mean; Naive: mean of the last 13 weeks; ML: ML.NET FastTree (Tweedie), one model for all items, trained at each cut).");
                 Console.WriteLine("By each item's own type, Dormant and Inactive apart (idle).\n");
-                foreach (var (title, measure) in new (string, Func<MethodScore, double?>)[] { ("WAPE", s => s.Wape), ("Bias", s => s.Bias) })
-                {
-                    Console.WriteLine($"{title,-30}{"Rows",8}{"Actual",9}" + string.Concat(names.Select(n => $"{n,9}")));
-                    foreach (var group in scores.GroupBy(s => s.Group).OrderBy(g => g.Key))
-                    {
-                        MethodScore any = group.First();
-                        Console.WriteLine($"{group.Key,-30}{any.Rows,8:N0}{any.Actual,9:N0}"
-                            + string.Concat(names.Select(n => $"{(group.FirstOrDefault(s => s.Method == n) is MethodScore score ? measure(score) : null),9:P0}")));
-                    }
-                    Console.WriteLine();
-                }
+                PrintScores(scores);
                 return 0;
             }
             using var rows = Backtest.Run(data, cuts, dataEnd);
@@ -97,6 +103,22 @@ switch (args)
             Print("Service level", Backtest.ByServiceLevel(rows.AsQueryable<BacktestRow>()));
         }
         return 0;
+
+        static void PrintScores(List<MethodScore> scores)
+        {
+            string[] names = [.. scores.Select(s => s.Method).Distinct()];
+            foreach (var (title, measure) in new (string, Func<MethodScore, double?>)[] { ("WAPE", s => s.Wape), ("Bias", s => s.Bias) })
+            {
+                Console.WriteLine($"{title,-30}{"Rows",8}{"Actual",9}" + string.Concat(names.Select(n => $"{n,9}")));
+                foreach (var group in scores.GroupBy(s => s.Group).OrderBy(g => g.Key))
+                {
+                    MethodScore any = group.First();
+                    Console.WriteLine($"{group.Key,-30}{any.Rows,8:N0}{any.Actual,9:N0}"
+                        + string.Concat(names.Select(n => $"{(group.FirstOrDefault(s => s.Method == n) is MethodScore score ? measure(score) : null),9:P0}")));
+                }
+                Console.WriteLine();
+            }
+        }
 
         static void Print(string title, IEnumerable<BacktestSummary> summary)
         {
@@ -199,7 +221,7 @@ switch (args)
                    qms virtual <database.duckdb> <as-of date, yyyy-MM-dd>    (the ETAs and the forecast, week by week)
                    qms simulate <database.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]   (each shipping policy played again; writes nothing)
                    qms explain <database.duckdb> <cut, a Sunday> <last day of the data>   (the learnt forecast's features; writes nothing)
-                   qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods]   (a cut every four weeks; writes nothing)
+                   qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods | --ml]   (a cut every four weeks; writes nothing)
             """);
         return 2;
 }

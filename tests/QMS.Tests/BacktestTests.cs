@@ -136,4 +136,21 @@ public sealed class BacktestTests
         Assert.All(measured, r => Assert.InRange(r.Forecast, 4, 8));
         Assert.Throws<ArgumentException>(() => Backtest.At(data, Array.Empty<DemandClass>().AsPolarsQueryable(), Cut, End, learnt)); // no learnt forecast given
     }
+
+    [Fact]
+    public void Cold_starts_can_stay_zero_whatever_the_method()
+    {
+        DemandLine[] lines = [.. Enumerable.Range(0, 20).Select(ago => new DemandLine("a", "1", Monday.AddDays(-7 * ago), 5))];
+        BacktestData data = new(
+            lines.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Array.Empty<ItemCost>().AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 7, 0) }.AsPolarsQueryable());
+        IQueryable<DemandClass> dormant = new[] { Steady("a") with { ActivityLevel = "Dormant" } }.AsPolarsQueryable();
+
+        BacktestRow all = Assert.Single(Backtest.At(data, dormant, Cut, End, new() { ForecastMethod = "Weighted Mean" }).ToList());
+        IQueryable<BacktestRow> query = Backtest.At(data, dormant, Cut, End, new() { ForecastMethod = "Weighted Mean", ColdStartZero = true });
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+
+        Assert.Equal(5.0, all.Forecast, 9);
+        Assert.Equal(0.0, Assert.Single(query.ToList()).Forecast);
+    }
 }
