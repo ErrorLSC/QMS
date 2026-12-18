@@ -122,6 +122,8 @@ public sealed class PlansApiTests : IDisposable
     [InlineData("/api/plans/smart_mrp_orders?ref=../x", HttpStatusCode.BadRequest)]
     [InlineData("/api/plans/smart_mrp_orders?ref=plan-2024-01-01", HttpStatusCode.NotFound)]
     [InlineData("/api/plans/smart_mrp_orders?ref=draft", HttpStatusCode.NotFound)]
+    [InlineData("/api/plans/smart_mrp_orders?ref=scenario-7", HttpStatusCode.NotFound)] // no such run
+    [InlineData("/api/plans/smart_mrp_orders?ref=scenario-x", HttpStatusCode.BadRequest)]
     public async Task What_the_lake_does_not_have_is_refused(string url, HttpStatusCode status)
     {
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null)]);
