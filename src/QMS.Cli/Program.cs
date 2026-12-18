@@ -8,7 +8,7 @@ using Spectre.Console;
 // Piped or redirected, Spectre assumes 80 columns and wraps the tables' numbers: a file or a pager has room.
 if (Console.IsOutputRedirected) AnsiConsole.Profile.Width = 160;
 
-RootCommand root = new("Supply planning for spare parts: demand, forecast, safety stock, lead times, ETAs and what to order next.");
+RootCommand root = [with("Supply planning for spare parts: demand, forecast, safety stock, lead times, ETAs and what to order next.")];
 foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
@@ -17,7 +17,7 @@ SpectreHelp help = new([
     ("Measures: print, write nothing", ["backtest", "explain", "simulate"]),
 ]);
 foreach (HelpOption option in root.Options.OfType<HelpOption>()) option.Action = help;
-root.SetAction(parsed => help.Invoke(parsed)); // `qms` alone: the commands
+root.SetAction(help.Invoke); // `qms` alone: the commands
 
 ParseResult parsed = root.Parse(args);
 if (parsed.Action is ParseErrorAction)
