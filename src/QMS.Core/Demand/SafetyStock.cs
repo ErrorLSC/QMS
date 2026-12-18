@@ -31,6 +31,14 @@ public sealed record SafetyParams
     /// </summary>
     public double Scale { get; init; } = 1.2;
 
+    /// <summary>
+    /// Methods in place of the demand types' own, by type (a type's method is that type's formula, below): trended demand
+    /// by steady demand's, the deviation of the weeks, which goes with its forecast, the weighted mean (see
+    /// <see cref="ForecastParams.MethodsByType"/>), and covered as often with as little stock as any other in the backtest
+    /// (`qms backtest ... --compare trended`). Empty for each type's own, as Python.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string> { ["Trended Demand"] = "Steady Demand" };
+
     public double MinServiceLevel { get; init; } = 0.85;
     public double MaxServiceLevel { get; init; } = 0.95;
 }
@@ -38,6 +46,8 @@ public sealed record SafetyParams
 public static class SafetyStock
 {
     private sealed record ServiceZ(int Key, double Z);
+
+    private sealed record TypeMethod(string DemandType, string Method);
 
     private const int ServiceSteps = 10_000; // a service level is rounded to four places
 
@@ -98,8 +108,13 @@ public static class SafetyStock
 
         var ordered = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
 
+        IQueryable<TypeMethod> instead = p.MethodsByType.Select(m => new TypeMethod(m.Key, m.Value)).AsPolarsQueryable();
+
         var scored =
             from c in classes
+            join m in instead on c.DemandType equals m.DemandType into mapped
+            from m in mapped.DefaultIfEmpty()
+            let own = m == null ? c.DemandType : m.Method
             join o in ordered on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse }
             join w in warehouseItems on new { c.ITEMNUM, c.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into stocked
             from w in stocked.DefaultIfEmpty()
@@ -123,8 +138,8 @@ public static class SafetyStock
                 c.ITEMNUM,
                 c.Warehouse,
                 Method = c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive" ? null
-                    : c.DemandType == "Steady Demand" || c.DemandType == "Seasonal Demand" || c.DemandType == "Trended Demand"
-                        || c.DemandType == "Intermittent Demand" || c.DemandType == "Burst Demand" ? c.DemandType
+                    : own == "Steady Demand" || own == "Seasonal Demand" || own == "Trended Demand"
+                        || own == "Intermittent Demand" || own == "Burst Demand" ? own
                     : null,
                 ServiceKey = (int)Math.Round(service * ServiceSteps),
                 LeadWeeks = Math.Max(1, Math.Ceiling((lead == null || lead == 0 ? 7 : lead.Value) / 7)),

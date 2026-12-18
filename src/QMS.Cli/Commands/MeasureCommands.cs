@@ -20,10 +20,11 @@ internal static class MeasureCommands
         Option<string> compare = new("--compare", "-c")
         {
             Description = "methods: every forecast method on every item; ml: the learnt forecast's feature sets; "
-                + "safety: forecast mixes and safety-stock scales, fitted on the early cuts and judged on the late",
+                + "safety: forecast mixes and safety-stock scales, fitted on the early cuts and judged on the late; "
+                + "trended: forecasts and safety-stock formulas for trended demand",
             HelpName = "what",
         };
-        compare.AcceptOnlyFromAmong("methods", "ml", "safety");
+        compare.AcceptOnlyFromAmong("methods", "ml", "safety", "trended");
         Command command = new("backtest", "Runs the chain at each cut on the data up to it, and sets forecast and safety stock against the demand that came.")
         {
             database, first, last, compare,
@@ -41,6 +42,7 @@ internal static class MeasureCommands
                 case "methods": Methods(inputs.Data, cuts, dataEnd); break;
                 case "ml": Learnt(inputs.Data, cuts, dataEnd); break;
                 case "safety": Safety(inputs.Data, cuts, dataEnd); break;
+                case "trended": Trended(inputs.Data, cuts, dataEnd); break;
                 default: Chain(inputs.Data, cuts, dataEnd); break;
             }
             return 0;
@@ -140,11 +142,12 @@ internal static class MeasureCommands
         const string steady = "Steady Demand", intermittent = "Intermittent Demand", mean = DemandForecast.WeightedMean;
         ForecastParams own = new() { MethodsByType = new Dictionary<string, string>() };
         SafetyParams formula = new() { Scale = 1 }; // measured from the formula as it is, whatever the default scale
+        SafetyParams python = formula with { MethodsByType = new Dictionary<string, string>() }; // each type its own formula
         (string Name, string Note, BacktestSettings Settings)[] mixes =
         [
-            ("Own", "each type's own (as Python)", new() { Forecast = own, Safety = formula }),
-            ("#20", "all active types the weighted mean", new() { MethodsByType = new[] { steady, intermittent, "Seasonal Demand", "Trended Demand", "Burst Demand" }.ToDictionary(t => t, _ => mean), Forecast = own, Safety = formula }),
-            ("S", "steady the weighted mean, the rest their own (intermittent: Croston); the default", new() { Safety = formula }),
+            ("Own", "each type's own (as Python)", new() { Forecast = own, Safety = python }),
+            ("#20", "all active types the weighted mean", new() { MethodsByType = new[] { steady, intermittent, "Seasonal Demand", "Trended Demand", "Burst Demand" }.ToDictionary(t => t, _ => mean), Forecast = own, Safety = python }),
+            ("S", "steady and trended the weighted mean (trended stock by steady's formula), the rest their own (intermittent: Croston); the default", new() { Safety = formula }),
             ("S+TSB", "as S, intermittent TSB (beta 0.1)", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Safety = formula }),
             ("S+TSB.2", "as S+TSB, beta 0.2", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Forecast = new() { TsbBeta = 0.2 }, Safety = formula }),
         ];
@@ -168,6 +171,55 @@ internal static class MeasureCommands
         {
             foreach (var run in runs) { run.Rows.Dispose(); run.Scaled.Dispose(); run.ScaledOnce.Dispose(); }
         }
+    }
+
+    private static void Trended(BacktestData data, DateOnly[] cuts, DateOnly dataEnd)
+    {
+        // Each forecast with each safety-stock formula, on the items classified Trended at a cut; the formula unscaled.
+        const string trended = "Trended Demand";
+        (string Name, string? Method)[] forecasts = [("Line", null), ("Mean", DemandForecast.WeightedMean), ("Croston", "Intermittent Demand")];
+        (string Name, string? Method)[] formulas = [("Trend", null), ("Steady", "Steady Demand"), ("Intermittent", "Intermittent Demand")];
+        double[] aims = [0.80, 0.85, 0.90];
+        Table table = Cli.Table("Trended demand, all cuts: forecast × safety stock", "Forecast", "Safety stock", "Rows", "WAPE", "Bias", "Covered", "Aim", "Stock", "F+S");
+        table.Columns[1].LeftAligned();
+        foreach (double aim in aims) table.AddColumn(new TableColumn($"[bold]F+S at[/]\n{aim:P0}").RightAligned());
+        foreach (var (forecastName, forecastMethod) in forecasts)
+            foreach (var (formulaName, formulaMethod) in formulas)
+            {
+                BacktestSettings settings = new()
+                {
+                    MethodsByType = forecastMethod == null ? null : new Dictionary<string, string> { [trended] = forecastMethod },
+                    Safety = new() { Scale = 1, MethodsByType = formulaMethod == null ? new Dictionary<string, string>() : new Dictionary<string, string> { [trended] = formulaMethod } },
+                };
+                using DataFrame rows = Cli.Spin($"{forecastName} forecast, {formulaName} safety stock…", () => Backtest.Run(data, cuts, dataEnd, settings));
+                IQueryable<BacktestRow> mine = rows.AsQueryable<BacktestRow>().Where(r => r.DemandType == trended);
+                var x = (
+                    from r in mine
+                    group r by 1 into g
+                    let actual = g.Sum(r => r.Actual)
+                    select new
+                    {
+                        Rows = g.Count(),
+                        Wape = g.Sum(r => Math.Abs(r.Forecast - r.Actual)) / actual,
+                        Bias = g.Sum(r => r.Forecast - r.Actual) / actual,
+                        Covered = g.Average(r => r.Covered ? 1.0 : 0.0),
+                        Aim = g.Average(r => r.ServiceLevel ?? 0),
+                        Stock = g.Sum(r => r.SafetyStock) / actual,
+                        Cover = (g.Sum(r => r.Forecast) + g.Sum(r => r.SafetyStock)) / actual,
+                    }).Single();
+                List<string> cells = [forecastName, formulaName, $"{x.Rows}", $"{x.Wape:P0}", $"{x.Bias:P0}",
+                    $"[{(x.Covered >= x.Aim ? "green" : x.Covered >= x.Aim - 0.03 ? "yellow" : "red")}]{x.Covered:P1}[/]", $"{x.Aim:P1}", $"{x.Stock:P0}", $"{x.Cover:P0}"];
+                foreach (double aim in aims)
+                {
+                    double? scale = Backtest.ScaleFor(mine, aim);
+                    var cost = scale == null ? null : Backtest.Scaled(mine, scale.Value)
+                        .GroupBy(r => 1).Select(g => new { Cover = (g.Sum(r => r.Forecast) + g.Sum(r => r.SafetyStock)) / g.Sum(r => r.Actual) }).Single();
+                    cells.Add(cost == null ? "-" : $"{cost.Cover:P0} [grey]×{scale:0.00}[/]");
+                }
+                table.AddRow([.. cells]);
+            }
+        AnsiConsole.Write(table);
+        Cli.Note("All cuts together: too few rows to split. F+S at a coverage: the stock scaled until the rows are covered that often (described, not fitted).");
     }
 
     private static void ShowSafety(DateOnly[] cuts, DateOnly split, (string Name, string Note)[] mixes,

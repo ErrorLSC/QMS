@@ -13,5 +13,5 @@ internal static class AsPython
 
     public static readonly ForecastParams Forecast = new() { MethodsByType = Methods };
 
-    public static readonly SafetyParams Safety = new() { Scale = 1 };
+    public static readonly SafetyParams Safety = new() { Scale = 1, MethodsByType = Methods };
 }

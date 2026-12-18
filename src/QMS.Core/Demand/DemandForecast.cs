@@ -45,10 +45,16 @@ public sealed record ForecastParams
     public double IntermittentAlpha { get; init; } = 0.1;
 
     /// <summary>
-    /// Methods in place of the demand types' own, by type: steady demand by the weighted mean, which the backtest found to
-    /// cover it as often with less forecast and stock (`qms backtest ... --safety`). Empty for each type's own, as Python.
+    /// Methods in place of the demand types' own, by type: steady and trended demand by the weighted mean, which the
+    /// backtest found to cover them as often with less forecast and stock (`qms backtest ... --compare safety`,
+    /// `--compare trended`). Empty for each type's own, as Python.
     /// </summary>
-    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string> { ["Steady Demand"] = DemandForecast.WeightedMean };
+    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string>
+    {
+        ["Steady Demand"] = DemandForecast.WeightedMean,
+        // Trended items are mostly lumps that happened to lean: the line forecast them worst of all (WAPE 99 %, bias -69 %).
+        ["Trended Demand"] = DemandForecast.WeightedMean,
+    };
 
     /// <summary>The smoothing of the probability of demand in TSB's method, each week.</summary>
     public double TsbBeta { get; init; } = 0.1;

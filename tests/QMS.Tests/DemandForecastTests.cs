@@ -112,9 +112,12 @@ public sealed class DemandForecastTests : IDisposable
         // As the backtest found cheaper to cover; the others keep their own. Capped at 7.55: (5 × 0.729 + 1 × 0.81 + 7.55 × 0.9 + 2) / 3.439.
         ItemForecast[] found = [.. DemandForecast.Of(
             Weekly("a", [5, 1, 8, 2]).Concat(Weekly("b", [5, 1, 8, 2])).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
-            new DemandKind[] { new("a", "1", "Steady Demand", "Active"), new("b", "1", "Burst Demand", "Active") }.AsPolarsQueryable(), AsOf).OrderBy(f => f.ITEMNUM)];
+            new DemandKind[] { new("a", "1", "Steady Demand", "Active"), new("b", "1", "Burst Demand", "Active"), new("c", "1", "Trended Demand", "Active") }
+                .AsPolarsQueryable(), AsOf).OrderBy(f => f.ITEMNUM)];
 
         Assert.Equal((DemandForecast.WeightedMean, "Burst Demand"), (found[0].ForecastModel, found[1].ForecastModel));
+        Assert.Equal(DemandForecast.WeightedMean, Assert.Single(DemandForecast.Of(Weekly("c", [5, 1, 8, 2]).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
+            new[] { new DemandKind("c", "1", "Trended Demand", "Active") }.AsPolarsQueryable(), AsOf).ToList()).ForecastModel); // trended too
         Assert.Equal(Math.Round((5 * 0.729 + 0.81 + 7.55 * 0.9 + 2) / 3.439 * 100) / 100, JsonSerializer.Deserialize<double[]>(found[0].ForecastSeriesJSON)![0]);
     }
 

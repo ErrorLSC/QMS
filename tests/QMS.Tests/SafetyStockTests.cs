@@ -96,6 +96,25 @@ public sealed class SafetyStockTests : IDisposable
     }
 
     [Fact]
+    public void By_default_trended_stock_is_steady_stocks_formula()
+    {
+        // A rising line: its own formula takes the deviation from the line, steady's that of the weeks.
+        double[] weeks = [1, 2, 3, 9, 5, 6, 7, 8, 9, 10];
+        ItemSafety Of(SafetyParams settings)
+        {
+            DemandClass kind = new("a", "1", "Trended Demand", 0, 0, 1, null, null, "Active", AsOf);
+            IQueryable<ItemSafety> query = SafetyStock.Of(
+                Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { kind }.AsPolarsQueryable(),
+                new[] { new ItemCost("a", 100) }.AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(), AsOf, settings, AsPython.Forecast);
+            Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+            return Assert.Single(query.ToList());
+        }
+
+        Assert.Equal(Safety("Steady Demand", weeks, lead: 20).DynamicSafetyStock, Of(new() { Scale = 1 }).DynamicSafetyStock);
+        Assert.NotEqual(Of(new() { Scale = 1 }).DynamicSafetyStock, Of(AsPython.Safety).DynamicSafetyStock);
+    }
+
+    [Fact]
     public void Seasonal_stock_follows_the_deviation_of_the_weeks_over_the_lead_time()
     {
         // Two years of weeks, more in some weeks of the year than in others; none above the cap.
