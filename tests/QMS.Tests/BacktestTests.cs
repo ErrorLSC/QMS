@@ -153,4 +153,46 @@ public sealed class BacktestTests
         Assert.Equal(5.0, all.Forecast, 9);
         Assert.Equal(0.0, Assert.Single(query.ToList()).Forecast);
     }
+
+    [Fact]
+    public void A_scale_of_the_safety_stock_is_the_least_that_covers_as_often_as_aimed()
+    {
+        // Four items aiming at 0.75: forecast 10 and stock 10; demand 10, 14, 18 and 30.
+        BacktestRow Row(string item, double actual) => new(Cut, item, "1", "Steady Demand", "Active", 1, 10, 10, actual, 0.75, 10, actual <= 20);
+        IQueryable<BacktestRow> rows = new[] { Row("a", 10), Row("b", 14), Row("c", 18), Row("d", 30) }.AsPolarsQueryable();
+
+        Assert.Equal(0.8, Backtest.ScaleFor(rows)); // 18 within 10 + 8
+        Assert.Equal(0.4, Backtest.ScaleFor(rows, 0.5));
+        Assert.Null(Backtest.ScaleFor(rows, 1, most: 1.5));
+        Assert.Equal([true, true, true, false], Backtest.Scaled(rows, 0.8).ToList().Select(r => r.Covered));
+    }
+
+    [Fact]
+    public void A_learnt_safety_stock_is_the_quantile_less_the_forecast()
+    {
+        // Twenty items ordered 6 a week for 30 weeks, then 6 each; one week's lead time.
+        DemandLine[] lines =
+        [
+            .. Enumerable.Range(0, 20).SelectMany(i => Enumerable.Range(0, 30).Select(ago => new DemandLine($"i{i}", "1", Monday.AddDays(-7 * ago), 4 + (i + ago) % 5))),
+            .. Enumerable.Range(0, 20).Select(i => new DemandLine($"i{i}", "1", Monday.AddDays(7), 6)),
+        ];
+        BacktestData data = new(
+            lines.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Enumerable.Range(0, 20).Select(i => new ItemCost($"i{i}", 10)).AsPolarsQueryable(),
+            Enumerable.Range(0, 20).Select(i => new WarehouseItem($"i{i}", "1", 7, 0)).AsPolarsQueryable());
+        IQueryable<DemandClass> classes = Enumerable.Range(0, 20).Select(i => Steady($"i{i}")).AsPolarsQueryable();
+        LeadQuantile[] quantiles = [.. Enumerable.Range(0, 20).Select(i => new LeadQuantile($"i{i}", "1", 1, 0.9, i == 0 ? 1 : 9))];
+        BacktestSettings learnt = new() { LearntSafety = new() };
+
+        IQueryable<BacktestRow> query = Backtest.At(data, classes, Cut, End, learnt, quantiles: quantiles.AsPolarsQueryable());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        List<BacktestRow> rows = query.ToList();
+
+        BacktestRow first = rows.Single(r => r.ITEMNUM == "i0"), other = rows.Single(r => r.ITEMNUM == "i1");
+        Assert.Equal(0, first.SafetyStock); // the quantile under the forecast: none
+        Assert.Equal(9 - other.Forecast, other.SafetyStock, 9);
+        Assert.Throws<ArgumentException>(() => Backtest.At(data, classes, Cut, End, learnt)); // no quantiles given
+        using DataFrame run = Backtest.Run(data, [Cut], End, learnt); // the forest trained at the cut
+        Assert.Equal(20, run.Height);
+    }
 }

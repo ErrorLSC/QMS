@@ -50,9 +50,13 @@ public sealed record MlParams
 /// <param name="Idle">The weeks since the last with demand (0: the origin's own); <paramref name="Age"/> if none.</param>
 /// <param name="Size">The mean demand of the weeks with demand; 0 if none.</param>
 /// <param name="Weighted">The weighted mean of the weeks, as the "Weighted Mean" forecast but uncapped.</param>
+/// <param name="Horizon">The weeks the label is the mean of.</param>
 public sealed record MlSample(
     string ITEMNUM, string Warehouse, int Back, double Sum1, double Sum4, double Sum13, double Sum26, long Busy13, long Busy52, long Age,
-    long Idle, double Size, double Weighted, double Cost, double? Label);
+    long Idle, double Size, double Weighted, double Cost, long Horizon, double? Label);
+
+/// <summary>The weeks over which an item's samples are labelled: its lead time, for <see cref="MlSafety"/>.</summary>
+public sealed record SampleHorizon(string ITEMNUM, string Warehouse, int Weeks);
 
 /// <summary>
 /// A feature's importance: how much the root mean squared error and the mean absolute error rise with its values shuffled
@@ -108,19 +112,32 @@ public static class MlForecast
     /// the item had its first order by then, with the label wherever the weeks after the origin are known.
     /// </summary>
     public static IQueryable<MlSample> Samples(
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly cut, MlParams? settings = null)
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly cut, MlParams? settings = null) =>
+        Samples(lines, replacements, costs, Array.Empty<SampleHorizon>().AsPolarsQueryable(), cut, settings);
+
+    /// <summary>
+    /// The samples of <see cref="Samples(IQueryable{DemandLine}, IQueryable{Replacement}, IQueryable{ItemCost}, DateOnly, MlParams?)"/>,
+    /// labelled over each item's own <paramref name="horizons"/> (its lead time) where it has one, else over
+    /// <see cref="MlParams.LabelWeeks"/>: the mean weekly demand of those weeks, known where they all are.
+    /// </summary>
+    public static IQueryable<MlSample> Samples(
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, IQueryable<SampleHorizon> horizons,
+        DateOnly cut, MlParams? settings = null)
     {
         MlParams p = settings ?? new();
-        int h = p.LabelWeeks;
+        int labelWeeks = p.LabelWeeks;
         double decay = p.DecayFactor;
         IQueryable<Origin> origins = Enumerable.Range(0, p.MaxOrigins + 1).Select(b => new Origin(b)).AsPolarsQueryable();
 
         var seen =
             from w in WeeklyDemand.Of(lines, replacements, cut)
+            join z in horizons on new { w.ITEMNUM, w.Warehouse } equals new { z.ITEMNUM, z.Warehouse } into found
+            from z in found.DefaultIfEmpty()
+            let h = z == null ? labelWeeks : z.Weeks
             from o in origins
             where w.WeeksAgo >= o.Back - h
             // Weeks before the origin's week: 0 its own; below 0 those after it.
-            select new { w.ITEMNUM, w.Warehouse, o.Back, Ago = w.WeeksAgo - o.Back, w.Quantity };
+            select new { w.ITEMNUM, w.Warehouse, o.Back, Ago = w.WeeksAgo - o.Back, w.Quantity, H = h };
 
         var samples =
             from s in seen
@@ -143,6 +160,7 @@ public static class MlForecast
                 Size = g.Where(s => s.Ago >= 0 && s.Quantity > 0).Average(s => (double?)s.Quantity) ?? 0,
                 Weighted = g.Where(s => s.Ago >= 0).Sum(s => s.Quantity * Math.Pow(decay, s.Ago)) / g.Where(s => s.Ago >= 0).Sum(s => Math.Pow(decay, s.Ago)),
                 Known = g.Count(s => s.Ago < 0),
+                H = g.Max(s => s.H),
                 After = after.Sum(s => s.Quantity),
             };
 
@@ -155,7 +173,8 @@ public static class MlForecast
             select new MlSample(
                 s.ITEMNUM, s.Warehouse, s.Back, s.Sum1, s.Sum4, s.Sum13, s.Sum26, s.Busy13, s.Busy52, s.Age, s.Idle, s.Size, s.Weighted,
                 c == null ? 0 : c.ISCST ?? 0,
-                s.Back >= h && s.Known == h ? Math.Max(s.After, 0) / h : null);
+                s.H,
+                s.Back >= s.H && s.Known == s.H ? Math.Max(s.After, 0) / s.H : null);
     }
 
     /// <summary>

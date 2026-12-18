@@ -28,6 +28,15 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     /// </summary>
     public bool ColdStartZero { get; init; }
 
+    /// <summary>The safety stock of the formula (<see cref="SafetyStock"/>) times this.</summary>
+    public double SafetyScale { get; init; } = 1;
+
+    /// <summary>
+    /// Where set, the safety stock is learnt (<see cref="MlSafety"/>, with these settings) in place of the formula's: the
+    /// quantile of the demand over the lead time at the item's service level, less the forecast over it, 0 at least.
+    /// </summary>
+    public MlSafetyParams? LearntSafety { get; init; }
+
     /// <summary>The settings of <see cref="MlForecast"/>, where it is the <see cref="ForecastMethod"/>; null for the defaults.</summary>
     public MlParams? Ml { get; init; }
 
@@ -78,15 +87,21 @@ public static class Backtest
     /// Where the <see cref="BacktestSettings.ForecastMethod"/> is <see cref="MlForecast.Method"/>: its forecast at the cut
     /// (<see cref="MlForecast.Weeks"/>), which the caller trains, keeps and disposes; <see cref="Run"/> does.
     /// </param>
-    /// <exception cref="ArgumentException">The cut is not a Sunday, or the learnt forecast is missing or not asked for.</exception>
+    /// <param name="quantiles">
+    /// Where <see cref="BacktestSettings.LearntSafety"/> is set: the learnt quantiles at the cut (<see cref="MlSafety.Quantiles"/>),
+    /// which the caller trains, keeps and disposes; <see cref="Run"/> does.
+    /// </param>
+    /// <exception cref="ArgumentException">The cut is not a Sunday, or a learnt forecast or safety stock is missing or not asked for.</exception>
     public static IQueryable<BacktestRow> At(
         BacktestData data, IQueryable<DemandClass> classes, DateOnly cut, DateOnly dataEnd, BacktestSettings? settings = null,
-        IQueryable<ForecastWeek>? learnt = null)
+        IQueryable<ForecastWeek>? learnt = null, IQueryable<LeadQuantile>? quantiles = null)
     {
         if (cut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {cut} is a {cut.DayOfWeek}.", nameof(cut));
         BacktestSettings p = settings ?? new();
         if ((p.ForecastMethod == MlForecast.Method) != (learnt != null))
             throw new ArgumentException($"The learnt forecast goes with the forecast method {MlForecast.Method} and only with it.", nameof(learnt));
+        if ((p.LearntSafety != null) != (quantiles != null))
+            throw new ArgumentException("The learnt quantiles go with the learnt safety stock and only with it.", nameof(quantiles));
         if (p.MethodsByType?.Values.Contains(MlForecast.Method) == true)
             throw new ArgumentException($"{MlForecast.Method} forecasts every item or none: give it as the forecast method.", nameof(settings));
         DateOnly week = WeeklyDemand.MondayOf(cut), naiveFrom = week.AddDays(-7 * (p.NaiveWeeks - 1));
@@ -94,6 +109,8 @@ public static class Backtest
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
         int naiveWeeks = p.NaiveWeeks;
         bool coldZero = p.ColdStartZero;
+        double scale = p.SafetyScale;
+        IQueryable<LeadQuantile> learntStock = quantiles ?? Array.Empty<LeadQuantile>().AsPolarsQueryable();
 
         var leads =
             from c in classes
@@ -150,10 +167,14 @@ public static class Backtest
             from m in happened.DefaultIfEmpty()
             join s in safeties on new { c.ITEMNUM, c.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into safe
             from s in safe.DefaultIfEmpty()
+            join q in learntStock on new { c.ITEMNUM, c.Warehouse } equals new { q.ITEMNUM, q.Warehouse } into quantile
+            from q in quantile.DefaultIfEmpty()
             let cold = coldZero && (c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive")
             let within = f == null || cold ? 0 : f.Within
             let actual = m == null ? 0 : m.Actual
-            let stock = s == null ? 0 : s.DynamicSafetyStock
+            let stock = s == null || s.RecommendedServiceLevel == null ? (s == null ? 0 : s.DynamicSafetyStock * scale)
+                : q != null ? Math.Max(0, q.Quantity - within)
+                : s.DynamicSafetyStock * scale
             orderby c.ITEMNUM, c.Warehouse
             select new BacktestRow(
                 cut,
@@ -180,14 +201,14 @@ public static class Backtest
             {
                 using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut, settings?.Classifier).ToDataFrame();
                 IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
-                if (settings?.ForecastMethod != MlForecast.Method)
-                {
-                    parts.Add(At(data, classified, cut, dataEnd, settings).ToDataFrame());
-                    continue;
-                }
-                IQueryable<DemandKind> kinds = classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, MlForecast.Method, "Active"));
-                using DataFrame learnt = MlForecast.Weeks(data.Lines, data.Replacements, data.Costs, kinds, cut, settings.Ml);
-                parts.Add(At(data, classified, cut, dataEnd, settings, learnt.AsQueryable<ForecastWeek>()).ToDataFrame());
+                using DataFrame? learnt = settings?.ForecastMethod != MlForecast.Method ? null
+                    : MlForecast.Weeks(data.Lines, data.Replacements, data.Costs,
+                        classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, MlForecast.Method, "Active")), cut, settings.Ml);
+                using DataFrame? safeties = settings?.LearntSafety == null ? null
+                    : SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItems, cut, settings.Safety, settings.Forecast).ToDataFrame();
+                using DataFrame? quantiles = safeties == null ? null
+                    : MlSafety.Quantiles(data.Lines, data.Replacements, data.Costs, data.WarehouseItems, safeties.AsQueryable<ItemSafety>(), cut, settings!.LearntSafety);
+                parts.Add(At(data, classified, cut, dataEnd, settings, learnt?.AsQueryable<ForecastWeek>(), quantiles?.AsQueryable<LeadQuantile>()).ToDataFrame());
             }
             return DataFrame.Concat(parts);
         }
@@ -217,6 +238,31 @@ public static class Backtest
             // Service levels have four places: in hundredths, 0.85 is 85 and not 84.999….
             let band = Math.Floor(Math.Round(r.ServiceLevel!.Value * 10_000) / 100) / 100
             select new Grouped(band.ToString("0.00"), r)).OrderBy(s => s.Group)];
+
+    /// <summary>
+    /// The least scale of the safety stock, by steps of <paramref name="step"/> up to <paramref name="most"/>, at which the
+    /// items with one are covered at least as often as <paramref name="aim"/>, by default the service level they aim at on
+    /// average; null if none is.
+    /// </summary>
+    /// <remarks>To be fitted on some cuts and judged on others: fitted and judged on the same, it meets the aim by construction.</remarks>
+    public static double? ScaleFor(IQueryable<BacktestRow> rows, double? aim = null, double step = 0.05, double most = 5)
+    {
+        IQueryable<BacktestRow> stocked = rows.Where(r => r.ServiceLevel != null);
+        double goal = aim ?? stocked.Average(r => r.ServiceLevel) ?? 0;
+        for (int i = 0; i * step <= most + 1e-9; i++)
+        {
+            double k = Math.Round(i * step, 6);
+            double covered = stocked.Average(r => (double?)(r.Actual <= r.Forecast + k * r.SafetyStock ? 1 : 0)) ?? 0;
+            if (covered >= goal) return k;
+        }
+        return null;
+    }
+
+    /// <summary><paramref name="rows"/> with their safety stock times <paramref name="scale"/>, and covered by it or not.</summary>
+    public static IQueryable<BacktestRow> Scaled(IQueryable<BacktestRow> rows, double scale) =>
+        rows.Select(r => new BacktestRow(
+            r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
+            r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale));
 
     /// <summary>The items measured at each cut.</summary>
     public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>
