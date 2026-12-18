@@ -23,9 +23,8 @@ public sealed record BacktestData(
     {
         if (LeadTimeChanges == null) return WarehouseItems;
         DateTime after = cut.AddDays(1).ToDateTime(TimeOnly.MinValue);
-        // An as-of join reads the right side in its order: unsorted, it matches the wrong change without a word.
         return WarehouseItems.JoinAsOf(
-            LeadTimeChanges.OrderBy(c => c.CHANGE_DATE), w => after, c => c.CHANGE_DATE, w => new { w.ITEMNUM, w.Warehouse }, c => new { c.ITEMNUM, c.Warehouse },
+            LeadTimeChanges, w => after, c => c.CHANGE_DATE, w => new { w.ITEMNUM, w.Warehouse }, c => new { c.ITEMNUM, c.Warehouse },
             (w, c) => new WarehouseItem(w.ITEMNUM, w.Warehouse, c == null ? w.WLEAD : c.WLEAD, w.WSAFE), strategy: AsofStrategy.Forward);
     }
 }
