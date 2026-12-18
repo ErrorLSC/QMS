@@ -65,6 +65,18 @@ public sealed class SmartMrpTests
     }
 
     [Fact]
+    public void The_piece_an_order_is_rounded_up_by_flies_with_the_bridge_not_by_sea_alone()
+    {
+        // 20.9 of safety stock, 30 available, 9.8 coming in the 7th week (after the bridge's weeks): by the 6th week the
+        // stock would be 20.9 short, 21 fly; the order is 40 + 20.9 - 30 - 9.8 = 21.1, 22 whole pieces. The 22nd is only
+        // the rounding up: it flies too, rather than alone by sea.
+        EtaRow late = new("a", "1", "p", "1", "main", "Vessel", 9.8, new(2025, 9, 2), Etas.WeekOf(new(2025, 9, 2)), Etas.Shipped, "N", null, null, 0, null, "False");
+        Assert.Equal(["Bridge Courier 22 2025-07-31 Y 22100"], Plan(30, 20.9, etas: [late], onOrder: 9.8));
+        // A whole piece wanted later still goes by sea: 21.1 + 1 wanted, 23, of which 21 fly and 2 by sea.
+        Assert.Equal(["Bridge Courier 21 2025-07-31 Y 21100", "Sea Vessel 2 2025-09-06 N 140"], Plan(30, 20.9, etas: [late with { InTransitQty = 8.8 }], onOrder: 8.8));
+    }
+
+    [Fact]
     public void Without_a_sea_route_the_other_takes_all()
     {
         // Planned by the courier's 13 days, 2 weeks: 10 and 20 less 30, nothing; with 25, 5.

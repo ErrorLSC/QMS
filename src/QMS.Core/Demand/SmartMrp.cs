@@ -52,7 +52,8 @@ public static class SmartMrp
     /// The stock is projected week by week from what is available, the ETAs (an overdue one this week) and the forecast.
     /// Where the sea route's order comes after the week the stock falls below the safety stock, the most it falls short
     /// until the sea comes flies by the other route (<see cref="Bridge"/>), the MOQ at least, as part of the order, and
-    /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. Goods that may never fly
+    /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. A rest that is only the order's
+    /// rounding up to a whole piece flies with the bridge, not by sea alone. Goods that may never fly
     /// (<see cref="Cargo.NeverFly"/>, too long for air) go all by sea. So the sea carries what it can, and
     /// what follows is back on its rhythm. Planned by the sea, the order comes earlier than by IWI's lead time, which most
     /// items have shorter than the sea's.
@@ -173,8 +174,12 @@ public static class SmartMrp
             from s in fell.DefaultIfEmpty()
             let shortfall = s == null || s.Short <= 0 ? 0 : (long)Math.Ceiling(s.Short)
             let least = useMoq ? Math.Max(w.o.MOQ, minMoq) : 1
-            let bridge = shortfall == 0 ? 0 : w.o.RecommendedQty > 0 ? Math.Min(Math.Max(shortfall, least), w.o.RecommendedQty) : Math.Max(shortfall, least)
-            select new { w.o, w.x, w.Need, Bridge = bridge, Rest = Math.Max(w.o.RecommendedQty - bridge, 0) };
+            let flown = shortfall == 0 ? 0 : w.o.RecommendedQty > 0 ? Math.Min(Math.Max(shortfall, least), w.o.RecommendedQty) : Math.Max(shortfall, least)
+            let rest = Math.Max(w.o.RecommendedQty - flown, 0)
+            // What is left for the sea only because the order was rounded up to a whole piece (the flight covers the
+            // requirement but a fraction) flies with it: a piece by air costs less than a sea shipment of its own.
+            let fraction = flown > 0 && rest == 1 && w.o.NetRequirement - flown < 1 - Mrp.PieceDust
+            select new { w.o, w.x, w.Need, Bridge = fraction ? flown + rest : flown, Rest = fraction ? 0 : rest };
 
         var lines =
             (from s in split
