@@ -1,4 +1,5 @@
 using System.Globalization;
+using QMS.Core.Demand;
 using QMS.Core.Fcl;
 using Tomlyn;
 using Tomlyn.Model;
@@ -22,6 +23,33 @@ public sealed record CargoConfig(
     }
 }
 
+/// <summary>
+/// [safety]: the safety stock's scale, its service levels, and the formula each demand type takes
+/// ([safety.methods_by_type], which replaces the default whole: an empty one leaves each type its own).
+/// </summary>
+public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double? MaxServiceLevel, IReadOnlyDictionary<string, string>? MethodsByType)
+{
+    public SafetyParams ToParams()
+    {
+        SafetyParams d = new();
+        SafetyParams p = d with
+        {
+            Scale = Scale ?? d.Scale,
+            MinServiceLevel = MinServiceLevel ?? d.MinServiceLevel,
+            MaxServiceLevel = MaxServiceLevel ?? d.MaxServiceLevel,
+            MethodsByType = MethodsByType ?? d.MethodsByType,
+        };
+        if (p.Scale <= 0) throw new InvalidDataException($"safety.scale must be above 0, not {p.Scale}.");
+        if (!(p.MinServiceLevel > 0 && p.MinServiceLevel <= p.MaxServiceLevel && p.MaxServiceLevel < 1))
+            throw new InvalidDataException($"The service levels must satisfy 0 < min ≤ max < 1, not {p.MinServiceLevel} and {p.MaxServiceLevel}.");
+        string[] unknown = [.. p.MethodsByType.SelectMany(m => new[] { m.Key, m.Value }).Where(n => !SafetyStock.Formulas.Contains(n)).Distinct()];
+        if (unknown.Length > 0)
+            throw new InvalidDataException(
+                $"safety.methods_by_type names {string.Join(", ", unknown.Select(n => $"\"{n}\""))}; the types with a formula: {string.Join(", ", SafetyStock.Formulas.Select(n => $"\"{n}\""))}.");
+        return p;
+    }
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -37,8 +65,11 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// command's option wins over the file, the file over the code's default. A section or key the file does not know is an
 /// error, so that a typo is not quietly ignored.
 /// </summary>
-public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null)
+public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null)
 {
+    /// <summary>The safety stock's settings of the file; without [safety], the code's defaults.</summary>
+    public SafetyParams SafetyParams => Safety?.ToParams() ?? new();
+
     /// <summary>The cargo rules of the file; without [cargo], nothing is consolidated and nothing barred from flying.</summary>
     public CargoRules CargoRules => Cargo?.ToRules() ?? QMS.Core.Fcl.CargoRules.None;
 
@@ -59,7 +90,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo");
+        Known(root, "", "consolidation", "holding", "cargo", "safety");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -80,7 +111,17 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
                 Texts(g, "consolidated_lines"), Texts(g, "never_fly_groups"), Text(g, "never_fly_word"), Number(g, "gross_factor"), Number(g, "never_fly_density"),
                 Number(g, "consolidated_density"), Number(g, "other_density"));
         }
-        return new(consolidation, holding, source, cargo);
+        SafetyConfig? safety = null;
+        if (Table(root, "safety") is TomlTable f)
+        {
+            Known(f, "safety.", "scale", "min_service_level", "max_service_level", "methods_by_type");
+            IReadOnlyDictionary<string, string>? methods = null;
+            if (Table(f, "methods_by_type") is TomlTable m)
+                methods = m.ToDictionary(x => x.Key, x => x.Value as string ?? throw new InvalidDataException($"safety.methods_by_type.\"{x.Key}\" must be text."));
+            safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods);
+            safety.ToParams(); // checked as the file is read
+        }
+        return new(consolidation, holding, source, cargo, safety);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

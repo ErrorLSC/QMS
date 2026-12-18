@@ -45,6 +45,9 @@ public sealed record SafetyParams
 
 public static class SafetyStock
 {
+    /// <summary>The demand types that have a formula of their own: the methods <see cref="SafetyParams.MethodsByType"/> may name.</summary>
+    public static readonly IReadOnlyList<string> Formulas = ["Steady Demand", "Seasonal Demand", "Trended Demand", "Intermittent Demand", "Burst Demand"];
+
     private sealed record ServiceZ(int Key, double Z);
 
     private sealed record TypeMethod(string DemandType, string Method);

@@ -161,7 +161,8 @@ public static class FclSimulation
     public static FclRun Run(
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, CargoRules rules, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
-        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false)
+        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false,
+        SafetyParams? safety = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -184,7 +185,7 @@ public static class FclSimulation
         for (int k = 0; k < cuts.Length; k++)
         {
             progress?.Invoke(cuts[k]);
-            plans[k] = RouteSimulation.Plan(data, cuts[k], simulated);
+            plans[k] = RouteSimulation.Plan(data, cuts[k], simulated, safety);
         }
 
         List<FclOutcome> outcomes = [];

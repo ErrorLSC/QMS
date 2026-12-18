@@ -366,12 +366,14 @@ internal static class MeasureCommands
         Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
         Option<bool> scaleSafety = new("--scale-safety") { Description = "safety stock for each policy's planning lead time (× √ of its weeks over IWI's)" };
+        Option<FileInfo?> config = Cli.Config();
         Command command = new("simulate", "Plays the weeks again with each shipping policy (quickest, sea, sea first) against the demand that came.")
         {
-            database, first, last, scaleSafety,
+            database, first, last, scaleSafety, config,
         };
         command.SetAction(parsed =>
         {
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             FileInfo path = parsed.GetRequiredValue(database);
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             bool scaled = parsed.GetValue(scaleSafety);
@@ -380,7 +382,8 @@ internal static class MeasureCommands
             using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(path));
             var (masters, orderings) = inputs.Routes();
             List<PolicyOutcome> outcomes = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
-                RouteSimulation.Run(inputs.Data, masters, orderings, firstCut, dataEnd, warmup, cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), scaleSafety: scaled));
+                RouteSimulation.Run(inputs.Data, masters, orderings, firstCut, dataEnd, warmup, cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), scaleSafety: scaled,
+                    safety: file.SafetyParams));
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] items with a sea route and another; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up.");
             Cli.Note("Forecast: forecast at some cut; on demand: never, ordered as customers order. Lead times and freight are today's tables'; "
                 + "orders arrive at the 60th percentile. " + (scaled ? "Safety stock for each policy's planning lead time." : "Safety stock for IWI's lead time."));
@@ -467,7 +470,7 @@ internal static class MeasureCommands
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety)));
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."

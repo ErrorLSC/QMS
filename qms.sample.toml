@@ -36,3 +36,18 @@ gross_factor = 1.15
 never_fly_density = 1400
 consolidated_density = 2000
 other_density = 250
+
+[safety]
+# The safety stock of the formula times this: what the backtest found the formula short of the service level aimed at
+# (`qms backtest ... --compare safety`).
+scale = 1.2
+# The service level an item aims at rises from the least to the most with the variability of its demand and its lead
+# time, and falls with its cost.
+min_service_level = 0.85
+max_service_level = 0.95
+
+# The formula each demand type takes in place of its own; it replaces the default whole (an empty table leaves each type
+# its own). The types with a formula: "Steady Demand", "Seasonal Demand", "Trended Demand", "Intermittent Demand",
+# "Burst Demand".
+[safety.methods_by_type]
+"Trended Demand" = "Steady Demand"

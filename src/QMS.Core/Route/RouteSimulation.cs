@@ -91,7 +91,7 @@ public static class RouteSimulation
     /// <param name="progress">Told each cut as it is planned.</param>
     public static List<PolicyOutcome> Run(
         BacktestData data, RouteMasters masters, IQueryable<WarehouseOrdering> orderings, DateOnly firstCut, DateOnly dataEnd, int warmup = 13,
-        Action<DateOnly>? progress = null, bool scaleSafety = false)
+        Action<DateOnly>? progress = null, bool scaleSafety = false, SafetyParams? safety = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -116,7 +116,7 @@ public static class RouteSimulation
         for (int k = 0; k < cuts.Length; k++)
         {
             progress?.Invoke(cuts[k]);
-            plans[k] = Plan(data, cuts[k], simulated);
+            plans[k] = Plan(data, cuts[k], simulated, safety);
         }
 
         // Items forecast at some cut, and those ordered only as customers order (never forecast).
@@ -130,13 +130,13 @@ public static class RouteSimulation
         ];
     }
 
-    internal static Dictionary<(string, string), WeekPlan> Plan(BacktestData data, DateOnly cut, HashSet<(string, string)> items)
+    internal static Dictionary<(string, string), WeekPlan> Plan(BacktestData data, DateOnly cut, HashSet<(string, string)> items, SafetyParams? settings = null)
     {
         using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut).ToDataFrame();
         IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
         IQueryable<DemandKind> kinds = classified.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel));
         using DataFrame forecast = DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut).ToDataFrame();
-        using DataFrame safety = SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItems, cut).ToDataFrame();
+        using DataFrame safety = SafetyStock.Of(data.Lines, data.Replacements, classified, data.Costs, data.WarehouseItems, cut, settings).ToDataFrame();
 
         Dictionary<(string, string), double> safeties = [];
         foreach (ItemSafety s in safety.AsQueryable<ItemSafety>().ToList())

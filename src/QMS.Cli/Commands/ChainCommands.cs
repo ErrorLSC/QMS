@@ -25,9 +25,9 @@ internal static class ChainCommands
             var (added, changed) = ForecastTable.Update(db, asOf);
             return [new Written(ForecastTable.Name, null, added, changed, null)];
         }),
-        new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf, _) =>
+        new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf, config) =>
         {
-            var (added, changed) = SafetyTable.Update(db, asOf);
+            var (added, changed) = SafetyTable.Update(db, asOf, config.SafetyParams);
             return [new Written(SafetyTable.Name, null, added, changed, null)];
         }),
         new("leadtime", "Measures lead times from the deliveries: transport, prepare, modes, preferences, behaviour, freight (six tables).", (db, asOf, _) =>

@@ -1,4 +1,5 @@
 using QMS.Cli;
+using QMS.Core.Demand;
 using QMS.Core.Fcl;
 
 namespace QMS.Tests;
@@ -54,6 +55,30 @@ public sealed class QmsConfigTests
         Assert.Contains("consolidation.box_prize", unknownKey.Message);
         Assert.Contains("consolidate", unknownSection.Message);
         Assert.Contains("horizon", wrongType.Message);
+    }
+
+    [Fact]
+    public void The_samples_safety_is_the_codes_default()
+    {
+        SafetyParams sample = QmsConfig.Parse(Sample).SafetyParams, code = new();
+
+        Assert.Equal((code.Scale, code.MinServiceLevel, code.MaxServiceLevel), (sample.Scale, sample.MinServiceLevel, sample.MaxServiceLevel));
+        Assert.Equal(code.MethodsByType, sample.MethodsByType);
+        Assert.Equal(code with { MethodsByType = sample.MethodsByType }, sample);
+    }
+
+    [Fact]
+    public void Safety_methods_replace_the_default_whole_and_are_checked()
+    {
+        SafetyParams own = QmsConfig.Parse("[safety]\nscale = 1.1\n[safety.methods_by_type]\n").SafetyParams;
+        SafetyParams burst = QmsConfig.Parse("[safety.methods_by_type]\n\"Burst Demand\" = \"Intermittent Demand\"\n").SafetyParams;
+
+        Assert.Equal((1.1, 0), (own.Scale, own.MethodsByType.Count));
+        Assert.Equal(new Dictionary<string, string> { ["Burst Demand"] = "Intermittent Demand" }, burst.MethodsByType);
+        Assert.Equal(1.2, burst.Scale);
+        Assert.Contains("\"Trend\"", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety.methods_by_type]\n\"Trend\" = \"Steady Demand\"\n")).Message);
+        Assert.Contains("0 < min ≤ max < 1", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nmin_service_level = 0.97\n")).Message);
+        Assert.Contains("scale", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nscale = 0\n")).Message);
     }
 
     [Fact]
