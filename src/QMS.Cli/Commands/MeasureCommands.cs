@@ -2,15 +2,16 @@ using System.CommandLine;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.Route;
 using Spectre.Console;
 
 namespace QMS.Cli.Commands;
 
-/// <summary>The commands that measure and write nothing: the backtest, the learnt forecast's features, the shipping simulation.</summary>
+/// <summary>The commands that measure and write nothing: the backtest, the learnt forecast's features, the shipping and container simulations.</summary>
 internal static class MeasureCommands
 {
-    public static IEnumerable<Command> All() => [BacktestCommand(), Explain(), Simulate()];
+    public static IEnumerable<Command> All() => [BacktestCommand(), Explain(), Simulate(), Fcl()];
 
     private static Command BacktestCommand()
     {
@@ -395,6 +396,76 @@ internal static class MeasureCommands
                         $"{o.OnHandUnitWeeks / Math.Max(o.Weeks, 1):N0}", $"{o.SeaShipments:N0}", $"{o.FastShipments:N0}", $"{o.SeaShare:P0}",
                         $"{o.FreightPerKg:N0}", $"{o.FreightBase:N0}", $"{o.UnknownFreight:N0}");
                 if (group.Key != outcomes[^1].Group) table.AddEmptyRow();
+            }
+            AnsiConsole.Write(table);
+            return 0;
+        });
+        return command;
+    }
+
+    private static Command Fcl()
+    {
+        Argument<FileInfo> database = Cli.Database();
+        Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
+        Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
+        Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
+        Option<double[]> factors = new("--box-factors")
+        {
+            Description = "box prices to try, as multiples of each lane's LCL charge for 7.5 t",
+            HelpName = "x",
+            AllowMultipleArgumentsPerToken = true,
+            DefaultValueFactory = _ => [0.5, 1.0, 1.5, 2.2],
+        };
+        Option<int> horizon = new("--horizon") { Description = "weeks the consolidation looks ahead", DefaultValueFactory = _ => 8 };
+        Option<double> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand", DefaultValueFactory = _ => 300 };
+        Option<double> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value", DefaultValueFactory = _ => 0.05 };
+        Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): each PO line alone, a vendor's week pooled, or consolidated into 20GP boxes.")
+        {
+            database, first, last, hub, factors, horizon, storage, capital,
+        };
+        command.SetAction(parsed =>
+        {
+            FileInfo path = parsed.GetRequiredValue(database);
+            DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
+            string? through = parsed.GetValue(hub);
+            double[] boxFactors = parsed.GetValue(factors) ?? [1.0];
+            Holding holding = new(parsed.GetValue(storage), parsed.GetValue(capital));
+            const int warmup = 13;
+            Cli.Title("qms fcl", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(through == null ? "" : ", all through " + through)}");
+            using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(path));
+            var (masters, orderings) = inputs.Routes();
+            Dictionary<string, Lane> lanes = FclSimulation.Lanes(inputs.PortFreight(dataEnd));
+            if (through != null && !lanes.ContainsKey(through))
+            {
+                AnsiConsole.MarkupLine($"[red]No sea charges fitted for {Markup.Escape(through)}.[/]");
+                return 1;
+            }
+            Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Box (x1)", "Breakeven");
+            foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))
+                rates.AddRow(Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.BoxPrice:N0}", "7.5 t");
+            AnsiConsole.Write(rates);
+
+            FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
+                FclSimulation.Run(inputs.Data, masters, inputs.Goods(), orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through));
+            List<FclOutcome> outcomes = run.Outcomes;
+            int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
+            AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."
+                + (through == null ? "" : $" {foreign:N0} have no sea route of {Markup.Escape(through)}'s and keep their own route's lead time."));
+            Cli.Note($"Holding: {holding.StoragePerM3Week:N0} yen a m³ a week and {holding.CapitalPerYear:P0} a year of the value on hand. "
+                + "Freight of the orders placed in the weeks measured, wherever they arrive.");
+            Table table = Cli.Table(null, "Box", "Policy", "Fill", "Lines", "Shipments", "Boxes", "t", "Freight", "Yen/kg", "Holding", "Total", "End stock", "Unproven");
+            foreach (var group in outcomes.GroupBy(o => o.BoxFactor))
+            {
+                double best = group.Min(o => o.Cost);
+                foreach (FclOutcome o in group)
+                    table.AddRow(
+                        o == group.First() ? $"[bold]x{o.BoxFactor:0.##}[/]"
+                            + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "", o.Policy.ToString(), $"{o.FillRate:P1}", $"{o.Lines:N0}", $"{o.Shipments:N0}",
+                        $"{o.Boxes:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.HoldingCost:N0}",
+                        o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",
+                        o.NotProven == 0 ? "" : $"[yellow]{o.NotProven:N0}[/]");
+                if (group.Key != outcomes[^1].BoxFactor) table.AddEmptyRow();
             }
             AnsiConsole.Write(table);
             return 0;

@@ -138,7 +138,7 @@ public static class RouteSimulation
         ];
     }
 
-    private static Dictionary<(string, string), WeekPlan> Plan(BacktestData data, DateOnly cut, HashSet<(string, string)> items)
+    internal static Dictionary<(string, string), WeekPlan> Plan(BacktestData data, DateOnly cut, HashSet<(string, string)> items)
     {
         using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut).ToDataFrame();
         IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
@@ -214,10 +214,10 @@ public static class RouteSimulation
         plan with { Safety = plan.Safety * Math.Sqrt((double)WeeksOf(policy == ShipPolicy.Fast ? item.FastLead : item.SeaLead) / WeeksOf(item.PlanLead)) };
 
     /// <summary>The weeks a lead time of <paramref name="days"/> from a cut takes: the week its order arrives is the last.</summary>
-    private static int WeeksOf(long days) => (int)Math.Max((days + 6) / 7, 1);
+    internal static int WeeksOf(long days) => (int)Math.Max((days + 6) / 7, 1);
 
     /// <summary>The forecast of steps <paramref name="from"/> to <paramref name="to"/>, the last week again beyond the forecast, as MRP counts it.</summary>
-    private static double Over(double[] forecast, int from, int to)
+    internal static double Over(double[] forecast, int from, int to)
     {
         double sum = 0;
         for (int s = from; s <= to; s++) sum += forecast.Length == 0 ? 0 : forecast[Math.Min(s, forecast.Length) - 1];

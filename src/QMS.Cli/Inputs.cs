@@ -38,6 +38,17 @@ internal sealed class Inputs : IDisposable
             Data.WarehouseItems),
          Read("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE, MOQ, WLOTS FROM IWI").AsQueryable<WarehouseOrdering>());
 
+    /// <summary>The items' goods, for their weight and volume as freight.</summary>
+    public IQueryable<QMS.Core.Fcl.ItemGoods> Goods() =>
+        Read("SELECT ITEMNUM, CXPPLC, PGC, IDESC, NETWEIGHT_KG, ISCST FROM IIM").AsQueryable<QMS.Core.Fcl.ItemGoods>();
+
+    /// <summary>Each vendor's freight fits as of <paramref name="asOf"/>, every warehouse taken as one port.</summary>
+    public IQueryable<FreightFit> PortFreight(DateOnly asOf) =>
+        FreightCharges.Of(
+            Read($"SELECT * REPLACE ('{QMS.Core.Fcl.FclSimulation.Port}' AS Warehouse) FROM PO_FREIGHT_CHARGE WHERE Warehouse IS NOT NULL").AsQueryable<FreightInvoice>(),
+            Read("SELECT * FROM MULTICURRENCY").AsQueryable<CurrencyRate>(),
+            Read("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER").AsQueryable<VendorGlobalCode>(), asOf);
+
     private DataFrame Read(string sql)
     {
         DataFrame frame = _database.Query(sql);
