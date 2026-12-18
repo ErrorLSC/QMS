@@ -69,17 +69,9 @@ public static class RouteSimulation
     /// <summary>The items with a sea route and another, by <see cref="Routes.Candidates"/>.</summary>
     public static IQueryable<SimItem> Items(IQueryable<ItemPlace> places, RouteMasters masters, IQueryable<WarehouseOrdering> orderings)
     {
-        var candidates =
-            from c in Routes.Candidates(places, masters)
-            let sea = c.TransportMode == TransportModes.Vessel
-            let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
-            // Sea: cheapest a piece (known first), then quicker. Otherwise: quicker, then cheaper.
-            let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
-            let order = (sea ? cost + "|" + c.LeadDays.ToString("D5") : c.LeadDays.ToString("D5") + "|" + cost) + "|" + (c.Main ? "0" : "1") + "|" + c.VendorCode + "|" + c.TransportMode
-            select new { c, Sea = sea, Best = order.Rank(RankMethod.Ordinal).Over(new { c.ITEMNUM, c.Warehouse, Sea = sea }) == 1 };
-
-        var seas = candidates.Where(x => x.Sea && x.Best).Select(x => x.c);
-        var fasts = candidates.Where(x => !x.Sea && x.Best).Select(x => x.c);
+        IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(places, masters));
+        var seas = ranked.Where(x => x.Sea && x.Best).Select(x => x.Route);
+        var fasts = ranked.Where(x => !x.Sea && x.Best).Select(x => x.Route);
 
         return
             from s in seas

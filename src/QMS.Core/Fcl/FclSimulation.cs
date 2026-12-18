@@ -95,35 +95,30 @@ public static class FclSimulation
         string? hub = null)
     {
         string first = hub ?? "";
-        var ranked =
-            from c in Routes.Candidates(places, masters)
-            where c.TransportMode == TransportModes.Vessel
-            let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
-            let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
-            let order = (c.VendorCode == first ? "0" : "1") + cost + "|" + c.LeadDays.ToString("D5") + "|" + (c.Main ? "0" : "1") + "|" + c.VendorCode
-            select new { c, Best = order.Rank(RankMethod.Ordinal).Over(new { c.ITEMNUM, c.Warehouse }) == 1 };
+        // Each item's best sea route, the hub's first.
+        IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(places, masters), hub).Where(r => r.Sea);
 
         // An item the hub has no route for comes by the hub's usual lead time to its warehouse: its items' median.
         var hubLeads =
             from r in ranked
-            where r.Best && r.c.VendorCode == first
-            group (double)r.c.LeadDays by r.c.Warehouse into g
+            where r.Best && r.Route.VendorCode == first
+            group (double)r.Route.LeadDays by r.Route.Warehouse into g
             select new { Warehouse = g.Key, Days = g.Quantile(0.5, QuantileMethod.Linear) };
 
         return
             from r in ranked
             where r.Best
-            join h in hubLeads on r.c.Warehouse equals h.Warehouse into led
+            join h in hubLeads on r.Route.Warehouse equals h.Warehouse into led
             from h in led.DefaultIfEmpty()
-            join g in Cargo.Of(goods, rules) on r.c.ITEMNUM equals g.ITEMNUM
+            join g in Cargo.Of(goods, rules) on r.Route.ITEMNUM equals g.ITEMNUM
             where g.Consolidated
-            join o in orderings on new { r.c.ITEMNUM, r.c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
+            join o in orderings on new { r.Route.ITEMNUM, r.Route.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
-            orderby r.c.ITEMNUM, r.c.Warehouse
+            orderby r.Route.ITEMNUM, r.Route.Warehouse
             select new FclItem(
-                r.c.ITEMNUM, r.c.Warehouse, hub ?? r.c.VendorCode,
-                hub == null || r.c.VendorCode == first || h == null || h.Days == null ? r.c.LeadDays : (long)Math.Ceiling(h.Days!.Value), g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
-                r.c.VendorCode);
+                r.Route.ITEMNUM, r.Route.Warehouse, hub ?? r.Route.VendorCode,
+                hub == null || r.Route.VendorCode == first || h == null || h.Days == null ? r.Route.LeadDays : (long)Math.Ceiling(h.Days!.Value), g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
+                r.Route.VendorCode);
     }
 
     /// <summary>

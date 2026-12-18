@@ -24,12 +24,33 @@ public sealed record RouteCandidate(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long PrepareDays, string PrepareSource, long TransportDays, long LeadDays,
     double? BaseCharge, double? CostPerKg, double? Weight, bool Main);
 
+/// <summary>A route, whether it is by sea, and whether it is the best of its kind (by sea, or otherwise) for its item.</summary>
+public sealed record RankedRoute(RouteCandidate Route, bool Sea, bool Best);
+
 public static class Routes
 {
     /// <summary>A vendor an item came from this share of the time, or more, is a candidate.</summary>
     public const double MinConfidence = 0.1;
 
     public const string FromStats = "Stats", FromOtherWarehouse = "OtherWarehouse", FromLeadTime = "WLEAD";
+
+    /// <summary>
+    /// Each route of <paramref name="candidates"/> ranked against the others of its item and kind: by sea, the cheapest a
+    /// piece (those of unknown freight after), then the quicker; otherwise, the quicker, then the cheaper; on a tie, the main
+    /// vendor, then by vendor and mode. A <paramref name="preferred"/> vendor's route comes before all of its kind (a hub).
+    /// </summary>
+    public static IQueryable<RankedRoute> Ranked(IQueryable<RouteCandidate> candidates, string? preferred = null)
+    {
+        string first = preferred ?? "";
+        return
+            from c in candidates
+            let sea = c.TransportMode == TransportModes.Vessel
+            let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
+            let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
+            let order = (c.VendorCode == first ? "0" : "1") + (sea ? cost + "|" + c.LeadDays.ToString("D5") : c.LeadDays.ToString("D5") + "|" + cost)
+                + "|" + (c.Main ? "0" : "1") + "|" + c.VendorCode + "|" + c.TransportMode
+            select new RankedRoute(c, sea, order.Rank(RankMethod.Ordinal).Over(new { c.ITEMNUM, c.Warehouse, Sea = sea }) == 1);
+    }
 
     /// <summary>
     /// The routes of each item to its warehouse: every vendor the item came from (<see cref="MinConfidence"/> of the time
