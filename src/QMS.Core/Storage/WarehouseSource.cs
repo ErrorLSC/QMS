@@ -1,5 +1,4 @@
 using System.Globalization;
-using DuckDB.NET.Data;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.NET.Core.Exceptions;
@@ -7,49 +6,18 @@ using Pl = Polars.CSharp.Polars;
 
 namespace QMS.Core.Storage;
 
-public sealed record ImportedTable(string Name, long Rows, int Columns);
-
 /// <summary>
-/// Copies every table of the warehouse's SQLite database, which is only read, into a new DuckDB file with real types.
-/// Nothing is converted quietly: a value its column's type cannot hold stops the import, and each cell is compared
-/// afterwards. The file appears under its name only when all of that went well. Views are left out: what they compute
+/// Reads the warehouse's SQLite database, which is only opened read-only, each table with real types. Nothing is
+/// converted quietly: a value its column's type cannot hold stops the read. <see cref="LakeImport"/> takes the tables
+/// from here and compares every cell with <see cref="Compare"/> afterwards. Views are left out: what they compute
 /// belongs in Polars.
 /// </summary>
-public static class SqliteImport
+public static class WarehouseSource
 {
     private const string TimestampFormat = "yyyy-MM-dd HH:mm:ss";
 
-    /// <exception cref="IOException"><paramref name="targetPath"/> exists and <paramref name="replace"/> is false.</exception>
-    /// <exception cref="InvalidDataException">A value does not fit its column's type, or a cell differs after the copy.</exception>
-    public static IReadOnlyList<ImportedTable> Run(string sourcePath, string targetPath, bool replace = false)
-    {
-        if (File.Exists(targetPath) && !replace)
-            throw new IOException($"{targetPath} exists: importing would discard what was written to it since.");
-
-        string draft = targetPath + ".importing";
-        DeleteDatabase(draft);
-        try
-        {
-            using SqliteConnection source = Open(sourcePath);
-
-            IReadOnlyList<SourceTable> tables = SourceTable.ReadAll(source);
-            using (var target = new DuckDbAdbc(draft))
-            {
-                foreach (SourceTable table in tables) Copy(source, target, table);
-            }
-
-            ImportedTable[] imported = [.. Verify(source, draft, tables)];
-            File.Move(draft, targetPath, overwrite: true);
-            return imported;
-        }
-        finally
-        {
-            DeleteDatabase(draft);
-        }
-    }
-
     /// <summary>The warehouse's SQLite database, opened read-only.</summary>
-    internal static SqliteConnection Open(string sourcePath)
+    public static SqliteConnection Open(string sourcePath)
     {
         SqliteConnection source = new(new SqliteConnectionStringBuilder
         {
@@ -61,15 +29,8 @@ public static class SqliteImport
         return source;
     }
 
-    private static void Copy(SqliteConnection source, DuckDbAdbc target, SourceTable table)
-    {
-        target.Execute(CreateTable(table));
-        using DataFrame typed = Typed(source, table);
-        if (!typed.IsEmpty) target.Append(table.Name, typed);
-    }
-
     /// <summary>A table's rows in their stored order, each column of its type: what is stored checked first, the types after.</summary>
-    internal static DataFrame Typed(SqliteConnection source, SourceTable table)
+    public static DataFrame Typed(SqliteConnection source, SourceTable table)
     {
         CheckStorage(source, table);
         using DataFrame raw = Read(source, table);
@@ -168,28 +129,6 @@ public static class SqliteImport
         }
     }
 
-    private static string CreateTable(SourceTable table)
-    {
-        IEnumerable<string> parts = table.Columns.Select(c =>
-            $"{Sql.Name(c.Name)} {c.Kind.ToString().ToUpperInvariant()}{(c.NotNull ? " NOT NULL" : "")}{(c.Default is { } value ? $" DEFAULT {value}" : "")}");
-        if (table.PrimaryKey.Count > 0) parts = parts.Append($"PRIMARY KEY ({string.Join(", ", table.PrimaryKey.Select(Sql.Name))})");
-        return $"CREATE TABLE {Sql.Name(table.Name)} ({string.Join(", ", parts)})";
-    }
-
-    /// <summary>Compares every cell of both databases through their ADO.NET providers: neither Polars nor ADBC has a part in it.</summary>
-    private static IEnumerable<ImportedTable> Verify(SqliteConnection source, string targetPath, IReadOnlyList<SourceTable> tables)
-    {
-        using var target = new DuckDBConnection($"Data Source={targetPath};ACCESS_MODE=READ_ONLY");
-        target.Open();
-        foreach (SourceTable table in tables)
-        {
-            using var actualCommand = target.CreateCommand();
-            actualCommand.CommandText = $"SELECT {string.Join(", ", table.Columns.Select(c => Sql.Name(c.Name)))} FROM {Sql.Name(table.Name)} ORDER BY rowid";
-            using var actual = actualCommand.ExecuteReader();
-            yield return new(table.Name, Compare(source, table, actual), table.Columns.Count);
-        }
-    }
-
     /// <summary>
     /// Compares every cell of a table with <paramref name="actual"/>, which reads its columns in their order and its rows
     /// in the order stored, through the providers' own readers.
@@ -231,10 +170,4 @@ public static class SqliteImport
         (double a, double b) => BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b),
         _ => false,
     };
-
-    private static void DeleteDatabase(string path)
-    {
-        File.Delete(path);
-        File.Delete(path + ".wal");
-    }
 }

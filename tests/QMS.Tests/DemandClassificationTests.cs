@@ -118,8 +118,7 @@ public sealed class DemandClassificationTests : IDisposable
     {
         DateOnly asOf = new(2025, 7, 18);
         string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
+        using var warehouse = Warehouse.InDuckDb(path);
         using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS"), items = warehouse.Query("SELECT * FROM IIM");
         using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' ORDER BY ITEMNUM, Warehouse");
 

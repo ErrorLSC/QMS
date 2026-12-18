@@ -73,8 +73,7 @@ public sealed class DemandTypeTableTests : IDisposable
     public void The_warehouse_is_updated_once()
     {
         string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
+        using var warehouse = Warehouse.InDuckDb(path);
 
         Assert.Equal((0, 6078, 59 + 107 + 9 + 8), Update(warehouse, AsOf, Morning));
         Assert.Equal((0, 0, 0), Update(warehouse, AsOf, Morning.AddHours(1)));

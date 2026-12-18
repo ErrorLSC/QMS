@@ -21,7 +21,7 @@ public sealed class QmsConfigTests
         QmsConfig config = QmsConfig.Parse(Sample);
 
         Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0), config.Consolidation);
-        Assert.Equal(new LakeConfig("data/lake", false, false, false), config.Lake);
+        Assert.Equal(new LakeConfig("data/lake", false, true, true), config.Lake);
         Assert.False(config.PlanLake!.Review);
         Assert.Equal(new Holding(300, 0.05, 52), config.Holding!.ToHolding());
         CargoRules cargo = config.CargoRules;

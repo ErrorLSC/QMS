@@ -173,8 +173,7 @@ public sealed class TableWriterTests : IDisposable
     public void The_warehouse_takes_changes_and_their_reversal()
     {
         string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
+        using var warehouse = Warehouse.InDuckDb(path);
         var writer = new TableWriter(warehouse);
         DeltaRules rules = new(["ITEMNUM", "Warehouse"], Monitored: ["DemandType", "ActivityLevel"], Excluded: ["ClassifyDate"]);
         using DataFrame original = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE");

@@ -9,9 +9,9 @@ namespace QMS.Cli.Commands;
 internal static class LakeCommands
 {
 
-    public static Command Lake() => new("lake", "The plans kept in the lake ([lake] in the settings): history, the draft against what is published, publish, discard, upkeep.")
+    public static Command Lake() => new("lake", "The lake ([lake] in the settings): the warehouse imported, the history of the plans, the draft against what is published, publish, discard, upkeep.")
     {
-        Import(), Seed(), History(), Diff(), Publish(), Discard(), Maintain(),
+        Import(), History(), Diff(), Publish(), Discard(), Maintain(),
     };
 
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
@@ -65,39 +65,6 @@ internal static class LakeCommands
                         });
                 AnsiConsole.Write(shown);
                 AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done != LakeImport.Kept)} tables written; every cell compared with the source.");
-                return 0;
-            }, empty: true);
-    }
-
-    private static Command Seed()
-    {
-        Argument<FileInfo> database = Cli.Database("the DuckDB database the warehouse was imported into");
-        return On("seed", "Puts the chain's tables and logs as the database holds them into an empty lake: the day before any run, published, tagged seed.", [database], [],
-            (parsed, lake, tables) =>
-            {
-                if (tables.Any())
-                {
-                    AnsiConsole.MarkupLine("[red]The lake has tables already: a lake is seeded once (delete its folder to seed it again).[/]");
-                    return 1;
-                }
-                using DuckDbStore db = new(parsed.GetRequiredValue(database).FullName);
-                Table shown = Cli.Table(null, "Table", "Rows", "");
-                foreach (string table in PlanTables.All.Select(t => t.Name).Concat(PlanTables.Logs))
-                {
-                    DataFrame rows;
-                    try { rows = db.Read(table); }
-                    catch (Exception) // a table the database does not have: the chain makes it
-                    {
-                        shown.AddRow(table.ToLowerInvariant(), "[grey]-[/]", "[grey]not in the database: the chain makes it[/]");
-                        continue;
-                    }
-                    using (rows)
-                    {
-                        Cli.Spin($"{table.ToLowerInvariant()}…", () => { lake.Seed(table, rows, byDay: !PlanTables.Logs.Contains(table)); return 0; });
-                        shown.AddRow(table.ToLowerInvariant(), $"{rows.Height:N0}", "[grey]seeded[/]");
-                    }
-                }
-                AnsiConsole.Write(shown);
                 return 0;
             }, empty: true);
     }

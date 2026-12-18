@@ -87,8 +87,7 @@ public sealed class BacktestTests
         try
         {
             string path = Path.Combine(folder, "warehouse.duckdb");
-            SqliteImport.Run(WarehouseFactAttribute.Database, path);
-            using var warehouse = new DuckDbAdbc(path);
+            using var warehouse = Warehouse.InDuckDb(path);
             using DataFrame lines = warehouse.Query(DemandHistory.Lines);
             using DataFrame replacements = warehouse.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
             using DataFrame items = warehouse.Query("SELECT ITEMNUM, RPFLAG FROM IIM"), costs = warehouse.Query("SELECT ITEMNUM, ISCST FROM IIM");

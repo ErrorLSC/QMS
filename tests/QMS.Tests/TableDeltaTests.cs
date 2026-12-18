@@ -228,56 +228,43 @@ public sealed class TableDeltaTests
         string Refusal(DataFrame now) => Assert.Throws<ArgumentException>(() => TableDelta.Between(was, now, Rules, Now, "Test")).Message;
     }
 
-    /// <summary>Every table with a key, read from DuckDB twice: no difference, then one in a single cell.</summary>
+    /// <summary>Every table with a key, read twice, the second time shuffled: no difference, then one in a single cell.</summary>
     [WarehouseFact]
     public void The_warehouse_differs_only_where_it_was_changed()
     {
-        string folder = Directory.CreateTempSubdirectory("qms-delta-").FullName;
-        try
+        int compared = 0, edits = 0;
+        foreach (SourceTable table in Warehouse.Tables())
         {
-            string path = Path.Combine(folder, "warehouse.duckdb");
-            IReadOnlyList<ImportedTable> tables = SqliteImport.Run(WarehouseFactAttribute.Database, path);
-            using var warehouse = new DuckDbAdbc(path);
-            int compared = 0, edits = 0;
-            foreach (ImportedTable table in tables)
-            {
-                using DataFrame keys = warehouse.Query(
-                    $"SELECT unnest(constraint_column_names) AS name FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' AND table_name = '{table.Name}'");
-                if (keys.IsEmpty) continue;
-                string[] key = [.. Items(keys).Cast<string>()];
+            if (table.PrimaryKey.Count == 0) continue;
+            string[] key = [.. table.PrimaryKey];
 
-                using DataFrame was = warehouse.Query($"SELECT * FROM \"{table.Name}\"");
-                using DataFrame now = warehouse.Query($"SELECT * FROM \"{table.Name}\" ORDER BY random()");
-                string[] others = [.. was.Columns.Except(key)];
-                // The warehouse's own logs have FIELD_NAME in their key: their changes cannot be logged in turn.
-                bool logged = !key.Contains("FIELD_NAME");
-                DeltaRules rules = new(key, Monitored: logged ? others : []);
-                using (TableDelta same = TableDelta.Between(was, now, rules, Now, "Test"))
-                    Assert.True(same.New.IsEmpty && same.Changed.IsEmpty && same.Log.IsEmpty, table.Name);
-                compared++;
+            using DataFrame was = Warehouse.Table(table.Name);
+            using DataFrame now = was.Sample(fraction: 1.0, shuffle: true, seed: 7);
+            string[] others = [.. was.Columns.Except(key)];
+            // The warehouse's own logs have FIELD_NAME in their key: their changes cannot be logged in turn.
+            bool logged = !key.Contains("FIELD_NAME");
+            DeltaRules rules = new(key, Monitored: logged ? others : []);
+            using (TableDelta same = TableDelta.Between(was, now, rules, Now, "Test"))
+                Assert.True(same.New.IsEmpty && same.Changed.IsEmpty && same.Log.IsEmpty, table.Name);
+            compared++;
 
-                if (was.IsEmpty || others.Length == 0) continue;
-                string touched = others[^1];
-                using DataFrame numbered = now.WithRowIndex("n");
-                // The first row that has a value there loses it.
-                using DataFrame holding = numbered.Filter(Pl.Col(touched).IsNotNull());
-                if (holding.IsEmpty) continue;
-                using DataFrame edited = numbered
-                    .WithColumns(Pl.When(Pl.Col("n") == Pl.Lit(Convert.ToInt64(holding["n"][0]))).Then(Pl.LitNull()).Otherwise(Pl.Col(touched)).Alias(touched))
-                    .Drop("n");
-                using TableDelta one = TableDelta.Between(was, edited, rules, Now, "Test");
-                Assert.True(one is { New.Height: 0, Changed.Height: 1 } && one.Log.Height == (logged ? 1 : 0), table.Name);
-                edits++;
-                if (!logged) continue;
-                Assert.Equal(touched, one.Log["FIELD_NAME"][0]);
-                Assert.Null(one.Log["NEW_VALUE"][0]);
-            }
-            Assert.Equal(31, compared);
-            Assert.Equal(31, edits);
+            if (was.IsEmpty || others.Length == 0) continue;
+            string touched = others[^1];
+            using DataFrame numbered = now.WithRowIndex("n");
+            // The first row that has a value there loses it.
+            using DataFrame holding = numbered.Filter(Pl.Col(touched).IsNotNull());
+            if (holding.IsEmpty) continue;
+            using DataFrame edited = numbered
+                .WithColumns(Pl.When(Pl.Col("n") == Pl.Lit(Convert.ToInt64(holding["n"][0]))).Then(Pl.LitNull()).Otherwise(Pl.Col(touched)).Alias(touched))
+                .Drop("n");
+            using TableDelta one = TableDelta.Between(was, edited, rules, Now, "Test");
+            Assert.True(one is { New.Height: 0, Changed.Height: 1 } && one.Log.Height == (logged ? 1 : 0), table.Name);
+            edits++;
+            if (!logged) continue;
+            Assert.Equal(touched, one.Log["FIELD_NAME"][0]);
+            Assert.Null(one.Log["NEW_VALUE"][0]);
         }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+        Assert.Equal(31, compared);
+        Assert.Equal(31, edits);
     }
 }

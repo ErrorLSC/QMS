@@ -12,10 +12,9 @@ RootCommand root = [with("Supply planning for spare parts: demand, forecast, saf
 foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
-    ("Data", ["import"]),
     ("The chain: each step writes its tables", [.. ChainCommands.Names, "consolidate", "run"]),
     ("Measures: print, write nothing", ["backtest", "explain", "simulate", "fcl"]),
-    ("The lake: the plans kept, drafted and published", ["lake"]),
+    ("The lake: the warehouse imported, the plans kept, drafted and published", ["lake"]),
 ]);
 foreach (HelpOption option in root.Options.OfType<HelpOption>()) option.Action = help;
 root.SetAction(help.Invoke); // `qms` alone: the commands

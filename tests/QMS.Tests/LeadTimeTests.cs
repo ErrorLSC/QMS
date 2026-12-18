@@ -17,8 +17,7 @@ public sealed class LeadTimeTests : IDisposable
     private DuckDbAdbc Warehouse()
     {
         string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        return new DuckDbAdbc(path);
+        return Tests.Warehouse.InDuckDb(path);
     }
 
     private static Delivery Line(string po, string mode, long transport, long prepare = 3, string item = "i", string vendor = "v", int day = 0) =>

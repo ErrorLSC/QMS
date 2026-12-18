@@ -32,5 +32,5 @@ The conversion was the provider's, but the loss was silent in Polars.NET. Since 
 column's type together (integers with reals are `f64`, numbers with text `str`), and a later value that does not fit it
 exactly fails the read. SQLite's ADBC driver always did this.
 
-`SqliteImport` keeps its own guards: it fixes the type of each column in advance and checks `typeof` before reading,
+`WarehouseSource` (which `qms lake import` reads through) keeps its own guards: it fixes the type of each column in advance and checks `typeof` before reading,
 where Polars.NET would choose a type that fits the data.

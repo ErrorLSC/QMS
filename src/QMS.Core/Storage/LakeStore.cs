@@ -101,7 +101,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         if (!Lake.Has(table))
         {
             if (Added.TryGetValue(table, out Func<DataFrame>? make)) return make();
-            throw new InvalidOperationException($"{table} is not in the lake: seed the lake from the warehouse first (qms lake seed).");
+            throw new InvalidOperationException($"{table} is not in the lake: import the warehouse into the lake first (qms lake import).");
         }
         string reference = Lake.Current(table);
         if (PlanTables.Logs.Contains(table)) return Lake.ReadAll(table, reference);

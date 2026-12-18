@@ -9,7 +9,7 @@ public sealed record LakeImported(string Name, long Rows, int Columns, string Do
 /// <summary>
 /// Imports the warehouse's SQLite database, which is only read, into the lake: each raw table as an Iceberg table of the
 /// lake, in place of what it held (a snapshot of its own); the chain's tables and logs only where the lake has none yet
-/// (<see cref="PlanLake.Seed"/>), as they belong to the chain once there. Types as <see cref="SqliteImport"/> has them;
+/// (<see cref="PlanLake.Seed"/>), as they belong to the chain once there. Types as <see cref="WarehouseSource"/> has them;
 /// every cell is read back from the lake and compared with the source. Tables the lake had are written to the
 /// <see cref="Branch"/> first and published together once every cell was compared: an import that fails leaves them as
 /// they were.
@@ -23,7 +23,7 @@ public static class LakeImport
 
     public static IReadOnlyList<LakeImported> Run(string sourcePath, PlanLake lake)
     {
-        using SqliteConnection source = SqliteImport.Open(sourcePath);
+        using SqliteConnection source = WarehouseSource.Open(sourcePath);
         IReadOnlyList<SourceTable> tables = SourceTable.ReadAll(source);
         List<(SourceTable Table, string Reference, string Done)> written = [];
         List<LakeImported> done = [];
@@ -37,7 +37,7 @@ public static class LakeImport
                     done.Add(new(table.Name, 0, table.Columns.Count, Kept));
                     continue;
                 }
-                using DataFrame typed = SqliteImport.Typed(source, table);
+                using DataFrame typed = WarehouseSource.Typed(source, table);
                 string location = lake.Location(table.Name);
                 if (chain)
                 {
@@ -69,7 +69,7 @@ public static class LakeImport
                 using DataFrame stored = DataFrame.ReadIceberg(lake.Location(table.Name), reference: reference == PlanLake.Main ? null : reference);
                 using DataFrame columns = stored.Select([.. table.Columns.Select(c => c.Name)]);
                 using var reader = columns.AsDataReader();
-                done.Add(new(table.Name, SqliteImport.Compare(source, table, reader), table.Columns.Count, how));
+                done.Add(new(table.Name, WarehouseSource.Compare(source, table, reader), table.Columns.Count, how));
             }
             foreach (var (table, _, _) in written.Where(w => w.Reference == Branch))
                 Iceberg.FastForward(lake.Location(table.Name), PlanLake.Main, Branch);

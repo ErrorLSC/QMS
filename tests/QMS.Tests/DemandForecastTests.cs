@@ -211,8 +211,7 @@ public sealed class DemandForecastTests : IDisposable
     {
         DateOnly asOf = new(2025, 7, 18);
         string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
+        using var warehouse = Warehouse.InDuckDb(path);
         using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
         using DataFrame kinds = warehouse.Query("SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM ITEM_DEMAND_TYPE");
         using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_FORECAST ORDER BY ITEMNUM, Warehouse");

@@ -95,15 +95,13 @@ public sealed class EtaTests : IDisposable
     [WarehouseFact]
     public void The_stored_etas_come_out_again()
     {
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
-        using DataFrame lines = warehouse.Query("SELECT * FROM PO_INTRANSIT_RAW"), smart = warehouse.Query("SELECT * FROM ITEM_SMART_LEADTIME");
-        using DataFrame profiles = warehouse.Query("SELECT * FROM ITEM_BATCH_PROFILE"), behaviors = warehouse.Query("SELECT * FROM ITEM_DELIVERY_BEHAVIOR_STATS");
-        using DataFrame transport = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
-        using DataFrame vendors = warehouse.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
-        using DataFrame items = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI"), deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW");
-        using DataFrame stored = warehouse.Query("SELECT * FROM PO_ETA_RECOMMENDATION");
+        using DataFrame lines = Warehouse.Table("PO_INTRANSIT_RAW"), smart = Warehouse.Table("ITEM_SMART_LEADTIME");
+        using DataFrame profiles = Warehouse.Table("ITEM_BATCH_PROFILE"), behaviors = Warehouse.Table("ITEM_DELIVERY_BEHAVIOR_STATS");
+        using DataFrame transport = Warehouse.Table("VENDOR_TRANSPORT_STATS");
+        using DataFrame vendorMaster = Warehouse.Table("VENDOR_MASTER"), iwi = Warehouse.Table("IWI");
+        using DataFrame vendors = vendorMaster.Select("VendorCode", "TransportMode", "TransportLeadTimeDays");
+        using DataFrame items = iwi.Select("ITEMNUM", "Warehouse", "WLEAD", "WSAFE"), deliveries = Warehouse.Table("PO_DELIVERY_HISTORY_RAW");
+        using DataFrame stored = Warehouse.Table("PO_ETA_RECOMMENDATION");
 
         EtaData data = new(
             lines.AsQueryable<OpenLine>(), smart.AsQueryable<SmartLeadTime>(), profiles.AsQueryable<BatchProfile>(), behaviors.AsQueryable<DeliveryBehavior>(),

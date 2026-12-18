@@ -45,7 +45,6 @@ internal static class ChainCommands
 
     public static IEnumerable<Command> All()
     {
-        yield return Import();
         foreach (Step step in Steps)
         {
             Argument<FileInfo> database = Cli.Database();
@@ -146,27 +145,6 @@ internal static class ChainCommands
             all.Add(new Written($"lake/{w.Table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg{(lake.Review ? " draft" : "")}, {asOf:yyyy-MM-dd} replaced"));
         }
         return all;
-    }
-
-    private static Command Import()
-    {
-        Argument<FileInfo> source = new Argument<FileInfo>("source") { Description = "the SQLite database to import, opened read-only", HelpName = "WHMaster.db" }.AcceptExistingOnly();
-        Argument<FileInfo> target = new("target") { Description = "the DuckDB database to write", HelpName = "qms.duckdb" };
-        Option<bool> replace = new("--replace") { Description = "replace the tables that are there already" };
-        Command command = new("import", "Imports the SQLite source into DuckDB, every cell compared with the source.") { source, target, replace };
-        command.SetAction(parsed =>
-        {
-            FileInfo from = parsed.GetRequiredValue(source), to = parsed.GetRequiredValue(target);
-            Cli.Title("qms import", $"{from.Name} → {to.Name}");
-            var tables = Cli.Spin("Importing and comparing every cell…", () => SqliteImport.Run(from.FullName, to.FullName, replace: parsed.GetValue(replace)));
-            Table table = Cli.Table(null, "Table", "Rows", "Columns");
-            foreach (var t in tables) table.AddRow(Markup.Escape(t.Name), $"{t.Rows:N0}", $"{t.Columns}");
-            table.AddRow("[bold]All[/]", $"[bold]{tables.Sum(t => t.Rows):N0}[/]", "");
-            AnsiConsole.Write(table);
-            AnsiConsole.MarkupLine($"[green]✔[/] {tables.Count} tables; every cell compared with the source.");
-            return 0;
-        });
-        return command;
     }
 
     private static Command Run()

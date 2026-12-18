@@ -130,6 +130,6 @@ public sealed class LakeStoreTests : IDisposable
         using (DataFrame none = store.Read(MrpTable.Name)) Assert.Equal(0, none.Height);
         using DataFrame orders = DataFrame.From<SmartOrder>([]);
         store.Overwrite(MrpTable.Name, orders);
-        Assert.Contains("seed the lake", Assert.Throws<InvalidOperationException>(() => store.Read(ForecastTable.Name)).Message);
+        Assert.Contains("qms lake import", Assert.Throws<InvalidOperationException>(() => store.Read(ForecastTable.Name)).Message);
     }
 }

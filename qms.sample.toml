@@ -3,16 +3,16 @@
 # `qms run`, `qms consolidate` and `qms fcl` read ./qms.toml, or the file given with --config.
 
 [lake]
-# Where the plans (SMART_MRP_ORDERS, CONSOLIDATION_ORDERS) are kept as Iceberg tables, besides the database, relative to
-# this file: one table each, by the day planned as of (a day planned again replaces that day). Left out: none.
+# Where the chain's tables are kept as Iceberg tables, relative to this file: each by the day planned as of (a day planned
+# again replaces that day). Fill it from the warehouse with `qms lake import <WHMaster.db>`. Left out: none.
 path = "data/lake"
 # Whether a run's plans go to the lake's draft and wait for `qms lake publish` (or `discard`); false: published at once.
 review = false
-# Whether the lake is where the chain reads and writes its tables, the database keeping only the warehouse's raw tables
-# (seed it first: qms lake seed); false: the database holds them and the lake gets a copy.
-primary = false
-# With primary: whether the warehouse's raw tables come from the lake too (qms lake import), the database not opened.
-raw = false
+# Whether the lake is where the chain reads and writes its tables; false: an older DuckDB database holds them and the
+# lake gets a copy (DuckDB is being retired).
+primary = true
+# With primary: whether the warehouse's raw tables come from the lake too (qms lake import), no database opened.
+raw = true
 
 [consolidation]
 # The vendor every consolidated item(heavy items) ships through, its sea lane for all: the group's hub,

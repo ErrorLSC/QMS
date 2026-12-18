@@ -219,7 +219,7 @@ public sealed class PlanLake(string root, bool review = false)
         string location = Location(table);
         if (!Has(table))
         {
-            if (shape == null) throw new InvalidOperationException($"{table} is not in the lake: seed the lake from the warehouse first (qms lake seed).");
+            if (shape == null) throw new InvalidOperationException($"{table} is not in the lake: import the warehouse into the lake first (qms lake import).");
             using DataFrame dated = shape.Slice(0, 0).WithColumns(Lit(asOf).Alias(Day));
             dated.WriteIceberg(location, partitionBy: [IcebergPartitionField.Identity(Day)]);
         }
@@ -234,7 +234,7 @@ public sealed class PlanLake(string root, bool review = false)
     public void AppendDraft(string table, DataFrame rows)
     {
         string location = Location(table);
-        if (!Has(table)) throw new InvalidOperationException($"{table} is not in the lake: seed the lake from the warehouse first (qms lake seed).");
+        if (!Has(table)) throw new InvalidOperationException($"{table} is not in the lake: import the warehouse into the lake first (qms lake import).");
         if (SnapshotOf(table, Draft) == null) Iceberg.CreateBranch(location, Draft, ifNotExists: true);
         using DataFrame columns = Shape(table);
         using DataFrame typed = Conform(rows, columns, table);

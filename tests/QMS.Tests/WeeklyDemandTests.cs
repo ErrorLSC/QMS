@@ -2,6 +2,7 @@ using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Storage;
+using Pl = Polars.CSharp.Polars;
 
 namespace QMS.Tests;
 
@@ -90,12 +91,11 @@ public sealed class WeeklyDemandTests : IDisposable
     public void The_weeks_are_those_the_stored_classification_was_made_from()
     {
         DateOnly asOf = new(2025, 7, 18);
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        SqliteImport.Run(WarehouseFactAttribute.Database, path);
-        using var warehouse = new DuckDbAdbc(path);
-        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
-        using DataFrame stored = warehouse.Query(
-            "SELECT ITEMNUM, Warehouse, WeeksWithDemand, ZeroRatio FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' AND DemandType <> 'Replaced'");
+        using DataFrame history = Warehouse.Table("DEMANDHISTORY"), types = Warehouse.Table("ITEM_DEMAND_TYPE");
+        using DataFrame lines = PythonWeeks.Redate(history, asOf), replacements = Warehouse.Table("DPS");
+        using DataFrame stored = types
+            .Filter((Pl.Col("ClassifyDate") == Pl.Lit(asOf)) & (Pl.Col("DemandType") != Pl.Lit("Replaced")))
+            .Select("ITEMNUM", "Warehouse", "WeeksWithDemand", "ZeroRatio");
 
         using DataFrame weeks = WeeklyDemand.Of(lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), asOf).ToDataFrame();
 
