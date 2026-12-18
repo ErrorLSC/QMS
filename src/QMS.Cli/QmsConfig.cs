@@ -12,14 +12,15 @@ public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? 
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
     IReadOnlyList<string>? ConsolidatedLines, IReadOnlyList<string>? NeverFlyGroups, string? NeverFlyWord, double? GrossFactor, double? NeverFlyDensity,
-    double? ConsolidatedDensity, double? OtherDensity)
+    double? ConsolidatedDensity, double? OtherDensity, double? MaxAirKg = null)
 {
     public CargoRules ToRules()
     {
         CargoRules d = CargoRules.None;
         return new(
             ConsolidatedLines ?? d.ConsolidatedLines, NeverFlyGroups ?? d.NeverFlyGroups, NeverFlyWord ?? d.NeverFlyWord, GrossFactor ?? d.GrossFactor,
-            NeverFlyDensity ?? d.NeverFlyDensity, ConsolidatedDensity ?? d.ConsolidatedDensity, OtherDensity ?? d.OtherDensity);
+            NeverFlyDensity ?? d.NeverFlyDensity, ConsolidatedDensity ?? d.ConsolidatedDensity, OtherDensity ?? d.OtherDensity,
+            MaxAirKg ?? d.MaxAirKg);
     }
 }
 
@@ -155,10 +156,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         CargoConfig? cargo = null;
         if (Table(root, "cargo") is TomlTable g)
         {
-            Known(g, "cargo.", "consolidated_lines", "never_fly_groups", "never_fly_word", "gross_factor", "never_fly_density", "consolidated_density", "other_density");
+            Known(g, "cargo.", "consolidated_lines", "never_fly_groups", "never_fly_word", "gross_factor", "never_fly_density", "consolidated_density", "other_density", "max_air_kg");
             cargo = new(
                 Texts(g, "consolidated_lines"), Texts(g, "never_fly_groups"), Text(g, "never_fly_word"), Number(g, "gross_factor"), Number(g, "never_fly_density"),
-                Number(g, "consolidated_density"), Number(g, "other_density"));
+                Number(g, "consolidated_density"), Number(g, "other_density"), Number(g, "max_air_kg"));
         }
         SafetyConfig? safety = null;
         if (Table(root, "safety") is TomlTable f)

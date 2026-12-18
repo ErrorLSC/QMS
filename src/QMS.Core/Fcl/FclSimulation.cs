@@ -219,7 +219,8 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
-                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp, air: air) with { BoxFactor = factor };
+                FclOutcome Play(double scale) =>
+                    Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg) with { BoxFactor = factor };
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
@@ -230,7 +231,8 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             int middle = warmup + (cuts.Length - warmup) / 2;
             FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
-                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp, air: air) with { BoxFactor = factor };
+                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg)
+                with { BoxFactor = factor };
             double target = Play(FclPolicy.Today, 1, warmup, middle).ForecastFill;
             double scale = AtFill(s => Play(FclPolicy.Consolidated, s, warmup, middle), target).SafetyScale;
             fit = new(target, scale, middle - warmup, cuts.Length - middle,
@@ -272,7 +274,7 @@ public static class FclSimulation
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
         IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1,
         int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null, MrpParams? mrp = null,
-        IReadOnlyDictionary<string, AirLane>? air = null)
+        IReadOnlyDictionary<string, AirLane>? air = null, double? maxAirKg = null)
     {
         MrpParams rules = mrp ?? new();
         int from = Math.Max(measureFrom ?? warmup, warmup), to = Math.Min(measureTo ?? plans.Count, plans.Count);
@@ -305,7 +307,7 @@ public static class FclSimulation
                     if (PlanOf(k, s.Item) is not WeekPlan plan) continue;
                     int reach = consolidate ? Math.Min(horizon, weeks - k) : 1;
                     // What falls short before the sea comes flies, as SmartMRP's bridge, as part of this week's order.
-                    (long bridge, long order) = flight == null ? (0, 0) : Bridge(s, plan, k, rules);
+                    (long bridge, long order) = flight == null ? (0, 0) : Bridge(s, plan, k, rules, maxAirKg);
                     if (bridge > 0)
                     {
                         bridges.Add((s, bridge));
@@ -392,9 +394,10 @@ public static class FclSimulation
     /// SmartMRP's bridge for an item this week: the most its stock, with what is on its way, falls short of the safety stock
     /// (its <see cref="MrpParams.BridgeTo"/> share) in the weeks its quick route reaches before the sea does, rounded up, the MOQ at least, no more than this week's
     /// order (if there is one), and with that order's last piece where the rest is only its rounding up; and that order.
-    /// None for goods that may never fly or without a quick route.
+    /// None for goods that may never fly, without a quick route, or where the bridge would weigh more than
+    /// <paramref name="maxAirKg"/>: then it all goes by sea.
     /// </summary>
-    private static (long Bridge, long Order) Bridge(State s, WeekPlan plan, int k, MrpParams mrp)
+    private static (long Bridge, long Order) Bridge(State s, WeekPlan plan, int k, MrpParams mrp, double? maxAirKg)
     {
         FclItem item = s.Item;
         int fast = RouteSimulation.WeeksOf(item.FastLead), sea = RouteSimulation.WeeksOf(item.SeaLead);
@@ -414,6 +417,6 @@ public static class FclSimulation
         long bridge = Math.Max((long)Math.Ceiling(shortfall - Mrp.PieceDust), least);
         if (order > 0) bridge = Math.Min(bridge, order);
         if (order - bridge == 1 && net - bridge < 1 - Mrp.PieceDust) bridge = order;
-        return (bridge, order);
+        return bridge * item.GrossKg > maxAirKg ? (0, 0) : (bridge, order);
     }
 }

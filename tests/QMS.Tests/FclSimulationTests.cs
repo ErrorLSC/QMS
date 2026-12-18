@@ -100,7 +100,7 @@ public sealed class FclSimulationTests
         Assert.Contains("no sea charges", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("DRY", codes, lanes)).Message);
     }
 
-    private static FclOutcome Jump(FclPolicy policy, bool neverFly, Dictionary<string, AirLane>? air, double bridgeTo = 1)
+    private static FclOutcome Jump(FclPolicy policy, bool neverFly, Dictionary<string, AirLane>? air, double bridgeTo = 1, double? maxAirKg = null)
     {
         // 35 days by sea (5 weeks), 7 by air: from week 10 the safety stock jumps from 12 to 60, which the sea brings only in week 14.
         FclItem[] items = [new("a", "1", "v", 35, 100, 50, 200, 1, "v", NeverFly: neverFly, FastLead: 7)];
@@ -109,7 +109,7 @@ public sealed class FclSimulationTests
             [.. Enumerable.Range(0, weeks).Select(k => new Dictionary<(string, string), WeekPlan> { [("a", "1")] = new([.. Enumerable.Repeat(6.0, 12)], k < 10 ? 12 : 60) })];
         Dictionary<(string, string), double[]> demand = new() { [("a", "1")] = [.. Enumerable.Repeat(6.0, weeks)] };
         Dictionary<string, Lane> lanes = Lanes.ToDictionary(l => l.Key, l => l.Value with { Domestic = 35_000 });
-        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, air: air, mrp: new() { BridgeTo = bridgeTo });
+        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, air: air, mrp: new() { BridgeTo = bridgeTo }, maxAirKg: maxAirKg);
     }
 
     [Theory]
@@ -147,6 +147,19 @@ public sealed class FclSimulationTests
         Assert.True(full.AirKg > half.AirKg && (half.AirKg > 0 || policy == FclPolicy.Consolidated), $"{full}\n{half}");
         Assert.Equal((0L, 0.0), (zero.AirShipments, zero.AirKg));
         Assert.Equal(Jump(policy, false, null).Freight, zero.Freight, 6);
+    }
+
+    [Fact]
+    public void A_bridge_heavier_than_may_fly_goes_by_sea()
+    {
+        Dictionary<string, AirLane> air = new() { ["v"] = new(20_000, 300) };
+
+        // The jump's bridges are tens of pieces of 100 kg: under a limit of a tonne some fly, under 100 kg none does.
+        FclOutcome tonne = Jump(FclPolicy.Today, false, air, maxAirKg: 1_000), light = Jump(FclPolicy.Today, false, air, maxAirKg: 100);
+
+        Assert.True(tonne.AirKg > 0 && tonne.AirKg <= Jump(FclPolicy.Today, false, air).AirKg, $"{tonne}");
+        Assert.Equal((0L, 0.0), (light.AirShipments, light.AirKg));
+        Assert.Equal(Jump(FclPolicy.Today, false, null).Freight, light.Freight, 6);
     }
 
     [Fact]

@@ -27,6 +27,7 @@ public sealed class QmsConfigTests
         Assert.Equal(["00", "01"], cargo.NeverFlyGroups);
         Assert.Equal("WORD", cargo.NeverFlyWord);
         Assert.Equal((1.15, 1_400.0, 2_000.0, 250.0), (cargo.GrossFactor, cargo.NeverFlyDensity, cargo.ConsolidatedDensity, cargo.OtherDensity));
+        Assert.Equal(200, cargo.MaxAirKg);
         Assert.Same(cargo.ConsolidatedLines.GetType(), config.ConsolidationSettings().Cargo!.ConsolidatedLines.GetType());
     }
 

@@ -55,7 +55,7 @@ public static class SmartMrp
     /// to only keep it from running out) flies by the other route (<see cref="Bridge"/>), the MOQ at least, as part of the order, and
     /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. A rest that is only the order's
     /// rounding up to a whole piece flies with the bridge, not by sea alone. Goods that may never fly
-    /// (<see cref="Cargo.NeverFly"/>, too long for air) go all by sea. So the sea carries what it can, and
+    /// (<see cref="Cargo.NeverFly"/>, too long for air), and a bridge heavier than <see cref="CargoRules.MaxAirKg"/>, go all by sea. So the sea carries what it can, and
     /// what follows is back on its rhythm. Planned by the sea, the order comes earlier than by IWI's lead time, which most
     /// items have shorter than the sea's.
     /// </para>
@@ -141,11 +141,12 @@ public static class SmartMrp
             group x.Week by new { x.ITEMNUM, x.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Week = g.Min() };
 
-        IQueryable<ItemKey> grounded = data.Goods == null || data.Cargo == null ? Array.Empty<ItemKey>().AsPolarsQueryable() : Cargo.NeverFly(data.Goods, data.Cargo);
+        IQueryable<ItemCargo> cargo = data.Goods == null || data.Cargo == null ? Array.Empty<ItemCargo>().AsPolarsQueryable() : Cargo.Of(data.Goods, data.Cargo);
+        double maxAirKg = data.Cargo?.MaxAirKg ?? double.MaxValue;
         var weighed =
             from o in orders
-            join r in grounded on o.ITEMNUM equals r.ITEMNUM into barred
-            from r in barred.DefaultIfEmpty()
+            join r in cargo on o.ITEMNUM equals r.ITEMNUM into weights
+            from r in weights.DefaultIfEmpty()
             join x in planned on new { o.ITEMNUM, o.Warehouse } equals new { x.ITEMNUM, x.Warehouse }
             join n in needed on new { o.ITEMNUM, o.Warehouse } equals new { n.ITEMNUM, n.Warehouse } into wanted
             from n in wanted.DefaultIfEmpty()
@@ -157,11 +158,12 @@ public static class SmartMrp
                 o,
                 x,
                 Need = need,
+                GrossKg = r == null ? 0 : r.GrossKg,
                 SeaWeek = (seaArrives.DayNumber - monday.DayNumber) / 7,
                 OtherWeek = (otherArrives.DayNumber - monday.DayNumber) / 7,
                 // A bridge where the sea comes after the week needed and another route can come before it; never of goods
                 // that may not fly.
-                Bridges = x.HasSea && x.HasOther && need != null && seaArrives >= need.Value.AddDays(7) && r == null,
+                Bridges = x.HasSea && x.HasOther && need != null && seaArrives >= need.Value.AddDays(7) && (r == null || !r.SeaOnly),
             };
 
         var shortfalls =
@@ -178,12 +180,15 @@ public static class SmartMrp
             from s in fell.DefaultIfEmpty()
             let shortfall = s == null || s.Short <= 0 ? 0 : (long)Math.Ceiling(s.Short)
             let least = useMoq ? Math.Max(w.o.MOQ, minMoq) : 1
-            let flown = shortfall == 0 ? 0 : w.o.RecommendedQty > 0 ? Math.Min(Math.Max(shortfall, least), w.o.RecommendedQty) : Math.Max(shortfall, least)
-            let rest = Math.Max(w.o.RecommendedQty - flown, 0)
+            let wanted = shortfall == 0 ? 0 : w.o.RecommendedQty > 0 ? Math.Min(Math.Max(shortfall, least), w.o.RecommendedQty) : Math.Max(shortfall, least)
+            let left = Math.Max(w.o.RecommendedQty - wanted, 0)
             // What is left for the sea only because the order was rounded up to a whole piece (the flight covers the
             // requirement but a fraction) flies with it: a piece by air costs less than a sea shipment of its own.
-            let fraction = flown > 0 && rest == 1 && w.o.NetRequirement - flown < 1 - Mrp.PieceDust
-            select new { w.o, w.x, w.Need, Bridge = fraction ? flown + rest : flown, Rest = fraction ? 0 : rest };
+            let fraction = wanted > 0 && left == 1 && w.o.NetRequirement - wanted < 1 - Mrp.PieceDust
+            let flight = fraction ? wanted + left : wanted
+            // A bridge heavier than may fly does not: the whole order goes by sea.
+            let flown = flight * w.GrossKg > maxAirKg ? 0 : flight
+            select new { w.o, w.x, w.Need, Bridge = flown, Rest = Math.Max(w.o.RecommendedQty - flown, 0) };
 
         var lines =
             (from s in split

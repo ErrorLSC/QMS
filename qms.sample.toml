@@ -36,6 +36,8 @@ gross_factor = 1.15
 never_fly_density = 1400
 consolidated_density = 2000
 other_density = 250
+# The most gross kilograms a bridge line may fly (SmartMRP and fcl): heavier, the whole order goes by sea. Left out: no limit.
+max_air_kg = 200
 
 [safety]
 # The safety stock of the formula times this: what the backtest found the formula short of the service level aimed at

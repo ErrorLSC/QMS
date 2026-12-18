@@ -18,7 +18,8 @@ public sealed class SmartMrpTests
     /// courier (13 days), 2 kg a piece.
     /// </summary>
     private static string[] Plan(
-        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null)
+        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null,
+        CargoRules? cargo = null)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
         MrpData data = new(
@@ -35,7 +36,7 @@ public sealed class SmartMrpTests
                 Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
                 new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
-            goods == null ? null : new[] { goods }.AsPolarsQueryable(), LotSizingTests.Rules);
+            goods == null ? null : new[] { goods }.AsPolarsQueryable(), cargo ?? LotSizingTests.Rules);
         IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
@@ -74,6 +75,16 @@ public sealed class SmartMrpTests
         Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, goods: new("a", "HEAVY", "A13", "LONG BAR", 2, 1000)));
         Assert.Equal(
             ["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, goods: new("a", "HEAVY", "C21", "BLOCK", 2, 1000)));
+    }
+
+    [Fact]
+    public void A_bridge_heavier_than_may_fly_goes_by_sea_with_the_rest()
+    {
+        // The block's 20 to fly weigh 20 x 2 x 1.15 = 46 kg gross: under 50 kg they fly, over 40 kg the whole order goes by sea.
+        ItemGoods block = new("a", "HEAVY", "C21", "BLOCK", 2, 1000);
+        Assert.Equal(
+            ["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, goods: block, cargo: LotSizingTests.Rules with { MaxAirKg = 50 }));
+        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, goods: block, cargo: LotSizingTests.Rules with { MaxAirKg = 40 }));
     }
 
     [Fact]

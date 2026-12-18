@@ -23,11 +23,12 @@ public sealed record ItemKey(string ITEMNUM);
 /// Which goods are which, as freight: the business lines (IIM.CXPPLC) that go by sea as a rule and are consolidated into
 /// boxes; of those, the goods that may never fly, by product group prefix and a word in the description (goods too long
 /// for air: the ERP's own mark was not exported); the packing factor; and the densities of never-flown, consolidated and
-/// other goods (kg/m³). The real values are the business's and live in the settings, not in the code.
+/// other goods (kg/m³); and the most gross kilograms a bridge line may fly (heavier, it all goes by sea; null: no limit).
+/// The real values are the business's and live in the settings, not in the code.
 /// </summary>
 public sealed record CargoRules(
     IReadOnlyList<string> ConsolidatedLines, IReadOnlyList<string> NeverFlyGroups, string? NeverFlyWord, double GrossFactor = 1.15,
-    double NeverFlyDensity = 1_400, double ConsolidatedDensity = 2_000, double OtherDensity = 250)
+    double NeverFlyDensity = 1_400, double ConsolidatedDensity = 2_000, double OtherDensity = 250, double? MaxAirKg = null)
 {
     /// <summary>Nothing consolidated, nothing barred from flying.</summary>
     public static readonly CargoRules None = new([], [], null);
