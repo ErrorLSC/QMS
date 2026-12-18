@@ -31,6 +31,12 @@ public sealed record MrpParams
     public bool UseLots { get; init; }
 
     public bool RoundUpToLots { get; init; }
+
+    /// <summary>
+    /// Whether a requirement in fractions of a piece is ordered up to the whole one: goods sold by the metre or the litre
+    /// are no use short. Otherwise to the nearest piece, halves to even, as Python did.
+    /// </summary>
+    public bool RoundUpPieces { get; init; } = true;
 }
 
 /// <summary>The weeks of an item's lead time.</summary>
@@ -47,8 +53,9 @@ public static class Mrp
     /// <summary>
     /// What MRP orders for a <paramref name="net"/> requirement: nothing where there is none; else at least the MOQ (and
     /// <see cref="MrpParams.MinMoq"/>) where <see cref="MrpParams.UseMoq"/>, a multiple of the lot size where
-    /// <see cref="MrpParams.UseLots"/> (the nearest, or the next with <see cref="MrpParams.RoundUpToLots"/>), rounded to a
-    /// whole piece. The same as <see cref="Orders"/> computes in its query, for the weeks projected ahead.
+    /// <see cref="MrpParams.UseLots"/> (the nearest, or the next with <see cref="MrpParams.RoundUpToLots"/>), to a whole
+    /// piece (up with <see cref="MrpParams.RoundUpPieces"/>, past a float's dust: <see cref="PieceDust"/>). The same as
+    /// <see cref="Orders"/> computes in its query, for the weeks projected ahead.
     /// </summary>
     public static long Quantity(double net, long moq, long lots, MrpParams? settings = null)
     {
@@ -57,8 +64,11 @@ public static class Mrp
         lots = lots < 1 ? 1 : lots;
         double atLeast = net > 0 ? (p.UseMoq ? Math.Max(net, Math.Max(moq, p.MinMoq)) : net) : 0;
         double lotted = p.UseLots && atLeast > 0 ? (p.RoundUpToLots ? Math.Ceiling(atLeast / lots) : Math.Round(atLeast / lots)) * lots : atLeast;
-        return (long)Math.Round(lotted);
+        return p.RoundUpPieces ? (long)Math.Ceiling(lotted - PieceDust) : (long)Math.Round(lotted);
     }
+
+    /// <summary>What a requirement may be over a whole piece by the sums of floats and still be that piece.</summary>
+    public const double PieceDust = 1e-9;
 
     /// <summary>
     /// What to order of each item planned by <paramref name="leads"/>: the forecast over the lead time and the safety
@@ -90,6 +100,7 @@ public static class Mrp
         IQueryable<OrderLead> leads, string algorithm, DateOnly asOf, MrpParams? settings)
     {
         MrpParams p = settings ?? new();
+        bool roundUp = p.RoundUpPieces;
 
         var successors = WeeklyDemand.Successors(lines, replacements, asOf);
         var stocked =
@@ -142,7 +153,7 @@ public static class Mrp
             let lotted = p.UseLots && atLeast > 0
                 ? (p.RoundUpToLots ? Math.Ceiling(atLeast / i.Lots) : Math.Round(atLeast / i.Lots)) * i.Lots
                 : atLeast
-            select new { i, w.Within, Net = net, Quantity = (long)Math.Round(lotted) };
+            select new { i, w.Within, Net = net, Quantity = roundUp ? (long)Math.Ceiling(lotted - PieceDust) : (long)Math.Round(lotted) };
 
         return
             from n in needs

@@ -75,12 +75,16 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
 /// [mrp]: how MRP rounds an order: up to the MOQ (and at least <c>min_moq</c>) or not, to the lot size or not (the
 /// nearest multiple, or the next with <c>round_up_to_lots</c>). mrp, consolidate and fcl take it.
 /// </summary>
-public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots)
+public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots, bool? RoundUpPieces = null)
 {
     public MrpParams ToParams()
     {
         MrpParams d = new();
-        MrpParams p = d with { UseMoq = UseMoq ?? d.UseMoq, MinMoq = MinMoq ?? d.MinMoq, UseLots = UseLots ?? d.UseLots, RoundUpToLots = RoundUpToLots ?? d.RoundUpToLots };
+        MrpParams p = d with
+        {
+            UseMoq = UseMoq ?? d.UseMoq, MinMoq = MinMoq ?? d.MinMoq, UseLots = UseLots ?? d.UseLots, RoundUpToLots = RoundUpToLots ?? d.RoundUpToLots,
+            RoundUpPieces = RoundUpPieces ?? d.RoundUpPieces,
+        };
         if (p.MinMoq < 1) throw new InvalidDataException($"mrp.min_moq must be 1 at least, not {p.MinMoq}.");
         return p;
     }
@@ -173,8 +177,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         MrpConfig? mrp = null;
         if (Table(root, "mrp") is TomlTable r)
         {
-            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots");
-            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"));
+            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots", "round_up_pieces");
+            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"));
             mrp.ToParams(); // checked as the file is read
         }
         return new(consolidation, holding, source, cargo, safety, forecast, mrp);

@@ -35,10 +35,10 @@ public sealed class MrpTests
     [Fact]
     public void An_order_covers_the_forecast_over_the_lead_time_and_the_safety_stock_less_the_stock()
     {
-        // Two weeks of 5.001 and 5.002, 3 of safety stock, 4 available, 2 on order.
+        // Two weeks of 5.001 and 5.002, 3 of safety stock, 4 available, 2 on order: 7.003, up to 8 whole pieces.
         SmartOrder order = Assert.Single(Orders([new()]));
 
-        Assert.Equal((10.003, 7.003, 7L, "Replenish", 14L, 1L), (Math.Round(order.Forecast_within_LT, 9), Math.Round(order.NetRequirement, 9), order.OrderQty, order.OrderReason, order.LeadDays, order.MOQ));
+        Assert.Equal((10.003, 7.003, 8L, "Replenish", 14L, 1L), (Math.Round(order.Forecast_within_LT, 9), Math.Round(order.NetRequirement, 9), order.OrderQty, order.OrderReason, order.LeadDays, order.MOQ));
         Assert.Equal((4L, 2L, SmartMrp.Main, SmartMrp.Default, "v", AsOf), (order.AvailableStock, order.OnOrder, order.Plan, order.TransportMode, order.VendorCode, order.CalcDate));
     }
 
@@ -62,7 +62,17 @@ public sealed class MrpTests
         Assert.Equal(1, Assert.Single(Orders([new(Moq: 0, Weekly: 0, Safety: 6.2, Available: 6, OnOrder: 0)])).OrderQty); // 0.2: the MOQ of 1, as 0 counts
         Assert.Equal(6, Assert.Single(Orders([new(Lots: 6)], new() { UseLots = true })).OrderQty); // 7 to the nearest 6
         Assert.Equal(12, Assert.Single(Orders([new(Lots: 6)], new() { UseLots = true, RoundUpToLots = true })).OrderQty);
-        Assert.Equal(7, Assert.Single(Orders([new(Moq: 10)], new() { UseMoq = false })).OrderQty);
+        Assert.Equal(8, Assert.Single(Orders([new(Moq: 10)], new() { UseMoq = false })).OrderQty); // 7.003, up to the whole piece
+        Assert.Equal(7, Assert.Single(Orders([new(Moq: 10)], new() { UseMoq = false, RoundUpPieces = false })).OrderQty); // to the nearest, as Python
+    }
+
+    [Fact]
+    public void A_fraction_of_a_piece_is_ordered_up_to_the_whole_one_but_not_floats_dust()
+    {
+        // 2.4 m of cable wanted: 3 m, unless rounded to the nearest. 7 and a float's dust: 7.
+        Assert.Equal((3L, 2L), (Mrp.Quantity(2.4, 1, 1), Mrp.Quantity(2.4, 1, 1, new() { RoundUpPieces = false })));
+        Assert.Equal(7, Mrp.Quantity(7 + 1e-12, 1, 1));
+        Assert.Equal(0, Mrp.Quantity(0, 1, 1));
     }
 
     [Fact]
@@ -97,20 +107,22 @@ public sealed class MrpTests
 
         SmartOrder[] orders = Orders([new("new", Weekly: 3, Safety: 0), new("newer", Weekly: 3, Safety: 0)], lines: lines, replacements: replacements, stock: stock);
 
-        // 6.003 wanted of each over two weeks; newer, the highest number, has old's 5 besides its 1, and orders the MOQ.
-        Assert.Equal(["new 1 5", "newer 6 1"], orders.Select(o => $"{o.ITEMNUM} {o.AvailableStock} {o.OrderQty}"));
+        // 6.003 wanted of each over two weeks, less 1: 5.003, up to 6; newer, the highest number, has old's 5 besides its 1,
+        // and orders the MOQ.
+        Assert.Equal(["new 1 6", "newer 6 1"], orders.Select(o => $"{o.ITEMNUM} {o.AvailableStock} {o.OrderQty}"));
     }
 
-    public static TheoryData<bool, bool, bool> Settings() => new()
+    public static TheoryData<bool, bool, bool, bool> Settings() => new()
     {
-        { true, false, false }, { false, false, false }, { true, true, false }, { true, true, true }, { false, true, true },
+        { true, false, false, true }, { false, false, false, true }, { true, true, false, true }, { true, true, true, true }, { false, true, true, true },
+        { true, false, false, false }, { false, false, false, false }, { true, true, false, false }, { false, true, true, false },
     };
 
     [Theory]
     [MemberData(nameof(Settings))]
-    public void Quantity_rounds_as_MRPs_query_does_halves_included(bool useMoq, bool useLots, bool roundUp)
+    public void Quantity_rounds_as_MRPs_query_does_halves_included(bool useMoq, bool useLots, bool roundUp, bool roundUpPieces)
     {
-        MrpParams settings = new() { UseMoq = useMoq, MinMoq = 2, UseLots = useLots, RoundUpToLots = roundUp };
+        MrpParams settings = new() { UseMoq = useMoq, MinMoq = 2, UseLots = useLots, RoundUpToLots = roundUp, RoundUpPieces = roundUpPieces };
         // No forecast: the net requirement is the safety stock less the stock, here 0.4 to 12.5, halves among them.
         double[] nets = [0.4, 2.5, 3.5, 7.5, 12.5, -1];
         (long Moq, long Lots)[] rules = [(1, 1), (5, 1), (1, 3), (4, 5)];
@@ -128,7 +140,7 @@ public sealed class MrpTests
             long expected = Mrp.Quantity(c.Safety - c.Available, c.Moq ?? 1, c.Lots ?? 1, settings);
             Assert.True(ordered.GetValueOrDefault(c.Item) == expected, $"{c}: MRP ordered {ordered.GetValueOrDefault(c.Item)}, Quantity says {expected}");
         });
-        // Halves go to even in both: 2.5 → 2 without MOQ or lots.
-        if (!useMoq && !useLots) Assert.Equal(2, Mrp.Quantity(2.5, 1, 1, settings));
+        // To the nearest, halves go to even in both: 2.5 → 2 without MOQ or lots; up, 3.
+        if (!useMoq && !useLots) Assert.Equal(roundUpPieces ? 3 : 2, Mrp.Quantity(2.5, 1, 1, settings));
     }
 }

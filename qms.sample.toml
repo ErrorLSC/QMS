@@ -71,3 +71,5 @@ min_moq = 1
 # To a multiple of the item's lot size (IWI.WLOTS): the nearest, or the next with round_up_to_lots.
 use_lots = false
 round_up_to_lots = false
+# A requirement in fractions of a piece (goods sold by the metre) up to the whole one; false: to the nearest.
+round_up_pieces = true
