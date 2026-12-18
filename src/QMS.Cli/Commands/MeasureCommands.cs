@@ -417,9 +417,10 @@ internal static class MeasureCommands
             DefaultValueFactory = _ => [0.5, 1.0, 1.5, 2.2],
         };
         Option<int> horizon = new("--horizon") { Description = "weeks the consolidation looks ahead", DefaultValueFactory = _ => 8 };
-        Option<double> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand", DefaultValueFactory = _ => 300 };
-        Option<double> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value", DefaultValueFactory = _ => 0.05 };
-        Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
+        Option<double?> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand (default 300)", HelpName = "yen" };
+        Option<double?> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value (default 0.05)", HelpName = "share" };
+        Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default 35,000)", HelpName = "yen" };
+        Option<FileInfo?> config = Cli.Config();
         Option<bool> fitSafety = new("--fit-safety")
         {
             Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first box price)",
@@ -428,20 +429,26 @@ internal static class MeasureCommands
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the sea-only items (RDT): shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety,
+            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config,
         };
         command.SetAction(parsed =>
         {
             FileInfo path = parsed.GetRequiredValue(database);
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
-            string? through = parsed.GetValue(hub);
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
+            string? through = parsed.GetValue(hub) ?? file.Consolidation?.Hub;
             double[] boxFactors = parsed.GetValue(factors) ?? [1.0];
-            Holding holding = new(parsed.GetValue(storage), parsed.GetValue(capital));
+            Holding fromFile = file.Holding?.ToHolding() ?? new();
+            Holding holding = fromFile with
+            {
+                StoragePerM3Week = parsed.GetValue(storage) ?? fromFile.StoragePerM3Week,
+                CapitalPerYear = parsed.GetValue(capital) ?? fromFile.CapitalPerYear,
+            };
             const int warmup = 13;
             Cli.Title("qms fcl", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(through == null ? "" : ", all through " + through)}");
             using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(path));
             var (masters, orderings) = inputs.Routes();
-            double perShipment = parsed.GetValue(domestic);
+            double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
             double? targetFill = parsed.GetValue(fill);
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(inputs.PortFreight(dataEnd)).ToDictionary(l => l.Key, l => l.Value with { Domestic = perShipment });
             if (through != null && !lanes.ContainsKey(through))

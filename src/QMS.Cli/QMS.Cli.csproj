@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
+    <PackageReference Include="Tomlyn" Version="2.10.1" />
     <PackageReference Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 

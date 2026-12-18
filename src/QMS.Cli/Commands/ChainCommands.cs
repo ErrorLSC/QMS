@@ -72,35 +72,50 @@ internal static class ChainCommands
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
         Option<double?> box = new("--box-price") { Description = "yen a 20GP box; else what 7.5 t cost by the lane's LCL", HelpName = "yen" };
-        Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
-        Option<int> horizon = new("--horizon") { Description = "weeks looked ahead", DefaultValueFactory = _ => 8 };
+        Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default 35,000)", HelpName = "yen" };
+        Option<int?> horizon = new("--horizon") { Description = "weeks looked ahead (default 8)", HelpName = "weeks" };
+        Option<double?> safety = new("--safety-scale") { Description = "the consolidated items' safety stock as a share of ITEM_SAFETY's (default 1)", HelpName = "x" };
+        Option<FileInfo?> config = Cli.Config();
         Command command = new(
             "consolidate",
             $"After mrp: the sea-only lines MRP orders now and would order in the coming weeks, shipped by 20GP box or LCL, lines due later brought now to fill a box ({Consolidation.Name}).")
         {
-            database, asOf, hub, box, domestic, horizon,
+            database, asOf, hub, box, domestic, horizon, safety, config,
         };
         command.SetAction(parsed =>
         {
             FileInfo path = parsed.GetRequiredValue(database);
             DateOnly day = parsed.GetValue(asOf);
-            ConsolidationSettings settings = new(parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon));
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
+            ConsolidationSettings settings = file.ConsolidationSettings(
+                parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety));
             Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
+            if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             using DuckDbAdbc db = new(path.FullName);
             var (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings));
-            Table table = Cli.Table("Shipments", "Vendor", "Week", "Lines", "Pulled", "t", "Boxes", "Freight");
-            foreach (var g in lines.GroupBy(l => (l.VendorCode, l.ShipWeek)))
-                table.AddRow(
-                    Markup.Escape(g.Key.VendorCode), g.Key.ShipWeek == 0 ? "[bold green]now[/]" : $"+{g.Key.ShipWeek}", $"{g.Count():N0}",
-                    $"{g.Count(l => l.Plan == Consolidation.Pulled):N0}", $"{g.Sum(l => l.Kg) / 1000:N1}", $"{g.First().WeekBoxes:N0}",
-                    g.First().WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
-            AnsiConsole.Write(table);
-            Cli.Note("Only the week marked now is to be ordered; the rest is planned again next week.");
+            ShowShipments(lines);
             Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
             return 0;
         });
         return command;
     }
+
+    private static void ShowShipments(List<ConsolidationLine> lines)
+    {
+        Table table = Cli.Table("Shipments", "Vendor", "Week", "Lines", "Pulled", "t", "Boxes", "Freight");
+        foreach (var g in lines.GroupBy(l => (l.VendorCode, l.ShipWeek)))
+            table.AddRow(
+                Markup.Escape(g.Key.VendorCode), g.Key.ShipWeek == 0 ? "[bold green]now[/]" : $"+{g.Key.ShipWeek}", $"{g.Count():N0}",
+                $"{g.Count(l => l.Plan == Consolidation.Pulled):N0}", $"{g.Sum(l => l.Kg) / 1000:N1}", $"{g.First().WeekBoxes:N0}",
+                g.First().WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
+        AnsiConsole.Write(table);
+        Cli.Note("Only the week marked now is to be ordered; the rest is planned again next week.");
+    }
+
+    /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
+    private static Step ConsolidateStep(ConsolidationSettings settings) =>
+        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf) =>
+            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
 
     private static Command Import()
     {
@@ -128,15 +143,27 @@ internal static class ChainCommands
         Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string> from = new("--from") { Description = "start at this step, the ones before as they are" };
-        from.AcceptOnlyFromAmong([.. Steps.Select(s => s.Name)]);
-        Command command = new("run", $"Runs the chain in order ({string.Join(", ", Steps.Select(s => s.Name))}), writing each step's tables.") { database, asOf, from };
+        from.AcceptOnlyFromAmong([.. Steps.Select(s => s.Name), "consolidate"]);
+        Option<FileInfo?> config = Cli.Config();
+        Command command = new(
+            "run",
+            $"Runs the chain in order ({string.Join(", ", Steps.Select(s => s.Name))}), writing each step's tables; consolidate after mrp where the settings have [consolidation].")
+        {
+            database, asOf, from, config,
+        };
         command.SetAction(parsed =>
         {
             FileInfo path = parsed.GetRequiredValue(database);
             DateOnly day = parsed.GetValue(asOf);
             string? start = parsed.GetValue(from);
-            Step[] steps = [.. Steps.SkipWhile(s => start != null && s.Name != start)];
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
+            List<Step> chain = [.. Steps];
+            if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings()));
+            Step[] steps = [.. chain.SkipWhile(s => start != null && s.Name != start)];
             Cli.Title("qms run", $"{path.Name}, as of {day:yyyy-MM-dd}, {steps.Length} steps");
+            Cli.Note(file.Source == null
+                ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
+                : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
             using DuckDbAdbc db = new(path.FullName);
             List<Written> written = [];
             AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>

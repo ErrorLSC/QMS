@@ -87,3 +87,6 @@ data/
 bin/
 obj/
 TestResults/
+
+# QMS settings: they name vendors (the sample is qms.sample.toml)
+qms.toml

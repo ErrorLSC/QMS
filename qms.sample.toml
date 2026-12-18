@@ -1,0 +1,24 @@
+# QMS settings: copy to qms.toml (kept out of git: it names vendors) and edit.
+# A command's option wins over this file, this file over the code's defaults; a key left out takes the default.
+# `qms run`, `qms consolidate` and `qms fcl` read ./qms.toml, or the file given with --config.
+
+[consolidation]
+# The vendor every consolidated item (RDT, RGU) ships through, its sea lane for all: the group's hub.
+# Without it, each item ships on its own best sea vendor's lane. With it, `qms run` consolidates after mrp.
+hub = "VENDOR"
+# Yen a 20GP box, Singapore to a Japanese port with its local charges. Without it: what 7.5 t cost by the lane's LCL.
+box_price = 167048
+# Yen a shipment for customs clearance and delivery in Japan.
+domestic = 35000
+# Weeks looked ahead.
+horizon = 8
+# The consolidated items' safety stock as a share of ITEM_SAFETY's (1: as stored).
+safety_scale = 1.0
+
+[holding]
+# Rented storage, yen a cubic metre a week.
+storage_per_m3_week = 300
+# Capital, a share of the stock's value a year.
+capital_per_year = 0.05
+# The most weeks a line may come before it is due (stock is written down after a year).
+max_early_weeks = 52

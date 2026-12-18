@@ -20,6 +20,15 @@ public sealed class ConsolidationTests
     }
 
     [Fact]
+    public void Without_MRPs_order_now_week_0_is_projected_on_the_safety_stock_given()
+    {
+        // Half the safety stock, 10: 30 and 10 less 25, 15 now; then the week's 10.
+        SeaPlanItem item = Item("a", 25, 25, 10) with { Safety = 10, NowQty = null };
+
+        Assert.Equal([(0, 15L), (1, 10L), (2, 10L)], Consolidation.Projected(item, 3));
+    }
+
+    [Fact]
     public void Nothing_comes_while_the_stock_lasts()
     {
         // 80 on hand: in week j, 30 over the lead and 20 to keep against 80 − 10j; exactly met in week 3, short from week 4.

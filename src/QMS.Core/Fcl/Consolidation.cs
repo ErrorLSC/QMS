@@ -10,9 +10,10 @@ namespace QMS.Core.Fcl;
 
 /// <summary>
 /// A sea-only item as MRP sees it now: its lane and lead time (<see cref="FclItem"/>), the stock available and on order, the
-/// safety stock, what MRP orders of it now (of which <paramref name="Bridged"/> flies), and its forecast, step 1 (this week) first.
+/// safety stock, what MRP orders of it now (null: by <see cref="Consolidation.Project"/> on this safety stock), of which
+/// <paramref name="Bridged"/> flies, and its forecast, step 1 (this week) first.
 /// </summary>
-public sealed record SeaPlanItem(FclItem Item, double Available, double OnOrder, double Safety, long NowQty, double[] Forecast, long Bridged = 0);
+public sealed record SeaPlanItem(FclItem Item, double Available, double OnOrder, double Safety, long? NowQty, double[] Forecast, long Bridged = 0);
 
 /// <summary>
 /// A row of CONSOLIDATION_ORDERS: a sea-only PO line MRP orders now or would order in a coming week, and the week the lot
@@ -24,8 +25,12 @@ public sealed record ConsolidationLine(
     string ITEMNUM, string Warehouse, string VendorCode, long DueWeek, long ShipWeek, DateOnly ShipWeekStart, string Plan, long OrderQty, double Kg,
     double Litres, double Value, long? WeekBoxes, double? WeekKg, double? WeekFreight, DateOnly CalcDate);
 
-/// <summary>How the step consolidates: through a hub's lane or not, the box price (else what 7.5 t cost by LCL), the domestic charge, the weeks looked ahead, holding.</summary>
-public sealed record ConsolidationSettings(string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null);
+/// <summary>
+/// How the step consolidates: through a hub's lane or not, the box price (else what 7.5 t cost by LCL), the domestic charge,
+/// the weeks looked ahead, holding, and the consolidated items' safety stock as a share of ITEM_SAFETY's.
+/// </summary>
+public sealed record ConsolidationSettings(
+    string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -178,7 +183,9 @@ public static class ConsolidationTable
                 .. from i in items
                    where orders.ContainsKey((i.ITEMNUM, i.Warehouse))
                    let o = orders[(i.ITEMNUM, i.Warehouse)]
-                   select new SeaPlanItem(i, o.AvailableStock, o.InTransitStock, o.FinalSafetyStock, o.RecommendedQty,
+                   // With the safety stock scaled, MRP's order now is no longer the one to take: it is projected anew.
+                   select new SeaPlanItem(
+                       i, o.AvailableStock, o.InTransitStock, o.FinalSafetyStock * s.SafetyScale, s.SafetyScale == 1 ? o.RecommendedQty : null,
                        weeks.GetValueOrDefault((i.ITEMNUM, i.Warehouse)) ?? [], flown.GetValueOrDefault((i.ITEMNUM, i.Warehouse))),
             ];
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(

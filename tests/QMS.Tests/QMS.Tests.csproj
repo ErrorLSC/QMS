@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/QMS.Core/QMS.Core.csproj" />
+    <ProjectReference Include="../../src/QMS.Cli/QMS.Cli.csproj" />
   </ItemGroup>
 
 </Project>

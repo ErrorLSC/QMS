@@ -35,6 +35,10 @@ internal static class Cli
     /// <summary>The as-of date of a step of the chain: asked for, not assumed, as today's would make old data look like months without demand.</summary>
     public static Argument<DateOnly> AsOf() => Date("as-of", "the day the data are seen from, usually their last");
 
+    /// <summary>The settings file, which must exist if given; else ./qms.toml if it is there.</summary>
+    public static Option<FileInfo?> Config() =>
+        new("--config") { Description = $"the settings (TOML); else ./{QmsConfig.DefaultFile} if it is there (see qms.sample.toml)", HelpName = "qms.toml" };
+
     /// <summary>Runs <paramref name="work"/> under a spinner that says what it does.</summary>
     public static T Spin<T>(string doing, Func<T> work) =>
         AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start(Markup.Escape(doing), _ => work());
