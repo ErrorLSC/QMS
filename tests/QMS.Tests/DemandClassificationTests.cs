@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using Pl = Polars.CSharp.Polars;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -117,10 +118,9 @@ public sealed class DemandClassificationTests : IDisposable
     public void The_stored_classification_comes_out_again()
     {
         DateOnly asOf = new(2025, 7, 18);
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        using var warehouse = Warehouse.InDuckDb(path);
-        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS"), items = warehouse.Query("SELECT * FROM IIM");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE WHERE ClassifyDate = '2025-07-18' ORDER BY ITEMNUM, Warehouse");
+        using DataFrame history = Warehouse.Table("DEMANDHISTORY"), types = Warehouse.Table("ITEM_DEMAND_TYPE");
+        using DataFrame lines = PythonWeeks.Redate(history, asOf), replacements = Warehouse.Table("DPS"), items = Warehouse.Table("IIM");
+        using DataFrame stored = types.Filter(Pl.Col("ClassifyDate") == Pl.Lit(asOf)).Sort(["ITEMNUM", "Warehouse"]);
 
         IQueryable<DemandClass> query = DemandClassification.Of(
             lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), asOf,

@@ -210,11 +210,10 @@ public sealed class DemandForecastTests : IDisposable
     public void The_stored_forecast_comes_out_again()
     {
         DateOnly asOf = new(2025, 7, 18);
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        using var warehouse = Warehouse.InDuckDb(path);
-        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
-        using DataFrame kinds = warehouse.Query("SELECT ITEMNUM, Warehouse, DemandType, ActivityLevel FROM ITEM_DEMAND_TYPE");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_FORECAST ORDER BY ITEMNUM, Warehouse");
+        using DataFrame history = Warehouse.Table("DEMANDHISTORY"), types = Warehouse.Table("ITEM_DEMAND_TYPE"), forecast = Warehouse.Table("ITEM_FORECAST");
+        using DataFrame lines = PythonWeeks.Redate(history, asOf), replacements = Warehouse.Table("DPS");
+        using DataFrame kinds = types.Select("ITEMNUM", "Warehouse", "DemandType", "ActivityLevel");
+        using DataFrame stored = forecast.Sort(["ITEMNUM", "Warehouse"]);
 
         IQueryable<ItemForecast> query = DemandForecast.Of(lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds.AsQueryable<DemandKind>(), asOf, AsPython.Forecast);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());

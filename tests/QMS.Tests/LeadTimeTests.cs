@@ -3,6 +3,7 @@ using Polars.CSharp.Linq;
 using QMS.Core.Changes;
 using QMS.Core.LeadTime;
 using QMS.Core.Storage;
+using Pl = Polars.CSharp.Polars;
 
 namespace QMS.Tests;
 
@@ -14,11 +15,7 @@ public sealed class LeadTimeTests : IDisposable
 
     private static readonly DateOnly AsOf = new(2025, 7, 18);
 
-    private DuckDbAdbc Warehouse()
-    {
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        return Tests.Warehouse.InDuckDb(path);
-    }
+    private static DataFrame Table(string name) => Warehouse.Table(name);
 
     private static Delivery Line(string po, string mode, long transport, long prepare = 3, string item = "i", string vendor = "v", int day = 0) =>
         new(po, "1", vendor, "1", item, AsOf.AddDays(day - (int)transport - 10), AsOf.AddDays(day - 10), prepare, transport, mode);
@@ -158,8 +155,7 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_transport_stats_come_out_again()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stored = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
+        using DataFrame deliveries = Table("PO_DELIVERY_HISTORY_RAW"), stored = Table("VENDOR_TRANSPORT_STATS");
 
         IQueryable<TransportStats> query = TransportLeadTimes.Of(deliveries.AsQueryable<Delivery>(), stored.AsQueryable<TransportStats>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
@@ -185,8 +181,7 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_prepare_stats_come_out_again()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stored = warehouse.Query("SELECT * FROM ITEM_PREPARE_LT_STATS");
+        using DataFrame deliveries = Table("PO_DELIVERY_HISTORY_RAW"), stored = Table("ITEM_PREPARE_LT_STATS");
 
         IQueryable<PrepareStats> query = PrepareLeadTimes.Of(deliveries.AsQueryable<Delivery>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
@@ -222,9 +217,8 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_transport_preferences_come_out_again()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE");
+        using DataFrame deliveries = Table("PO_DELIVERY_HISTORY_RAW"), stats = Table("VENDOR_TRANSPORT_STATS");
+        using DataFrame stored = Table("ITEM_TRANSPORT_PREFERENCE");
 
         IQueryable<TransportPreference> query = TransportPreferences.Of(deliveries.AsQueryable<Delivery>(), stats.AsQueryable<TransportStats>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
@@ -250,11 +244,10 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_smart_lead_times_come_out_again_as_far_as_their_inputs_are_kept()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
-        using DataFrame preferences = warehouse.Query("SELECT * FROM ITEM_TRANSPORT_PREFERENCE"), prepare = warehouse.Query("SELECT * FROM ITEM_PREPARE_LT_STATS");
-        using DataFrame vendors = warehouse.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_SMART_LEADTIME");
+        using DataFrame stats = Table("VENDOR_TRANSPORT_STATS");
+        using DataFrame preferences = Table("ITEM_TRANSPORT_PREFERENCE"), prepare = Table("ITEM_PREPARE_LT_STATS");
+        using DataFrame master = Table("VENDOR_MASTER"), vendors = master.Select("VendorCode", "TransportMode", "TransportLeadTimeDays");
+        using DataFrame stored = Table("ITEM_SMART_LEADTIME");
 
         IQueryable<SmartLeadTime> query = SmartLeadTimes.Of(
             preferences.AsQueryable<TransportPreference>(), prepare.AsQueryable<PrepareStats>(), stats.AsQueryable<TransportStats>(),
@@ -289,24 +282,25 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void A_run_replaces_the_rows_python_left()
     {
-        using DuckDbAdbc warehouse = Warehouse();
 
-        LeadTimeRun first = LeadTimeTables.Update(new DuckDbStore(warehouse), AsOf);
+        PlanLake lake = Warehouse.InLake(Path.Combine(_folder, "lake"));
+        LeadTimeRun first = LeadTimeTables.Update(Warehouse.Store(lake, AsOf), AsOf);
         Assert.Equal(
             [(111L, 0L), (3024, 2), (3092, 117), (3082, 11), (3082, 11), (3092, 118)],
             first.Tables.Select(t => (t.Replaced.Rows, t.Replaced.Removed)));
         Assert.Equal((0L, 16L), (first.Transport.New, first.Transport.Changed)); // the shipments' counts, and the fits that come out better
 
         // The route whose freight was zero throughout has no fit any more.
-        using (DataFrame costs = warehouse.Query($"SELECT count(CostPerKg) AS costs FROM {LeadTimeTables.Transport}"))
-            Assert.Equal(15L, costs["costs"][0]);
+        LakeStore store = Warehouse.Store(lake, AsOf);
+        using (DataFrame transport = store.Read(LeadTimeTables.Transport))
+            Assert.Equal(15, transport.Height - transport["CostPerKg"].NullCount);
         foreach (var (table, _) in Tables)
         {
-            using DataFrame dates = warehouse.Query($"SELECT DISTINCT LastUpdated FROM {table}");
+            using DataFrame rows = store.Read(table), dates = rows.Select("LastUpdated").Unique();
             Assert.Equal([AsOf], dates.AsQueryable<Dated>().ToList().Select(d => d.LastUpdated));
         }
 
-        LeadTimeRun second = LeadTimeTables.Update(new DuckDbStore(warehouse), AsOf);
+        LeadTimeRun second = LeadTimeTables.Update(Warehouse.Store(lake, AsOf), AsOf);
         Assert.All(second.Tables, t => Assert.Equal((0L, 0L, 0L), (t.Replaced.New, t.Replaced.Changed, t.Replaced.Removed)));
     }
 
@@ -316,18 +310,16 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void A_run_does_not_hang_on_earlier_runs()
     {
-        using DuckDbAdbc once = Warehouse();
-        string path = Path.Combine(_folder, "twice.duckdb");
-        File.Copy(Path.Combine(_folder, "warehouse.duckdb"), path);
-        using var twice = new DuckDbAdbc(path);
+        // Two lakes: a lake keeps its own location, so it is not copied.
+        PlanLake once = Warehouse.InLake(Path.Combine(_folder, "once")), twice = Warehouse.InLake(Path.Combine(_folder, "twice"));
 
-        LeadTimeTables.Update(new DuckDbStore(twice), AsOf.AddDays(-60));
-        LeadTimeTables.Update(new DuckDbStore(twice), AsOf);
-        LeadTimeTables.Update(new DuckDbStore(once), AsOf);
+        LeadTimeTables.Update(Warehouse.Store(twice, AsOf.AddDays(-60)), AsOf.AddDays(-60));
+        LeadTimeTables.Update(Warehouse.Store(twice, AsOf), AsOf);
+        LeadTimeTables.Update(Warehouse.Store(once, AsOf), AsOf);
 
         foreach (var (table, key) in Tables)
         {
-            using DataFrame alone = once.Query($"SELECT * FROM {table}"), after = twice.Query($"SELECT * FROM {table}");
+            using DataFrame alone = Warehouse.Store(once, AsOf).Read(table), after = Warehouse.Store(twice, AsOf).Read(table);
             using TableDelta delta = TableDelta.Between(after, alone, new(key), default, "");
             Assert.True((delta.New.Height, delta.Changed.Height, alone.Height) == (0, 0, after.Height), $"{table}: {delta.New.Height} new, {delta.Changed.Height} changed, {alone.Height} against {after.Height} rows");
         }
@@ -341,9 +333,8 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_delivery_behavior_comes_out_again()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame deliveries = warehouse.Query("SELECT * FROM PO_DELIVERY_HISTORY_RAW"), stats = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS");
-        using DataFrame stored = warehouse.Query("SELECT * FROM ITEM_DELIVERY_BEHAVIOR_STATS");
+        using DataFrame deliveries = Table("PO_DELIVERY_HISTORY_RAW"), stats = Table("VENDOR_TRANSPORT_STATS");
+        using DataFrame stored = Table("ITEM_DELIVERY_BEHAVIOR_STATS");
 
         IQueryable<DeliveryBehavior> query = DeliveryBehaviors.Of(deliveries.AsQueryable<Delivery>(), stats.AsQueryable<TransportStats>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
@@ -371,8 +362,7 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_batch_profiles_come_out_again()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame behaviors = warehouse.Query("SELECT * FROM ITEM_DELIVERY_BEHAVIOR_STATS"), stored = warehouse.Query("SELECT * FROM ITEM_BATCH_PROFILE");
+        using DataFrame behaviors = Table("ITEM_DELIVERY_BEHAVIOR_STATS"), stored = Table("ITEM_BATCH_PROFILE");
 
         IQueryable<BatchProfile> query = DeliveryBehaviors.Profiles(behaviors.AsQueryable<DeliveryBehavior>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
@@ -400,10 +390,9 @@ public sealed class LeadTimeTests : IDisposable
     [WarehouseFact]
     public void The_stored_freight_charges_are_fitted_as_well_or_better()
     {
-        using DuckDbAdbc warehouse = Warehouse();
-        using DataFrame invoices = warehouse.Query("SELECT * FROM PO_FREIGHT_CHARGE"), rates = warehouse.Query("SELECT * FROM MULTICURRENCY");
-        using DataFrame vendors = warehouse.Query("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER");
-        using DataFrame stored = warehouse.Query("SELECT * FROM VENDOR_TRANSPORT_STATS WHERE CostPerKg IS NOT NULL");
+        using DataFrame invoices = Table("PO_FREIGHT_CHARGE"), rates = Table("MULTICURRENCY");
+        using DataFrame master = Table("VENDOR_MASTER"), codes = master.Select("VendorCode", "GlobalCode"), vendors = codes.Unique(maintainOrder: true);
+        using DataFrame transport = Table("VENDOR_TRANSPORT_STATS"), stored = transport.Filter(Pl.Col("CostPerKg").IsNotNull());
 
         IQueryable<FreightFit> query = FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), vendors.AsQueryable<VendorGlobalCode>(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());

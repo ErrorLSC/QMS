@@ -3,6 +3,7 @@ using Polars.CSharp.Linq;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Storage;
+using Pl = Polars.CSharp.Polars;
 
 namespace QMS.Tests;
 
@@ -131,5 +132,33 @@ public sealed class LakeStoreTests : IDisposable
         using DataFrame orders = DataFrame.From<SmartOrder>([]);
         store.Overwrite(MrpTable.Name, orders);
         Assert.Contains("qms lake import", Assert.Throws<InvalidOperationException>(() => store.Read(ForecastTable.Name)).Message);
+    }
+
+    /// <summary>On the real warehouse: every row changed and changed back leaves the table as it was, each change logged.</summary>
+    [WarehouseFact]
+    public void The_warehouse_takes_changes_and_their_reversal()
+    {
+        PlanLake lake = Tests.Warehouse.InLake(_root);
+        DeltaRules rules = new(["ITEMNUM", "Warehouse"], Monitored: ["DemandType", "ActivityLevel"], Excluded: ["ClassifyDate"]);
+        using DataFrame original = Tests.Warehouse.Store(lake, July18).Read(DemandTypeTable.Name);
+        using DataFrame edited = original.WithColumns(
+            Pl.Lit("Test").Alias("DemandType"), (Pl.Col("WeeksWithDemand") + Pl.Lit(1L)).Alias("WeeksWithDemand"));
+        long logged = LogRows();
+
+        using (TableDelta there = Tests.Warehouse.Store(lake, July18).Update(DemandTypeTable.Name, edited, rules, new(2025, 7, 18, 9, 0, 0), "Test", DemandTypeTable.Log))
+            Assert.Equal((0, original.Height, original.Height), (there.New.Height, there.Changed.Height, there.Log.Height));
+        using (TableDelta back = Tests.Warehouse.Store(lake, July18).Update(DemandTypeTable.Name, original, rules, new(2025, 7, 18, 18, 30, 0), "Test", DemandTypeTable.Log))
+            Assert.Equal((0, original.Height, original.Height), (back.New.Height, back.Changed.Height, back.Log.Height));
+
+        using DataFrame now = Tests.Warehouse.Store(lake, July18).Read(DemandTypeTable.Name);
+        using DataFrame was = original.Sort(["ITEMNUM", "Warehouse"]), @is = now.Sort(["ITEMNUM", "Warehouse"]);
+        Assert.True(was.Equals(@is));
+        Assert.Equal(logged + 2 * original.Height, LogRows());
+
+        long LogRows()
+        {
+            using DataFrame log = Tests.Warehouse.Store(lake, July18).Read(DemandTypeTable.Log);
+            return log.Height;
+        }
     }
 }

@@ -200,12 +200,12 @@ public sealed class SafetyStockTests : IDisposable
     public void The_stored_safety_stock_comes_out_again_with_the_corrections()
     {
         DateOnly asOf = new(2025, 7, 18);
-        string path = Path.Combine(_folder, "warehouse.duckdb");
-        using var warehouse = Warehouse.InDuckDb(path);
-        using DataFrame lines = PythonWeeks.Redate(warehouse.Query("SELECT * FROM DEMANDHISTORY"), asOf), replacements = warehouse.Query("SELECT * FROM DPS");
-        using DataFrame classes = warehouse.Query("SELECT * FROM ITEM_DEMAND_TYPE"), costs = warehouse.Query("SELECT ITEMNUM, ISCST FROM IIM");
-        using DataFrame warehouseItems = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-        using DataFrame stored = warehouse.Query("SELECT s.*, t.DemandType FROM ITEM_SAFETY s LEFT JOIN ITEM_DEMAND_TYPE t USING (ITEMNUM, Warehouse) ORDER BY ITEMNUM, Warehouse");
+        using DataFrame history = Warehouse.Table("DEMANDHISTORY"), iim = Warehouse.Table("IIM"), iwi = Warehouse.Table("IWI"), safety = Warehouse.Table("ITEM_SAFETY");
+        using DataFrame lines = PythonWeeks.Redate(history, asOf), replacements = Warehouse.Table("DPS");
+        using DataFrame classes = Warehouse.Table("ITEM_DEMAND_TYPE"), costs = iim.Select("ITEMNUM", "ISCST");
+        using DataFrame warehouseItems = iwi.Select("ITEMNUM", "Warehouse", "WLEAD", "WSAFE");
+        using DataFrame types = classes.Select("ITEMNUM", "Warehouse", "DemandType"), joined = safety.Join(types, ["ITEMNUM", "Warehouse"], JoinType.Left);
+        using DataFrame stored = joined.Sort(["ITEMNUM", "Warehouse"]);
 
         IQueryable<ItemSafety> query = SafetyStock.Of(
             lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), classes.AsQueryable<DemandClass>(), costs.AsQueryable<ItemCost>(),

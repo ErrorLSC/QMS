@@ -26,8 +26,10 @@ public sealed class Sources(ITableStore store) : IDisposable
     public DataFrame Table(string table, params string[] columns) => Keep(store.Read(table, columns));
 
     /// <summary>
-    /// The order lines that are demand (<see cref="DemandHistory"/>): all of DEMANDHISTORY but the kits received from
-    /// assembly, negative lines of work type ASX. A line without a work type is demand.
+    /// The order lines that are demand: all of DEMANDHISTORY but the kits received from assembly. A service job of work
+    /// type ASX consumes its components (positive lines) and puts the finished kit into stock (a negative line); that
+    /// receipt is not a return, and counted it took from the kit's sales. Other negative lines are returns (REP: bought by
+    /// mistake and brought back) and do offset the demand. A line without a work type is demand. Python counted the receipts.
     /// </summary>
     public IQueryable<DemandLine> Lines() =>
         from l in Table("DEMANDHISTORY", "ITEMNUM", "Warehouse", "LODTE", "LQORD", "SBSWKT").AsQueryable<DemandRow>()

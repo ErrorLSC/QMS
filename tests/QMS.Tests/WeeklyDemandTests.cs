@@ -12,6 +12,8 @@ public sealed class WeeklyDemandTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
+    private sealed record HistoryRow(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT);
+
     private static DemandLine Line(string item, string date, double quantity, string warehouse = "1") => new(item, warehouse, DateOnly.Parse(date), quantity);
 
     private static string[] Weeks(DemandLine[] lines, Replacement[] replacements, string asOf) =>
@@ -23,19 +25,15 @@ public sealed class WeeklyDemandTests : IDisposable
     [Fact]
     public void A_kit_received_from_assembly_is_no_demand_but_a_return_offsets_it()
     {
-        using var database = new DuckDbAdbc(Path.Combine(_folder, "d.duckdb"));
-        database.Execute("CREATE TABLE DEMANDHISTORY (ITEMNUM VARCHAR, Warehouse VARCHAR, LODTE DATE, LQORD DOUBLE, SBSWKT VARCHAR)");
-        database.Execute("""
-            INSERT INTO DEMANDHISTORY VALUES ('component', '1', '2025-07-01', 2, 'ASX'), ('kit', '1', '2025-07-01', -2, 'ASX'),
-                ('returned', '1', '2025-07-02', -1, 'REP'), ('sold', '1', '2025-07-03', 3, NULL), ('untyped', '1', '2025-07-04', -4, NULL)
-            """);
-
-        // A negative line without a work type is not a kit's receipt: IS DISTINCT FROM keeps it, as the store's reading does.
-        using DataFrame lines = database.Query(DemandHistory.Lines);
-        using Sources source = new(new DuckDbStore(database));
+        using RawTables raw = new(("DEMANDHISTORY", DataFrame.From<HistoryRow>(
+        [
+            new("component", "1", new(2025, 7, 1), 2, "ASX"), new("kit", "1", new(2025, 7, 1), -2, "ASX"),
+            new("returned", "1", new(2025, 7, 2), -1, "REP"), new("sold", "1", new(2025, 7, 3), 3, null), new("untyped", "1", new(2025, 7, 4), -4, null),
+        ])));
+        // A negative line without a work type is not a kit's receipt.
+        using Sources source = new(raw);
 
         string[] expected = ["component 2", "returned -1", "sold 3", "untyped -4"];
-        Assert.Equal(expected, lines.AsQueryable<DemandLine>().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
         Assert.Equal(expected, source.Lines().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
     }
 

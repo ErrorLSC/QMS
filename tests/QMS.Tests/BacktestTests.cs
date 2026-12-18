@@ -83,35 +83,22 @@ public sealed class BacktestTests
     [WarehouseFact]
     public void The_warehouse_is_measured_at_its_cuts()
     {
-        string folder = Directory.CreateTempSubdirectory("qms-backtest-").FullName;
-        try
-        {
-            string path = Path.Combine(folder, "warehouse.duckdb");
-            using var warehouse = Warehouse.InDuckDb(path);
-            using DataFrame lines = warehouse.Query(DemandHistory.Lines);
-            using DataFrame replacements = warehouse.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
-            using DataFrame items = warehouse.Query("SELECT ITEMNUM, RPFLAG FROM IIM"), costs = warehouse.Query("SELECT ITEMNUM, ISCST FROM IIM");
-            using DataFrame warehouseItems = warehouse.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
-            BacktestData data = new(
-                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), items.AsQueryable<ItemMaster>(), costs.AsQueryable<ItemCost>(),
-                warehouseItems.AsQueryable<WarehouseItem>());
+        // The real warehouse's tables, read as the CLI's backtest reads them.
+        using RawTables raw = new();
+        using Sources source = new(raw);
+        BacktestData data = new(source.Lines(), source.Replacements(), source.ItemMasters(), source.Costs(), source.WarehouseItems());
 
-            using DataFrame rows = Backtest.Run(data, [new(2025, 1, 19), new(2025, 5, 11)], End);
-            IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-            Assert.Equal([(new DateOnly(2025, 1, 19), 5030L), (new DateOnly(2025, 5, 11), 4832L)], Backtest.PerCut(measured));
+        using DataFrame rows = Backtest.Run(data, [new(2025, 1, 19), new(2025, 5, 11)], End);
+        IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
+        Assert.Equal([(new DateOnly(2025, 1, 19), 5030L), (new DateOnly(2025, 5, 11), 4832L)], Backtest.PerCut(measured));
 
-            // The actual demand of the first cut's items over one week, straight from the orders.
-            List<DemandLine> ordered = lines.AsQueryable<DemandLine>().ToList();
-            List<BacktestRow> oneWeek = [.. measured.Where(r => r.Cut == new DateOnly(2025, 1, 19) && r.LeadWeeks == 1).ToList()];
-            HashSet<(string, string)> keys = [.. oneWeek.Select(r => (r.ITEMNUM, r.Warehouse))];
-            double straight = ordered.Where(l => l.LODTE >= new DateOnly(2025, 1, 20) && l.LODTE <= new DateOnly(2025, 1, 26) && keys.Contains((l.ITEMNUM, l.Warehouse))).Sum(l => l.LQORD);
-            Assert.True(oneWeek.Count > 0);
-            Assert.Equal(straight, oneWeek.Sum(r => r.Actual), 6);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+        // The actual demand of the first cut's items over one week, straight from the orders.
+        List<DemandLine> ordered = source.Lines().ToList();
+        List<BacktestRow> oneWeek = [.. measured.Where(r => r.Cut == new DateOnly(2025, 1, 19) && r.LeadWeeks == 1).ToList()];
+        HashSet<(string, string)> keys = [.. oneWeek.Select(r => (r.ITEMNUM, r.Warehouse))];
+        double straight = ordered.Where(l => l.LODTE >= new DateOnly(2025, 1, 20) && l.LODTE <= new DateOnly(2025, 1, 26) && keys.Contains((l.ITEMNUM, l.Warehouse))).Sum(l => l.LQORD);
+        Assert.True(oneWeek.Count > 0);
+        Assert.Equal(straight, oneWeek.Sum(r => r.Actual), 6);
     }
 
     [Fact]
