@@ -124,10 +124,10 @@ public sealed class PlanLake(string root, bool review = false)
     }
 
     /// <summary>
-    /// The rows of a table planned as of <paramref name="asOf"/>: published, or of a branch or tag
-    /// (<paramref name="reference"/>). None where the reference has no snapshot yet.
+    /// The rows of a table planned as of <paramref name="asOf"/> (every day's without it): published, or of a branch or
+    /// tag (<paramref name="reference"/>). None where the reference has no snapshot yet.
     /// </summary>
-    public DataFrame Read(string table, DateOnly asOf, string? reference = null)
+    public DataFrame Read(string table, DateOnly? asOf, string? reference = null)
     {
         string location = Location(table);
         if (SnapshotOf(table, reference ?? Main) == null)
@@ -135,8 +135,9 @@ public sealed class PlanLake(string root, bool review = false)
             using DataFrame empty = DataFrame.ReadIceberg(location);
             return empty.Slice(0, 0);
         }
+        if (asOf is not DateOnly day) return DataFrame.ReadIceberg(location, reference: reference);
         using LazyFrame scan = LazyFrame.ScanIceberg(location, reference: reference);
-        return scan.Filter(Col(Day) == Lit(asOf)).Collect();
+        return scan.Filter(Col(Day) == Lit(day)).Collect();
     }
 
     /// <summary>The draft of <paramref name="asOf"/> against what is published, line by line by <paramref name="key"/>.</summary>
