@@ -27,7 +27,7 @@ public sealed class DemandForecastTests : IDisposable
         Assert.Single(Forecast(Weekly("a", quantities), [], [new("a", "1", type, activity)], settings));
 
     private static ItemForecast[] Forecast(DemandLine[] lines, Replacement[] replacements, DemandKind[] kinds, ForecastParams? settings = null) =>
-        [.. DemandForecast.Of(lines.AsPolarsQueryable(), replacements.AsPolarsQueryable(), kinds.AsPolarsQueryable(), AsOf, (settings ?? new()) with { MethodsByType = AsPython.Methods })];
+        [.. DemandForecast.Of(lines.AsPolarsQueryable(), replacements.AsPolarsQueryable(), kinds.AsPolarsQueryable(), AsOf, (settings ?? new()) with { MethodsByType = AsPython.Methods, HorizonWeeks = AsPython.Forecast.HorizonWeeks })]; // as Python, 12 weeks
 
     private static double[] Series(ItemForecast forecast) => JsonSerializer.Deserialize<double[]>(forecast.ForecastSeriesJSON)!;
 

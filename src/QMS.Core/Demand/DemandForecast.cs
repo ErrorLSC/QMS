@@ -28,8 +28,11 @@ public sealed record ForecastParams
     /// <summary>An item's demand is capped at this quantile of its weeks, as for the classification.</summary>
     public double CapQuantile { get; init; } = 0.95;
 
-    /// <summary>The planning horizon's weeks by default.</summary>
-    public const int DefaultHorizonWeeks = 12;
+    /// <summary>
+    /// The planning horizon's weeks by default: half a year, the longest lead time SmartMRP orders by (some 26 weeks), so
+    /// that what is ordered today is seen to arrive within the plan.
+    /// </summary>
+    public const int DefaultHorizonWeeks = 26;
 
     /// <summary>
     /// The planning horizon: the weeks forecast, and so the weeks MRP projects the stock over and the virtual stock

@@ -11,7 +11,7 @@ internal static class AsPython
 {
     public static readonly IReadOnlyDictionary<string, string> Methods = new Dictionary<string, string>();
 
-    public static readonly ForecastParams Forecast = new() { MethodsByType = Methods };
+    public static readonly ForecastParams Forecast = new() { MethodsByType = Methods, HorizonWeeks = 12 }; // Python forecast 12 weeks
 
     public static readonly SafetyParams Safety = new() { Scale = 1, MethodsByType = Methods };
 }
