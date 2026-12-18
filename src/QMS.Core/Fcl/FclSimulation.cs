@@ -390,7 +390,7 @@ public static class FclSimulation
 
     /// <summary>
     /// SmartMRP's bridge for an item this week: the most its stock, with what is on its way, falls short of the safety stock
-    /// in the weeks its quick route reaches before the sea does, rounded up, the MOQ at least, no more than this week's
+    /// (its <see cref="MrpParams.BridgeTo"/> share) in the weeks its quick route reaches before the sea does, rounded up, the MOQ at least, no more than this week's
     /// order (if there is one), and with that order's last piece where the rest is only its rounding up; and that order.
     /// None for goods that may never fly or without a quick route.
     /// </summary>
@@ -404,7 +404,7 @@ public static class FclSimulation
         for (int w = fast; w < sea; w++)
         {
             double projected = s.Stock + s.Pipeline.Where(a => a.Week <= k + w - 1).Sum(a => a.Quantity) - RouteSimulation.Over(plan.Forecast, 1, w);
-            shortfall = Math.Max(shortfall, plan.Safety - projected);
+            shortfall = Math.Max(shortfall, plan.Safety * mrp.BridgeTo - projected);
         }
         if (shortfall <= Mrp.PieceDust) return (0, 0);
 

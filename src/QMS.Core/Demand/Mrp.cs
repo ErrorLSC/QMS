@@ -37,6 +37,12 @@ public sealed record MrpParams
     /// are no use short. Otherwise to the nearest piece, halves to even, as Python did.
     /// </summary>
     public bool RoundUpPieces { get; init; } = true;
+
+    /// <summary>
+    /// The share of the safety stock a bridge flies the stock up to before the sea comes: 1 the whole safety stock, 0 only
+    /// to keep the stock from running out. The safety stock still tells when an item is needed and how much it orders.
+    /// </summary>
+    public double BridgeTo { get; init; } = 1;
 }
 
 /// <summary>The weeks of an item's lead time.</summary>

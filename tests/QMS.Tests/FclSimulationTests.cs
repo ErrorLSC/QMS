@@ -100,7 +100,7 @@ public sealed class FclSimulationTests
         Assert.Contains("no sea charges", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("DRY", codes, lanes)).Message);
     }
 
-    private static FclOutcome Jump(FclPolicy policy, bool neverFly, Dictionary<string, AirLane>? air)
+    private static FclOutcome Jump(FclPolicy policy, bool neverFly, Dictionary<string, AirLane>? air, double bridgeTo = 1)
     {
         // 35 days by sea (5 weeks), 7 by air: from week 10 the safety stock jumps from 12 to 60, which the sea brings only in week 14.
         FclItem[] items = [new("a", "1", "v", 35, 100, 50, 200, 1, "v", NeverFly: neverFly, FastLead: 7)];
@@ -109,7 +109,7 @@ public sealed class FclSimulationTests
             [.. Enumerable.Range(0, weeks).Select(k => new Dictionary<(string, string), WeekPlan> { [("a", "1")] = new([.. Enumerable.Repeat(6.0, 12)], k < 10 ? 12 : 60) })];
         Dictionary<(string, string), double[]> demand = new() { [("a", "1")] = [.. Enumerable.Repeat(6.0, weeks)] };
         Dictionary<string, Lane> lanes = Lanes.ToDictionary(l => l.Key, l => l.Value with { Domestic = 35_000 });
-        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, air: air);
+        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, air: air, mrp: new() { BridgeTo = bridgeTo });
     }
 
     [Theory]
@@ -131,6 +131,22 @@ public sealed class FclSimulationTests
         // Flying keeps the stock up where the sea is late.
         Assert.True(flies.Served >= seaOnly.Served, $"{flies}\n{seaOnly}");
         Assert.Equal(flies.Domestic - seaOnly.Domestic - flies.AirShipments * 35_000.0, flies.Shipments * 35_000.0 - seaOnly.Shipments * 35_000.0, 6);
+    }
+
+    [Theory]
+    [InlineData(FclPolicy.Today)]
+    [InlineData(FclPolicy.Consolidated)]
+    public void Bridged_to_zero_less_flies_and_the_sea_brings_the_rest(FclPolicy policy)
+    {
+        Dictionary<string, AirLane> air = new() { ["v"] = new(20_000, 300) };
+
+        FclOutcome full = Jump(policy, false, air), half = Jump(policy, false, air, 0.5), zero = Jump(policy, false, air, 0);
+
+        // The jump in the safety stock leaves the stock above zero: to the safety stock it flies, to half of it less (as
+        // shipped today; consolidated, the lines brought early cover it), to zero nothing does.
+        Assert.True(full.AirKg > half.AirKg && (half.AirKg > 0 || policy == FclPolicy.Consolidated), $"{full}\n{half}");
+        Assert.Equal((0L, 0.0), (zero.AirShipments, zero.AirKg));
+        Assert.Equal(Jump(policy, false, null).Freight, zero.Freight, 6);
     }
 
     [Fact]

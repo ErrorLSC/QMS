@@ -17,7 +17,8 @@ public sealed class SmartMrpTests
     /// One Steady item, 5 a week forecast; from its main vendor by sea (10 days to prepare, 40 on the way: 8 weeks) or by
     /// courier (13 days), 2 kg a piece.
     /// </summary>
-    private static string[] Plan(double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null)
+    private static string[] Plan(
+        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
         MrpData data = new(
@@ -35,7 +36,7 @@ public sealed class SmartMrpTests
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
                 new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
             goods == null ? null : new[] { goods }.AsPolarsQueryable(), LotSizingTests.Rules);
-        IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf);
+        IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
     }
@@ -53,6 +54,17 @@ public sealed class SmartMrpTests
         // 40 and 20 of safety stock less 30: 30. Below 20 in the 3rd week; the courier comes in the 2nd, the sea in the
         // 7th: by the 6th the stock would be 0, 20 short. 20 fly, 10 go by sea.
         Assert.Equal(["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20));
+    }
+
+    [Fact]
+    public void Bridged_to_zero_only_what_would_run_out_flies()
+    {
+        // As above, by the 6th week the stock would be 0: 20 short of the safety stock, none of zero. All goes by sea.
+        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, settings: new() { BridgeTo = 0 }));
+        // With 10 available it would be -20: 20 fly to keep it from running out (40 to the safety stock), 30 by sea.
+        Assert.Equal(["Bridge Courier 20 2025-07-31 N 20100", "Sea Vessel 30 2025-09-06 N 700"], Plan(10, 20, settings: new() { BridgeTo = 0 }));
+        // Half the safety stock: 10 above zero, so 30 fly and 20 go by sea.
+        Assert.Equal(["Bridge Courier 30 2025-07-31 N 30100", "Sea Vessel 20 2025-09-06 N 500"], Plan(10, 20, settings: new() { BridgeTo = 0.5 }));
     }
 
     [Fact]

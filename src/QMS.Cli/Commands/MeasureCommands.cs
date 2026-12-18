@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
@@ -430,17 +431,30 @@ internal static class MeasureCommands
             Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first box price)",
         };
         Option<bool> seaOnly = new("--sea-only") { Description = "nothing flies: no bridge for what falls short before the sea comes" };
+        Option<double?> bridgeTo = new("--bridge-to")
+        {
+            Description = "the share of the safety stock a bridge flies up to: 1 the whole, 0 only to keep the stock from running out (default [mrp] bridge_to, else 1)",
+            HelpName = "share",
+            CustomParser = result =>
+            {
+                string token = result.Tokens.Count == 1 ? result.Tokens[0].Value : "";
+                if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double share) && share is >= 0 and <= 1) return share;
+                result.AddError($"--bridge-to is a share of the safety stock, 0 to 1, not '{token}'.");
+                return null;
+            },
+        };
         Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly,
+            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly, bridgeTo,
         };
         command.SetAction(parsed =>
         {
             FileInfo path = parsed.GetRequiredValue(database);
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
+            MrpParams mrp = parsed.GetValue(bridgeTo) is double share ? file.MrpParams with { BridgeTo = share } : file.MrpParams;
             string? through = parsed.GetValue(hub) ?? file.Consolidation?.Hub;
             double[] boxFactors = parsed.GetValue(factors) ?? [1.0];
             Holding fromFile = file.Holding?.ToHolding() ?? new();
@@ -476,7 +490,7 @@ internal static class MeasureCommands
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, file.MrpParams,
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, mrp,
                     air));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
@@ -484,6 +498,7 @@ internal static class MeasureCommands
                 + (through == null ? "" : $" {foreign:N0} have no sea route of {Markup.Escape(through)}'s and take its median lead time."));
             Cli.Note($"Holding: {holding.StoragePerM3Week:N0} yen a m³ a week and {holding.CapitalPerYear:P0} a year of the value on hand. "
                 + $"Customs and delivery {perShipment:N0} yen a shipment. Freight of the orders placed in the weeks measured, wherever they arrive."
+                + (air == null ? " Nothing flies." : $" Bridges fly up to {mrp.BridgeTo:P0} of the safety stock.")
                 + (targetFill == null ? "" : $" Safety stock scaled for each policy to the least that serves {targetFill:P0} of the forecast items' demand."));
             bool unproven = outcomes.Any(o => o.NotProven > 0);
             Table table = Cli.Table(

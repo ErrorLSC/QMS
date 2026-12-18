@@ -51,7 +51,8 @@ public static class SmartMrp
     /// <para>
     /// The stock is projected week by week from what is available, the ETAs (an overdue one this week) and the forecast.
     /// Where the sea route's order comes after the week the stock falls below the safety stock, the most it falls short
-    /// until the sea comes flies by the other route (<see cref="Bridge"/>), the MOQ at least, as part of the order, and
+    /// until the sea comes (of the <see cref="MrpParams.BridgeTo"/> share of the safety stock: the whole by default, none
+    /// to only keep it from running out) flies by the other route (<see cref="Bridge"/>), the MOQ at least, as part of the order, and
     /// the rest goes by sea; if there is nothing to order, the shortfall alone flies. A rest that is only the order's
     /// rounding up to a whole piece flies with the bridge, not by sea alone. Goods that may never fly
     /// (<see cref="Cargo.NeverFly"/>, too long for air) go all by sea. So the sea carries what it can, and
@@ -68,6 +69,7 @@ public static class SmartMrp
         MrpParams p = settings ?? new();
         bool useMoq = p.UseMoq;
         long minMoq = Math.Max(p.MinMoq, 1);
+        double bridgeTo = p.BridgeTo;
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
 
         IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(data.Classes.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), data.Routes));
@@ -130,6 +132,8 @@ public static class SmartMrp
                 o.Warehouse,
                 w.Week,
                 Short = o.FinalSafetyStock - (o.AvailableStock + move.CumSum().Over(new { o.ITEMNUM, o.Warehouse }, w.Week)),
+                // What it falls short of the level a bridge flies it up to.
+                Bridged = o.FinalSafetyStock * bridgeTo - (o.AvailableStock + move.CumSum().Over(new { o.ITEMNUM, o.Warehouse }, w.Week)),
             };
         var needed =
             from x in projected
@@ -165,7 +169,7 @@ public static class SmartMrp
             where w.Bridges
             join s in projected on new { w.o.ITEMNUM, w.o.Warehouse } equals new { s.ITEMNUM, s.Warehouse }
             where s.Week >= w.OtherWeek && s.Week < w.SeaWeek
-            group s.Short by new { s.ITEMNUM, s.Warehouse } into g
+            group s.Bridged by new { s.ITEMNUM, s.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Short = g.Max() };
 
         var split =

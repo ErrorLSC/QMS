@@ -73,9 +73,10 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
 
 /// <summary>
 /// [mrp]: how MRP rounds an order: up to the MOQ (and at least <c>min_moq</c>) or not, to the lot size or not (the
-/// nearest multiple, or the next with <c>round_up_to_lots</c>). mrp, consolidate and fcl take it.
+/// nearest multiple, or the next with <c>round_up_to_lots</c>), and the share of the safety stock a bridge flies up to
+/// (<c>bridge_to</c>). mrp, consolidate and fcl take it.
 /// </summary>
-public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots, bool? RoundUpPieces = null)
+public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots, bool? RoundUpPieces = null, double? BridgeTo = null)
 {
     public MrpParams ToParams()
     {
@@ -83,9 +84,10 @@ public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? R
         MrpParams p = d with
         {
             UseMoq = UseMoq ?? d.UseMoq, MinMoq = MinMoq ?? d.MinMoq, UseLots = UseLots ?? d.UseLots, RoundUpToLots = RoundUpToLots ?? d.RoundUpToLots,
-            RoundUpPieces = RoundUpPieces ?? d.RoundUpPieces,
+            RoundUpPieces = RoundUpPieces ?? d.RoundUpPieces, BridgeTo = BridgeTo ?? d.BridgeTo,
         };
         if (p.MinMoq < 1) throw new InvalidDataException($"mrp.min_moq must be 1 at least, not {p.MinMoq}.");
+        if (p.BridgeTo is < 0 or > 1 || double.IsNaN(p.BridgeTo)) throw new InvalidDataException($"mrp.bridge_to is a share of the safety stock, 0 to 1, not {p.BridgeTo}.");
         return p;
     }
 }
@@ -177,8 +179,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         MrpConfig? mrp = null;
         if (Table(root, "mrp") is TomlTable r)
         {
-            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots", "round_up_pieces");
-            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"));
+            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots", "round_up_pieces", "bridge_to");
+            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"));
             mrp.ToParams(); // checked as the file is read
         }
         return new(consolidation, holding, source, cargo, safety, forecast, mrp);
