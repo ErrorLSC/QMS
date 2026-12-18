@@ -28,9 +28,6 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     /// </summary>
     public bool ColdStartZero { get; init; }
 
-    /// <summary>The safety stock of the formula (<see cref="SafetyStock"/>) times this.</summary>
-    public double SafetyScale { get; init; } = 1;
-
     /// <summary>
     /// Where set, the safety stock is learnt (<see cref="MlSafety"/>, with these settings) in place of the formula's: the
     /// quantile of the demand over the lead time at the item's service level, less the forecast over it, 0 at least.
@@ -109,7 +106,6 @@ public static class Backtest
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
         int naiveWeeks = p.NaiveWeeks;
         bool coldZero = p.ColdStartZero;
-        double scale = p.SafetyScale;
         IQueryable<LeadQuantile> learntStock = quantiles ?? Array.Empty<LeadQuantile>().AsPolarsQueryable();
 
         var leads =
@@ -172,9 +168,9 @@ public static class Backtest
             let cold = coldZero && (c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive")
             let within = f == null || cold ? 0 : f.Within
             let actual = m == null ? 0 : m.Actual
-            let stock = s == null || s.RecommendedServiceLevel == null ? (s == null ? 0 : s.DynamicSafetyStock * scale)
-                : q != null ? Math.Max(0, q.Quantity - within)
-                : s.DynamicSafetyStock * scale
+            let stock = s == null ? 0
+                : s.RecommendedServiceLevel != null && q != null ? Math.Max(0, q.Quantity - within)
+                : s.DynamicSafetyStock
             orderby c.ITEMNUM, c.Warehouse
             select new BacktestRow(
                 cut,
@@ -240,29 +236,38 @@ public static class Backtest
             select new Grouped(band.ToString("0.00"), r)).OrderBy(s => s.Group)];
 
     /// <summary>
-    /// The least scale of the safety stock, by steps of <paramref name="step"/> up to <paramref name="most"/>, at which the
-    /// items with one are covered at least as often as <paramref name="aim"/>, by default the service level they aim at on
-    /// average; null if none is.
+    /// The least scale of the safety stock (or with <paramref name="forecast"/>, of the forecast), by steps of
+    /// <paramref name="step"/> up to <paramref name="most"/>, at which the items with a safety stock are covered at least as
+    /// often as <paramref name="aim"/>, by default the service level they aim at on average; null if none is.
     /// </summary>
     /// <remarks>To be fitted on some cuts and judged on others: fitted and judged on the same, it meets the aim by construction.</remarks>
-    public static double? ScaleFor(IQueryable<BacktestRow> rows, double? aim = null, double step = 0.05, double most = 5)
+    public static double? ScaleFor(IQueryable<BacktestRow> rows, double? aim = null, double step = 0.05, double most = 5, bool forecast = false)
     {
         IQueryable<BacktestRow> stocked = rows.Where(r => r.ServiceLevel != null);
         double goal = aim ?? stocked.Average(r => r.ServiceLevel) ?? 0;
         for (int i = 0; i * step <= most + 1e-9; i++)
         {
             double k = Math.Round(i * step, 6);
-            double covered = stocked.Average(r => (double?)(r.Actual <= r.Forecast + k * r.SafetyStock ? 1 : 0)) ?? 0;
+            double covered = (forecast
+                ? stocked.Average(r => (double?)(r.Actual <= k * r.Forecast + r.SafetyStock ? 1 : 0))
+                : stocked.Average(r => (double?)(r.Actual <= r.Forecast + k * r.SafetyStock ? 1 : 0))) ?? 0;
             if (covered >= goal) return k;
         }
         return null;
     }
 
-    /// <summary><paramref name="rows"/> with their safety stock times <paramref name="scale"/>, and covered by it or not.</summary>
-    public static IQueryable<BacktestRow> Scaled(IQueryable<BacktestRow> rows, double scale) =>
-        rows.Select(r => new BacktestRow(
-            r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
-            r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale));
+    /// <summary>
+    /// <paramref name="rows"/> with their safety stock (or with <paramref name="forecast"/>, their forecast) times
+    /// <paramref name="scale"/>, and covered or not.
+    /// </summary>
+    public static IQueryable<BacktestRow> Scaled(IQueryable<BacktestRow> rows, double scale, bool forecast = false) =>
+        forecast
+            ? rows.Select(r => new BacktestRow(
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast * scale, r.Naive, r.Actual, r.ServiceLevel,
+                r.SafetyStock, r.Actual <= r.Forecast * scale + r.SafetyStock))
+            : rows.Select(r => new BacktestRow(
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
+                r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale));
 
     /// <summary>The items measured at each cut.</summary>
     public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>

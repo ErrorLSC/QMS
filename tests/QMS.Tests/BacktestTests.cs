@@ -164,7 +164,15 @@ public sealed class BacktestTests
         Assert.Equal(0.8, Backtest.ScaleFor(rows)); // 18 within 10 + 8
         Assert.Equal(0.4, Backtest.ScaleFor(rows, 0.5));
         Assert.Null(Backtest.ScaleFor(rows, 1, most: 1.5));
-        Assert.Equal([true, true, true, false], Backtest.Scaled(rows, 0.8).ToList().Select(r => r.Covered));
+        IQueryable<BacktestRow> scaled = Backtest.Scaled(rows, 0.8);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", scaled.Explain());
+        Assert.Equal([true, true, true, false], scaled.ToList().Select(r => r.Covered));
+
+        // Or the forecast: 0.8 × 10 + 10 covers 18 too.
+        Assert.Equal(0.8, Backtest.ScaleFor(rows, forecast: true));
+        IQueryable<BacktestRow> byForecast = Backtest.Scaled(rows, 0.8, forecast: true);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", byForecast.Explain());
+        Assert.Equal([(8.0, 10.0, true), (8, 10, true), (8, 10, true), (8, 10, false)], byForecast.ToList().Select(r => (r.Forecast, r.SafetyStock, r.Covered)));
     }
 
     [Fact]

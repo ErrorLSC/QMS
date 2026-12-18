@@ -62,7 +62,8 @@ public static class MlSafety
         IQueryable<ItemSafety> safeties, DateOnly cut, MlSafetyParams? settings = null)
     {
         MlSafetyParams p = settings ?? new();
-        MlParams sampling = new() { MaxOrigins = p.MaxOrigins };
+        // An item without a lead time (not in IWI) has one week, as in the backtest and the safety stock.
+        MlParams sampling = new() { MaxOrigins = p.MaxOrigins, LabelWeeks = 1 };
         using DataFrame horizons = Horizons(warehouseItems).ToDataFrame();
         using DataFrame samples = MlForecast.Samples(lines, replacements, costs, horizons.AsQueryable<SampleHorizon>(), cut, sampling).ToDataFrame();
         using DataFrame training = samples.AsQueryable<MlSample>().Where(s => s.Label != null).ToDataFrame();
