@@ -10,6 +10,11 @@ path = "data/lake"
 # Whether a run's plans go to the lake's draft and wait for `qms lake publish` (or `discard`); false: published at once.
 review = false
 
+[overrides]
+# The planners' own file (SQLite), relative to this file: their decisions on plan lines and their what-if scenarios
+# (`qms scenario`). The API reads the same file (Qms:Overrides in its appsettings.json).
+path = "data/overrides.db"
+
 [calendar]
 # Plans are kept by partial week: a week cut where a calendar month ends, so that weeks and months both add up from it,
 # and are shown by partial week, week or month as asked. The statistics stay weekly; a week's quantity is shared by the

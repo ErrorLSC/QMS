@@ -1,0 +1,329 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using QMS.Core.Decisions;
+using QMS.Core.Storage;
+
+namespace QMS.Core.Scenarios;
+
+/// <summary>
+/// A what-if scenario: master-data cells laid over the ERP's for a run of its own (<see cref="ScenarioOverlay"/>).
+/// <paramref name="State"/>: <see cref="ScenarioStore.Draft"/> until run, <see cref="ScenarioStore.Computed"/> when its run
+/// is that of its overlays, <see cref="ScenarioStore.Discarded"/> when given up (kept, as a record).
+/// </summary>
+public sealed record Scenario(long Id, string Name, string? Note, string State, string CreatedBy, DateTime CreatedAt, DateTime ChangedAt)
+{
+    /// <summary>The lake branch its run writes: never published.</summary>
+    public string Branch => ScenarioStore.Branch(Id);
+}
+
+/// <summary>An overlay as kept: who set it, when.</summary>
+public sealed record KeptOverlay(long Id, ScenarioOverlay Overlay, string SetBy, DateTime SetAt);
+
+/// <summary>
+/// A scenario's run: the day planned as of (main's newest published day then) and, by table, the snapshot of main it
+/// started from (null where main had none): its base, against which it is compared, and by which a later main shows it old.
+/// </summary>
+public sealed record ScenarioRun(DateOnly BaseDay, IReadOnlyDictionary<string, long?> MainSnapshots, string RunBy, DateTime RunAt);
+
+/// <summary>
+/// The planners' what-if scenarios in their SQLite file (<see cref="OverridesFile"/>, next to their decisions): a scenario,
+/// its overlays (one a cell, set again in place) and its run's base. Changing the overlays of a computed scenario puts it
+/// back to draft in the same transaction: its run no longer shows them.
+/// </summary>
+public sealed class ScenarioStore
+{
+    public const string Draft = "draft", Computed = "computed", Discarded = "discarded";
+
+    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
+
+    /// <summary>The scenarios' part of the file's schema: its second migration. Never edit it: add the next.</summary>
+    public const string Schema = """
+        CREATE TABLE scenario (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE CHECK (trim(name) <> '' AND name GLOB '*[^0-9]*'),
+            note TEXT,
+            state TEXT NOT NULL CHECK (state IN ('draft', 'computed', 'discarded')),
+            created_by TEXT NOT NULL CHECK (created_by <> ''),
+            created_at TEXT NOT NULL,
+            changed_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE scenario_overlay (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario (id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            CHECK (
+                (table_name = 'IWI' AND ITEMNUM IS NOT NULL AND Warehouse IS NOT NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name IN ('WSAFE', 'MOQ', 'WLOTS', 'WLEAD'))
+                OR (table_name = 'IIM' AND ITEMNUM IS NOT NULL AND Warehouse IS NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name = 'NETWEIGHT_KG')
+                OR (table_name = 'VENDOR_MASTER' AND ITEMNUM IS NULL AND Warehouse IS NULL AND VendorCode IS NOT NULL AND TransportMode IS NOT NULL
+                    AND column_name IN ('TransportLeadTimeDays', 'IS_ACTIVE')))
+        ) STRICT;
+        CREATE UNIQUE INDEX scenario_overlay_cell ON scenario_overlay (
+            scenario_id, table_name, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''), column_name);
+        CREATE TABLE scenario_run (
+            scenario_id INTEGER NOT NULL REFERENCES scenario (id),
+            table_name TEXT NOT NULL,
+            base_day TEXT NOT NULL CHECK (base_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            main_snapshot INTEGER,
+            run_by TEXT NOT NULL CHECK (run_by <> ''),
+            run_at TEXT NOT NULL,
+            PRIMARY KEY (scenario_id, table_name)
+        ) STRICT;
+        """;
+
+    /// <summary>The lake branch a scenario's run writes.</summary>
+    public static string Branch(long id) => $"scenario-{id}";
+
+    private readonly OverridesFile _file;
+
+    public string Path => _file.Path;
+
+    /// <summary>Opens the planners' file, made if it is not there, its schema brought up to date.</summary>
+    public ScenarioStore(string path) => _file = new OverridesFile(path);
+
+    private static string Now() => DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture);
+
+    private static DateTime Time(string text) =>
+        DateTime.SpecifyKind(DateTime.ParseExact(text, TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc);
+
+    /// <summary>A new scenario, in draft, without overlays.</summary>
+    /// <exception cref="ArgumentException">The name is empty, a number (ids are), or taken.</exception>
+    public Scenario Create(string name, string? note, string createdBy)
+    {
+        name = name.Trim();
+        if (name.Length == 0) throw new ArgumentException("A scenario has a name.", nameof(name));
+        if (name.All(char.IsAsciiDigit)) throw new ArgumentException($"{name} is a number, as ids are: name it in words.", nameof(name));
+        if (string.IsNullOrWhiteSpace(createdBy)) throw new ArgumentException("A scenario is made by someone.", nameof(createdBy));
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO scenario (name, note, state, created_by, created_at, changed_at) VALUES ($name, $note, 'draft', $by, $at, $at)
+            ON CONFLICT (name) DO NOTHING RETURNING id
+            """;
+        command.Parameters.AddWithValue("$name", name);
+        command.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(note) ? DBNull.Value : note.Trim());
+        command.Parameters.AddWithValue("$by", createdBy);
+        command.Parameters.AddWithValue("$at", Now());
+        if (command.ExecuteScalar() is not long id) throw new ArgumentException($"There is a scenario {name} already.", nameof(name));
+        return Find(id.ToString(CultureInfo.InvariantCulture))!;
+    }
+
+    /// <summary>The scenarios, newest first; the discarded too with <paramref name="discarded"/>.</summary>
+    public List<Scenario> List(bool discarded = false) =>
+        Query(discarded ? "" : $"WHERE state <> '{Discarded}'", _ => { });
+
+    /// <summary>A scenario by its id or its name; null where there is none.</summary>
+    public Scenario? Find(string idOrName) =>
+        Query("WHERE id = $id OR name = $name", p =>
+        {
+            p.AddWithValue("$id", long.TryParse(idOrName, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : -1);
+            p.AddWithValue("$name", idOrName.Trim());
+        }).FirstOrDefault();
+
+    private List<Scenario> Query(string where, Action<SqliteParameterCollection> parameters)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = $"SELECT id, name, note, state, created_by, created_at, changed_at FROM scenario {where} ORDER BY id DESC";
+        parameters(command.Parameters);
+        using SqliteDataReader r = command.ExecuteReader();
+        List<Scenario> found = [];
+        while (r.Read())
+            found.Add(new(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(3), r.GetString(4), Time(r.GetString(5)), Time(r.GetString(6))));
+        return found;
+    }
+
+    /// <summary>A scenario's overlays, in the order set.</summary>
+    public List<KeptOverlay> Overlays(long scenario)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at
+            FROM scenario_overlay WHERE scenario_id = $id ORDER BY id
+            """;
+        command.Parameters.AddWithValue("$id", scenario);
+        using SqliteDataReader r = command.ExecuteReader();
+        List<KeptOverlay> found = [];
+        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+        while (r.Read())
+            found.Add(new(r.GetInt64(0), new(r.GetString(1), Text(2), Text(3), Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8)), r.GetString(9), Time(r.GetString(10))));
+        return found;
+    }
+
+    /// <summary>
+    /// Sets cells of a scenario, all or none: each checked against the master data of <paramref name="warehouse"/>
+    /// (<see cref="Scenarios.Overlays.Check"/>), a cell set before takes the new value. The scenario goes back to draft.
+    /// </summary>
+    /// <returns>The cells set that were not set before.</returns>
+    /// <exception cref="OverlayException">Some overlays break the rules: every one is named, none is set.</exception>
+    /// <exception cref="InvalidOperationException">The scenario is discarded, or there is none.</exception>
+    public int Set(long scenario, IReadOnlyList<ScenarioOverlay> overlays, ITableStore warehouse, string setBy)
+    {
+        if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("An overlay is set by someone.", nameof(setBy));
+        Open(scenario);
+        List<string> problems = Scenarios.Overlays.Check(overlays, warehouse);
+        if (problems.Count > 0) throw new OverlayException(problems);
+
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        int added = 0;
+        string at = Now();
+        foreach (ScenarioOverlay o in overlays)
+        {
+            using SqliteCommand remove = connection.CreateCommand();
+            remove.Transaction = transaction;
+            remove.CommandText = """
+                DELETE FROM scenario_overlay WHERE scenario_id = $id AND table_name = $table AND column_name = $column
+                  AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
+                """;
+            Cell(remove.Parameters, scenario, o);
+            bool before = remove.ExecuteNonQuery() > 0;
+
+            using SqliteCommand insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at)
+                VALUES ($id, $table, $item, $warehouse, $vendor, $mode, $column, $value, $note, $by, $at)
+                """;
+            Cell(insert.Parameters, scenario, o);
+            insert.Parameters.AddWithValue("$value", o.Value.Trim());
+            insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(o.Note) ? DBNull.Value : o.Note.Trim());
+            insert.Parameters.AddWithValue("$by", setBy);
+            insert.Parameters.AddWithValue("$at", at);
+            insert.ExecuteNonQuery();
+            if (!before) added++;
+        }
+        Changed(connection, transaction, scenario, Draft, at);
+        transaction.Commit();
+        return added;
+    }
+
+    /// <summary>Removes cells of a scenario (by table, key and column; the value is not compared); it goes back to draft.</summary>
+    /// <returns>The cells removed.</returns>
+    public int Remove(long scenario, IReadOnlyList<ScenarioOverlay> cells)
+    {
+        Open(scenario);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        int removed = 0;
+        foreach (ScenarioOverlay o in cells)
+        {
+            using SqliteCommand remove = connection.CreateCommand();
+            remove.Transaction = transaction;
+            remove.CommandText = """
+                DELETE FROM scenario_overlay WHERE scenario_id = $id AND table_name = $table AND column_name = $column
+                  AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
+                """;
+            Cell(remove.Parameters, scenario, o);
+            removed += remove.ExecuteNonQuery();
+        }
+        if (removed > 0) Changed(connection, transaction, scenario, Draft, Now());
+        transaction.Commit();
+        return removed;
+    }
+
+    private static void Cell(SqliteParameterCollection p, long scenario, ScenarioOverlay o)
+    {
+        p.AddWithValue("$id", scenario);
+        p.AddWithValue("$table", o.Table);
+        p.AddWithValue("$column", o.Column);
+        p.AddWithValue("$item", (object?)o.ITEMNUM?.Trim() ?? DBNull.Value);
+        p.AddWithValue("$warehouse", (object?)o.Warehouse?.Trim() ?? DBNull.Value);
+        p.AddWithValue("$vendor", (object?)o.VendorCode?.Trim() ?? DBNull.Value);
+        p.AddWithValue("$mode", (object?)o.TransportMode?.Trim() ?? DBNull.Value);
+    }
+
+    private static void Changed(SqliteConnection connection, SqliteTransaction transaction, long scenario, string state, string at)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "UPDATE scenario SET state = $state, changed_at = $at WHERE id = $id";
+        command.Parameters.AddWithValue("$state", state);
+        command.Parameters.AddWithValue("$at", at);
+        command.Parameters.AddWithValue("$id", scenario);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>The scenario, which is there and not discarded.</summary>
+    private Scenario Open(long scenario)
+    {
+        Scenario found = Find(scenario.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"There is no scenario {scenario}.");
+        if (found.State == Discarded) throw new InvalidOperationException($"Scenario {found.Name} is discarded: it is kept as it was.");
+        return found;
+    }
+
+    /// <summary>
+    /// Records a scenario's run (in place of the one before): its base day and the snapshot of main each table started
+    /// from. The scenario is computed, unless its overlays changed since <paramref name="overlaysAt"/>, when the run began.
+    /// </summary>
+    public void Ran(long scenario, DateTime overlaysAt, ScenarioRun run)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        Scenario now = Find(scenario.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"There is no scenario {scenario}.");
+        using (SqliteCommand clear = connection.CreateCommand())
+        {
+            clear.Transaction = transaction;
+            clear.CommandText = "DELETE FROM scenario_run WHERE scenario_id = $id";
+            clear.Parameters.AddWithValue("$id", scenario);
+            clear.ExecuteNonQuery();
+        }
+        foreach (var (table, snapshot) in run.MainSnapshots)
+        {
+            using SqliteCommand insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO scenario_run (scenario_id, table_name, base_day, main_snapshot, run_by, run_at) VALUES ($id, $table, $day, $snapshot, $by, $at)
+                """;
+            insert.Parameters.AddWithValue("$id", scenario);
+            insert.Parameters.AddWithValue("$table", table);
+            insert.Parameters.AddWithValue("$day", run.BaseDay.ToString(DateFormat, CultureInfo.InvariantCulture));
+            insert.Parameters.AddWithValue("$snapshot", (object?)snapshot ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$by", run.RunBy);
+            insert.Parameters.AddWithValue("$at", run.RunAt.ToString(TimeFormat, CultureInfo.InvariantCulture));
+            insert.ExecuteNonQuery();
+        }
+        if (now.State != Discarded && now.ChangedAt <= overlaysAt) Changed(connection, transaction, scenario, Computed, Now());
+        transaction.Commit();
+    }
+
+    /// <summary>The scenario's last run; null where it has not run.</summary>
+    public ScenarioRun? LastRun(long scenario)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT table_name, base_day, main_snapshot, run_by, run_at FROM scenario_run WHERE scenario_id = $id ORDER BY table_name";
+        command.Parameters.AddWithValue("$id", scenario);
+        using SqliteDataReader r = command.ExecuteReader();
+        Dictionary<string, long?> snapshots = [];
+        DateOnly day = default;
+        string by = "";
+        DateTime at = default;
+        while (r.Read())
+        {
+            snapshots[r.GetString(0)] = r.IsDBNull(2) ? null : r.GetInt64(2);
+            day = DateOnly.ParseExact(r.GetString(1), DateFormat, CultureInfo.InvariantCulture);
+            by = r.GetString(3);
+            at = Time(r.GetString(4));
+        }
+        return snapshots.Count == 0 ? null : new(day, snapshots, by, at);
+    }
+
+    /// <summary>Gives a scenario up: kept with its overlays, as a record; its branch is the caller's to drop.</summary>
+    public void Discard(long scenario)
+    {
+        Open(scenario);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        Changed(connection, transaction, scenario, Discarded, Now());
+        transaction.Commit();
+    }
+}

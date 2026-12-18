@@ -1,0 +1,332 @@
+using Microsoft.Data.Sqlite;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Changes;
+using QMS.Core.Decisions;
+using QMS.Core.Demand;
+using QMS.Core.Planning;
+using QMS.Core.Route;
+using QMS.Core.Scenarios;
+using QMS.Core.Storage;
+
+namespace QMS.Tests;
+
+public sealed class ScenarioTests : IDisposable
+{
+    private sealed record Kind(string ITEMNUM, string Warehouse, string? DemandType, long? WeeksWithDemand);
+
+    private sealed record Change(string ITEMNUM, string Warehouse, string FIELD_NAME, string? OLD_VALUE, string? NEW_VALUE, DateTime CHANGE_DATE, string? CHANGE_REASON);
+
+    private sealed record Vendor(string VendorCode, string TransportMode, long? TransportLeadTimeDays, string? IS_ACTIVE, string? GlobalCode);
+
+    private sealed record Order(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty);
+
+    private static readonly DateOnly July11 = new(2025, 7, 11), July18 = new(2025, 7, 18);
+    private static readonly DeltaRules Rules = new(["ITEMNUM", "Warehouse"], Monitored: ["DemandType"]);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"qms-scenario-{Guid.NewGuid():N}");
+    private string Lake => Path.Combine(_root, "lake");
+    private string File => Path.Combine(_root, "overrides.db");
+
+    public ScenarioTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    /// <summary>Master data of two items, two warehouses' rows, two vendors.</summary>
+    private static RawTables Master() => new(
+        ("IWI", DataFrame.From<WarehouseOrdering>([new("a", "1", 30, 2, 5, 1), new("b", "1", 20, null, 1, 1), new("a", "2", 40, 0, 1, 1)])),
+        ("IIM", DataFrame.From<ItemWeight>([new("a", "v", 1.5), new("b", "v", null)])),
+        ("VENDOR_MASTER", DataFrame.From<Vendor>([new("v", "Vessel", 30, "Y", "G"), new("v", "Air", 7, "Y", "G")])));
+
+    private static ScenarioOverlay Iwi(string item, string warehouse, string column, string value) => new("IWI", item, warehouse, null, null, column, value);
+
+    // ---------------------------------------------------------------- overlays over the master data
+
+    [Fact]
+    public void Overlays_replace_only_their_cells_keep_the_types_and_a_read_without_the_key()
+    {
+        using RawTables master = Master();
+        ScenarioWarehouse laid = new(master,
+        [
+            Iwi("a", "1", "WSAFE", "9"), Iwi("b", "1", "WLEAD", "14"),
+            new("IIM", "b", null, null, null, "NETWEIGHT_KG", "2.25"),
+            new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "N"),
+        ]);
+
+        using (DataFrame iwi = laid.Read("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE"))
+        {
+            Assert.Equal(["a 1 30 9", "b 1 14 ", "a 2 40 0"], iwi.AsQueryable<WarehouseItem>().ToList().Select(r => $"{r.ITEMNUM} {r.Warehouse} {r.WLEAD} {r.WSAFE}"));
+            using PolarsSchema schema = iwi.Schema;
+            Assert.Equal(DataType.Int64.ToString(), schema["WSAFE"].ToString());
+        }
+        // A read that leaves the key out gets no key, and a read of columns no overlay sets is the warehouse's.
+        using (DataFrame weights = laid.Read("IIM", "NETWEIGHT_KG"))
+            Assert.Equal(["NETWEIGHT_KG"], weights.Columns);
+        using (DataFrame weights = laid.Read("IIM", "ITEMNUM", "NETWEIGHT_KG"))
+            Assert.Equal(["a 1.5", "b 2.25"], weights.AsQueryable<ItemWeight2>().ToList().Select(w => $"{w.ITEMNUM} {w.NETWEIGHT_KG}"));
+        using (DataFrame vendors = laid.Read("VENDOR_MASTER"))
+            Assert.Equal(["Vessel Y G", "Air N G"], vendors.AsQueryable<Vendor>().ToList().Select(v => $"{v.TransportMode} {v.IS_ACTIVE} {v.GlobalCode}"));
+        using (DataFrame codes = laid.Read("VENDOR_MASTER", "VendorCode", "GlobalCode"))
+            Assert.Equal(["VendorCode", "GlobalCode"], codes.Columns);
+    }
+
+    private sealed record ItemWeight2(string ITEMNUM, double? NETWEIGHT_KG);
+
+    [Fact]
+    public void Every_wrong_overlay_is_named_and_none_is_set()
+    {
+        using RawTables master = Master();
+        ScenarioStore store = new(File);
+        Scenario s = store.Create("wrongs", null, "planner");
+
+        OverlayException refused = Assert.Throws<OverlayException>(() => store.Set(s.Id,
+        [
+            new("IIM", "a", null, null, null, "ISCST", "1"),             // the cost is finance's
+            new("DPS", "a", null, null, null, "TYPE", "x"),               // not master data a scenario changes
+            new("IWI", "a", null, null, null, "WSAFE", "1"),              // the warehouse missing
+            new("IIM", "a", "1", null, null, "NETWEIGHT_KG", "1"),        // a key IIM does not have
+            Iwi("zz", "1", "WSAFE", "1"),                                 // no such row
+            Iwi("a", "1", "MOQ", "2.5"),                                  // not whole
+            Iwi("b", "1", "WLEAD", "-3"),                                 // below 0
+            new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "yes"),
+            Iwi("a", "2", "WLOTS", "4"), Iwi("a", "2", "WLOTS", "6"),    // one cell twice
+            Iwi("b", "1", "WSAFE", "3"),                                  // right, but not set with the rest
+        ], master, "planner"));
+
+        Assert.Equal(9, refused.Problems.Count);
+        Assert.Contains(refused.Problems, p => p.StartsWith("IIM[a].ISCST:", StringComparison.Ordinal));
+        Assert.Contains(refused.Problems, p => p == "IWI[zz, 1].WSAFE: IWI has no such row.");
+        Assert.Contains(refused.Problems, p => p.StartsWith("IWI[a, 2].WLOTS: set 2 times", StringComparison.Ordinal));
+        Assert.Empty(store.Overlays(s.Id));
+    }
+
+    [Fact]
+    public void A_cell_set_again_takes_the_new_value_and_an_edit_puts_a_run_scenario_back_to_draft()
+    {
+        using RawTables master = Master();
+        ScenarioStore store = new(File);
+        Scenario s = store.Create("safety up", "what if", "planner");
+
+        Assert.Equal(1, store.Set(s.Id, [Iwi("a", "1", "WSAFE", "5")], master, "planner"));
+        Assert.Equal(0, store.Set(s.Id, [Iwi("a", "1", "WSAFE", " 7 ") with { Note = "more" }], master, "planner"));
+        KeptOverlay kept = Assert.Single(store.Overlays(s.Id));
+        Assert.Equal(("7", "more"), (kept.Overlay.Value, kept.Overlay.Note));
+
+        Scenario before = store.Find("safety up")!;
+        store.Ran(s.Id, before.ChangedAt, new(July11, new Dictionary<string, long?> { [MrpTable.Name] = 1, [DemandTypeTable.Log] = null }, "planner", DateTime.UtcNow));
+        Assert.Equal(ScenarioStore.Computed, store.Find($"{s.Id}")!.State);
+        Assert.Equal(new long?[] { null, 1 }, store.LastRun(s.Id)!.MainSnapshots.OrderBy(t => t.Key).Select(t => t.Value));
+
+        store.Set(s.Id, [Iwi("b", "1", "MOQ", "10")], master, "planner");
+        Assert.Equal(ScenarioStore.Draft, store.Find(s.Name)!.State);
+        Assert.Equal(1, store.Remove(s.Id, [Iwi("b", "1", "MOQ", "")]));
+        Assert.Single(store.Overlays(s.Id));
+
+        // A run that began before an edit leaves the scenario in draft: it does not show the edit.
+        store.Ran(s.Id, before.ChangedAt, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow));
+        Assert.Equal(ScenarioStore.Draft, store.Find(s.Name)!.State);
+
+        store.Discard(s.Id);
+        Assert.Throws<InvalidOperationException>(() => store.Set(s.Id, [Iwi("a", "1", "WSAFE", "1")], master, "planner"));
+        Assert.Empty(store.List());
+        Assert.Single(store.List(discarded: true));
+        Assert.Throws<ArgumentException>(() => store.Create("safety up", null, "planner"));
+        Assert.Throws<ArgumentException>(() => store.Create("42", null, "planner"));
+    }
+
+    [Fact]
+    public void The_files_checks_agree_with_what_a_scenario_may_set()
+    {
+        ScenarioStore store = new(File);
+        Scenario s = store.Create("raw", null, "planner");
+        using SqliteConnection connection = new($"Data Source={File}");
+        connection.Open();
+        string Insert(string table, string? item, string? warehouse, string? vendor, string? mode, string column) =>
+            $"""
+            INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, set_by, set_at)
+            VALUES ({s.Id}, '{table}', {Q(item)}, {Q(warehouse)}, {Q(vendor)}, {Q(mode)}, '{column}', '1', 'x', '2025-07-18 00:00:00.000')
+            """;
+        static string Q(string? v) => v == null ? "NULL" : $"'{v}'";
+        void Run(string sql)
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        foreach (OverlayTable table in Overlays.Tables)
+            foreach (string column in table.Columns)
+                Run(Insert(table.Name, table.Key.Contains("ITEMNUM") ? "a" : null, table.Key.Contains("Warehouse") ? "1" : null,
+                    table.Key.Contains("VendorCode") ? "v" : null, table.Key.Contains("TransportMode") ? "Air" : null, column));
+        foreach (string wrong in new[]
+        {
+            Insert("IIM", "a", null, null, null, "ISCST"),
+            Insert("IWI", "a", null, null, null, "WSAFE"),
+            Insert("IWI", "a", "1", null, null, "WSAFE"), // the same cell again
+            Insert("VENDOR_MASTER", "a", null, "v", "Air", "IS_ACTIVE"),
+        })
+            Assert.Throws<SqliteException>(() => Run(wrong));
+    }
+
+    [Fact]
+    public void A_file_of_decisions_alone_gains_the_scenarios_and_keeps_its_decisions()
+    {
+        using (SqliteConnection connection = new($"Data Source={File}"))
+        {
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = OverridesFile.Migrations[0] + """
+                ;INSERT INTO line_decision (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, recommended_qty, decided_qty, decided_by, decided_at)
+                VALUES ('2025-07-18', 'a', '1', 'v', 'Vessel', 1, 10, 10, 'x', '2025-07-18 00:00:00.000');
+                PRAGMA user_version = 1;
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        ScenarioStore scenarios = new(File);
+        scenarios.Create("after the upgrade", null, "planner");
+        using DataFrame decided = new DecisionStore(File).Decisions(July18);
+        Assert.Equal(1, decided.Height);
+        Assert.Equal(2, DecisionStore.Version);
+    }
+
+    // ---------------------------------------------------------------- a scenario's branch of the lake
+
+    /// <summary>A lake with demand types seeded, their log seeded empty (no snapshot), a plan published on the 11th, and a draft of that day.</summary>
+    private PlanLake Planned()
+    {
+        PlanLake lake = new(Lake);
+        using (DataFrame kinds = DataFrame.From<Kind>([new("a", "1", "Steady", 10), new("b", "1", "Lumpy", 3)]))
+            lake.Seed(DemandTypeTable.Name, kinds);
+        using (DataFrame log = DataFrame.From<Change>([]))
+            lake.Seed(DemandTypeTable.Log, log, byDay: false);
+        using (DataFrame orders = DataFrame.From<Order>([new("a", "1", "v", "Vessel", 10)]))
+            lake.Write(MrpTable.Name, orders, July11);
+        using (DataFrame drafted = DataFrame.From<Kind>([new("z", "1", "Draft", 1)]))
+            new LakeStore(lake, new RawTables(), July11).Overwrite(DemandTypeTable.Name, drafted);
+        return lake;
+    }
+
+    private static Dictionary<string, (long?, long?)> Refs(PlanLake lake) =>
+        ScenarioLake.Tables.Where(lake.Has).ToDictionary(t => t, t => (lake.SnapshotOf(t, PlanLake.Main), lake.SnapshotOf(t, PlanLake.Draft)));
+
+    private static string[] Kinds(LakeStore store)
+    {
+        using DataFrame read = store.Read(DemandTypeTable.Name);
+        return [.. read.AsQueryable<Kind>().ToList().Select(k => $"{k.ITEMNUM} {k.DemandType}").Order()];
+    }
+
+    [Fact]
+    public void A_scenario_runs_on_its_own_branch_from_main_and_leaves_main_and_the_draft_as_they_were()
+    {
+        PlanLake lake = Planned();
+        var before = Refs(lake);
+        Scenario s = new ScenarioStore(File).Create("branch", null, "planner");
+
+        var (store, run) = ScenarioLake.Begin(lake, s, [], "planner");
+        Assert.Equal(July11, run.BaseDay);
+        Assert.Null(run.MainSnapshots[DemandTypeTable.Log]);
+        // It reads what is published, never the draft.
+        Assert.Equal(["a Steady", "b Lumpy"], Kinds(store));
+        using (DataFrame incoming = DataFrame.From<Kind>([new("a", "1", "Lumpy", 12), new("c", "1", "Steady", 1)]))
+        using (TableDelta delta = store.Update(DemandTypeTable.Name, incoming, Rules, new(2025, 7, 11, 8, 0, 0), "scenario", DemandTypeTable.Log))
+            Assert.Equal((1L, 1L), (delta.New.Height, delta.Changed.Height));
+        Assert.Equal(["a Lumpy", "b Lumpy", "c Steady"], Kinds(store));
+        Assert.Throws<InvalidOperationException>(() => store.Publish());
+
+        Assert.Equal(before, Refs(lake));
+        Assert.NotNull(lake.SnapshotOf(DemandTypeTable.Log, s.Branch));
+        using (LakeDiff diff = ScenarioLake.Diff(lake, s, PlanTables.Of(DemandTypeTable.Name)!, July11))
+            Assert.Equal((2L, 3L, 1L, 1L, 0L), (diff.Published, diff.Drafted, diff.New.Height, diff.Changed.Height, diff.Removed.Height));
+        Assert.Empty(ScenarioLake.Moved(lake, run));
+
+        // Run again, it starts from main, not from the run before.
+        var (again, _) = ScenarioLake.Begin(lake, s, [], "planner");
+        Assert.Equal(["a Steady", "b Lumpy"], Kinds(again));
+        Assert.Null(lake.SnapshotOf(DemandTypeTable.Log, s.Branch));
+
+        Assert.Equal(1, ScenarioLake.Drop(lake, s) - 1); // demand types and the plan: the log had no branch left
+        Assert.All(ScenarioLake.Tables.Where(lake.Has), t => Assert.Null(lake.SnapshotOf(t, s.Branch)));
+        Assert.Equal(before, Refs(lake));
+        Assert.Throws<ArgumentException>(() => new LakeStore(lake, new RawTables(), July11, PlanLake.Main));
+    }
+
+    [Fact]
+    public void A_publish_after_the_run_shows_the_scenario_old_and_no_plan_published_is_refused()
+    {
+        Scenario s = new ScenarioStore(File).Create("old", null, "planner");
+        PlanLake empty = new(Path.Combine(_root, "empty"));
+        Assert.Contains("No plan is published", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Begin(empty, s, [], "planner")).Message);
+
+        PlanLake lake = Planned();
+        var (_, run) = ScenarioLake.Begin(lake, s, [], "planner");
+        using (DataFrame orders = DataFrame.From<Order>([new("a", "1", "v", "Vessel", 12)]))
+            lake.Write(MrpTable.Name, orders, July18);
+        Assert.Equal([MrpTable.Name], ScenarioLake.Moved(lake, run));
+    }
+
+    // ---------------------------------------------------------------- on the real warehouse
+
+    /// <summary>
+    /// MRP published as of the 18th on a lake fresh from the warehouse; then the same MRP for a scenario without cells
+    /// (the same lines) and for one that raises an ordered item's MOQ (only that item's lines change).
+    /// </summary>
+    [WarehouseFact]
+    public void An_empty_scenario_plans_as_main_and_one_cell_moves_only_what_hangs_on_it()
+    {
+        PlanLake lake = Warehouse.InLake(Lake);
+        LakeStore main = Warehouse.Store(lake, July18);
+        MrpTable.Update(main, July18);
+        InventoryPlan.Update(main, July18, new(), new());
+        foreach (string table in ScenarioLake.Tables.Where(lake.Has)) lake.Publish(table, July18);
+        var before = Refs(lake);
+        ScenarioStore store = new(File);
+        PlanTable mrp = PlanTables.Of(MrpTable.Name)!;
+
+        Scenario empty = store.Create("nothing", null, "planner");
+        var (same, _) = ScenarioLake.Begin(lake, empty, [], "planner");
+        MrpTable.Update(same, July18);
+        using (LakeDiff diff = ScenarioLake.Diff(lake, empty, mrp, July18))
+        {
+            Assert.True(diff.Published > 0);
+            Assert.Equal((diff.Published, 0L, 0L, 0L), (diff.Drafted, diff.New.Height, diff.Changed.Height, diff.Removed.Height));
+        }
+
+        // An item ordered by sea, its MOQ raised far above what is ordered.
+        using DataFrame published = lake.ReadDay(MrpTable.Name, July18, PlanLake.Main);
+        Order line = published.Select("ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "OrderQty").AsQueryable<Order>()
+            .Where(o => o.TransportMode == "Vessel").OrderBy(o => o.ITEMNUM).First();
+        Scenario moq = store.Create("moq up", null, "planner");
+        store.Set(moq.Id, [Iwi(line.ITEMNUM, line.Warehouse, "MOQ", $"{line.OrderQty + 1000}")], new LakeWarehouse(lake), "planner");
+        var (raised, run) = ScenarioLake.Begin(lake, moq, [.. store.Overlays(moq.Id).Select(o => o.Overlay)], "planner");
+        MrpTable.Update(raised, July18);
+        InventoryPlan.Update(raised, July18, new(), new());
+        store.Ran(moq.Id, store.Find(moq.Name)!.ChangedAt, run);
+
+        using (LakeDiff diff = ScenarioLake.Diff(lake, moq, mrp, July18))
+        {
+            Assert.Equal((0L, 0L), (diff.New.Height, diff.Removed.Height));
+            Assert.InRange(diff.Changed.Height, 1, 2); // its sea line, and its bridge where it flies some
+            Assert.All(diff.Changed.AsQueryable<Order>().ToList(), o => Assert.Equal((line.ITEMNUM, line.Warehouse), (o.ITEMNUM, o.Warehouse)));
+            Assert.Contains(diff.Changed.AsQueryable<Order>().ToList(), o => o.OrderQty >= line.OrderQty + 1000);
+        }
+        Assert.Equal(before, Refs(lake));
+        Assert.Equal(ScenarioStore.Computed, store.Find(moq.Name)!.State);
+
+        LakeWarehouse warehouse = new(lake);
+        List<KpiComparison> kpis = ScenarioKpis.Compare(
+            ScenarioKpis.Of(lake, July18, PlanLake.Main, warehouse, warehouse),
+            ScenarioKpis.Of(lake, July18, moq.Branch, new ScenarioWarehouse(warehouse, [.. store.Overlays(moq.Id).Select(o => o.Overlay)]), warehouse));
+        KpiComparison all = kpis.Single(k => k.Kpi == ScenarioKpis.OrderValue && k.Part == ScenarioKpis.All);
+        Assert.True(all.Scenario > all.Main);
+        // Its sea line arrives within the eight weeks; the safety stock hangs not on the MOQ.
+        Assert.True(kpis.Single(k => k.Kpi == ScenarioKpis.ProjectedValue && k.Part.StartsWith("week 8", StringComparison.Ordinal)) is { } week8 && week8.Scenario > week8.Main);
+        KpiComparison safety = kpis.Single(k => k.Kpi == ScenarioKpis.SafetyValue);
+        Assert.True(safety.Main > 0);
+        Assert.Equal(safety.Main, safety.Scenario);
+    }
+}

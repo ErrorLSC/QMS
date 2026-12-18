@@ -19,8 +19,12 @@ namespace QMS.Core.Storage;
 /// database's UPDATE and INSERT leave them; a replacement and an overwrite put their rows in its place. The tables the
 /// chain adds to the warehouse's are made by their rows' types the first time; the others must have been seeded
 /// (<see cref="PlanLake.Seed"/>). Steps are not transactions here: the draft is.
+/// <para>
+/// A run may write another <paramref name="branch"/> than the draft (a scenario's): it then reads that branch where a
+/// table has it, else what is published (never the draft), and is never published.
+/// </para>
 /// </remarks>
-public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asOf) : ITableStore
+public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asOf, string branch = PlanLake.Draft) : ITableStore
 {
     /// <summary>The columns of the tables the chain adds, which the warehouse never had.</summary>
     private static readonly IReadOnlyDictionary<string, Func<DataFrame>> Added = new Dictionary<string, Func<DataFrame>>
@@ -36,6 +40,11 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public PlanLake Lake { get; } = lake;
 
     public DateOnly AsOf { get; } = asOf;
+
+    /// <summary>The branch the run writes: the draft, or a scenario's.</summary>
+    public string Branch { get; } = branch == PlanLake.Main
+        ? throw new ArgumentException("A run writes a branch of its own, never main: main moves only when a draft is published.", nameof(branch))
+        : branch;
 
     /// <summary>The day each table of the lake was read as of (null: it had none yet), in the order first read.</summary>
     public IReadOnlyDictionary<string, DateOnly?> DaysRead => _read;
@@ -80,7 +89,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
             using DataFrame added = PlanLake.Conform(delta.New, existing, table);
             using DataFrame all = DataFrame.Concat([updated, added]);
             Write(table, all);
-            if (logTable is not null && !delta.Log.IsEmpty) Lake.AppendDraft(logTable, delta.Log);
+            if (logTable is not null && !delta.Log.IsEmpty) Lake.AppendDraft(logTable, delta.Log, Branch);
             return delta;
         }
         catch
@@ -95,7 +104,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     private void Write(string table, DataFrame rows)
     {
         using DataFrame? shape = Added.TryGetValue(table, out Func<DataFrame>? make) ? make() : null;
-        Lake.WriteDraft(table, rows, AsOf, shape);
+        Lake.WriteDraft(table, rows, AsOf, shape, Branch);
     }
 
     /// <summary>The table as the run reads it: a log whole, any other on the newest day at or before the as-of.</summary>
@@ -106,7 +115,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
             if (Added.TryGetValue(table, out Func<DataFrame>? make)) return make();
             throw new InvalidOperationException($"{table} is not in the lake: import the warehouse into the lake first (qms lake import).");
         }
-        string reference = Lake.Current(table);
+        string reference = Lake.Current(table, Branch);
         if (PlanTables.Logs.Contains(table)) return Lake.ReadAll(table, reference);
         DateOnly? day = Lake.LatestDay(table, AsOf, reference);
         _read.TryAdd(table, day);
@@ -117,8 +126,10 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     /// Publishes the run: each table and log that has a draft moves forward to it and is tagged with the as-of day.
     /// </summary>
     /// <returns>The tables published.</returns>
+    /// <exception cref="InvalidOperationException">The run wrote another branch than the draft: a scenario is not published.</exception>
     public List<string> Publish()
     {
+        if (Branch != PlanLake.Draft) throw new InvalidOperationException($"The run wrote {Branch}, not the draft: only a draft is published.");
         List<string> published = [];
         foreach (string table in PlanTables.All.Select(t => t.Name).Concat(PlanTables.Logs).Where(Lake.Has))
             if (Lake.Publish(table, AsOf)) published.Add(table);

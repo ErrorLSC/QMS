@@ -2,8 +2,8 @@ using QMS.Core.Storage;
 
 namespace QMS.Cli;
 
-/// <summary>A command needs the lake, and the settings name none.</summary>
-internal sealed class NoLakeException(string message) : Exception(message);
+/// <summary>A command needs a store (the lake, the planners' file), and the settings name none.</summary>
+internal sealed class NoStoreException(string message) : Exception(message);
 
 /// <summary>Where a command reads and writes: the settings' lake.</summary>
 internal static class Stores
@@ -12,15 +12,22 @@ internal static class Stores
     /// The lake of the settings' [lake] path, a run as of <paramref name="asOf"/> reading its tables as of that day and
     /// the warehouse's raw tables imported into it (qms lake import).
     /// </summary>
-    /// <exception cref="NoLakeException">The settings have no [lake] path.</exception>
+    /// <exception cref="NoStoreException">The settings have no [lake] path.</exception>
     public static LakeStore Open(QmsConfig config, DateOnly asOf)
     {
         if (config.PlanLake is not PlanLake lake)
-            throw new NoLakeException(config.Source == null
+            throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
         return new LakeStore(lake, new LakeWarehouse(lake), asOf);
     }
+
+    /// <summary>The planners' file of the settings' [overrides] path: their decisions and scenarios.</summary>
+    /// <exception cref="NoStoreException">The settings have no [overrides] path.</exception>
+    public static string Overrides(QmsConfig config) =>
+        config.OverridesPath ?? throw new NoStoreException(config.Source == null
+            ? $"No settings file: the planners' file is named by [overrides] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
+            : $"{config.Source} has no [overrides] path: the planners' decisions and scenarios are kept there.");
 
     /// <summary>For reading only: the lake's tables as last kept.</summary>
     public static LakeStore Reading(QmsConfig config) => Open(config, DateOnly.MaxValue);

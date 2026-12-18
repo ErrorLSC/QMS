@@ -1,0 +1,47 @@
+using QMS.Core.Demand;
+using QMS.Core.Storage;
+
+namespace QMS.Core.Scenarios;
+
+/// <summary>
+/// A scenario's run in the lake: on a branch of its own (<see cref="Scenario.Branch"/>), made from what is published and
+/// never published itself, as of main's newest published day, the master data read with the scenario's overlays.
+/// </summary>
+public static class ScenarioLake
+{
+    /// <summary>The tables a run may write: the chain's and its logs.</summary>
+    public static IEnumerable<string> Tables => PlanTables.All.Select(t => t.Name).Concat(PlanTables.Logs);
+
+    /// <summary>The day a scenario is planned as of: main's newest published day (of SMART_MRP_ORDERS); null where none is.</summary>
+    public static DateOnly? BaseDay(PlanLake lake) =>
+        lake.Has(MrpTable.Name) ? lake.LatestDay(MrpTable.Name, DateOnly.MaxValue, PlanLake.Main) : null;
+
+    /// <summary>
+    /// Readies a run: each table's branch of the scenario put back at what main holds now (so a run never builds on the
+    /// one before), and the store the chain runs on, reading the master data through the overlays.
+    /// </summary>
+    /// <returns>The store, and the run's base to record once it is done (<see cref="ScenarioStore.Ran"/>).</returns>
+    /// <exception cref="InvalidOperationException">No plan is published yet: a scenario is planned against one.</exception>
+    public static (LakeStore Store, ScenarioRun Run) Begin(PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy)
+    {
+        DateOnly day = BaseDay(lake)
+            ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
+        Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
+        foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
+        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays), day, scenario.Branch);
+        return (store, new ScenarioRun(day, snapshots, runBy, DateTime.UtcNow));
+    }
+
+    /// <summary>The tables whose published plans moved since the scenario's run began: it no longer compares with main as it is.</summary>
+    public static List<string> Moved(PlanLake lake, ScenarioRun run) =>
+        [.. run.MainSnapshots.Where(t => lake.SnapshotOf(t.Key, PlanLake.Main) != t.Value).Select(t => t.Key)];
+
+    /// <summary>Drops the scenario's branch from every table.</summary>
+    /// <returns>The tables it was dropped from.</returns>
+    public static int Drop(PlanLake lake, Scenario scenario) => Tables.Count(t => lake.Drop(t, scenario.Branch));
+
+    /// <summary>
+    /// The scenario's day of a chain table against main's, line by line by the table's key (<see cref="PlanLake.Diff"/>).
+    /// </summary>
+    public static LakeDiff Diff(PlanLake lake, Scenario scenario, PlanTable table, DateOnly day) => lake.Diff(table.Name, day, table.Key, scenario.Branch);
+}

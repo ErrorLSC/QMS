@@ -17,6 +17,12 @@ public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? 
 /// <param name="Review">Whether plans go to the draft and wait to be published (<c>qms lake publish</c>).</param>
 public sealed record LakeConfig(string? Path, bool? Review = null);
 
+/// <summary>
+/// [overrides]: the planners' SQLite file (relative to the settings file): their decisions and what-if scenarios. The API
+/// reads the same file (Qms:Overrides).
+/// </summary>
+public sealed record OverridesConfig(string? Path);
+
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
     IReadOnlyList<string>? ConsolidatedLines, IReadOnlyList<string>? NeverFlyGroups, string? NeverFlyWord, double? GrossFactor, double? NeverFlyDensity,
@@ -137,8 +143,12 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// error, so that a typo is not quietly ignored.
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
-    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null)
+    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null)
 {
+    /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
+    public string? OverridesPath =>
+        Overrides?.Path is string path ? System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path) : null;
+
     /// <summary>How the plan's calendar is cut; without [calendar], weeks from Monday.</summary>
     public CalendarSettings CalendarSettings => Calendar?.ToSettings() ?? new();
 
@@ -177,7 +187,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake", "calendar");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake", "calendar", "overrides");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -227,6 +237,12 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(l, "lake.", "path", "review");
             lake = new(Text(l, "path"), Flag(l, "review"));
         }
+        OverridesConfig? overrides = null;
+        if (Table(root, "overrides") is TomlTable ov)
+        {
+            Known(ov, "overrides.", "path");
+            overrides = new(Text(ov, "path"));
+        }
         CalendarConfig? calendar = null;
         if (Table(root, "calendar") is TomlTable cl)
         {
@@ -238,7 +254,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

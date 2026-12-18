@@ -16,7 +16,7 @@ internal sealed record Written(string Table, long? Rows, long New, long Changed,
 /// <summary>The import and the chain: each step writes its tables, and `run` does them all in order.</summary>
 internal static class ChainCommands
 {
-    private sealed record Step(string Name, string Description, Func<ITableStore, DateOnly, QmsConfig, IEnumerable<Written>> Work);
+    internal sealed record Step(string Name, string Description, Func<ITableStore, DateOnly, QmsConfig, IEnumerable<Written>> Work);
 
     private static readonly Step[] Steps =
     [
@@ -141,31 +141,43 @@ internal static class ChainCommands
             DateOnly day = parsed.GetValue(asOf);
             string? start = parsed.GetValue(from);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
-            List<Step> chain = [.. Steps];
-            if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings()));
-            Step[] steps = [.. chain.SkipWhile(s => start != null && s.Name != start)];
+            Step[] steps = [.. Chain(file).SkipWhile(s => start != null && s.Name != start)];
             Cli.Title("qms run", $"as of {day:yyyy-MM-dd}, {steps.Length} steps");
             Cli.Note(file.Source == null
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
             LakeStore store = Stores.Open(file, day);
-            List<Written> written = [];
-            AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
-            {
-                foreach (var (step, i) in steps.Select((s, i) => (s, i + 1)))
-                {
-                    context.Status($"[cyan]{i}/{steps.Length}[/] {step.Name}…");
-                    var started = System.Diagnostics.Stopwatch.StartNew();
-                    List<Written> rows = [.. step.Work(store, day, file)];
-                    written.AddRange(rows);
-                    AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
-                }
-            });
-            Show(written);
+            Show(RunSteps(steps, store, file));
             Finish(store);
             return 0;
         });
         return command;
+    }
+
+    /// <summary>The whole chain of the settings, in order: consolidate after mrp where they have [consolidation].</summary>
+    internal static List<Step> Chain(QmsConfig file)
+    {
+        List<Step> chain = [.. Steps];
+        if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings()));
+        return chain;
+    }
+
+    /// <summary>Runs <paramref name="steps"/> on the store as of its day, a line a step as each is done.</summary>
+    internal static List<Written> RunSteps(IReadOnlyList<Step> steps, LakeStore store, QmsConfig file)
+    {
+        List<Written> written = [];
+        AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
+        {
+            foreach (var (step, i) in steps.Select((s, i) => (s, i + 1)))
+            {
+                context.Status($"[cyan]{i}/{steps.Count}[/] {step.Name}…");
+                var started = System.Diagnostics.Stopwatch.StartNew();
+                List<Written> rows = [.. step.Work(store, store.AsOf, file)];
+                written.AddRange(rows);
+                AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
+            }
+        });
+        return written;
     }
 
     /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed.</summary>

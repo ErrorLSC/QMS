@@ -61,10 +61,8 @@ public sealed class DecisionStore
 
     private static readonly string Reasons = string.Join(", ", ReasonCodes.All.Select(r => $"'{r}'"));
 
-    /// <summary>The schema, one migration a version: never edit one that has shipped, add the next.</summary>
-    private static readonly string[] Migrations =
-    [
-        $"""
+    /// <summary>The decisions' part of the file's schema: its first migration (<see cref="OverridesFile.Migrations"/>).</summary>
+    public static readonly string Schema = $"""
         CREATE TABLE {Table} (
             id INTEGER PRIMARY KEY,
             plan_date TEXT NOT NULL CHECK (plan_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
@@ -87,67 +85,20 @@ public sealed class DecisionStore
             WHERE d.id = (SELECT max(e.id) FROM {Table} e
                           WHERE e.plan_date = d.plan_date AND e.ITEMNUM = d.ITEMNUM AND e.Warehouse = d.Warehouse
                             AND e.VendorCode = d.VendorCode AND e.TransportMode = d.TransportMode);
-        """,
-    ];
+        """;
 
     /// <summary>The schema version this code writes.</summary>
-    public static int Version => Migrations.Length;
+    public static int Version => OverridesFile.Version;
 
-    private readonly string _connection;
+    private readonly OverridesFile _file;
 
-    public string Path { get; }
+    public string Path => _file.Path;
 
     /// <summary>Opens the file, made if it is not there, and brings its schema up to <see cref="Version"/>.</summary>
     /// <exception cref="InvalidOperationException">The file was written by a newer QMS.</exception>
-    public DecisionStore(string path)
-    {
-        Path = System.IO.Path.GetFullPath(path);
-        _connection = new SqliteConnectionStringBuilder { DataSource = Path, Mode = SqliteOpenMode.ReadWriteCreate }.ToString();
-        using SqliteConnection connection = Open();
-        Execute(connection, "PRAGMA journal_mode = WAL");
-        Migrate(connection);
-    }
+    public DecisionStore(string path) => _file = new OverridesFile(path);
 
-    private SqliteConnection Open()
-    {
-        SqliteConnection connection = new(_connection);
-        connection.Open();
-        // Writers wait for each other rather than fail at once.
-        Execute(connection, "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
-        return connection;
-    }
-
-    private static void Execute(SqliteConnection connection, string sql, SqliteTransaction? transaction = null)
-    {
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = transaction;
-        command.ExecuteNonQuery();
-    }
-
-    private static int UserVersion(SqliteConnection connection, SqliteTransaction? transaction = null)
-    {
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "PRAGMA user_version";
-        command.Transaction = transaction;
-        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
-    }
-
-    private static void Migrate(SqliteConnection connection)
-    {
-        if (UserVersion(connection) == Version) return;
-        // Immediate: a second process migrating at the same time waits, then finds the work done.
-        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        int found = UserVersion(connection, transaction);
-        if (found > Version)
-            throw new InvalidOperationException($"The decisions in {connection.DataSource} are of schema {found}, newer than this QMS's {Version}.");
-        for (int next = found; next < Version; next++)
-        {
-            Execute(connection, Migrations[next], transaction);
-            Execute(connection, $"PRAGMA user_version = {next + 1}", transaction);
-        }
-        transaction.Commit();
-    }
+    private SqliteConnection Open() => _file.Open();
 
     /// <summary>
     /// Records a decision on a line of the plan version <paramref name="snapshot"/>, which recommended
