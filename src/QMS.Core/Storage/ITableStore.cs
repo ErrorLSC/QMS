@@ -3,6 +3,9 @@ using QMS.Core.Changes;
 
 namespace QMS.Core.Storage;
 
+/// <summary>What <see cref="ITableStore.Replace"/> did: the rows written, and of them those new and changed; the rows gone.</summary>
+public sealed record TableReplacement(long Rows, long New, long Changed, long Removed);
+
 /// <summary>
 /// Where the chain reads its tables and writes its own, by name: the raw tables of the warehouse and the tables the
 /// steps compute. No SQL crosses it: a read is a table and its columns, a write puts rows in place of a table's, merges

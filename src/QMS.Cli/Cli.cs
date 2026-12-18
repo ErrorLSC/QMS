@@ -8,10 +8,6 @@ namespace QMS.Cli;
 /// <summary>The arguments the commands share, and how they are shown.</summary>
 internal static class Cli
 {
-    /// <summary>The DuckDB database, which must exist.</summary>
-    public static Argument<FileInfo> Database(string description = "the DuckDB database") =>
-        new Argument<FileInfo>("database") { Description = description, HelpName = "qms.duckdb" }.AcceptExistingOnly();
-
     /// <summary>A date written yyyy-MM-dd; with <paramref name="sunday"/>, one that ends a week, else the Sunday before is offered.</summary>
     public static Argument<DateOnly> Date(string name, string description, bool sunday = false)
     {

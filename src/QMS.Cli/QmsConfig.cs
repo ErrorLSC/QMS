@@ -10,13 +10,11 @@ namespace QMS.Cli;
 public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? Domestic, int? Horizon, double? SafetyScale);
 
 /// <summary>
-/// [lake]: where the plans are kept as Iceberg tables, a directory (relative to the settings file); without it, only in
-/// the database.
+/// [lake]: where QMS keeps its tables as Iceberg tables, a directory (relative to the settings file); the chain's
+/// commands need it.
 /// </summary>
 /// <param name="Review">Whether plans go to the draft and wait to be published (<c>qms lake publish</c>).</param>
-/// <param name="Primary">Whether the lake is where the chain reads and writes its tables (the database keeping the warehouse's raw tables), rather than a copy of the database's.</param>
-/// <param name="Raw">With <paramref name="Primary"/>: whether the warehouse's raw tables are read from the lake too (<c>qms lake import</c>), the database not opened at all.</param>
-public sealed record LakeConfig(string? Path, bool? Review = null, bool? Primary = null, bool? Raw = null);
+public sealed record LakeConfig(string? Path, bool? Review = null);
 
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
@@ -202,10 +200,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
-            Known(l, "lake.", "path", "review", "primary", "raw");
-            lake = new(Text(l, "path"), Flag(l, "review"), Flag(l, "primary"), Flag(l, "raw"));
-            if (lake.Raw == true && lake.Primary != true)
-                throw new InvalidDataException("lake.raw reads the warehouse's tables from the lake, for the chain that runs there: it takes lake.primary = true.");
+            Known(l, "lake.", "path", "review");
+            lake = new(Text(l, "path"), Flag(l, "review"));
         }
         return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
     }

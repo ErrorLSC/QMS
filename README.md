@@ -30,16 +30,16 @@ dotnet build
 dotnet test
 ```
 
-The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record:
+The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake: there is no other database. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record:
 
 ```
 qms lake import <WHMaster.db>
-qms run       <database> <as-of> [--from <step>] [--config <qms.toml>]
+qms run <as-of> [--from <step>] [--config <qms.toml>]
 qms lake diff <as-of>
 qms lake publish <as-of>
 ```
 
-The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate` and `virtual`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. The `<database>` argument is left over from DuckDB, which is being retired: with `[lake] raw` it is not opened, though it must still name an existing file. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
+The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate` and `virtual`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
 
 Settings live in `qms.toml` in the working directory (or the file given with `--config`): copy `qms.sample.toml`, which explains every key. The real file is kept out of git, as it names vendors. A command's option wins over the file, the file over the code's defaults; an unknown key is an error.
 
@@ -56,7 +56,7 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Eta` | ETAs of open purchase order lines, virtual stock transactions |
 | `src/QMS.Core/Route` | candidate routes of an item, shipping simulation |
 | `src/QMS.Core/Fcl` | weight and volume of goods, container lot sizing (CP-SAT), consolidation, its simulation |
-| `src/QMS.Core/Changes`, `Storage` | comparing tables, the plan lake (Iceberg), reading the SQLite warehouse, the DuckDB store being retired |
+| `src/QMS.Core/Changes`, `Storage` | comparing tables, the lake (Iceberg) and the chain's store on it, reading the SQLite warehouse |
 | `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
 | `src/QMS.Cli` | the `qms` command |
 | `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |

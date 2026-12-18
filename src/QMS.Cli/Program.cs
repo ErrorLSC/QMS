@@ -34,6 +34,11 @@ try
 {
     return parsed.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }
+catch (NoLakeException missing)
+{
+    AnsiConsole.MarkupLine($"[red]✖[/] {Markup.Escape(missing.Message)}");
+    return 1;
+}
 catch (Exception exception)
 {
     AnsiConsole.WriteException(exception, ExceptionFormats.ShortenPaths | ExceptionFormats.ShortenTypes | ExceptionFormats.ShortenMethods);

@@ -3,13 +3,13 @@ using Microsoft.Data.Sqlite;
 
 namespace QMS.Core.Storage;
 
-/// <summary>How a column is stored in DuckDB.</summary>
+/// <summary>The type a column of the warehouse is read as.</summary>
 public enum ColumnKind { Varchar, BigInt, Double, Date, Timestamp }
 
 /// <param name="Widened">The source holds dates where a timestamp is to be kept from now on: they become midnights.</param>
 public sealed record SourceColumn(string Name, ColumnKind Kind, bool NotNull, string? Default, bool Widened = false);
 
-/// <summary>A table of the SQLite database, with the DuckDB type of each column.</summary>
+/// <summary>A table of the SQLite database, with the type each column is read as.</summary>
 public sealed record SourceTable(string Name, IReadOnlyList<SourceColumn> Columns, IReadOnlyList<string> PrimaryKey)
 {
     /// <summary>
@@ -61,7 +61,7 @@ public sealed record SourceTable(string Name, IReadOnlyList<SourceColumn> Column
             "TEXT" => DateColumns.Contains(column) ? ColumnKind.Date : ColumnKind.Varchar,
             "INTEGER" => ColumnKind.BigInt,
             "REAL" or "FLOAT" => ColumnKind.Double,
-            _ => throw new NotSupportedException($"{table}.{column} is declared {declared}, which has no DuckDB type here."),
+            _ => throw new NotSupportedException($"{table}.{column} is declared {declared}, which has no type here."),
         };
 
     private static List<T> Rows<T>(SqliteConnection source, string sql, Func<SqliteDataReader, T> map)

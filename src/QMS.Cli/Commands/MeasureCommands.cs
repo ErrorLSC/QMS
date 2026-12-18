@@ -17,7 +17,6 @@ internal static class MeasureCommands
 
     private static Command BacktestCommand()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> first = Cli.Date("first-cut", "the first cut; then one every four weeks", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
         Option<string> compare = new("--compare", "-c")
@@ -28,18 +27,19 @@ internal static class MeasureCommands
             HelpName = "what",
         };
         compare.AcceptOnlyFromAmong("methods", "ml", "safety", "trended");
+        Option<FileInfo?> config = Cli.Config();
         Command command = new("backtest", "Runs the chain at each cut on the data up to it, and sets forecast and safety stock against the demand that came.")
         {
-            database, first, last, compare,
+            first, last, compare, config,
         };
         command.SetAction(parsed =>
         {
-            FileInfo path = parsed.GetRequiredValue(database);
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(i => firstCut.AddDays(28 * i)).TakeWhile(c => c < dataEnd)];
             string? what = parsed.GetValue(compare);
             Cli.Title($"qms backtest{(what == null ? "" : " --compare " + what)}", $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}");
-            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(path));
+            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file));
             switch (what)
             {
                 case "methods": Methods(inputs.Data, cuts, dataEnd); break;
@@ -298,16 +298,16 @@ internal static class MeasureCommands
 
     private static Command Explain()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> cut = Cli.Date("cut", "the model is trained at this cut", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data: the weeks after the cut up to it test the model");
-        Command command = new("explain", "What the learnt forecast's features do: each shuffled on the weeks after the cut (permutation importance).") { database, cut, last };
+        Option<FileInfo?> config = Cli.Config();
+        Command command = new("explain", "What the learnt forecast's features do: each shuffled on the weeks after the cut (permutation importance).") { cut, last, config };
         command.SetAction(parsed =>
         {
-            FileInfo path = parsed.GetRequiredValue(database);
+            QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             DateOnly at = parsed.GetValue(cut), dataEnd = parsed.GetValue(last);
             Cli.Title("qms explain", $"trained at {at:yyyy-MM-dd}, tested to {dataEnd:yyyy-MM-dd}");
-            using Inputs inputs = Cli.Spin("Reading the orders…", () => new Inputs(path));
+            using Inputs inputs = Cli.Spin("Reading the orders…", () => new Inputs(file));
             MlExplanation explained = Cli.Spin("Training at the cut and shuffling each feature…",
                 () => MlForecast.Explain(inputs.Data.Lines, inputs.Data.Replacements, inputs.Data.Costs, at, dataEnd));
             ShowExplanation(explained);
@@ -364,24 +364,22 @@ internal static class MeasureCommands
 
     private static Command Simulate()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
         Option<bool> scaleSafety = new("--scale-safety") { Description = "safety stock for each policy's planning lead time (× √ of its weeks over IWI's)" };
         Option<FileInfo?> config = Cli.Config();
         Command command = new("simulate", "Plays the weeks again with each shipping policy (quickest, sea, sea first) against the demand that came.")
         {
-            database, first, last, scaleSafety, config,
+            first, last, scaleSafety, config,
         };
         command.SetAction(parsed =>
         {
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
-            FileInfo path = parsed.GetRequiredValue(database);
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             bool scaled = parsed.GetValue(scaleSafety);
             const int warmup = 13;
             Cli.Title("qms simulate", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(scaled ? ", safety stock scaled" : "")}");
-            using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(path, file));
+            using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(file));
             var (masters, orderings) = inputs.Routes();
             List<PolicyOutcome> outcomes = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 RouteSimulation.Run(inputs.Data, masters, orderings, firstCut, dataEnd, warmup, cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), scaleSafety: scaled,
@@ -410,7 +408,6 @@ internal static class MeasureCommands
 
     private static Command Fcl()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
@@ -447,11 +444,10 @@ internal static class MeasureCommands
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly, bridgeTo,
+            first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly, bridgeTo,
         };
         command.SetAction(parsed =>
         {
-            FileInfo path = parsed.GetRequiredValue(database);
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             MrpParams mrp = parsed.GetValue(bridgeTo) is double share ? file.MrpParams with { BridgeTo = share } : file.MrpParams;
@@ -465,7 +461,7 @@ internal static class MeasureCommands
             };
             const int warmup = 13;
             Cli.Title("qms fcl", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(through == null ? "" : ", all through " + through)}");
-            using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(path, file));
+            using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(file));
             var (masters, orderings) = inputs.Routes();
             double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
             double? targetFill = parsed.GetValue(fill);

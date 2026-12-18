@@ -52,7 +52,7 @@ public sealed class PlanLake(string root, bool review = false)
     /// <summary>The tag of the day published.</summary>
     public static string Tag(DateOnly asOf) => $"plan-{asOf:yyyy-MM-dd}";
 
-    /// <summary>Where a table of the database lies in the lake: its name in lower case.</summary>
+    /// <summary>Where a table lies in the lake: its name in lower case.</summary>
     public string Location(string table) => Path.Combine(Root, table.ToLowerInvariant());
 
     /// <summary>Whether the lake has the table.</summary>
@@ -89,13 +89,6 @@ public sealed class PlanLake(string root, bool review = false)
             dated.WriteIceberg(location, partitionBy: byDay);
         Iceberg.ReplaceTag(location, Tag(asOf), orCreate: true);
         return dated.Height;
-    }
-
-    /// <summary>Copies a table of <paramref name="store"/> to the lake as planned as of <paramref name="asOf"/>.</summary>
-    public long Copy(ITableStore store, string table, DateOnly asOf)
-    {
-        using DataFrame rows = store.Read(table);
-        return Write(table, rows, asOf);
     }
 
     /// <summary>

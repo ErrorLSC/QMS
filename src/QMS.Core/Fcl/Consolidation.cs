@@ -123,14 +123,6 @@ public static class ConsolidationTable
     /// <summary>The columns that identify a row: a line by the week it is due.</summary>
     public static readonly string[] Key = ["ITEMNUM", "Warehouse", "DueWeek"];
 
-    internal const string Create = $"""
-        CREATE TABLE IF NOT EXISTS {Consolidation.Name} (
-            ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, DueWeek BIGINT NOT NULL, ShipWeek BIGINT NOT NULL,
-            ShipWeekStart DATE NOT NULL, Plan VARCHAR NOT NULL, OrderQty BIGINT NOT NULL, Kg DOUBLE NOT NULL, Litres DOUBLE NOT NULL, Value DOUBLE NOT NULL,
-            WeekBoxes BIGINT, WeekKg DOUBLE, WeekFreight DOUBLE, CalcDate DATE NOT NULL,
-            PRIMARY KEY (ITEMNUM, Warehouse, DueWeek))
-        """;
-
     /// <summary>
     /// Consolidates as of <paramref name="asOf"/>: the classification, forecast and safety stock stored, the stock, the
     /// lead-time tables and the sea freight fitted with every warehouse one port; the rows put in place of the table's.

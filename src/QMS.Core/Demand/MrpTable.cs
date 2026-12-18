@@ -16,16 +16,6 @@ public static class MrpTable
     /// <summary>The columns that identify a row: a PO line.</summary>
     public static readonly string[] Key = ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"];
 
-    internal const string Create = $"""
-        CREATE TABLE IF NOT EXISTS {Name} (
-            ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, TransportMode VARCHAR NOT NULL, Plan VARCHAR NOT NULL,
-            OrderQty BIGINT NOT NULL, LeadDays BIGINT NOT NULL, ArrivalDate DATE NOT NULL, NeedDate DATE, InTime VARCHAR NOT NULL, Freight DOUBLE,
-            OrderReason VARCHAR, DemandType VARCHAR NOT NULL, ActivityLevel VARCHAR NOT NULL, AvailableStock BIGINT NOT NULL, OnOrder BIGINT NOT NULL,
-            SafetyStock DOUBLE NOT NULL, Forecast_within_LT DOUBLE NOT NULL, NetRequirement DOUBLE NOT NULL, MOQ BIGINT NOT NULL, ITEMDESC VARCHAR,
-            CXPPLC VARCHAR, CalcDate DATE NOT NULL,
-            PRIMARY KEY (ITEMNUM, Warehouse, VendorCode, TransportMode))
-        """;
-
     /// <summary>
     /// Plans the orders as of <paramref name="asOf"/>, by the classification in ITEM_DEMAND_TYPE, the forecast it gives,
     /// the safety stock in ITEM_SAFETY, the stock, the ETAs in PO_ETA_RECOMMENDATION and the lead-time tables, and puts

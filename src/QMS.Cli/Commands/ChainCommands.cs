@@ -47,19 +47,16 @@ internal static class ChainCommands
     {
         foreach (Step step in Steps)
         {
-            Argument<FileInfo> database = Cli.Database();
             Argument<DateOnly> asOf = Cli.AsOf();
             Option<FileInfo?> config = Cli.Config();
-            Command command = new(step.Name, step.Description) { database, asOf, config };
+            Command command = new(step.Name, step.Description) { asOf, config };
             command.SetAction(parsed =>
             {
-                FileInfo path = parsed.GetRequiredValue(database);
                 DateOnly day = parsed.GetValue(asOf);
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
-                Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
-                using OpenStore opened = Stores.Open(path, file, day);
-                ITableStore store = opened.Store;
-                Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(store, day, file).ToList(), file, store, day)));
+                Cli.Title($"qms {step.Name}", $"as of {day:yyyy-MM-dd}");
+                LakeStore store = Stores.Open(file, day);
+                Show(Cli.Spin($"{step.Name}…", () => step.Work(store, day, file).ToList()));
                 Finish(store);
                 return 0;
             });
@@ -71,7 +68,6 @@ internal static class ChainCommands
 
     private static Command Consolidate()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
         Option<double?> box = new("--box-price") { Description = "yen a 20GP box; else what 7.5 t cost by the lane's LCL", HelpName = "yen" };
@@ -83,19 +79,17 @@ internal static class ChainCommands
             "consolidate",
             $"After mrp: the sea-only lines MRP orders now and would order in the coming weeks, shipped by 20GP box or LCL, lines due later brought now to fill a box ({Consolidation.Name}).")
         {
-            database, asOf, hub, box, domestic, horizon, safety, config,
+            asOf, hub, box, domestic, horizon, safety, config,
         };
         command.SetAction(parsed =>
         {
-            FileInfo path = parsed.GetRequiredValue(database);
             DateOnly day = parsed.GetValue(asOf);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             ConsolidationSettings settings = file.ConsolidationSettings(
                 parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety));
-            Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
+            Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
-            using OpenStore opened = Stores.Open(path, file, day);
-            ITableStore store = opened.Store;
+            LakeStore store = Stores.Open(file, day);
             TableReplacement replaced;
             List<ConsolidationLine> lines;
             try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
@@ -105,7 +99,7 @@ internal static class ChainCommands
                 return 1;
             }
             ShowShipments(lines);
-            Show(WithLake([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")], file, store, day));
+            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
             Finish(store);
             return 0;
         });
@@ -129,27 +123,8 @@ internal static class ChainCommands
         new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, config) =>
             [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
 
-    /// <summary>
-    /// What a step wrote, each table the lake keeps (<see cref="PlanTables"/>) copied to the settings' lake after it, its
-    /// day replaced (to the draft under review); as it is without [lake].
-    /// </summary>
-    private static List<Written> WithLake(List<Written> written, QmsConfig config, ITableStore db, DateOnly asOf)
-    {
-        if (config.PlanLake is not PlanLake lake || db is LakeStore) return written;
-        List<Written> all = [];
-        foreach (Written w in written)
-        {
-            all.Add(w);
-            if (PlanTables.Of(w.Table) == null) continue;
-            long rows = lake.Copy(db, w.Table, asOf);
-            all.Add(new Written($"lake/{w.Table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg{(lake.Review ? " draft" : "")}, {asOf:yyyy-MM-dd} replaced"));
-        }
-        return all;
-    }
-
     private static Command Run()
     {
-        Argument<FileInfo> database = Cli.Database();
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string> from = new("--from") { Description = "start at this step, the ones before as they are" };
         from.AcceptOnlyFromAmong([.. Steps.Select(s => s.Name), "consolidate"]);
@@ -158,23 +133,21 @@ internal static class ChainCommands
             "run",
             $"Runs the chain in order ({string.Join(", ", Steps.Select(s => s.Name))}), writing each step's tables; consolidate after mrp where the settings have [consolidation].")
         {
-            database, asOf, from, config,
+            asOf, from, config,
         };
         command.SetAction(parsed =>
         {
-            FileInfo path = parsed.GetRequiredValue(database);
             DateOnly day = parsed.GetValue(asOf);
             string? start = parsed.GetValue(from);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             List<Step> chain = [.. Steps];
             if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings()));
             Step[] steps = [.. chain.SkipWhile(s => start != null && s.Name != start)];
-            Cli.Title("qms run", $"{path.Name}, as of {day:yyyy-MM-dd}, {steps.Length} steps");
+            Cli.Title("qms run", $"as of {day:yyyy-MM-dd}, {steps.Length} steps");
             Cli.Note(file.Source == null
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
-            using OpenStore opened = Stores.Open(path, file, day);
-            ITableStore store = opened.Store;
+            LakeStore store = Stores.Open(file, day);
             List<Written> written = [];
             AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
             {
@@ -182,7 +155,7 @@ internal static class ChainCommands
                 {
                     context.Status($"[cyan]{i}/{steps.Length}[/] {step.Name}…");
                     var started = System.Diagnostics.Stopwatch.StartNew();
-                    List<Written> rows = WithLake([.. step.Work(store, day, file)], file, store, day);
+                    List<Written> rows = [.. step.Work(store, day, file)];
                     written.AddRange(rows);
                     AnsiConsole.MarkupLine($"[green]✔[/] {step.Name,-9}[grey]{started.Elapsed.TotalSeconds,6:0.0} s  {Markup.Escape(string.Join(", ", rows.Select(r => r.Table)))}[/]");
                 }
@@ -195,9 +168,8 @@ internal static class ChainCommands
     }
 
     /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed.</summary>
-    private static void Finish(ITableStore store)
+    private static void Finish(LakeStore lake)
     {
-        if (store is not LakeStore lake) return;
         if (lake.DaysRead.Count > 0)
             Cli.Note("Read from the lake as of " + string.Join(", ", lake.DaysRead
                 .GroupBy(d => d.Value)

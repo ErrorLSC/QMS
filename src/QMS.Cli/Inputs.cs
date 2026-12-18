@@ -6,17 +6,15 @@ using QMS.Core.Storage;
 
 namespace QMS.Cli;
 
-/// <summary>What the backtest, the explanation and the simulation read from the database, kept until disposed.</summary>
+/// <summary>What the backtest, the explanation and the simulation read from the lake, kept until disposed.</summary>
 internal sealed class Inputs : IDisposable
 {
-    private readonly OpenStore _store;
     private readonly Sources _sources;
 
-    /// <summary>The tables of <paramref name="path"/>, or of the lake by <paramref name="config"/> (./qms.toml if none).</summary>
-    public Inputs(FileInfo path, QmsConfig? config = null)
+    /// <summary>The tables of the lake <paramref name="config"/> names.</summary>
+    public Inputs(QmsConfig config)
     {
-        _store = Stores.Reading(path, config ?? QmsConfig.Find(null));
-        _sources = new Sources(_store.Store);
+        _sources = new Sources(Stores.Reading(config));
         Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems());
     }
 
@@ -38,6 +36,5 @@ internal sealed class Inputs : IDisposable
     public void Dispose()
     {
         _sources.Dispose();
-        _store.Dispose();
     }
 }
