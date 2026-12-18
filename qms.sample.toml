@@ -3,7 +3,7 @@
 # `qms run`, `qms consolidate` and `qms fcl` read ./qms.toml, or the file given with --config.
 
 [consolidation]
-# The vendor every consolidated item (RDT, RGU) ships through, its sea lane for all: the group's hub.
+# The vendor every consolidated item(heavy items) ships through, its sea lane for all: the group's hub.
 # Without it, each item ships on its own best sea vendor's lane. With it, `qms run` consolidates after mrp.
 hub = "VENDOR"
 # Yen a 20GP box, Singapore to a Japanese port with its local charges. Without it: what 7.5 t cost by the lane's LCL.

@@ -85,6 +85,22 @@ public sealed class FclSimulationTests
     }
 
     [Fact]
+    public void A_hub_is_named_by_its_vendor_code_or_its_global_code()
+    {
+        IQueryable<VendorGlobalCode> codes = new VendorGlobalCode[]
+        {
+            new("170", "HUB"), new("129", "FACTORY"), new("300", "TWIN"), new("301", "TWIN"), new("400", "DRY"),
+        }.AsPolarsQueryable();
+        Dictionary<string, Lane> lanes = new() { ["170"] = Lanes["v"], ["129"] = Lanes["v"], ["300"] = Lanes["v"], ["301"] = Lanes["v"] };
+
+        Assert.Equal("170", FclSimulation.ResolveHub("170", codes, lanes));
+        Assert.Equal("170", FclSimulation.ResolveHub("HUB", codes, lanes));
+        Assert.Contains("neither", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("NOPE", codes, lanes)).Message);
+        Assert.Contains("300, 301", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("TWIN", codes, lanes)).Message);
+        Assert.Contains("no sea charges", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("DRY", codes, lanes)).Message);
+    }
+
+    [Fact]
     public void Dear_stock_is_not_brought_early()
     {
         FclOutcome pooled = Play(FclPolicy.Pooled, 50_000), consolidated = Play(FclPolicy.Consolidated, 50_000);

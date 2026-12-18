@@ -139,6 +139,25 @@ public static class FclSimulation
         .DistinctBy(f => f.VendorCode)
         .ToDictionary(f => f.VendorCode, f => new Lane(f.BaseCharge, f.CostPerKg * 1000, f.BaseCharge + f.CostPerKg * boxAtKg));
 
+    /// <summary>
+    /// The vendor code of a <paramref name="hub"/> given as a vendor code or as its group's global code (such as the one
+    /// people remember it by), which must name one vendor with a sea lane in <paramref name="lanes"/>.
+    /// </summary>
+    public static string ResolveHub(string hub, IQueryable<VendorGlobalCode> codes, IReadOnlyDictionary<string, Lane> lanes)
+    {
+        List<VendorGlobalCode> known = codes.ToList();
+        string[] matches = known.Any(c => c.VendorCode == hub) ? [hub] : [.. known.Where(c => c.GlobalCode == hub).Select(c => c.VendorCode).Distinct()];
+        string vendor = matches.Length switch
+        {
+            1 => matches[0],
+            0 => throw new ArgumentException($"The hub {hub} is neither a vendor code nor a global code in VENDOR_MASTER."),
+            _ => throw new ArgumentException($"The global code {hub} names vendors {string.Join(", ", matches)}: give the vendor code."),
+        };
+        return lanes.ContainsKey(vendor)
+            ? vendor
+            : throw new ArgumentException($"The hub {hub} (vendor {vendor}) has no sea charges fitted: no lane to consolidate on.");
+    }
+
     /// <summary>The one warehouse the lanes are fitted for: the warehouses share a port.</summary>
     public const string Port = "port";
 

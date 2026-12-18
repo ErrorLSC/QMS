@@ -451,10 +451,14 @@ internal static class MeasureCommands
             double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
             double? targetFill = parsed.GetValue(fill);
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(inputs.PortFreight(dataEnd)).ToDictionary(l => l.Key, l => l.Value with { Domestic = perShipment });
-            if (through != null && !lanes.ContainsKey(through))
+            if (through != null)
             {
-                AnsiConsole.MarkupLine($"[red]No sea charges fitted for {Markup.Escape(through)}.[/]");
-                return 1;
+                try { through = FclSimulation.ResolveHub(through, inputs.VendorCodes(), lanes); }
+                catch (ArgumentException e)
+                {
+                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
+                    return 1;
+                }
             }
             Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Box (x1)", "Breakeven");
             foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))

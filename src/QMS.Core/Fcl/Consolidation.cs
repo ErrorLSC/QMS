@@ -26,7 +26,7 @@ public sealed record ConsolidationLine(
     double Litres, double Value, long? WeekBoxes, double? WeekKg, double? WeekFreight, DateOnly CalcDate);
 
 /// <summary>
-/// How the step consolidates: through a hub's lane or not, the box price (else what 7.5 t cost by LCL), the domestic charge,
+/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the box price (else what 7.5 t cost by LCL), the domestic charge,
 /// the weeks looked ahead, holding, and the consolidated items' safety stock as a share of ITEM_SAFETY's.
 /// </summary>
 public sealed record ConsolidationSettings(
@@ -164,8 +164,13 @@ public static class ConsolidationTable
                 preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
                 vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>());
 
+            Dictionary<string, Lane> lanes = FclSimulation.Lanes(
+                    FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>(), asOf))
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, BoxPrice = s.BoxPrice ?? l.Value.BoxPrice });
+            string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes.AsQueryable<VendorGlobalCode>(), lanes);
+
             List<FclItem> items = FclSimulation.Items(
-                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, goods.AsQueryable<ItemGoods>(), orderings.AsQueryable<WarehouseOrdering>(), s.Hub)
+                kinds.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), masters, goods.AsQueryable<ItemGoods>(), orderings.AsQueryable<WarehouseOrdering>(), hub)
                 .ToList();
             IQueryable<OrderLead> leads = items
                 .Select(i => new OrderLead(i.ITEMNUM, i.Warehouse, i.SeaLead, RouteSimulation.WeeksOf(i.SeaLead), TransportModes.Vessel)).AsPolarsQueryable();
@@ -188,10 +193,6 @@ public static class ConsolidationTable
                        i, o.AvailableStock, o.InTransitStock, o.FinalSafetyStock * s.SafetyScale, s.SafetyScale == 1 ? o.RecommendedQty : null,
                        weeks.GetValueOrDefault((i.ITEMNUM, i.Warehouse)) ?? [], flown.GetValueOrDefault((i.ITEMNUM, i.Warehouse))),
             ];
-            Dictionary<string, Lane> lanes = FclSimulation.Lanes(
-                    FreightCharges.Of(invoices.AsQueryable<FreightInvoice>(), rates.AsQueryable<CurrencyRate>(), codes.AsQueryable<VendorGlobalCode>(), asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, BoxPrice = s.BoxPrice ?? l.Value.BoxPrice });
-
             rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding);
             using DataFrame frame = rows.AsPolarsQueryable().ToDataFrame();
             replaced = new TableWriter(database).Replace(Consolidation.Name, frame, new(["ITEMNUM", "Warehouse", "DueWeek"]));

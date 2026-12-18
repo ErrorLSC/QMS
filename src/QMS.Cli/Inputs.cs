@@ -42,6 +42,9 @@ internal sealed class Inputs : IDisposable
     public IQueryable<QMS.Core.Fcl.ItemGoods> Goods() =>
         Read("SELECT ITEMNUM, CXPPLC, PGC, IDESC, NETWEIGHT_KG, ISCST FROM IIM").AsQueryable<QMS.Core.Fcl.ItemGoods>();
 
+    /// <summary>The vendors' codes under their groups' global codes.</summary>
+    public IQueryable<VendorGlobalCode> VendorCodes() => Read("SELECT DISTINCT VendorCode, GlobalCode FROM VENDOR_MASTER").AsQueryable<VendorGlobalCode>();
+
     /// <summary>Each vendor's freight fits as of <paramref name="asOf"/>, every warehouse taken as one port.</summary>
     public IQueryable<FreightFit> PortFreight(DateOnly asOf) =>
         FreightCharges.Of(

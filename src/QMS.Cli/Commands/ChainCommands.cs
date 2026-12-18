@@ -92,7 +92,14 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             using DuckDbAdbc db = new(path.FullName);
-            var (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings));
+            TableReplacement replaced;
+            List<ConsolidationLine> lines;
+            try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings)); }
+            catch (ArgumentException e)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
+                return 1;
+            }
             ShowShipments(lines);
             Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
             return 0;
