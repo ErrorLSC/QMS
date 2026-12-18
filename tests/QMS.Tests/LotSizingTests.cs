@@ -13,7 +13,7 @@ public sealed class LotSizingTests
     /// the units shipped so far: holding is the units shipped and not yet due at the end of each week, at <paramref name="holdCents"/>
     /// a unit-week; a unit due in week t may leave from week t − <paramref name="maxEarly"/>. Yen cents.
     /// </summary>
-    private static long Exact(int[] demand, long unitKg, long unitLitres, long holdCents, int maxEarly)
+    private static long Exact(Lane lane, int[] demand, long unitKg, long unitLitres, long holdCents, int maxEarly)
     {
         int weeks = demand.Length, total = demand.Sum();
         int Due(int s) => demand.Take(Math.Min(s + 1, weeks)).Sum();
@@ -27,7 +27,7 @@ public sealed class LotSizingTests
                 if (best[before] == long.MaxValue) continue;
                 for (int after = Math.Max(before, least); after <= most; after++)
                 {
-                    long cost = best[before] + LotSizing.WeekCost(Lane, (after - before) * unitKg, (after - before) * unitLitres) + holdCents * (after - least);
+                    long cost = best[before] + LotSizing.WeekCost(lane, (after - before) * unitKg, (after - before) * unitLitres) + holdCents * (after - least);
                     next[after] = Math.Min(next[after], cost);
                 }
             }
@@ -40,13 +40,16 @@ public sealed class LotSizingTests
         [.. demand.SelectMany((n, week) => Enumerable.Range(0, n).Select(u => new CargoLine($"{week}.{u}", kg, litres, value, week)))];
 
     [Theory]
-    [InlineData(1, 2, 52)]
-    [InlineData(2, 50, 52)]
-    [InlineData(3, 2, 2)]
-    [InlineData(4, 400, 52)]
-    [InlineData(5, 2, 1)]
-    public void CP_SAT_finds_the_least_cost_the_exact_DP_finds(int seed, double valuePerKg, int maxEarly)
+    [InlineData(1, 2, 52, 0)]
+    [InlineData(2, 50, 52, 0)]
+    [InlineData(3, 2, 2, 0)]
+    [InlineData(4, 400, 52, 0)]
+    [InlineData(5, 2, 1, 0)]
+    [InlineData(6, 50, 52, 35_000)]
+    [InlineData(7, 400, 3, 35_000)]
+    public void CP_SAT_finds_the_least_cost_the_exact_DP_finds(int seed, double valuePerKg, int maxEarly, double domestic)
     {
+        Lane lane = Lane with { Domestic = domestic };
         Random random = new(seed);
         int[] demand = [.. Enumerable.Range(0, 8).Select(_ => random.Next(0, 7))];
         // A unit: a tonne of RDT, 500 litres.
@@ -54,10 +57,10 @@ public sealed class LotSizingTests
         List<CargoLine> lines = Units(demand, 1000, 500, 1000 * valuePerKg);
         long holdCents = (long)Math.Round(holding.PerWeek(500, 1000 * valuePerKg) * 100);
 
-        LotPlan plan = LotSizing.Solve(lines, demand.Length, Lane, holding, workers: 1, seed: 1);
+        LotPlan plan = LotSizing.Solve(lines, demand.Length, lane, holding, workers: 1, seed: 1);
 
         Assert.True(plan.Optimal);
-        Assert.Equal(Exact(demand, 1000, 500, holdCents, maxEarly), (long)Math.Round(plan.Cost * 100));
+        Assert.Equal(Exact(lane, demand, 1000, 500, holdCents, maxEarly), (long)Math.Round(plan.Cost * 100));
         Assert.All(lines.Zip(plan.LineWeeks), x => Assert.InRange(x.Second, Math.Max(x.First.LatestWeek - maxEarly, 0), x.First.LatestWeek));
     }
 
@@ -72,6 +75,9 @@ public sealed class LotSizingTests
         // Bulky: 10 t in 40 m³ go by W/M as 40 revenue tons, or two boxes by volume.
         Assert.Equal(2 * 31_200_000, LotSizing.WeekCost(Lane, 10_000, 40_000));
         Assert.Equal(0, LotSizing.WeekCost(Lane, 0, 0));
+        // The domestic charge once a week, however it ships.
+        Assert.Equal(31_200_000 + 9_200_000 + 3_500_000, LotSizing.WeekCost(Lane with { Domestic = 35_000 }, 20_000, 10_000));
+        Assert.Equal((1, 2_000L), LotSizing.Split(Lane with { Domestic = 35_000 }, 20_000, 10_000));
     }
 
     [Fact]

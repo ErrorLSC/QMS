@@ -11,7 +11,7 @@ public sealed class FclSimulationTests
     // One lane: LCL 12,000 a shipment and 40,000 a ton; a box at 7.5 t's LCL charge.
     private static readonly Dictionary<string, Lane> Lanes = new() { ["v"] = new(12_000, 40_000, 12_000 + 40_000 * 7.5) };
 
-    private static FclOutcome Play(FclPolicy policy, double valuePerKg)
+    private static FclOutcome Play(FclPolicy policy, double valuePerKg, double domestic = 0, double safetyScale = 1)
     {
         // Two items on the lane, 35 days by sea (5 weeks): 100 kg pieces, 6 and 4 pieces a week, 3 t a week together.
         FclItem[] items = [new("a", "1", "v", 35, 100, 50, 100 * valuePerKg, 1, "v"), new("b", "2", "v", 35, 100, 50, 100 * valuePerKg, 1, "v")];
@@ -29,7 +29,8 @@ public sealed class FclSimulationTests
             [("a", "1")] = [.. Enumerable.Repeat(6.0, weeks)],
             [("b", "2")] = [.. Enumerable.Repeat(4.0, weeks)],
         };
-        return FclSimulation.Simulate(items, plans, demand, Lanes, new(), policy, warmup: 5);
+        Dictionary<string, Lane> lanes = Lanes.ToDictionary(l => l.Key, l => l.Value with { Domestic = domestic });
+        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, safetyScale: safetyScale);
     }
 
     [Fact]
@@ -43,6 +44,25 @@ public sealed class FclSimulationTests
         Assert.Equal(0, pooled.Boxes);
         Assert.True(consolidated.Boxes > 0, $"{consolidated}");
         Assert.True(consolidated.Cost < pooled.Cost, $"{pooled}\n{consolidated}");
+    }
+
+    [Fact]
+    public void Customs_and_delivery_are_charged_a_shipment_apart_from_the_freight()
+    {
+        FclOutcome bare = Play(FclPolicy.PerLine, 2), charged = Play(FclPolicy.PerLine, 2, domestic: 35_000);
+
+        Assert.Equal(bare.Freight, charged.Freight, 6);
+        Assert.Equal(charged.Shipments * 35_000.0, charged.Domestic);
+        Assert.Equal(bare.Cost + charged.Domestic, charged.Cost, 6);
+    }
+
+    [Fact]
+    public void More_safety_stock_holds_more()
+    {
+        FclOutcome plain = Play(FclPolicy.Pooled, 2), doubled = Play(FclPolicy.Pooled, 2, safetyScale: 2);
+
+        Assert.Equal(2.0, doubled.SafetyScale);
+        Assert.True(doubled.HoldingCost > plain.HoldingCost, $"{plain}\n{doubled}");
     }
 
     [Fact]
@@ -68,7 +88,7 @@ public sealed class FclSimulationTests
             new[] { new TransportPreference("bit", "1", "hub", "Vessel", 1, 5, 0.5, asOf, asOf) }.AsPolarsQueryable(),
             new[] { new ItemWeight("bit", "factory", 4), new ItemWeight("rod", "factory", 40), new ItemWeight("filter", "hub", 1) }.AsPolarsQueryable(),
             transport.AsPolarsQueryable(), Array.Empty<VendorLeadTime>().AsPolarsQueryable(), Array.Empty<PrepareStats>().AsPolarsQueryable(),
-            new[] { new WarehouseItem("bit", "1", 40, 0), new WarehouseItem("rod", "1", 40, 0), new WarehouseItem("filter", "1", 40, 0) }.AsPolarsQueryable());
+            new[] { new WarehouseItem("bit", "1", 40, 0), new WarehouseItem("rod", "1", 25, 0), new WarehouseItem("filter", "1", 40, 0) }.AsPolarsQueryable());
         IQueryable<ItemGoods> goods = new ItemGoods[]
         {
             new("bit", "RDT", "371", "BUTTON BIT", 4, 20_000), new("rod", "RDT", "362", "DRILL ROD", 40, 50_000), new("filter", "MRS", "500", "FILTER", 1, 3_000),
@@ -83,5 +103,7 @@ public sealed class FclSimulationTests
         // The bit by the hub's route, though the factory's is cheaper; the rod by its own, on the hub's lane.
         Assert.Equal(("hub", "hub"), (items["bit"].VendorCode, items["bit"].RouteVendor));
         Assert.Equal(("hub", "factory"), (items["rod"].VendorCode, items["rod"].RouteVendor));
+        // The rod in the hub's lead time (30 days by sea, 10 to prepare), not its factory's 25 days.
+        Assert.Equal((40L, 40L), (items["bit"].SeaLead, items["rod"].SeaLead));
     }
 }

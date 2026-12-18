@@ -5,9 +5,10 @@ namespace QMS.Core.Fcl;
 /// <summary>
 /// A sea lane from a vendor to the port: LCL charged <paramref name="LclBase"/> a shipment plus <paramref name="LclPerTon"/>
 /// a revenue ton (the greater of tonnes and cubic metres, W/M), and a 20GP box at <paramref name="BoxPrice"/> carrying up to
-/// <paramref name="BoxKg"/> kilograms and <paramref name="BoxLitres"/> litres. Yen.
+/// <paramref name="BoxKg"/> kilograms and <paramref name="BoxLitres"/> litres; and <paramref name="Domestic"/> a shipment for
+/// customs clearance and delivery in Japan, boxes and LCL of a week cleared together. Yen.
 /// </summary>
-public sealed record Lane(double LclBase, double LclPerTon, double BoxPrice, long BoxKg = 18_000, long BoxLitres = 28_000);
+public sealed record Lane(double LclBase, double LclPerTon, double BoxPrice, long BoxKg = 18_000, long BoxLitres = 28_000, double Domestic = 0);
 
 /// <summary>
 /// What holding a line a week before it is needed costs: rented storage a cubic metre a week, capital a year on its value
@@ -51,11 +52,15 @@ public sealed record LotPlan(bool Optimal, double Freight, double Holding, int[]
 /// </remarks>
 public static class LotSizing
 {
-    /// <summary>The charge of shipping <paramref name="kg"/> and <paramref name="litres"/> in a week, in yen cents: the best number of boxes, the rest LCL.</summary>
+    /// <summary>
+    /// The charge of shipping <paramref name="kg"/> and <paramref name="litres"/> in a week, in yen cents: the best number of
+    /// boxes, the rest LCL, and the domestic charge.
+    /// </summary>
     public static long WeekCost(Lane lane, long kg, long litres)
     {
         if (kg <= 0 && litres <= 0) return 0;
         (long boxCents, long baseCents, long tonCents) = Cents(lane);
+        long domestic = (long)Math.Round(lane.Domestic * 100);
         long most = Math.Max(Ceiling(kg, lane.BoxKg), Ceiling(litres, lane.BoxLitres));
         long best = long.MaxValue;
         for (long n = 0; n <= most; n++)
@@ -64,7 +69,7 @@ public static class LotSizing
             long cost = n * boxCents + (revenue > 0 ? baseCents + tonCents * revenue / 1000 : 0);
             best = Math.Min(best, cost);
         }
-        return best;
+        return best + domestic;
     }
 
     /// <summary>Plans <paramref name="lines"/> over weeks 0 to <paramref name="horizon"/> − 1.</summary>
@@ -117,8 +122,11 @@ public static class LotSizing
             model.Add(revenue[s] >= weekKg - inBoxKg[s]);
             model.Add(revenue[s] >= weekLitres - inBoxLitres[s]);
             model.Add(revenue[s] == 0).OnlyEnforceIf(lcl.Not());
+            BoolVar ships = model.NewBoolVar($"y{s}");
+            for (int i = 0; i < lines.Count; i++)
+                if (leaves[i].TryGetValue(s, out BoolVar? b)) model.AddImplication(b, ships);
 
-            objective.AddTerm(boxVars[s], boxCents).AddTerm(lcl, baseCents);
+            objective.AddTerm(boxVars[s], boxCents).AddTerm(lcl, baseCents).AddTerm(ships, (long)Math.Round(lane.Domestic * 100));
             // Cents a kilogram of revenue: a ton's over a thousand, the remainder spread as a ton's charge is.
             objective.AddTerm(revenue[s], tonCents / 1000);
         }
@@ -156,7 +164,7 @@ public static class LotSizing
     /// <summary>The boxes and the LCL revenue kilograms of a week's best charge (<see cref="WeekCost"/>).</summary>
     public static (int Boxes, long Revenue) Split(Lane lane, long kg, long litres)
     {
-        long cents = WeekCost(lane, kg, litres);
+        long cents = WeekCost(lane, kg, litres) - (kg <= 0 && litres <= 0 ? 0 : (long)Math.Round(lane.Domestic * 100));
         (long boxCents, long baseCents, long tonCents) = Cents(lane);
         for (long n = 0; ; n++)
         {

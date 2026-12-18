@@ -11,7 +11,7 @@ namespace QMS.Core.Fcl;
 /// it ships on whatever the warehouse, the lead days, a piece's gross kilograms, litres and value, and the least it is
 /// ordered in.
 /// </summary>
-/// <param name="RouteVendor">The vendor of the route its lead time is taken from: not <paramref name="VendorCode"/> where a hub has no route for it.</param>
+/// <param name="RouteVendor">The vendor of its own best sea route: not <paramref name="VendorCode"/> where a hub has no route for it.</param>
 public sealed record FclItem(string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor);
 
 /// <summary>The items a simulation played and what each policy came to.</summary>
@@ -32,15 +32,16 @@ public enum FclPolicy
 
 /// <summary>
 /// What a policy came to over the weeks measured: demand and what the stock served; PO lines, vendor-weeks shipped, boxes
-/// and kilograms; freight and the cost of holding the stock on hand (<see cref="Holding"/>), both in yen; the value on hand
-/// at the end; the lot sizings the solver did not prove best in its time; the box price as a multiple of the lanes'.
+/// and kilograms; freight, customs and delivery in Japan (<see cref="Lane.Domestic"/>) and the cost of holding the stock on
+/// hand (<see cref="Holding"/>), in yen; the value on hand at the end; the lot sizings the solver did not prove best in its
+/// time; the box price as a multiple of the lanes'; the safety stock as a multiple of the plans'.
 /// </summary>
 public sealed record FclOutcome(
-    FclPolicy Policy, long Items, long Weeks, double Demand, double Served, long Lines, long Shipments, long Boxes, double Kg, double Freight, double HoldingCost,
-    double EndValue, long NotProven, double BoxFactor = 1)
+    FclPolicy Policy, long Items, long Weeks, double Demand, double Served, long Lines, long Shipments, long Boxes, double Kg, double Freight, double Domestic,
+    double HoldingCost, double EndValue, long NotProven, double BoxFactor = 1, double SafetyScale = 1)
 {
     public double FillRate => Demand > 0 ? Served / Demand : 1;
-    public double Cost => Freight + HoldingCost;
+    public double Cost => Freight + Domestic + HoldingCost;
 }
 
 /// <summary>
@@ -66,7 +67,7 @@ public static class FclSimulation
 {
     /// <summary>
     /// The sea-only items of <paramref name="places"/> with a sea route. With a <paramref name="hub"/>, every item ships on
-    /// the hub's lane: by the hub's sea route where it has one, else by its own best (its lead time kept).
+    /// the hub's lane: by the hub's sea route where it has one, else in the hub's median lead time to the warehouse.
     /// </summary>
     public static IQueryable<FclItem> Items(
         IQueryable<ItemPlace> places, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, string? hub = null)
@@ -80,16 +81,26 @@ public static class FclSimulation
             let order = (c.VendorCode == first ? "0" : "1") + cost + "|" + c.LeadDays.ToString("D5") + "|" + (c.Main ? "0" : "1") + "|" + c.VendorCode
             select new { c, Best = order.Rank(RankMethod.Ordinal).Over(new { c.ITEMNUM, c.Warehouse }) == 1 };
 
+        // An item the hub has no route for comes by the hub's usual lead time to its warehouse: its items' median.
+        var hubLeads =
+            from r in ranked
+            where r.Best && r.c.VendorCode == first
+            group (double)r.c.LeadDays by r.c.Warehouse into g
+            select new { Warehouse = g.Key, Days = g.Quantile(0.5, QuantileMethod.Linear) };
+
         return
             from r in ranked
             where r.Best
+            join h in hubLeads on r.c.Warehouse equals h.Warehouse into led
+            from h in led.DefaultIfEmpty()
             join g in Cargo.Of(goods) on r.c.ITEMNUM equals g.ITEMNUM
             where g.SeaOnly
             join o in orderings on new { r.c.ITEMNUM, r.c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
             orderby r.c.ITEMNUM, r.c.Warehouse
             select new FclItem(
-                r.c.ITEMNUM, r.c.Warehouse, hub ?? r.c.VendorCode, r.c.LeadDays, g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
+                r.c.ITEMNUM, r.c.Warehouse, hub ?? r.c.VendorCode,
+                hub == null || r.c.VendorCode == first || h == null || h.Days == null ? r.c.LeadDays : (long)Math.Ceiling(h.Days!.Value), g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
                 r.c.VendorCode);
     }
 
@@ -114,7 +125,7 @@ public static class FclSimulation
     public static FclRun Run(
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
-        IReadOnlyList<double>? boxFactors = null, string? hub = null)
+        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -145,9 +156,29 @@ public static class FclSimulation
         {
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
-                outcomes.Add(Simulate(items, plans, demand, priced, holding, policy, warmup, horizon) with { BoxFactor = factor });
+            {
+                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale) with { BoxFactor = factor };
+                outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
+            }
         }
         return new(items, outcomes);
+    }
+
+    /// <summary>
+    /// The outcome with the least safety-stock scale that reaches <paramref name="fill"/>, by bisection between 1/4 and 16
+    /// times the plans' (the fill rises with the stock, not quite steadily: within about 1 %).
+    /// </summary>
+    private static FclOutcome AtFill(Func<double, FclOutcome> play, double fill, int steps = 10)
+    {
+        double low = Math.Log(0.25), high = Math.Log(16);
+        FclOutcome best = play(Math.Exp(high));
+        for (int i = 0; i < steps; i++)
+        {
+            double middle = (low + high) / 2;
+            FclOutcome o = play(Math.Exp(middle));
+            if (o.FillRate >= fill) { best = o; high = middle; } else low = middle;
+        }
+        return best;
     }
 
     private sealed record Arrival(int Week, double Quantity);
@@ -163,18 +194,20 @@ public static class FclSimulation
     /// <summary>One policy over the weeks, every item's orders by sea.</summary>
     public static FclOutcome Simulate(
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
-        IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8)
+        IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1)
     {
         int weeks = plans.Count;
+        WeekPlan? PlanOf(int k, FclItem item) =>
+            plans[k].GetValueOrDefault((item.ITEMNUM, item.Warehouse)) is WeekPlan p ? new(p.Forecast, p.Safety * safetyScale) : null;
         List<State> states = [];
         foreach (FclItem item in items)
         {
-            WeekPlan? first = plans[0].GetValueOrDefault((item.ITEMNUM, item.Warehouse));
+            WeekPlan? first = PlanOf(0, item);
             int lead = RouteSimulation.WeeksOf(item.SeaLead);
             states.Add(new(item, first is null ? 0 : first.Safety + RouteSimulation.Over(first.Forecast, 1, lead)));
         }
 
-        double demanded = 0, served = 0, kg = 0, freight = 0, holdingCost = 0;
+        double demanded = 0, served = 0, kg = 0, freight = 0, domestic = 0, holdingCost = 0;
         long lines = 0, shipments = 0, boxes = 0, notProven = 0;
         for (int k = 0; k < weeks; k++)
         {
@@ -185,7 +218,7 @@ public static class FclSimulation
                 List<(State State, double Quantity, int Due)> candidates = [];
                 foreach (State s in lane)
                 {
-                    if (plans[k].GetValueOrDefault((s.Item.ITEMNUM, s.Item.Warehouse)) is not WeekPlan plan) continue;
+                    if (PlanOf(k, s.Item) is not WeekPlan plan) continue;
                     int reach = consolidate ? Math.Min(horizon, weeks - k) : 1;
                     foreach (var (due, quantity) in Projected(s, plan, reach)) candidates.Add((s, quantity, due));
                 }
@@ -214,14 +247,16 @@ public static class FclSimulation
                     foreach (var l in now)
                     {
                         long cents = LotSizing.WeekCost(rates, Kg(l), Litres(l));
-                        freight += cents / 100.0;
+                        freight += cents / 100.0 - rates.Domestic;
+                        domestic += rates.Domestic;
                         shipments++;
                         boxes += LotSizing.Split(rates, Kg(l), Litres(l)).Boxes;
                     }
                 else
                 {
                     long cents = LotSizing.WeekCost(rates, now.Sum(Kg), now.Sum(Litres));
-                    freight += cents / 100.0;
+                    freight += cents / 100.0 - rates.Domestic;
+                    domestic += rates.Domestic;
                     shipments++;
                     boxes += LotSizing.Split(rates, now.Sum(Kg), now.Sum(Litres)).Boxes;
                 }
@@ -242,8 +277,8 @@ public static class FclSimulation
             }
         }
 
-        return new(policy, items.Count, Math.Max(weeks - warmup, 0), demanded, served, lines, shipments, boxes, kg, freight, holdingCost,
-            states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven);
+        return new(policy, items.Count, Math.Max(weeks - warmup, 0), demanded, served, lines, shipments, boxes, kg, freight, domestic, holdingCost,
+            states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven, SafetyScale: safetyScale);
     }
 
     /// <summary>
