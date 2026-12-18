@@ -126,6 +126,12 @@ public sealed class ScenarioTests : IDisposable
         Assert.Equal(1, store.Remove(s.Id, [Iwi("b", "1", "MOQ", "")]));
         Assert.Single(store.Overlays(s.Id));
 
+        // A run begun is a draft until it is recorded: one that fails halfway never passes for the run before.
+        store.Ran(s.Id, store.Running(s.Id).ChangedAt, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow));
+        Assert.Equal(ScenarioStore.Computed, store.Find(s.Name)!.State);
+        store.Running(s.Id);
+        Assert.Equal(ScenarioStore.Draft, store.Find(s.Name)!.State);
+
         // A run that began before an edit leaves the scenario in draft: it does not show the edit.
         store.Ran(s.Id, before.ChangedAt, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow));
         Assert.Equal(ScenarioStore.Draft, store.Find(s.Name)!.State);
@@ -302,10 +308,11 @@ public sealed class ScenarioTests : IDisposable
             .Where(o => o.TransportMode == "Vessel").OrderBy(o => o.ITEMNUM).First();
         Scenario moq = store.Create("moq up", null, "planner");
         store.Set(moq.Id, [Iwi(line.ITEMNUM, line.Warehouse, "MOQ", $"{line.OrderQty + 1000}")], new LakeWarehouse(lake), "planner");
+        DateTime begun = store.Running(moq.Id).ChangedAt;
         var (raised, run) = ScenarioLake.Begin(lake, moq, [.. store.Overlays(moq.Id).Select(o => o.Overlay)], "planner");
         MrpTable.Update(raised, July18);
         InventoryPlan.Update(raised, July18, new(), new());
-        store.Ran(moq.Id, store.Find(moq.Name)!.ChangedAt, run);
+        store.Ran(moq.Id, begun, run);
 
         using (LakeDiff diff = ScenarioLake.Diff(lake, moq, mrp, July18))
         {

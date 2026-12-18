@@ -261,6 +261,21 @@ public sealed class ScenarioStore
     }
 
     /// <summary>
+    /// Marks a scenario's run begun: it is a draft until the run is recorded (<see cref="Ran"/>), so a run that fails
+    /// halfway, its branch already reset, never passes for the run before.
+    /// </summary>
+    /// <returns>The scenario as the run begins: give its <see cref="Scenario.ChangedAt"/> to <see cref="Ran"/>.</returns>
+    public Scenario Running(long scenario)
+    {
+        Open(scenario);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        Changed(connection, transaction, scenario, Draft, Now());
+        transaction.Commit();
+        return Find(scenario.ToString(CultureInfo.InvariantCulture))!;
+    }
+
+    /// <summary>
     /// Records a scenario's run (in place of the one before): its base day and the snapshot of main each table started
     /// from. The scenario is computed, unless its overlays changed since <paramref name="overlaysAt"/>, when the run began.
     /// </summary>

@@ -83,7 +83,7 @@ public sealed class ScenarioApiTests : IDisposable
         // The run (the CLI's): MRP orders 50 of a.
         PlanLake lake = new(Lake);
         ScenarioStore store = new(File);
-        Scenario scenario = store.Find($"{id}")!;
+        Scenario scenario = store.Running(id);
         var (run, begun) = ScenarioLake.Begin(lake, scenario, [.. store.Overlays(id).Select(o => o.Overlay)], "planner");
         using (DataFrame lines = DataFrame.From<Line>([new("a", "1", "v", "Vessel", "Sea", 50, Friday.AddDays(30))])) run.Overwrite(MrpTable.Name, lines);
         store.Ran(id, scenario.ChangedAt, begun);
@@ -96,6 +96,11 @@ public sealed class ScenarioApiTests : IDisposable
                 .Single(k => k.GetProperty("kpi").GetString() == ScenarioKpis.OrderValue && k.GetProperty("part").GetString() == ScenarioKpis.All);
             Assert.Equal((1000.0, 5000.0), (all.GetProperty("main").GetDouble(), all.GetProperty("scenario").GetDouble()));
         }
+
+        // A run begun again and not finished: no figures until it is.
+        ScenarioLake.Begin(lake, store.Running(id), [], "planner");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.GetAsync($"/api/scenarios/{id}/kpis")).StatusCode);
+        store.Ran(id, store.Running(id).ChangedAt, begun);
 
         // A cell changed since the run: compare again only after running again.
         await client.PostAsJsonAsync($"/api/scenarios/{id}/overlays", new[] { new OverlayPost("IWI", "MOQ", "60", "a", "1") });

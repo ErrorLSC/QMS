@@ -74,7 +74,7 @@ public static class Scenarios
         if (store.LastRun(id) is not ScenarioRun run) return Results.Problem($"Scenario {scenario.Name} has not run (qms scenario run {id}).", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
         if (scenario.State == ScenarioStore.Draft)
-            return Results.Problem($"The cells of {scenario.Name} changed since it ran: run it again (qms scenario run {id}).", statusCode: 409);
+            return Results.Problem($"The cells of {scenario.Name} changed since it ran, or its last run did not finish: run it again (qms scenario run {id}).", statusCode: 409);
         if (ScenarioLake.Moved(lake, run) is { Count: > 0 } moved)
             return Results.Problem($"What is published moved since {scenario.Name} ran ({string.Join(", ", moved)}): run it again.", statusCode: 409);
         LakeWarehouse warehouse = new(lake);

@@ -214,6 +214,7 @@ internal static class ScenarioCommands
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
                 if (scenario.State == ScenarioStore.Discarded) throw new InvalidOperationException($"Scenario {scenario.Name} is discarded.");
+                scenario = store.Running(scenario.Id);
                 List<ScenarioOverlay> overlays = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
                 var (run, begun) = ScenarioLake.Begin(lake, scenario, overlays, Environment.UserName);
                 Cli.Note($"{scenario.Name}: {overlays.Count} cells, as of {begun.BaseDay:yyyy-MM-dd} (the newest published day), on branch {scenario.Branch}.");
@@ -233,7 +234,7 @@ internal static class ScenarioCommands
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
                 ScenarioRun run = store.LastRun(scenario.Id) ?? throw new InvalidOperationException($"Scenario {scenario.Name} has not run: qms scenario run {scenario.Id}.");
-                if (scenario.State == ScenarioStore.Draft) AnsiConsole.MarkupLine("[yellow]Its cells changed since it ran: the run does not show them (qms scenario run).[/]");
+                if (scenario.State == ScenarioStore.Draft) AnsiConsole.MarkupLine("[yellow]Its cells changed since it ran, or its last run did not finish: what is shown is not its cells' run (qms scenario run).[/]");
                 RunNote(lake, run);
                 int most = parsed.GetValue(show);
                 Table summary = Cli.Table(null, "Table", "Published", "Scenario", "New", "Changed", "Gone");
