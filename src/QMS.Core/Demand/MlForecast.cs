@@ -26,8 +26,8 @@ public sealed record MlParams
 
     /// <summary>
     /// The most a tree's leaf may add to the log of the forecast. Weeks of 0 pull the log towards minus infinity: unbounded
-    /// (FastTree's 100), a few trees take those leaves to -100 and the training stops after them. LightGBM's Tweedie loss
-    /// bounds it at 0.7 by default for that reason (max_delta_step).
+    /// (FastTree's 100), a few trees take those leaves to -100 and the training stops after them. LightGBM bounds the
+    /// Poisson loss's steps at 0.7 by default for the same reason (poisson_max_delta_step).
     /// </summary>
     public double MaximumTreeOutput { get; init; } = 0.7;
 
@@ -51,7 +51,7 @@ public sealed record MlSample(
     long Idle, double Size, double Weighted, double Cost, double? Label);
 
 /// <summary>A model's forecast of an item's mean weekly demand.</summary>
-internal sealed record MlScore(string ITEMNUM, string Warehouse, float Score);
+public sealed record MlScore(string ITEMNUM, string Warehouse, float Score);
 
 /// <summary>
 /// A forecast learnt by ML.NET: one gradient-boosted tree model (FastTree, Tweedie loss: many weeks are 0) for all items
@@ -153,15 +153,20 @@ public static class MlForecast
         using DataFrame? scored = training.Height == 0 ? null : Score(training, current, p);
         IQueryable<MlScore> scores = scored?.AsQueryable<MlScore>() ?? Array.Empty<MlScore>().AsPolarsQueryable();
 
-        IQueryable<int> steps = Enumerable.Range(1, p.HorizonWeeks).AsPolarsQueryable();
-        var forecast =
+        return Levels(kinds, scores, p.HorizonWeeks).ToDataFrame();
+    }
+
+    /// <summary>Each kind's score as its forecast, no lower than 0, for weeks 1 to <paramref name="horizon"/>; "empty" without one.</summary>
+    public static IQueryable<ForecastWeek> Levels(IQueryable<DemandKind> kinds, IQueryable<MlScore> scores, int horizon)
+    {
+        IQueryable<int> steps = Enumerable.Range(1, horizon).AsPolarsQueryable();
+        return
             from k in kinds
             join s in scores on new { k.ITEMNUM, k.Warehouse } equals new { s.ITEMNUM, s.Warehouse } into found
             from s in found.DefaultIfEmpty()
             from step in steps
             orderby k.ITEMNUM, k.Warehouse, step
             select new ForecastWeek(k.ITEMNUM, k.Warehouse, s == null ? DemandForecast.Empty : Method, step, s == null ? null : Math.Max(0, (double)s.Score));
-        return forecast.ToDataFrame();
     }
 
     private static DataFrame Score(DataFrame training, DataFrame current, MlParams p)

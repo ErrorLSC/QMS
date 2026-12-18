@@ -74,4 +74,17 @@ public sealed class MlForecastTests
         ForecastWeek week = Assert.Single(weeks.AsQueryable<ForecastWeek>().ToList());
         Assert.Equal((DemandForecast.Empty, (double?)null), (week.ForecastModel, week.Quantity));
     }
+
+    [Fact]
+    public void A_score_is_a_level_no_lower_than_zero()
+    {
+        DemandKind[] kinds = [new("a", "1", "Steady Demand", "Active"), new("b", "1", "Single Demand", "Dormant"), new("c", "1", "New Item", "Active")];
+        MlScore[] scores = [new("a", "1", 2.5f), new("b", "1", -0.25f)];
+        IQueryable<ForecastWeek> query = MlForecast.Levels(kinds.AsPolarsQueryable(), scores.AsPolarsQueryable(), 2);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+
+        Assert.Equal(
+            [("a", 1, 2.5), ("a", 2, 2.5), ("b", 1, 0), ("b", 2, 0), ("c", 1, (double?)null), ("c", 2, null)],
+            query.ToList().Select(f => (f.ITEMNUM, f.Step, f.Quantity)));
+    }
 }
