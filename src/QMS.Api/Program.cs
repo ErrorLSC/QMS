@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.ResponseCompression;
 using QMS.Api;
+using QMS.Core.Decisions;
 using QMS.Core.Storage;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -8,6 +9,11 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 string lake = builder.Configuration["Qms:Lake"]
     ?? throw new InvalidOperationException("Qms:Lake is not set: the path of the plans' lake (appsettings.json, QMS__Lake or --Qms:Lake).");
 builder.Services.AddSingleton(new PlanLake(Path.Combine(builder.Environment.ContentRootPath, lake)));
+// The planners' decisions (a SQLite file, made on first use), relative to the content root.
+builder.Services.AddSingleton(services => new DecisionStore(Path.Combine(builder.Environment.ContentRootPath,
+    builder.Configuration["Qms:Overrides"]
+        ?? throw new InvalidOperationException("Qms:Overrides is not set: the path of the planners' decisions (appsettings.json, QMS__Overrides or --Qms:Overrides)."))));
+builder.Services.AddSingleton<Worklist>();
 // Arrow streams are not compressed in themselves (JavaScript's Arrow reads no compressed buffers): HTTP compresses them.
 builder.Services.AddResponseCompression(options =>
 {
@@ -18,6 +24,9 @@ builder.Services.AddResponseCompression(options =>
 WebApplication app = builder.Build();
 app.UseResponseCompression();
 app.MapGet("/api/plans/{table}", Plans.Get);
+app.MapGet("/api/worklist", Decisions.Worklist);
+app.MapGet("/api/decisions", Decisions.List);
+app.MapPost("/api/decisions", Decisions.Post);
 app.Run();
 
 /// <summary>The application, for the tests' host.</summary>

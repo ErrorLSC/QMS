@@ -67,7 +67,9 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Route` | candidate routes of an item, shipping simulation |
 | `src/QMS.Core/Fcl` | weight and volume of goods, container lot sizing (CP-SAT), consolidation, its simulation |
 | `src/QMS.Core/Changes`, `Storage` | comparing and writing tables, DuckDB access, SQLite import |
+| `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
 | `src/QMS.Cli` | the `qms` command |
+| `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |
 | `tests/QMS.Tests` | unit tests, and tests against the stored results of the Python version |
 | `archive/python` | the original Python version, kept for reference |
 
