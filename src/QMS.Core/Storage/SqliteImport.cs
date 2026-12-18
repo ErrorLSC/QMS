@@ -30,13 +30,7 @@ public static class SqliteImport
         DeleteDatabase(draft);
         try
         {
-            using var source = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = sourcePath,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-            }.ToString());
-            source.Open();
+            using SqliteConnection source = Open(sourcePath);
 
             IReadOnlyList<SourceTable> tables = SourceTable.ReadAll(source);
             using (var target = new DuckDbAdbc(draft))
@@ -54,15 +48,39 @@ public static class SqliteImport
         }
     }
 
+    /// <summary>The warehouse's SQLite database, opened read-only.</summary>
+    internal static SqliteConnection Open(string sourcePath)
+    {
+        SqliteConnection source = new(new SqliteConnectionStringBuilder
+        {
+            DataSource = sourcePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false,
+        }.ToString());
+        source.Open();
+        return source;
+    }
+
     private static void Copy(SqliteConnection source, DuckDbAdbc target, SourceTable table)
     {
-        CheckStorage(source, table);
         target.Execute(CreateTable(table));
-
-        using DataFrame raw = Read(source, table);
-        using DataFrame typed = WithTypes(table, raw);
-        CheckTypes(table, typed);
+        using DataFrame typed = Typed(source, table);
         if (!typed.IsEmpty) target.Append(table.Name, typed);
+    }
+
+    /// <summary>A table's rows in their stored order, each column of its type: what is stored checked first, the types after.</summary>
+    internal static DataFrame Typed(SqliteConnection source, SourceTable table)
+    {
+        CheckStorage(source, table);
+        using DataFrame raw = Read(source, table);
+        DataFrame typed = WithTypes(table, raw);
+        try { CheckTypes(table, typed); }
+        catch
+        {
+            typed.Dispose();
+            throw;
+        }
+        return typed;
     }
 
     /// <summary>
@@ -165,28 +183,39 @@ public static class SqliteImport
         target.Open();
         foreach (SourceTable table in tables)
         {
-            string select = $"SELECT {string.Join(", ", table.Columns.Select(c => Sql.Name(c.Name)))} FROM {Sql.Name(table.Name)} ORDER BY rowid";
-            using var expectedCommand = source.CreateCommand();
             using var actualCommand = target.CreateCommand();
-            expectedCommand.CommandText = actualCommand.CommandText = select;
-            using var expected = expectedCommand.ExecuteReader();
+            actualCommand.CommandText = $"SELECT {string.Join(", ", table.Columns.Select(c => Sql.Name(c.Name)))} FROM {Sql.Name(table.Name)} ORDER BY rowid";
             using var actual = actualCommand.ExecuteReader();
-
-            long row = 0;
-            while (true)
-            {
-                bool more = expected.Read();
-                if (more != actual.Read()) throw new InvalidDataException($"{table.Name} has another number of rows than its source, from row {row} on.");
-                if (!more) break;
-                for (int i = 0; i < table.Columns.Count; i++)
-                {
-                    object was = expected.GetValue(i), now = actual.GetValue(i);
-                    if (!Same(was, now, table.Columns[i].Widened)) throw new InvalidDataException($"{table.Name}.{table.Columns[i].Name}, row {row}: '{was}' became '{now}'.");
-                }
-                row++;
-            }
-            yield return new(table.Name, row, table.Columns.Count);
+            yield return new(table.Name, Compare(source, table, actual), table.Columns.Count);
         }
+    }
+
+    /// <summary>
+    /// Compares every cell of a table with <paramref name="actual"/>, which reads its columns in their order and its rows
+    /// in the order stored, through the providers' own readers.
+    /// </summary>
+    /// <returns>The rows compared.</returns>
+    /// <exception cref="InvalidDataException">The rows differ in number, or a cell differs.</exception>
+    internal static long Compare(SqliteConnection source, SourceTable table, System.Data.Common.DbDataReader actual)
+    {
+        using var expectedCommand = source.CreateCommand();
+        expectedCommand.CommandText = $"SELECT {string.Join(", ", table.Columns.Select(c => Sql.Name(c.Name)))} FROM {Sql.Name(table.Name)} ORDER BY rowid";
+        using var expected = expectedCommand.ExecuteReader();
+
+        long row = 0;
+        while (true)
+        {
+            bool more = expected.Read();
+            if (more != actual.Read()) throw new InvalidDataException($"{table.Name} has another number of rows than its source, from row {row} on.");
+            if (!more) break;
+            for (int i = 0; i < table.Columns.Count; i++)
+            {
+                object was = expected.GetValue(i), now = actual.GetValue(i);
+                if (!Same(was, now, table.Columns[i].Widened)) throw new InvalidDataException($"{table.Name}.{table.Columns[i].Name}, row {row}: '{was}' became '{now}'.");
+            }
+            row++;
+        }
+        return row;
     }
 
     private static bool Same(object was, object now, bool widened) => (was, now) switch
@@ -194,6 +223,7 @@ public static class SqliteImport
         (DBNull, DBNull) => true,
         (string a, string b) => a == b,
         (string a, DateOnly b) => a == b.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        (string a, DateTime b) when !widened && b.TimeOfDay == TimeSpan.Zero && a.Length == 10 => a == b.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         (string a, DateTime b) when widened => $"{a} 00:00:00" == b.ToString(TimestampFormat, CultureInfo.InvariantCulture),
         (string a, DateTime b) => a == b.ToString(TimestampFormat, CultureInfo.InvariantCulture),
         (long a, long b) => a == b,

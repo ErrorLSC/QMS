@@ -58,8 +58,8 @@ internal static class ChainCommands
                 DateOnly day = parsed.GetValue(asOf);
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"{path.Name}, as of {day:yyyy-MM-dd}");
-                using DuckDbStore db = new(path.FullName);
-                ITableStore store = Store(db, file, day);
+                using OpenStore opened = Stores.Open(path, file, day);
+                ITableStore store = opened.Store;
                 Show(Cli.Spin($"{step.Name}…", () => WithLake(step.Work(store, day, file).ToList(), file, store, day)));
                 Finish(store);
                 return 0;
@@ -95,8 +95,8 @@ internal static class ChainCommands
                 parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety));
             Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
-            using DuckDbStore db = new(path.FullName);
-            ITableStore store = Store(db, file, day);
+            using OpenStore opened = Stores.Open(path, file, day);
+            ITableStore store = opened.Store;
             TableReplacement replaced;
             List<ConsolidationLine> lines;
             try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
@@ -195,8 +195,8 @@ internal static class ChainCommands
             Cli.Note(file.Source == null
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
-            using DuckDbStore db = new(path.FullName);
-            ITableStore store = Store(db, file, day);
+            using OpenStore opened = Stores.Open(path, file, day);
+            ITableStore store = opened.Store;
             List<Written> written = [];
             AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Starting…", context =>
             {
@@ -215,13 +215,6 @@ internal static class ChainCommands
         });
         return command;
     }
-
-    /// <summary>
-    /// Where a run reads and writes: the lake where the settings make it the plans' store ([lake] primary), the
-    /// database's raw tables beside it; else the database.
-    /// </summary>
-    private static ITableStore Store(DuckDbStore db, QmsConfig config, DateOnly asOf) =>
-        config.Lake?.Primary == true && config.PlanLake is PlanLake lake ? new LakeStore(lake, db, asOf) : db;
 
     /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed.</summary>
     private static void Finish(ITableStore store)

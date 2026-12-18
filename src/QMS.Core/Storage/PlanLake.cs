@@ -256,7 +256,8 @@ public sealed class PlanLake(string root, bool review = false)
             dated.WriteIceberg(location, partitionBy: [IcebergPartitionField.Identity(Day)]);
         }
         else rows.WriteIceberg(location);
-        Iceberg.ReplaceTag(location, SeedTag, orCreate: true);
+        // A table of no rows has no snapshot to tag.
+        if (SnapshotOf(table, Main) != null) Iceberg.ReplaceTag(location, SeedTag, orCreate: true);
     }
 
     /// <summary>

@@ -11,6 +11,8 @@ review = false
 # Whether the lake is where the chain reads and writes its tables, the database keeping only the warehouse's raw tables
 # (seed it first: qms lake seed); false: the database holds them and the lake gets a copy.
 primary = false
+# With primary: whether the warehouse's raw tables come from the lake too (qms lake import), the database not opened.
+raw = false
 
 [consolidation]
 # The vendor every consolidated item(heavy items) ships through, its sea lane for all: the group's hub,

@@ -9,13 +9,14 @@ namespace QMS.Cli;
 /// <summary>What the backtest, the explanation and the simulation read from the database, kept until disposed.</summary>
 internal sealed class Inputs : IDisposable
 {
-    private readonly DuckDbStore _store;
+    private readonly OpenStore _store;
     private readonly Sources _sources;
 
-    public Inputs(FileInfo path)
+    /// <summary>The tables of <paramref name="path"/>, or of the lake by <paramref name="config"/> (./qms.toml if none).</summary>
+    public Inputs(FileInfo path, QmsConfig? config = null)
     {
-        _store = new DuckDbStore(path.FullName);
-        _sources = new Sources(_store);
+        _store = Stores.Reading(path, config ?? QmsConfig.Find(null));
+        _sources = new Sources(_store.Store);
         Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems());
     }
 

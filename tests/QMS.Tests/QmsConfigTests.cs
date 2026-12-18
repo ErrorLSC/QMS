@@ -21,7 +21,7 @@ public sealed class QmsConfigTests
         QmsConfig config = QmsConfig.Parse(Sample);
 
         Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0), config.Consolidation);
-        Assert.Equal(new LakeConfig("data/lake", false, false), config.Lake);
+        Assert.Equal(new LakeConfig("data/lake", false, false, false), config.Lake);
         Assert.False(config.PlanLake!.Review);
         Assert.Equal(new Holding(300, 0.05, 52), config.Holding!.ToHolding());
         CargoRules cargo = config.CargoRules;
@@ -109,6 +109,7 @@ public sealed class QmsConfigTests
         Assert.Equal(Path.Combine(Path.GetTempPath(), "settings", "data", "lake"), QmsConfig.Parse("[lake]\npath = \"data/lake\"\n", file).PlanLake!.Root);
         Assert.Null(QmsConfig.Parse("[mrp]\nmin_moq = 1\n", file).PlanLake);
         Assert.Contains("lake.where", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[lake]\nwhere = \"x\"\n")).Message);
+        Assert.Contains("lake.primary", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[lake]\npath = \"l\"\nraw = true\n")).Message);
     }
 
     [Fact]

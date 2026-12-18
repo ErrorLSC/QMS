@@ -11,7 +11,7 @@ internal static class LakeCommands
 
     public static Command Lake() => new("lake", "The plans kept in the lake ([lake] in the settings): history, the draft against what is published, publish, discard, upkeep.")
     {
-        Seed(), History(), Diff(), Publish(), Discard(), Maintain(),
+        Import(), Seed(), History(), Diff(), Publish(), Discard(), Maintain(),
     };
 
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
@@ -44,6 +44,29 @@ internal static class LakeCommands
             return work(parsed, lake, tables);
         });
         return command;
+    }
+
+    private static Command Import()
+    {
+        Argument<FileInfo> source = new Argument<FileInfo>("source") { Description = "the warehouse's SQLite database, opened read-only", HelpName = "WHMaster.db" }.AcceptExistingOnly();
+        return On("import", "Imports the warehouse into the lake: its raw tables in place of what they held, the chain's own only where the lake has none; every cell compared.", [source], [],
+            (parsed, lake, _) =>
+            {
+                FileInfo from = parsed.GetRequiredValue(source);
+                IReadOnlyList<LakeImported> done = Cli.Spin("Importing and comparing every cell…", () => LakeImport.Run(from.FullName, lake));
+                Table shown = Cli.Table(null, "Table", "Rows", "Columns", "");
+                foreach (LakeImported t in done)
+                    shown.AddRow(t.Name, t.Done == LakeImport.Kept ? "[grey]-[/]" : $"{t.Rows:N0}", $"{t.Columns}",
+                        t.Done switch
+                        {
+                            LakeImport.Kept => "[grey]kept: the chain's[/]",
+                            LakeImport.Seeded => "[cyan]seeded[/]",
+                            _ => "[green]imported[/]",
+                        });
+                AnsiConsole.Write(shown);
+                AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done != LakeImport.Kept)} tables written; every cell compared with the source.");
+                return 0;
+            }, empty: true);
     }
 
     private static Command Seed()
