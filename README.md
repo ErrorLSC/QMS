@@ -19,7 +19,7 @@ What using Polars.NET here has turned up is listed in [docs/polars-net-findings.
 - **ETA.** When each open purchase order line is expected: the vendor's confirmed date, the invoice date plus the transport time, or a simulation of the batches still to come.
 - **SmartMRP.** What to order now. Each item is planned by its sea route's lead time; what would fall short of the safety stock before the sea shipment arrives is flown, as part of the order, and the rest goes by sea. Every line names the vendor, the mode, the quantity, the expected arrival and the freight.
 - **Virtual stock transactions.** The ETAs coming in and the forecast going out, week by week.
-- **Backtest.** At a cut every four weeks, the chain runs on the data up to the cut, and its forecast and safety stock are set against the demand that followed. Forecast methods can be compared on every item, among them a learnt one: an ML.NET gradient-boosted tree model (FastTree, Tweedie loss) for all items at once, trained at each cut on the items' history at earlier weeks and fed from Polars through `Polars.NET.ML`'s `IDataView`. It is not part of the stored forecast.
+- **Backtest.** At a cut every four weeks, the chain runs on the data up to the cut, and its forecast and safety stock are set against the demand that followed. Forecast methods can be compared on every item, among them a learnt one: an ML.NET gradient-boosted tree model (FastTree, Tweedie loss) for all items at once, trained at each cut on the items' history at earlier weeks and fed from Polars through `Polars.NET.ML`'s `IDataView`. It is not part of the stored forecast. `qms explain` shows what its features do: the model trained at a cut, each feature shuffled on the weeks after it (permutation importance), next to the trees' own gain.
 - **Shipping simulation.** The weeks played again with three policies (always the quickest route, always by sea, sea first with air when needed), against the demand that came.
 
 ## Running it
@@ -43,10 +43,11 @@ qms eta       <qms.duckdb> <as-of date>
 qms mrp       <qms.duckdb> <as-of date>
 qms virtual   <qms.duckdb> <as-of date>
 qms backtest  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--methods]
+qms explain   <qms.duckdb> <cut, a Sunday> <last day of the data>
 qms simulate  <qms.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]
 ```
 
-Run them with `dotnet run --project src/QMS.Cli -- <command> ...`. The backtest and the simulation only print; the other commands write their tables.
+Run them with `dotnet run --project src/QMS.Cli -- <command> ...`. The backtest, the explanation and the simulation only print; the other commands write their tables.
 
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 

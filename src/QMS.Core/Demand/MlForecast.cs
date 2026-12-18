@@ -1,5 +1,6 @@
 using Microsoft.ML;
 using Microsoft.ML.Data;
+using Microsoft.ML.Trainers.FastTree;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using Polars.NET.ML.CSharpExtensions;
@@ -49,6 +50,25 @@ public sealed record MlParams
 public sealed record MlSample(
     string ITEMNUM, string Warehouse, int Back, double Sum1, double Sum4, double Sum13, double Sum26, long Busy13, long Busy52, long Age,
     long Idle, double Size, double Weighted, double Cost, double? Label);
+
+/// <summary>
+/// A feature's importance: how much the root mean squared error and the mean absolute error rise with its values shuffled
+/// (in units of weekly demand, means over the shuffles), and its share of the trees' gain.
+/// </summary>
+/// <remarks>
+/// The model forecasts the mean, which the squared error rewards; the absolute error rewards the median, for most items
+/// 0, so that a feature whose shuffling pulls forecasts towards 0 can lower it.
+/// </remarks>
+public sealed record FeatureImportance(string Feature, double RmseIncrease, double RmseStandardError, double MaeIncrease, double GainShare);
+
+/// <summary>
+/// The model trained at <paramref name="Cut"/> on <paramref name="TrainingRows"/> samples, tested on <paramref name="TestRows"/>
+/// after it up to <paramref name="Until"/>: its errors, and those of forecasting 0 (the mean label is the latter's absolute
+/// error); each feature's importance, by the squared error, the most important first.
+/// </summary>
+public sealed record MlExplanation(
+    DateOnly Cut, DateOnly Until, long TrainingRows, long TestRows, double Rmse, double Mae, double ZeroRmse, double MeanLabel,
+    IReadOnlyList<FeatureImportance> Features);
 
 /// <summary>A model's forecast of an item's mean weekly demand.</summary>
 public sealed record MlScore(string ITEMNUM, string Warehouse, float Score);
@@ -169,26 +189,81 @@ public static class MlForecast
             select new ForecastWeek(k.ITEMNUM, k.Warehouse, s == null ? DemandForecast.Empty : Method, step, s == null ? null : Math.Max(0, (double)s.Score));
     }
 
+    /// <summary>
+    /// What each feature does for the model trained at <paramref name="cut"/>, measured on what it has not seen: the
+    /// origins from the cut's week to the last whole week of the data with their weeks after (all after the cut). A
+    /// feature's values are shuffled among those rows <paramref name="permutations"/> times, and the mean absolute error of
+    /// the forecast (of the mean weekly demand) rises by its importance. Besides: the share of the trees' gain that splits on it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The cut is not a Sunday, or there are not <see cref="MlParams.LabelWeeks"/> whole weeks after it.</exception>
+    public static MlExplanation Explain(
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly cut, DateOnly dataEnd,
+        MlParams? settings = null, int permutations = 3)
+    {
+        if (cut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {cut} is a {cut.DayOfWeek}.", nameof(cut));
+        MlParams p = settings ?? new();
+        DateOnly until = dataEnd.AddDays(-(int)dataEnd.DayOfWeek); // the last Sunday: the last whole week ends then
+        int after = (until.DayNumber - cut.DayNumber) / 7;
+        if (after < p.LabelWeeks) throw new ArgumentException($"{p.LabelWeeks} whole weeks are needed after the cut {cut}; up to {until} there are {after}.", nameof(dataEnd));
+
+        using DataFrame training = Samples(lines, replacements, costs, cut, p).Where(s => s.Label != null).ToDataFrame();
+        using DataFrame test = Samples(lines, replacements, costs, until, p).Where(s => s.Label != null && s.Back <= after).ToDataFrame();
+        var (ml, prepare, trees) = Train(training, p);
+
+        IDataView prepared = prepare.Transform(test.AsDataView());
+        string label = nameof(MlSample.Label);
+        RegressionMetrics metrics = ml.Regression.Evaluate(trees.Transform(prepared), label);
+        var shuffled = ml.Regression.PermutationFeatureImportance(trees, prepared, label, permutationCount: permutations);
+
+        VBuffer<ReadOnlyMemory<char>> names = default;
+        prepared.Schema["Features"].GetSlotNames(ref names);
+        VBuffer<float> gains = default;
+        trees.Model.GetFeatureWeights(ref gains);
+        float[] gain = gains.DenseValues().ToArray();
+        double total = gain.Sum();
+
+        List<FeatureImportance> features =
+        [
+            .. names.DenseValues().Select((name, slot) => (Name: name.ToString(), Slot: slot))
+                .Select(f => new FeatureImportance(
+                    f.Name,
+                    shuffled[f.Slot].RootMeanSquaredError.Mean,
+                    shuffled[f.Slot].RootMeanSquaredError.StandardError,
+                    shuffled[f.Slot].MeanAbsoluteError.Mean,
+                    total > 0 ? gain[f.Slot] / total : 0))
+                .OrderByDescending(f => f.RmseIncrease),
+        ];
+        var zero = test.AsQueryable<MlSample>().GroupBy(s => 1).Select(g => new { Mean = g.Average(s => s.Label) ?? 0, Square = g.Average(s => s.Label * s.Label) ?? 0 }).Single();
+        return new MlExplanation(cut, until, training.Height, test.Height, metrics.RootMeanSquaredError, metrics.MeanAbsoluteError, Math.Sqrt(zero.Square), zero.Mean, features);
+    }
+
     private static DataFrame Score(DataFrame training, DataFrame current, MlParams p)
+    {
+        var (ml, prepare, trees) = Train(training, p);
+        IDataView scored = trees.Transform(prepare.Transform(current.AsDataView()));
+        return ml.Transforms.SelectColumns(nameof(MlScore.ITEMNUM), nameof(MlScore.Warehouse), nameof(MlScore.Score)).Fit(scored).Transform(scored).ToDataFrame();
+    }
+
+    /// <summary>The features prepared (as single floats, the warehouse one-hot, in one vector), and the trees trained on them.</summary>
+    private static (MLContext Ml, ITransformer Prepare, RegressionPredictionTransformer<FastTreeTweedieModelParameters> Trees) Train(DataFrame training, MlParams p)
     {
         MLContext ml = new(seed: 0);
         string label = nameof(MlSample.Label);
-        var pipeline = ml.Transforms.Conversion.ConvertType([.. Features.Append(label).Select(f => new InputOutputColumnPair(f))], DataKind.Single)
+        var prepare = ml.Transforms.Conversion.ConvertType([.. Features.Append(label).Select(f => new InputOutputColumnPair(f))], DataKind.Single)
             .Append(ml.Transforms.Categorical.OneHotEncoding("Place", nameof(MlSample.Warehouse)))
             .Append(ml.Transforms.Concatenate("Features", [.. Features, "Place"]))
-            .Append(ml.Regression.Trainers.FastTreeTweedie(new Microsoft.ML.Trainers.FastTree.FastTreeTweedieTrainer.Options
-            {
-                LabelColumnName = label,
-                FeatureColumnName = "Features",
-                NumberOfTrees = p.Trees,
-                NumberOfLeaves = p.Leaves,
-                MinimumExampleCountPerLeaf = p.MinimumLeafRows,
-                LearningRate = p.LearningRate,
-                MaximumTreeOutput = p.MaximumTreeOutput,
-                NumberOfThreads = 1, // the same trees every run
-            }));
-        var model = pipeline.Fit(training.AsDataView());
-        IDataView scored = model.Transform(current.AsDataView());
-        return ml.Transforms.SelectColumns(nameof(MlScore.ITEMNUM), nameof(MlScore.Warehouse), nameof(MlScore.Score)).Fit(scored).Transform(scored).ToDataFrame();
+            .Fit(training.AsDataView());
+        var trees = ml.Regression.Trainers.FastTreeTweedie(new FastTreeTweedieTrainer.Options
+        {
+            LabelColumnName = label,
+            FeatureColumnName = "Features",
+            NumberOfTrees = p.Trees,
+            NumberOfLeaves = p.Leaves,
+            MinimumExampleCountPerLeaf = p.MinimumLeafRows,
+            LearningRate = p.LearningRate,
+            MaximumTreeOutput = p.MaximumTreeOutput,
+            NumberOfThreads = 1, // the same trees every run
+        }).Fit(prepare.Transform(training.AsDataView()));
+        return (ml, prepare, trees);
     }
 }

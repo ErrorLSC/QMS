@@ -6,6 +6,7 @@ using QMS.Core.LeadTime;
 using QMS.Core.Route;
 using Polars.CSharp.Linq;
 using QMS.Core.Storage;
+using Spectre.Console;
 
 switch (args)
 {
@@ -104,6 +105,69 @@ switch (args)
                 Console.WriteLine($"{s.Group,-22}{s.Rows,8:N0}{s.Actual,12:N0}{s.Wape,8:P0}{s.Bias,8:P0}{s.NaiveWape,8:P0}{s.Stocked,9:N0}{s.Coverage,9:P1}{s.TargetService,8:P1}{s.StockToDemand,8:P0}");
             Console.WriteLine();
         }
+    // What the learnt forecast's features do: trained at the cut, tested on the weeks after it. Writes nothing.
+    case ["explain", var path, var first, var last] when File.Exists(path)
+        && DateOnly.TryParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly cut) && cut.DayOfWeek == DayOfWeek.Sunday
+        && DateOnly.TryParseExact(last, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly dataEnd):
+        using (var database = new DuckDbAdbc(path))
+        {
+            using var lines = database.Query(DemandHistory.Lines);
+            using var replacements = database.Query("SELECT ITEMNUM_PARENT, ITEMNUM_CHILD, TYPE, USING_EXISTING FROM DPS");
+            using var costs = database.Query("SELECT ITEMNUM, ISCST FROM IIM");
+            MlExplanation explained = AnsiConsole.Status().Start("Training at the cut and shuffling each feature…", _ => MlForecast.Explain(
+                lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), costs.AsQueryable<ItemCost>(), cut, dataEnd));
+            ShowExplanation(explained);
+        }
+        return 0;
+
+        static void ShowExplanation(MlExplanation e)
+        {
+            Dictionary<string, string> meaning = new()
+            {
+                ["Sum1"] = "demand, last week",
+                ["Sum4"] = "demand, 4 weeks",
+                ["Sum13"] = "demand, 13 weeks",
+                ["Sum26"] = "demand, 26 weeks",
+                ["Busy13"] = "weeks ordered, /13",
+                ["Busy52"] = "weeks ordered, /52",
+                ["Age"] = "weeks since first",
+                ["Idle"] = "weeks since last",
+                ["Size"] = "mean order week",
+                ["Weighted"] = "weighted mean",
+                ["Cost"] = "unit cost",
+            };
+            AnsiConsole.Write(new Panel(new Markup(
+                    $"Trained at [bold]{e.Cut:yyyy-MM-dd}[/] on [bold]{e.TrainingRows:N0}[/] samples; tested on [bold]{e.TestRows:N0}[/] after it, up to {e.Until:yyyy-MM-dd}.\n"
+                    + $"Mean weekly demand {e.MeanLabel:0.000}. RMSE [bold]{e.Rmse:0.000}[/] (forecasting 0: {e.ZeroRmse:0.000}), "
+                    + $"MAE [bold]{e.Mae:0.000}[/] (forecasting 0: {e.MeanLabel:0.000}).\n"
+                    + "[grey]Each feature shuffled 3 times: the rise of the error is its importance. The model forecasts the mean, which RMSE "
+                    + "scores; MAE rewards the median, 0 for most items. Gain: the trees' own share, learnt in training.[/]"))
+                .Header("[bold cyan] ML forecast: what each feature does [/]").Border(BoxBorder.Rounded));
+
+            Table table = new Table().Border(TableBorder.Rounded)
+                .AddColumn(new TableColumn("[bold]#[/]").RightAligned())
+                .AddColumn("[bold]Feature[/]")
+                .AddColumn(new TableColumn("[bold]RMSE +[/]").RightAligned())
+                .AddColumn("[bold]by RMSE[/]")
+                .AddColumn(new TableColumn("[bold]MAE +[/]").RightAligned())
+                .AddColumn(new TableColumn("[bold]Gain[/]").RightAligned());
+            double top = Math.Max(e.Features.Max(f => f.RmseIncrease), 1e-12);
+            foreach (var (f, rank) in e.Features.Select((f, i) => (f, i + 1)))
+            {
+                double rmse = f.RmseIncrease / e.Rmse, mae = f.MaeIncrease / e.Mae;
+                string Colour(double share) => share >= 0.05 ? "green" : share >= 0.005 ? "yellow" : share > -0.005 ? "grey" : "red";
+                int width = (int)Math.Round(Math.Max(f.RmseIncrease, 0) / top * 16);
+                string name = meaning.GetValueOrDefault(f.Feature, f.Feature.StartsWith("Place") ? "warehouse " + f.Feature[6..] : "");
+                table.AddRow(
+                    $"{rank}",
+                    $"[{Colour(rmse)}]{Markup.Escape(f.Feature),-8}[/] [grey]{Markup.Escape(name)}[/]",
+                    $"[{Colour(rmse)}]{rmse:+0.0%;-0.0%}[/]",
+                    $"[{Colour(rmse)}]{new string('█', width)}[/]",
+                    $"[{Colour(mae)}]{mae:+0.0%;-0.0%}[/]",
+                    $"{f.GainShare:0.0%}");
+            }
+            AnsiConsole.Write(table);
+        }
     case ["eta", var path, var day] when File.Exists(path) && DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly asOf):
         using (var database = new DuckDbAdbc(path))
         {
@@ -134,6 +198,7 @@ switch (args)
                    qms eta <database.duckdb> <as-of date, yyyy-MM-dd>        (the open PO lines, by the lead times stored)
                    qms virtual <database.duckdb> <as-of date, yyyy-MM-dd>    (the ETAs and the forecast, week by week)
                    qms simulate <database.duckdb> <first cut, a Sunday> <last day of the data> [--scale-safety]   (each shipping policy played again; writes nothing)
+                   qms explain <database.duckdb> <cut, a Sunday> <last day of the data>   (the learnt forecast's features; writes nothing)
                    qms backtest <database.duckdb> <first cut, a Sunday> <last day of the data> [--methods]   (a cut every four weeks; writes nothing)
             """);
         return 2;

@@ -87,4 +87,27 @@ public sealed class MlForecastTests
             [("a", 1, 2.5), ("a", 2, 2.5), ("b", 1, 0), ("b", 2, 0), ("c", 1, (double?)null), ("c", 2, null)],
             query.ToList().Select(f => (f.ITEMNUM, f.Step, f.Quantity)));
     }
+
+    [Fact]
+    public void The_features_are_judged_on_the_weeks_after_the_cut()
+    {
+        // As above, forty items, busy or long quiet; the data go on 8 weeks after the cut (to a Friday: 7 whole weeks).
+        DemandLine[] lines =
+        [
+            .. Enumerable.Range(0, 40).SelectMany(i => Enumerable.Range(-8, 60)
+                .Where(ago => i % 2 == 0 || ago > 46)
+                .Select(ago => new DemandLine($"i{i}", "1", Monday.AddDays(-7 * ago), 4 + (i + ago) % 5))),
+        ];
+        IQueryable<ItemCost> costs = Enumerable.Range(0, 40).Select(i => new ItemCost($"i{i}", i)).AsPolarsQueryable();
+
+        MlExplanation explained = MlForecast.Explain(lines.AsPolarsQueryable(), NoReplacements, costs, Cut, Cut.AddDays(54));
+
+        Assert.Equal(Cut.AddDays(49), explained.Until);
+        Assert.Equal(40 * 4, explained.TestRows); // origins 7 to 4 weeks before the last whole week: from the cut's own on
+        Assert.Equal(12, explained.Features.Count); // 11 and one warehouse
+        Assert.Contains(explained.Features.Take(5), f => f.Feature == "Sum26" || f.Feature == "Idle" || f.Feature == "Busy13");
+        Assert.True(explained.Rmse < explained.ZeroRmse);
+        Assert.InRange(explained.Features.Sum(f => f.GainShare), 0.999, 1.001);
+        Assert.Throws<ArgumentException>(() => MlForecast.Explain(lines.AsPolarsQueryable(), NoReplacements, costs, Cut, Cut.AddDays(27)));
+    }
 }
