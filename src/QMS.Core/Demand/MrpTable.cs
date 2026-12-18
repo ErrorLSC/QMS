@@ -48,6 +48,7 @@ public static class MrpTable
             using DataFrame transport = database.Query($"SELECT * FROM {LeadTimeTables.Transport}");
             using DataFrame vendors = database.Query("SELECT VendorCode, TransportMode, TransportLeadTimeDays FROM VENDOR_MASTER WHERE IS_ACTIVE = 'Y'");
             using DataFrame warehouseItems = database.Query("SELECT ITEMNUM, Warehouse, WLEAD, WSAFE FROM IWI");
+            using DataFrame goods = database.Query("SELECT ITEMNUM, CXPPLC, PGC, IDESC, NETWEIGHT_KG, ISCST FROM IIM");
 
             IQueryable<DemandClass> kinds = classes.AsQueryable<DemandClass>();
             IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
@@ -58,7 +59,8 @@ public static class MrpTable
                 descriptions.AsQueryable<ItemDescription>(), orderings.AsQueryable<WarehouseOrdering>(), stock.AsQueryable<Stock>(), etas.AsQueryable<EtaRow>(),
                 new RouteMasters(
                     preferences.AsQueryable<TransportPreference>(), weights.AsQueryable<ItemWeight>(), transport.AsQueryable<TransportStats>(),
-                    vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>()));
+                    vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>()),
+                goods.AsQueryable<QMS.Core.Fcl.ItemGoods>());
             using DataFrame orders = SmartMrp.Of(data, asOf, settings).ToDataFrame();
             replaced = new TableWriter(database).Replace(Name, orders, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"]));
         });

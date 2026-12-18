@@ -104,7 +104,7 @@ public static class FclSimulation
             join h in hubLeads on r.c.Warehouse equals h.Warehouse into led
             from h in led.DefaultIfEmpty()
             join g in Cargo.Of(goods) on r.c.ITEMNUM equals g.ITEMNUM
-            where g.SeaOnly
+            where g.Consolidated
             join o in orderings on new { r.c.ITEMNUM, r.c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
             orderby r.c.ITEMNUM, r.c.Warehouse

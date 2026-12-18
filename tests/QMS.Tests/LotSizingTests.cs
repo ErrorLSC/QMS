@@ -190,13 +190,16 @@ public sealed class LotSizingTests
         Dictionary<string, ItemCargo> cargo = query.ToList().ToDictionary(c => c.ITEMNUM);
 
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        Assert.Equal((46.0, Cargo.RodDensity, true, Cargo.FromMaster), (Math.Round(cargo["rod"].GrossKg, 6), cargo["rod"].Density, cargo["rod"].SeaOnly, cargo["rod"].WeightSource));
+        Assert.Equal((46.0, Cargo.RodDensity, true, true, Cargo.FromMaster),
+            (Math.Round(cargo["rod"].GrossKg, 6), cargo["rod"].Density, cargo["rod"].Consolidated, cargo["rod"].SeaOnly, cargo["rod"].WeightSource));
+        // A bit is consolidated but may fly.
+        Assert.Equal((true, false), (cargo["bit"].Consolidated, cargo["bit"].SeaOnly));
         Assert.Equal(46.0 / 1.4, cargo["rod"].Litres, 9);
         // No weight: the group's median, 4 kg.
         Assert.Equal((4.6, Cargo.RdtDensity, Cargo.FromGroup), (Math.Round(cargo["bit2"].GrossKg, 6), cargo["bit2"].Density, cargo["bit2"].WeightSource));
-        Assert.Equal((Cargo.MrsDensity, false), (cargo["filter"].Density, cargo["filter"].SeaOnly));
+        Assert.Equal((Cargo.MrsDensity, false, false), (cargo["filter"].Density, cargo["filter"].Consolidated, cargo["filter"].SeaOnly));
         Assert.Equal((0.0, 0.0, Cargo.Unknown), (cargo["nothing"].GrossKg, cargo["nothing"].Litres, cargo["nothing"].WeightSource));
         // RGU counts as RDT, but a rod only in groups 36 and 38.
-        Assert.Equal((Cargo.RdtDensity, true), (cargo["guide"].Density, cargo["guide"].SeaOnly));
+        Assert.Equal((Cargo.RdtDensity, true, false), (cargo["guide"].Density, cargo["guide"].Consolidated, cargo["guide"].SeaOnly));
     }
 }

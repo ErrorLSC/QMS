@@ -1,6 +1,7 @@
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Route;
 
@@ -16,7 +17,7 @@ public sealed class SmartMrpTests
     /// One Steady item, 5 a week forecast; from its main vendor by sea (10 days to prepare, 40 on the way: 8 weeks) or by
     /// courier (13 days), 2 kg a piece.
     /// </summary>
-    private static string[] Plan(double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0)
+    private static string[] Plan(double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
         MrpData data = new(
@@ -32,7 +33,8 @@ public sealed class SmartMrpTests
                 Array.Empty<TransportPreference>().AsPolarsQueryable(), new[] { new ItemWeight("a", "main", 2) }.AsPolarsQueryable(), transport.AsPolarsQueryable(),
                 Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
-                new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()));
+                new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
+            goods == null ? null : new[] { goods }.AsPolarsQueryable());
         IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
@@ -51,6 +53,15 @@ public sealed class SmartMrpTests
         // 40 and 20 of safety stock less 30: 30. Below 20 in the 3rd week; the courier comes in the 2nd, the sea in the
         // 7th: by the 6th the stock would be 0, 20 short. 20 fly, 10 go by sea.
         Assert.Equal(["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20));
+    }
+
+    [Fact]
+    public void A_drill_rod_never_flies_a_drill_bit_may()
+    {
+        // As above, 20 would fly; a rod goes all by sea, late. A bit (RDT, but no rod) still flies the shortfall.
+        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, goods: new("a", "RDT", "362", "DRILL ROD T45", 2, 1000)));
+        Assert.Equal(
+            ["Bridge Courier 20 2025-07-31 Y 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(30, 20, goods: new("a", "RDT", "371", "BUTTON BIT", 2, 1000)));
     }
 
     [Fact]

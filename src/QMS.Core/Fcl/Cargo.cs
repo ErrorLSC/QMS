@@ -8,10 +8,15 @@ public sealed record ItemGoods(string ITEMNUM, string? CXPPLC, string? PGC, stri
 
 /// <summary>
 /// A piece of an item as freight: its gross weight in kilograms and its volume in litres (dm³), the density it is taken at
-/// (kg/m³), whether it may only go by sea, and where its weight came from (<see cref="Cargo.FromMaster"/>,
+/// (kg/m³), whether its business line is consolidated into boxes (<see cref="Cargo.SeaLines"/>), whether it may never fly
+/// (a drill rod), and where its weight came from (<see cref="Cargo.FromMaster"/>,
 /// <see cref="Cargo.FromGroup"/>, or <see cref="Cargo.Unknown"/>: no weight at all, gross and litres 0).
 /// </summary>
-public sealed record ItemCargo(string ITEMNUM, string? CXPPLC, double GrossKg, double Litres, double Density, bool SeaOnly, string WeightSource, double Cost);
+public sealed record ItemCargo(
+    string ITEMNUM, string? CXPPLC, double GrossKg, double Litres, double Density, bool Consolidated, bool SeaOnly, string WeightSource, double Cost);
+
+/// <summary>An item, by its number.</summary>
+public sealed record ItemKey(string ITEMNUM);
 
 /// <summary>How heavy and how big an item's pieces are, when nothing but the net weight is recorded.</summary>
 /// <remarks>
@@ -22,9 +27,9 @@ public sealed record ItemCargo(string ITEMNUM, string? CXPPLC, double GrossKg, d
 /// bounding box), other RDT pieces 2,000; MRS spare parts are light and bulky (250). SMT counts as MRS, RGU as RDT.
 /// </para>
 /// <para>
-/// RDT (and RGU) goes by sea only: the group's policy for drill bits and rods, rods by necessity (too long for air).
-/// A rod is an item of a product group starting 36 or 38 whose description says ROD: the ERP's own sea-only mark was not
-/// exported.
+/// RDT (and RGU) goes by sea as a rule, the group's policy, and is consolidated; what falls short before the sea comes may
+/// still fly. Drill rods never fly: too long for air. A rod is an item of a product group starting 36 or 38 whose
+/// description says ROD: the ERP's own sea-only mark was not exported.
 /// </para>
 /// </remarks>
 public static class Cargo
@@ -33,8 +38,11 @@ public static class Cargo
     public const double RodDensity = 1_400, RdtDensity = 2_000, MrsDensity = 250;
     public const string FromMaster = "IIM", FromGroup = "PGC median", Unknown = "Unknown";
 
-    /// <summary>The business lines that go by sea only and are consolidated into containers.</summary>
+    /// <summary>The business lines that go by sea as a rule and are consolidated into containers.</summary>
     public static readonly string[] SeaLines = ["RDT", "RGU"];
+
+    /// <summary>The drill rods of <paramref name="items"/>: never flown.</summary>
+    public static IQueryable<ItemKey> Rods(IQueryable<ItemGoods> items) => Of(items).Where(c => c.SeaOnly).Select(c => new ItemKey(c.ITEMNUM));
 
     public static IQueryable<ItemCargo> Of(IQueryable<ItemGoods> items)
     {
@@ -55,6 +63,6 @@ public static class Cargo
             let density = rod ? RodDensity : sea ? RdtDensity : MrsDensity
             let gross = net * GrossFactor
             select new ItemCargo(
-                i.ITEMNUM, i.CXPPLC, gross, gross / density * 1000, density, sea, own ? FromMaster : net > 0 ? FromGroup : Unknown, i.ISCST ?? 0);
+                i.ITEMNUM, i.CXPPLC, gross, gross / density * 1000, density, sea, rod, own ? FromMaster : net > 0 ? FromGroup : Unknown, i.ISCST ?? 0);
     }
 }

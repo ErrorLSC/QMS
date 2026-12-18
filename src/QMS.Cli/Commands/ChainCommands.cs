@@ -2,6 +2,7 @@ using System.CommandLine;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 using Spectre.Console;
@@ -61,7 +62,44 @@ internal static class ChainCommands
             });
             yield return command;
         }
+        yield return Consolidate();
         yield return Run();
+    }
+
+    private static Command Consolidate()
+    {
+        Argument<FileInfo> database = Cli.Database();
+        Argument<DateOnly> asOf = Cli.AsOf();
+        Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
+        Option<double?> box = new("--box-price") { Description = "yen a 20GP box; else what 7.5 t cost by the lane's LCL", HelpName = "yen" };
+        Option<double> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan", DefaultValueFactory = _ => 35_000 };
+        Option<int> horizon = new("--horizon") { Description = "weeks looked ahead", DefaultValueFactory = _ => 8 };
+        Command command = new(
+            "consolidate",
+            $"After mrp: the sea-only lines MRP orders now and would order in the coming weeks, shipped by 20GP box or LCL, lines due later brought now to fill a box ({Consolidation.Name}).")
+        {
+            database, asOf, hub, box, domestic, horizon,
+        };
+        command.SetAction(parsed =>
+        {
+            FileInfo path = parsed.GetRequiredValue(database);
+            DateOnly day = parsed.GetValue(asOf);
+            ConsolidationSettings settings = new(parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon));
+            Cli.Title("qms consolidate", $"{path.Name}, as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
+            using DuckDbAdbc db = new(path.FullName);
+            var (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(db, day, settings));
+            Table table = Cli.Table("Shipments", "Vendor", "Week", "Lines", "Pulled", "t", "Boxes", "Freight");
+            foreach (var g in lines.GroupBy(l => (l.VendorCode, l.ShipWeek)))
+                table.AddRow(
+                    Markup.Escape(g.Key.VendorCode), g.Key.ShipWeek == 0 ? "[bold green]now[/]" : $"+{g.Key.ShipWeek}", $"{g.Count():N0}",
+                    $"{g.Count(l => l.Plan == Consolidation.Pulled):N0}", $"{g.Sum(l => l.Kg) / 1000:N1}", $"{g.First().WeekBoxes:N0}",
+                    g.First().WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
+            AnsiConsole.Write(table);
+            Cli.Note("Only the week marked now is to be ordered; the rest is planned again next week.");
+            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
+            return 0;
+        });
+        return command;
     }
 
     private static Command Import()
