@@ -13,7 +13,8 @@ public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? 
 /// [lake]: where the plans are kept as Iceberg tables, a directory (relative to the settings file); without it, only in
 /// the database.
 /// </summary>
-public sealed record LakeConfig(string? Path);
+/// <param name="Review">Whether plans go to the draft and wait to be published (<c>qms lake publish</c>).</param>
+public sealed record LakeConfig(string? Path, bool? Review = null);
 
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
@@ -120,7 +121,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     /// <summary>The lake the plans are kept in, its path taken from the settings file's directory; none without [lake].</summary>
     public QMS.Core.Storage.PlanLake? PlanLake =>
         Lake?.Path is string path
-            ? new(System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path))
+            ? new(System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path), Lake.Review ?? false)
             : null;
 
     /// <summary>MRP's settings of the file; without [mrp], the code's defaults.</summary>
@@ -199,8 +200,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
-            Known(l, "lake.", "path");
-            lake = new(Text(l, "path"));
+            Known(l, "lake.", "path", "review");
+            lake = new(Text(l, "path"), Flag(l, "review"));
         }
         return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake);
     }

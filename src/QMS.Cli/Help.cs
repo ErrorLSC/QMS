@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Completions;
 using System.CommandLine.Help;
 using System.CommandLine.Invocation;
+using System.CommandLine.Parsing;
 using Spectre.Console;
 
 namespace QMS.Cli;
@@ -42,10 +43,26 @@ internal sealed class SpectreHelp(IReadOnlyList<(string Group, string[] Commands
 
     private static void One(Command command, ParseResult parseResult)
     {
-        AnsiConsole.Write(new Rule($"[bold cyan]qms {command.Name}[/]").LeftJustified().RuleStyle("grey"));
+        // The command as typed: below a group (qms lake publish), its parents' names first.
+        List<string> path = [];
+        for (SymbolResult? s = parseResult.CommandResult; s is CommandResult c && c.Command is not RootCommand; s = s.Parent) path.Insert(0, c.Command.Name);
+        string name = string.Join(" ", path);
+        AnsiConsole.Write(new Rule($"[bold cyan]qms {Markup.Escape(name)}[/]").LeftJustified().RuleStyle("grey"));
         AnsiConsole.MarkupLine(Markup.Escape(command.Description ?? ""));
         AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine($"[bold]Usage[/]  qms [cyan]{command.Name}[/] [grey]{Markup.Escape(Arguments(command))}{(command.Options.Any(o => !IsBuiltIn(o)) ? " [[options]]" : "")}[/]");
+        if (command.Subcommands.Count > 0)
+        {
+            AnsiConsole.MarkupLine($"[bold]Usage[/]  qms [cyan]{Markup.Escape(name)} <command>[/] [grey]<arguments> [[options]][/]");
+            AnsiConsole.WriteLine();
+            Table commands = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey).Title("[bold]Commands[/]")
+                .AddColumn(new TableColumn("[bold]Command[/]").NoWrap()).AddColumn("[bold]Arguments[/]").AddColumn("[bold]What it does[/]");
+            foreach (Command c in command.Subcommands)
+                commands.AddRow($"[cyan]{Markup.Escape(c.Name)}[/]", $"[grey]{Markup.Escape(Arguments(c))}[/]", Markup.Escape(c.Description ?? ""));
+            AnsiConsole.Write(commands);
+            AnsiConsole.MarkupLine($"[grey]qms {Markup.Escape(name)} [cyan]<command>[/] --help for one command's arguments and options.[/]");
+            return;
+        }
+        AnsiConsole.MarkupLine($"[bold]Usage[/]  qms [cyan]{Markup.Escape(name)}[/] [grey]{Markup.Escape(Arguments(command))}{(command.Options.Any(o => !IsBuiltIn(o)) ? " [[options]]" : "")}[/]");
         AnsiConsole.WriteLine();
 
         if (command.Arguments.Count > 0)

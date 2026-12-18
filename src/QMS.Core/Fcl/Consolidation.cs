@@ -120,6 +120,9 @@ public sealed record Bridged(string ITEMNUM, string Warehouse, long OrderQty);
 /// <summary>CONSOLIDATION_ORDERS, a snapshot replaced on each run (see <see cref="Consolidation"/>).</summary>
 public static class ConsolidationTable
 {
+    /// <summary>The columns that identify a row: a line by the week it is due.</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse", "DueWeek"];
+
     private const string Create = $"""
         CREATE TABLE IF NOT EXISTS {Consolidation.Name} (
             ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, DueWeek BIGINT NOT NULL, ShipWeek BIGINT NOT NULL,
@@ -198,7 +201,7 @@ public static class ConsolidationTable
             ];
             rows = Consolidation.Plan(planned, lanes, asOf, s.Horizon, s.Holding, s.Mrp);
             using DataFrame frame = rows.AsPolarsQueryable().ToDataFrame();
-            replaced = new TableWriter(database).Replace(Consolidation.Name, frame, new(["ITEMNUM", "Warehouse", "DueWeek"]));
+            replaced = new TableWriter(database).Replace(Consolidation.Name, frame, new(Key));
         });
         return (replaced!, rows);
     }

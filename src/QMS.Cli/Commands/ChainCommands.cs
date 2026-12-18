@@ -130,7 +130,7 @@ internal static class ChainCommands
     private static IEnumerable<Written> ToLake(QmsConfig config, DuckDbAdbc db, string table, DateOnly asOf)
     {
         if (config.PlanLake is not PlanLake lake) return [];
-        long rows = lake.Publish(db, table, asOf);
+        long rows = lake.Copy(db, table, asOf);
         return [new Written($"lake/{table.ToLowerInvariant()}", rows, 0, 0, null, $"Iceberg, {asOf:yyyy-MM-dd} replaced")];
     }
 

@@ -13,6 +13,9 @@ public static class MrpTable
 {
     public const string Name = "SMART_MRP_ORDERS";
 
+    /// <summary>The columns that identify a row: a PO line.</summary>
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"];
+
     private const string Create = $"""
         CREATE TABLE IF NOT EXISTS {Name} (
             ITEMNUM VARCHAR NOT NULL, Warehouse VARCHAR NOT NULL, VendorCode VARCHAR NOT NULL, TransportMode VARCHAR NOT NULL, Plan VARCHAR NOT NULL,
@@ -64,7 +67,7 @@ public static class MrpTable
                     vendors.AsQueryable<VendorLeadTime>(), prepare.AsQueryable<PrepareStats>(), warehouseItems.AsQueryable<WarehouseItem>()),
                 goods.AsQueryable<QMS.Core.Fcl.ItemGoods>(), cargo);
             using DataFrame orders = SmartMrp.Of(data, asOf, settings).ToDataFrame();
-            replaced = new TableWriter(database).Replace(Name, orders, new(["ITEMNUM", "Warehouse", "VendorCode", "TransportMode"]));
+            replaced = new TableWriter(database).Replace(Name, orders, new(Key));
         });
         return replaced!;
     }

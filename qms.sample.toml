@@ -6,6 +6,8 @@
 # Where the plans (SMART_MRP_ORDERS, CONSOLIDATION_ORDERS) are kept as Iceberg tables, besides the database, relative to
 # this file: one table each, by the day planned as of (a day planned again replaces that day). Left out: none.
 path = "data/lake"
+# Whether a run's plans go to the lake's draft and wait for `qms lake publish` (or `discard`); false: published at once.
+review = false
 
 [consolidation]
 # The vendor every consolidated item(heavy items) ships through, its sea lane for all: the group's hub,

@@ -9,15 +9,17 @@ using Spectre.Console;
 if (Console.IsOutputRedirected) AnsiConsole.Profile.Width = 160;
 
 RootCommand root = [with("Supply planning for spare parts: demand, forecast, safety stock, lead times, ETAs and what to order next.")];
-foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All())) root.Subcommands.Add(command);
+foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
     ("Data", ["import"]),
-    ("The chain: each step writes its tables", [.. ChainCommands.Names, "run"]),
-    ("Measures: print, write nothing", ["backtest", "explain", "simulate"]),
+    ("The chain: each step writes its tables", [.. ChainCommands.Names, "consolidate", "run"]),
+    ("Measures: print, write nothing", ["backtest", "explain", "simulate", "fcl"]),
+    ("The lake: the plans kept, drafted and published", ["lake"]),
 ]);
 foreach (HelpOption option in root.Options.OfType<HelpOption>()) option.Action = help;
 root.SetAction(help.Invoke); // `qms` alone: the commands
+foreach (Command group in root.Subcommands.Where(c => c.Subcommands.Count > 0)) group.SetAction(help.Invoke); // `qms lake` alone: its commands
 
 ParseResult parsed = root.Parse(args);
 if (parsed.Action is ParseErrorAction)
