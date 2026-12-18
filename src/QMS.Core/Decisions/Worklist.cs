@@ -35,7 +35,13 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
 {
     public const string Stale = "Stale";
 
-    private sealed record PlanLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty);
+    /// <summary>The columns of a plan line a decision needs.</summary>
+    public sealed record PlanLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty);
+
+    /// <summary>The quantity <paramref name="plan"/> recommends for the line <paramref name="key"/>: none where it has no such line.</summary>
+    public static IQueryable<long> Recommended(IQueryable<PlanLine> plan, PlanLineKey key) =>
+        plan.Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
+            .Select(l => l.OrderQty);
 
     /// <summary>The version of <paramref name="day"/>'s published plan; null where it has none.</summary>
     public long? Version(DateOnly day) => lake.SnapshotOf(MrpTable.Name, PlanLake.Tag(day));
@@ -67,9 +73,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
             return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
 
         using DataFrame plan = lake.ReadDay(MrpTable.Name, key.PlanDate, PlanLake.Tag(key.PlanDate));
-        long[] recommended = [.. plan.AsQueryable<PlanLine>()
-            .Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
-            .Select(l => l.OrderQty)];
+        long[] recommended = [.. Recommended(plan.AsQueryable<PlanLine>(), key)];
         if (recommended.Length == 0)
             return new(null, DecisionRefusal.NoSuchLine,
                 $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.");

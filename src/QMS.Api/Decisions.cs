@@ -45,6 +45,11 @@ public static class Decisions
         string? match = request.Headers.IfMatch.ToString();
         if (string.IsNullOrWhiteSpace(match))
             return Results.Problem("Say which plan was decided on: If-Match the worklist's ETag.", statusCode: StatusCodes.Status428PreconditionRequired);
+        // JSON leaves a field it was not given null, whatever the record says.
+        string[] missing = [.. new (string Name, string? Value)[]
+            { ("itemNum", post.ItemNum), ("warehouse", post.Warehouse), ("vendorCode", post.VendorCode), ("transportMode", post.TransportMode) }
+            .Where(f => string.IsNullOrWhiteSpace(f.Value)).Select(f => f.Name)];
+        if (missing.Length > 0) return Results.Problem($"Name the line in full: {string.Join(", ", missing)} missing.", statusCode: 400);
         if (worklist.Version(post.Day) is not long version)
             return Results.Problem($"No plan of {post.Day:yyyy-MM-dd} is published.", statusCode: 404);
         long? seen = Seen(match, post.Day, version) ? version : -1;

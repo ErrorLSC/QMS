@@ -6,6 +6,7 @@ using Apache.Arrow.Types;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
+using Polars.CSharp.Linq;
 using QMS.Api;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
@@ -186,6 +187,47 @@ public sealed class DecisionsTests : IDisposable
         Assert.Equal(8, current.Height);
     }
 
+    [Fact]
+    public void Under_review_a_draft_leaves_decisions_be_until_it_is_published()
+    {
+        PlanLake lake = new(Lake, review: true);
+        void Draft(long qty)
+        {
+            using DataFrame rows = DataFrame.From<Line>([new("a", "1", "v", "Vessel", qty)]);
+            lake.Write(MrpTable.Name, rows, Friday);
+        }
+        Draft(10);
+        lake.Publish(MrpTable.Name, Friday);
+        Worklist list = new(lake, new DecisionStore(File));
+        long seen = list.Version(Friday)!.Value;
+        Assert.Null(list.Decide(Ask(Friday, "a", 10), seen, "planner").Refusal);
+
+        Draft(12);
+        Assert.Equal(seen, list.Version(Friday));
+        using (DataFrame lines = list.Of(Friday)!)
+        {
+            Assert.Equal(10, lines.GetValue<long>(0, "OrderQty"));
+            Assert.False(lines.GetValue<bool>(0, Core.Decisions.Worklist.Stale));
+        }
+        Assert.Null(list.Decide(Ask(Friday, "a", 10), seen, "planner").Refusal);
+
+        lake.Publish(MrpTable.Name, Friday);
+        using (DataFrame lines = list.Of(Friday)!)
+            Assert.True(lines.GetValue<bool>(0, Core.Decisions.Worklist.Stale));
+        Assert.Equal(DecisionRefusal.Republished, list.Decide(Ask(Friday, "a", 12), seen, "planner").Refusal);
+    }
+
+    [Fact]
+    public void The_recommended_quantity_is_found_by_the_engine()
+    {
+        Core.Decisions.Worklist.PlanLine[] plan = [new("a", "1", "v", "Vessel", 10), new("a", "1", "v", "Air", 2)];
+
+        IQueryable<long> query = Core.Decisions.Worklist.Recommended(plan.AsPolarsQueryable(), new(Friday, "a", "1", "v", "Air"));
+
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Assert.Equal([2L], query.ToList());
+    }
+
     // Through the API.
 
     private WebApplicationFactory<Program> Api() =>
@@ -257,5 +299,13 @@ public sealed class DecisionsTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await client.SendAsync(Post(new(Monday, "a", "1", "v", "Vessel", 1), "*"))).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(Post(new(Friday, "a", "1", "v", "Vessel", 3), "*"))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/worklist?day=2025-07-14")).StatusCode);
+
+        // A line not named in full is the asker's error, not the server's.
+        HttpRequestMessage partial = new(HttpMethod.Post, "/api/decisions")
+        {
+            Content = new StringContent("""{"day":"2025-07-18","itemNum":"a","decidedQty":10}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        partial.Headers.TryAddWithoutValidation("If-Match", "*");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(partial)).StatusCode);
     }
 }
