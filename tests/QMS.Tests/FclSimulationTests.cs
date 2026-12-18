@@ -100,6 +100,48 @@ public sealed class FclSimulationTests
         Assert.Contains("no sea charges", Assert.Throws<ArgumentException>(() => FclSimulation.ResolveHub("DRY", codes, lanes)).Message);
     }
 
+    private static FclOutcome Jump(FclPolicy policy, bool neverFly, Dictionary<string, AirLane>? air)
+    {
+        // 35 days by sea (5 weeks), 7 by air: from week 10 the safety stock jumps from 12 to 60, which the sea brings only in week 14.
+        FclItem[] items = [new("a", "1", "v", 35, 100, 50, 200, 1, "v", NeverFly: neverFly, FastLead: 7)];
+        const int weeks = 30;
+        IReadOnlyDictionary<(string, string), WeekPlan>[] plans =
+            [.. Enumerable.Range(0, weeks).Select(k => new Dictionary<(string, string), WeekPlan> { [("a", "1")] = new([.. Enumerable.Repeat(6.0, 12)], k < 10 ? 12 : 60) })];
+        Dictionary<(string, string), double[]> demand = new() { [("a", "1")] = [.. Enumerable.Repeat(6.0, weeks)] };
+        Dictionary<string, Lane> lanes = Lanes.ToDictionary(l => l.Key, l => l.Value with { Domestic = 35_000 });
+        return FclSimulation.Simulate(items, plans, demand, lanes, new(), policy, warmup: 5, air: air);
+    }
+
+    [Theory]
+    [InlineData(FclPolicy.Today)]
+    [InlineData(FclPolicy.Pooled)]
+    [InlineData(FclPolicy.Consolidated)]
+    public void What_falls_short_before_the_sea_flies_unless_it_may_never_fly(FclPolicy policy)
+    {
+        Dictionary<string, AirLane> air = new() { ["v"] = new(20_000, 300) };
+
+        FclOutcome flies = Jump(policy, false, air), grounded = Jump(policy, true, air), seaOnly = Jump(policy, false, null);
+
+        Assert.True(flies.AirShipments > 0 && flies.AirKg > 0, $"{flies}");
+        // A week's bridges are one air shipment: base and chargeable kilograms, and its customs and delivery.
+        Assert.Equal(flies.AirShipments * 20_000.0 + flies.AirKg * 300, flies.AirFreight, 6);
+        Assert.Equal((0L, 0.0), (grounded.AirShipments, grounded.AirFreight));
+        Assert.Equal((0L, 0.0), (seaOnly.AirShipments, seaOnly.AirFreight));
+        Assert.Equal(grounded.Freight, seaOnly.Freight, 6);
+        // Flying keeps the stock up where the sea is late.
+        Assert.True(flies.Served >= seaOnly.Served, $"{flies}\n{seaOnly}");
+        Assert.Equal(flies.Domestic - seaOnly.Domestic - flies.AirShipments * 35_000.0, flies.Shipments * 35_000.0 - seaOnly.Shipments * 35_000.0, 6);
+    }
+
+    [Fact]
+    public void Air_is_charged_by_the_greater_of_weight_and_volume()
+    {
+        AirLane lane = new(1_000, 10);
+
+        Assert.Equal(1_000 + 10 * 100.0, lane.Cost(100, 100)); // 100 kg in 0.1 m³: weight
+        Assert.Equal(1_000 + 10 * 167.0, lane.Cost(100, 1_000)); // 100 kg in 1 m³: 167 chargeable
+    }
+
     [Fact]
     public void Dear_stock_is_not_brought_early()
     {

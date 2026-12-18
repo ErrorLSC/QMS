@@ -3,6 +3,7 @@ using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.LeadTime;
 using QMS.Core.Route;
 using Spectre.Console;
 
@@ -428,11 +429,12 @@ internal static class MeasureCommands
         {
             Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first box price)",
         };
+        Option<bool> seaOnly = new("--sea-only") { Description = "nothing flies: no bridge for what falls short before the sea comes" };
         Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
         Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
         {
-            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config,
+            database, first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly,
         };
         command.SetAction(parsed =>
         {
@@ -453,7 +455,9 @@ internal static class MeasureCommands
             var (masters, orderings) = inputs.Routes();
             double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
             double? targetFill = parsed.GetValue(fill);
-            Dictionary<string, Lane> lanes = FclSimulation.Lanes(inputs.PortFreight(dataEnd)).ToDictionary(l => l.Key, l => l.Value with { Domestic = perShipment });
+            using DataFrame fitted = inputs.PortFreight(dataEnd).ToDataFrame();
+            Dictionary<string, Lane> lanes = FclSimulation.Lanes(fitted.AsQueryable<FreightFit>()).ToDictionary(l => l.Key, l => l.Value with { Domestic = perShipment });
+            Dictionary<string, AirLane>? air = parsed.GetValue(seaOnly) ? null : FclSimulation.AirLanes(fitted.AsQueryable<FreightFit>());
             if (through != null)
             {
                 try { through = FclSimulation.ResolveHub(through, inputs.VendorCodes(), lanes); }
@@ -463,14 +467,17 @@ internal static class MeasureCommands
                     return 1;
                 }
             }
-            Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Box (x1)", "Breakeven");
+            Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Box (x1)", "Breakeven", "Air base", "Air a kg");
             foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))
-                rates.AddRow(Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.BoxPrice:N0}", "7.5 t");
+                rates.AddRow(
+                    Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.BoxPrice:N0}", "7.5 t",
+                    air?.GetValueOrDefault(vendor) is AirLane a ? $"{a.Base:N0}" : "[grey]-[/]", air?.GetValueOrDefault(vendor) is AirLane b ? $"{b.PerKg:N0}" : "[grey]-[/]");
             AnsiConsole.Write(rates);
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, file.MrpParams));
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, file.MrpParams,
+                    air));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] sea-only items with demand; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up."
@@ -478,17 +485,22 @@ internal static class MeasureCommands
             Cli.Note($"Holding: {holding.StoragePerM3Week:N0} yen a m³ a week and {holding.CapitalPerYear:P0} a year of the value on hand. "
                 + $"Customs and delivery {perShipment:N0} yen a shipment. Freight of the orders placed in the weeks measured, wherever they arrive."
                 + (targetFill == null ? "" : $" Safety stock scaled for each policy to the least that serves {targetFill:P0} of the forecast items' demand."));
-            Table table = Cli.Table(null, "Box", "Policy", "Safety", "Fill", "Forecast", "On demand", "Lines", "Shipments", "Boxes", "t", "Freight", "Yen/kg", "Domestic", "Holding", "Total", "End stock", "Unproven");
+            bool unproven = outcomes.Any(o => o.NotProven > 0);
+            Table table = Cli.Table(
+                null, ["Box", "Policy", "Safety", "Fill", "Forecast", "On demand", "Shipments", "Boxes", "Sea t", "Freight", "Yen/kg", "Air t", "Air ¥", "Domestic",
+                    "Holding", "Total", "End stock", .. unproven ? ["Unproven"] : Array.Empty<string>()]);
             foreach (var group in outcomes.GroupBy(o => o.BoxFactor))
             {
                 double best = group.Min(o => o.Cost);
                 foreach (FclOutcome o in group)
                     table.AddRow(
-                        o == group.First() ? $"[bold]x{o.BoxFactor:0.##}[/]"
-                            + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "", o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.ForecastFill:P1}", $"{o.OnDemandFill:P1}", $"{o.Lines:N0}", $"{o.Shipments:N0}",
-                        $"{o.Boxes:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.Domestic:N0}", $"{o.HoldingCost:N0}",
-                        o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",
-                        o.NotProven == 0 ? "" : $"[yellow]{o.NotProven:N0}[/]");
+                    [
+                        o == group.First() ? $"[bold]x{o.BoxFactor:0.##}[/]" + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "",
+                        o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.ForecastFill:P1}", $"{o.OnDemandFill:P1}", $"{o.Shipments:N0}",
+                        $"{o.Boxes:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.AirKg / 1000:N1}", $"{o.AirFreight:N0}",
+                        $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",
+                        .. unproven ? [o.NotProven == 0 ? "" : $"[yellow]{o.NotProven:N0}[/]"] : Array.Empty<string>(),
+                    ]);
                 if (group.Key != outcomes[^1].BoxFactor) table.AddEmptyRow();
             }
             AnsiConsole.Write(table);
@@ -498,9 +510,9 @@ internal static class MeasureCommands
                 AnsiConsole.MarkupLine(
                     $"Safety stock fitted on {fit.EarlyWeeks} weeks: today serves [bold]{fit.TargetFill:P1}[/] of the forecast items' demand; consolidated reaches it "
                     + $"with [bold]x{fit.Scale:0.00}[/] of the safety stock. Judged on the {fit.LateWeeks} weeks after:");
-                Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Boxes", "Freight", "Domestic", "Holding", "Total", "End stock");
+                Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Boxes", "Freight", "Air ¥", "Domestic", "Holding", "Total", "End stock");
                 foreach (FclOutcome o in new[] { fit.Today, fit.Pooled, fit.Consolidated })
-                    judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Boxes:N0}", $"{o.Freight:N0}",
+                    judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Boxes:N0}", $"{o.Freight:N0}", $"{o.AirFreight:N0}",
                         $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", $"{o.Cost:N0}", $"{o.EndValue:N0}");
                 AnsiConsole.Write(judged);
             }

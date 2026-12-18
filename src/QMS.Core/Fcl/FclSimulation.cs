@@ -13,8 +13,20 @@ namespace QMS.Core.Fcl;
 /// </summary>
 /// <param name="RouteVendor">The vendor of its own best sea route: not <paramref name="VendorCode"/> where a hub has no route for it.</param>
 /// <param name="Lots">The lot size it is ordered in multiples of, where MRP rounds to lots (IWI.WLOTS, 1 without).</param>
+/// <param name="NeverFly">Whether it may never fly (<see cref="CargoRules"/>).</param>
+/// <param name="FastLead">The lead days of its best route not by sea (the hub's first), 0 without one: what a bridge flies by.</param>
 public sealed record FclItem(
-    string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor, long Lots = 1);
+    string ITEMNUM, string Warehouse, string VendorCode, long SeaLead, double GrossKg, double Litres, double Value, long Moq, string RouteVendor, long Lots = 1,
+    bool NeverFly = false, long FastLead = 0);
+
+/// <summary>A vendor's air freight: a base charge a shipment and yen a chargeable kilogram (the greater of the weight and 167 kg a m³).</summary>
+public sealed record AirLane(double Base, double PerKg)
+{
+    /// <summary>The chargeable kilograms a cubic metre counts for by air.</summary>
+    public const double KgPerM3 = 167;
+
+    public double Cost(double kg, double litres) => Base + PerKg * Math.Max(kg, litres / 1000 * KgPerM3);
+}
 
 /// <summary>The items a simulation played and what each policy came to.</summary>
 public sealed record FclRun(List<FclItem> Items, List<FclOutcome> Outcomes, SafetyFit? Fit = null);
@@ -47,11 +59,13 @@ public enum FclPolicy
 /// cut (the rest are ordered only as customers order); PO lines, vendor-weeks shipped, boxes
 /// and kilograms; freight, customs and delivery in Japan (<see cref="Lane.Domestic"/>) and the cost of holding the stock on
 /// hand (<see cref="Holding"/>), in yen; the value on hand at the end; the lot sizings the solver did not prove best in its
-/// time; the box price as a multiple of the lanes'; the safety stock as a multiple of the plans'.
+/// time; the box price as a multiple of the lanes'; the safety stock as a multiple of the plans'; and what the bridges flew:
+/// shipments (a vendor's week together), kilograms and air freight (its customs and delivery in Domestic).
 /// </summary>
 public sealed record FclOutcome(
     FclPolicy Policy, long Items, long Weeks, double Demand, double Served, double ForecastDemand, double ForecastServed, long Lines, long Shipments, long Boxes, double Kg, double Freight, double Domestic,
-    double HoldingCost, double EndValue, long NotProven, double BoxFactor = 1, double SafetyScale = 1)
+    double HoldingCost, double EndValue, long NotProven, double BoxFactor = 1, double SafetyScale = 1, long AirShipments = 0, double AirKg = 0,
+    double AirFreight = 0)
 {
     public double FillRate => Demand > 0 ? Served / Demand : 1;
 
@@ -60,7 +74,8 @@ public sealed record FclOutcome(
 
     /// <summary>The fill of the items never forecast, ordered only as customers order.</summary>
     public double OnDemandFill => Demand - ForecastDemand > 0 ? (Served - ForecastServed) / (Demand - ForecastDemand) : 1;
-    public double Cost => Freight + Domestic + HoldingCost;
+    /// <summary>Freight by sea and by air, customs and delivery, holding.</summary>
+    public double Cost => Freight + AirFreight + Domestic + HoldingCost;
 }
 
 /// <summary>
@@ -70,8 +85,9 @@ public sealed record FclOutcome(
 /// <para>
 /// The items, plans and demand are <see cref="RouteSimulation"/>'s: at each cut the chain runs on the orders up to it and
 /// MRP orders by the sea's lead time with MRP's own formula (<see cref="Consolidation.Project"/>, as <c>qms consolidate</c>
-/// does): the forecast over the lead and the safety stock, less the stock and all on order. Nothing flies here, though
-/// SmartMRP may fly what falls short of goods that may fly. Warehouses share a port: a vendor's lines to either fill the
+/// does): the forecast over the lead and the safety stock, less the stock and all on order. With air lanes, what falls short
+/// before the sea comes flies first, as SmartMRP's bridge (goods that may never fly excepted), a vendor's week in one air
+/// shipment; without, everything goes by sea. Warehouses share a port: a vendor's lines to either fill the
 /// same boxes.
 /// </para>
 /// <para>
@@ -98,7 +114,9 @@ public static class FclSimulation
     {
         string first = hub ?? "";
         // Each item's best sea route, the hub's first.
-        IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(places, masters), hub).Where(r => r.Sea);
+        IQueryable<RankedRoute> all = Routes.Ranked(Routes.Candidates(places, masters), hub);
+        IQueryable<RankedRoute> ranked = all.Where(r => r.Sea);
+        IQueryable<RouteCandidate> fasts = all.Where(r => !r.Sea && r.Best).Select(r => r.Route);
 
         // An item the hub has no route for comes by the hub's usual lead time to its warehouse: its items' median.
         var hubLeads =
@@ -114,13 +132,15 @@ public static class FclSimulation
             from h in led.DefaultIfEmpty()
             join g in Cargo.Of(goods, rules) on r.Route.ITEMNUM equals g.ITEMNUM
             where g.Consolidated
+            join f in fasts on new { r.Route.ITEMNUM, r.Route.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into flown
+            from f in flown.DefaultIfEmpty()
             join o in orderings on new { r.Route.ITEMNUM, r.Route.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
             from o in ordered.DefaultIfEmpty()
             orderby r.Route.ITEMNUM, r.Route.Warehouse
             select new FclItem(
                 r.Route.ITEMNUM, r.Route.Warehouse, hub ?? r.Route.VendorCode,
                 hub == null || r.Route.VendorCode == first || h == null || h.Days == null ? r.Route.LeadDays : (long)Math.Ceiling(h.Days!.Value), g.GrossKg, g.Litres, g.Cost, o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value,
-                r.Route.VendorCode, o == null || (o.WLOTS ?? 0) < 1 ? 1 : o.WLOTS!.Value);
+                r.Route.VendorCode, o == null || (o.WLOTS ?? 0) < 1 ? 1 : o.WLOTS!.Value, g.SeaOnly, f == null ? 0 : f.LeadDays);
     }
 
     /// <summary>
@@ -136,6 +156,16 @@ public static class FclSimulation
         .ToList()
         .DistinctBy(f => f.VendorCode)
         .ToDictionary(f => f.VendorCode, f => new Lane(f.BaseCharge, f.CostPerKg * 1000, f.BaseCharge + f.CostPerKg * boxAtKg));
+
+    /// <summary>Each vendor's air lane, from <paramref name="portFits"/> as <see cref="Lanes"/>: the fit of more shipments.</summary>
+    public static Dictionary<string, AirLane> AirLanes(IQueryable<FreightFit> portFits) =>
+        (from f in portFits
+         where f.TransportMode == TransportModes.Air && f.VendorCode != null
+         orderby f.SampleCount descending
+         select new { VendorCode = f.VendorCode!, f.BaseCharge, f.CostPerKg })
+        .ToList()
+        .DistinctBy(f => f.VendorCode)
+        .ToDictionary(f => f.VendorCode, f => new AirLane(f.BaseCharge, f.CostPerKg));
 
     /// <summary>
     /// The vendor code of a <paramref name="hub"/> given as a vendor code or as its group's global code (such as the one
@@ -164,7 +194,7 @@ public static class FclSimulation
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, CargoRules rules, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
         IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false,
-        SafetyParams? safety = null, ForecastParams? forecast = null, MrpParams? mrp = null)
+        SafetyParams? safety = null, ForecastParams? forecast = null, MrpParams? mrp = null, IReadOnlyDictionary<string, AirLane>? air = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
         DateOnly lastWeek = dataEnd.DayOfWeek == DayOfWeek.Sunday ? WeeklyDemand.MondayOf(dataEnd) : WeeklyDemand.MondayOf(dataEnd).AddDays(-7);
@@ -189,7 +219,7 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
-                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp) with { BoxFactor = factor };
+                FclOutcome Play(double scale) => Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp, air: air) with { BoxFactor = factor };
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
@@ -200,7 +230,7 @@ public static class FclSimulation
             Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
             int middle = warmup + (cuts.Length - warmup) / 2;
             FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
-                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp) with { BoxFactor = factor };
+                Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp, air: air) with { BoxFactor = factor };
             double target = Play(FclPolicy.Today, 1, warmup, middle).ForecastFill;
             double scale = AtFill(s => Play(FclPolicy.Consolidated, s, warmup, middle), target).SafetyScale;
             fit = new(target, scale, middle - warmup, cuts.Length - middle,
@@ -241,8 +271,10 @@ public static class FclSimulation
     public static FclOutcome Simulate(
         IReadOnlyList<FclItem> items, IReadOnlyList<IReadOnlyDictionary<(string, string), WeekPlan>> plans, IReadOnlyDictionary<(string, string), double[]> demand,
         IReadOnlyDictionary<string, Lane> lanes, Holding holding, FclPolicy policy, int warmup, int horizon = 8, double safetyScale = 1,
-        int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null, MrpParams? mrp = null)
+        int todayShipments = 2, bool exact = false, int? measureFrom = null, int? measureTo = null, MrpParams? mrp = null,
+        IReadOnlyDictionary<string, AirLane>? air = null)
     {
+        MrpParams rules = mrp ?? new();
         int from = Math.Max(measureFrom ?? warmup, warmup), to = Math.Min(measureTo ?? plans.Count, plans.Count);
         HashSet<(string, string)> forecast = [.. plans.SelectMany(p => p.Where(x => x.Value.Forecast.Any(f => f > 0)).Select(x => x.Key))];
         int weeks = plans.Count;
@@ -257,7 +289,8 @@ public static class FclSimulation
         }
 
         double demanded = 0, served = 0, forecastDemanded = 0, forecastServed = 0, kg = 0, freight = 0, domestic = 0, holdingCost = 0;
-        long lines = 0, shipments = 0, boxes = 0, notProven = 0;
+        double airKg = 0, airFreight = 0;
+        long lines = 0, shipments = 0, boxes = 0, notProven = 0, airShipments = 0;
         for (int k = 0; k < weeks; k++)
         {
             // The lines each vendor ships this week; in the warm-up, as ordered, so that no policy starts with stock brought early.
@@ -265,13 +298,32 @@ public static class FclSimulation
             foreach (var lane in states.GroupBy(s => s.Item.VendorCode))
             {
                 List<(State State, double Quantity, int Due)> candidates = [];
+                List<(State State, long Quantity)> bridges = [];
+                AirLane? flight = air?.GetValueOrDefault(lane.Key);
                 foreach (State s in lane)
                 {
                     if (PlanOf(k, s.Item) is not WeekPlan plan) continue;
                     int reach = consolidate ? Math.Min(horizon, weeks - k) : 1;
+                    // What falls short before the sea comes flies, as SmartMRP's bridge, as part of this week's order.
+                    (long bridge, long order) = flight == null ? (0, 0) : Bridge(s, plan, k, rules);
+                    if (bridge > 0)
+                    {
+                        bridges.Add((s, bridge));
+                        s.Pipeline.Add(new(k + RouteSimulation.WeeksOf(s.Item.FastLead) - 1, bridge));
+                    }
                     foreach (var (due, quantity) in Consolidation.Project(
-                                 s.Position, plan.Safety, plan.Forecast, RouteSimulation.WeeksOf(s.Item.SeaLead), s.Item.Moq, reach, lots: s.Item.Lots, mrp: mrp))
+                                 s.Position - bridge, plan.Safety, plan.Forecast, RouteSimulation.WeeksOf(s.Item.SeaLead), s.Item.Moq, reach,
+                                 bridge > 0 ? Math.Max(order, bridge) : null, bridge, s.Item.Lots, mrp))
                         candidates.Add((s, quantity, due));
+                }
+
+                if (flight != null && bridges.Count > 0 && k >= from && k < to)
+                {
+                    double flownKg = bridges.Sum(b => b.Quantity * b.State.Item.GrossKg), flownLitres = bridges.Sum(b => b.Quantity * b.State.Item.Litres);
+                    airShipments++;
+                    airKg += flownKg;
+                    airFreight += flight.Cost(flownKg, flownLitres);
+                    domestic += lanes[lane.Key].Domestic;
                 }
                 if (candidates.Count == 0) continue;
 
@@ -332,6 +384,36 @@ public static class FclSimulation
         }
 
         return new(policy, items.Count, Math.Max(to - from, 0), demanded, served, forecastDemanded, forecastServed, lines, shipments, boxes, kg, freight, domestic, holdingCost,
-            states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven, SafetyScale: safetyScale);
+            states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven, SafetyScale: safetyScale, AirShipments: airShipments, AirKg: airKg,
+            AirFreight: airFreight);
+    }
+
+    /// <summary>
+    /// SmartMRP's bridge for an item this week: the most its stock, with what is on its way, falls short of the safety stock
+    /// in the weeks its quick route reaches before the sea does, rounded up, the MOQ at least, no more than this week's
+    /// order (if there is one), and with that order's last piece where the rest is only its rounding up; and that order.
+    /// None for goods that may never fly or without a quick route.
+    /// </summary>
+    private static (long Bridge, long Order) Bridge(State s, WeekPlan plan, int k, MrpParams mrp)
+    {
+        FclItem item = s.Item;
+        int fast = RouteSimulation.WeeksOf(item.FastLead), sea = RouteSimulation.WeeksOf(item.SeaLead);
+        if (item.NeverFly || item.FastLead <= 0 || fast >= sea) return (0, 0);
+
+        double shortfall = 0;
+        for (int w = fast; w < sea; w++)
+        {
+            double projected = s.Stock + s.Pipeline.Where(a => a.Week <= k + w - 1).Sum(a => a.Quantity) - RouteSimulation.Over(plan.Forecast, 1, w);
+            shortfall = Math.Max(shortfall, plan.Safety - projected);
+        }
+        if (shortfall <= Mrp.PieceDust) return (0, 0);
+
+        double net = RouteSimulation.Over(plan.Forecast, 1, sea) + plan.Safety - s.Position;
+        long order = Mrp.Quantity(net, item.Moq, item.Lots, mrp);
+        long least = mrp.UseMoq ? Math.Max(Math.Max(item.Moq, mrp.MinMoq), 1) : 1;
+        long bridge = Math.Max((long)Math.Ceiling(shortfall - Mrp.PieceDust), least);
+        if (order > 0) bridge = Math.Min(bridge, order);
+        if (order - bridge == 1 && net - bridge < 1 - Mrp.PieceDust) bridge = order;
+        return (bridge, order);
     }
 }
