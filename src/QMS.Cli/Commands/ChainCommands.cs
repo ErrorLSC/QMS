@@ -194,7 +194,7 @@ internal static class ChainCommands
     {
         InventoryPlanRun run = InventoryPlan.Update(db, asOf, config.ForecastParams, config.CalendarSettings);
         string beyond = run.EtasBeyond == 0 ? "" : $"{run.EtasBeyond:N0} ETAs after the horizon ({run.HorizonEnd:yyyy-MM-dd}, the last {run.LastEta:yyyy-MM-dd}) left out";
-        return [Replaced(PlanCalendar.Name, run.Calendar, $"days, {config.CalendarSettings.Bucket} buckets"), Replaced(InventoryPlan.Name, run.Plan, beyond)];
+        return [Replaced(PlanCalendar.Name, run.Calendar, $"days, partial weeks from {config.CalendarSettings.WeekStart}"), Replaced(InventoryPlan.Name, run.Plan, beyond)];
     }
 
     private static Written Replaced(string table, TableReplacement replaced, string? rows = null) =>

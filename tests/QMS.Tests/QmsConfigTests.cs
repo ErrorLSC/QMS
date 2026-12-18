@@ -66,14 +66,14 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
-    public void The_calendar_is_cut_by_the_bucket_and_the_day_weeks_begin()
+    public void The_calendar_weeks_begin_on_the_day_named()
     {
         Assert.Equal(new CalendarSettings(), QmsConfig.Parse("").CalendarSettings);
         Assert.Equal(new CalendarSettings(), QmsConfig.Parse(Sample).CalendarSettings);
-        Assert.Equal(new CalendarSettings { Bucket = Buckets.Month, WeekStart = DayOfWeek.Sunday },
-            QmsConfig.Parse("[calendar]\nbucket = \"month\"\nweek_start = \"Sunday\"\n").CalendarSettings);
-        Assert.Contains("calendar.bucket", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nbucket = \"quarter\"\n")).Message);
+        Assert.Equal(new CalendarSettings { WeekStart = DayOfWeek.Sunday }, QmsConfig.Parse("[calendar]\nweek_start = \"Sunday\"\n").CalendarSettings);
         Assert.Contains("calendar.week_start", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nweek_start = \"3\"\n")).Message);
+        // Plans are kept by partial week: the bucket is the reader's to choose.
+        Assert.Contains("calendar.bucket", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nbucket = \"month\"\n")).Message);
     }
 
     [Fact]

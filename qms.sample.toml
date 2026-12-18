@@ -11,10 +11,10 @@ path = "data/lake"
 review = false
 
 [calendar]
-# The buckets plans are kept in: "day", "week" or "month" (calendar months). The statistics stay weekly; a week's
-# quantity is shared by the buckets its days fall in. A bucket the plan holds only part of (begun before the as-of, or cut by the
-# planning horizon) is marked Partial.
-bucket = "week"
+# Plans are kept by partial week: a week cut where a calendar month ends, so that weeks and months both add up from it,
+# and are shown by partial week, week or month as asked. The statistics stay weekly; a week's quantity is shared by the
+# buckets its days fall in. A week or month the plan holds only part of (begun before the as-of, or cut by the planning
+# horizon) is marked incomplete.
 # The day a week begins on, "monday" to "sunday" (where Mondays are often holidays, another).
 week_start = "monday"
 

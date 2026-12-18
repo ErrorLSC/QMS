@@ -11,56 +11,58 @@ public sealed class PlanningTests
 {
     private static readonly DateOnly AsOf = new(2025, 7, 18); // a Friday; its week began on Monday the 14th
 
-    private static List<CalendarDay> Calendar(DateOnly asOf, int weeks, string bucket = Buckets.Week, DayOfWeek start = DayOfWeek.Monday)
+    private static List<CalendarDay> Calendar(DateOnly asOf, int weeks, DayOfWeek start = DayOfWeek.Monday)
     {
-        using DataFrame days = PlanCalendar.Of(asOf, weeks, new() { Bucket = bucket, WeekStart = start });
+        using DataFrame days = PlanCalendar.Of(asOf, weeks, new() { WeekStart = start });
         return days.AsQueryable<CalendarDay>().ToList();
     }
 
-    private static string[] Buckets_(List<CalendarDay> days) =>
-        [.. days.DistinctBy(d => d.Bucket).Select(d => $"{d.Bucket} {d.BucketStart:MM-dd} {d.BucketEnd:MM-dd}{(d.Partial ? " partial" : "")}")];
+    private static string[] Kept(List<CalendarDay> days) =>
+        [.. days.DistinctBy(d => d.Bucket).Select(d => $"{d.Bucket} {d.BucketStart:MM-dd} {d.BucketEnd:MM-dd}")];
 
     [Fact]
-    public void Weeks_from_monday_are_the_forecasts_weeks()
+    public void Weeks_from_monday_are_cut_where_a_month_ends()
     {
         List<CalendarDay> days = Calendar(AsOf, 2);
 
-        // From the as-of to the Sunday that ends the horizon's last week.
+        // From the as-of to the Sunday that ends the horizon's last week; the week of 28 July in two, July's and August's.
         Assert.Equal((AsOf, new DateOnly(2025, 8, 3)), (days[0].Date, days[^1].Date));
-        // The first week began on Monday, before the as-of: the plan holds only its last days.
-        Assert.Equal(["0 07-14 07-20 partial", "1 07-21 07-27", "2 07-28 08-03"], Buckets_(days));
+        Assert.Equal(["0 07-14 07-20", "1 07-21 07-27", "2 07-28 07-31", "3 08-01 08-03"], Kept(days));
+        Assert.All(days, d => Assert.Equal(Buckets.PartialWeek, d.Granularity));
+        Assert.All(days, d => Assert.True(d.BucketStart >= d.WeekStart && d.BucketEnd <= d.WeekEnd && d.BucketStart >= d.MonthStart && d.BucketEnd <= d.MonthEnd));
+        // The first week began before the as-of; July too, and August runs past the horizon.
+        Assert.Equal(["07-14 True", "07-21 False", "07-28 False"], days.DistinctBy(d => d.WeekStart).Select(d => $"{d.WeekStart:MM-dd} {d.WeekIncomplete}"));
+        Assert.Equal(["07-01 True", "08-01 True"], days.DistinctBy(d => d.MonthStart).Select(d => $"{d.MonthStart:MM-dd} {d.MonthIncomplete}"));
         Assert.Equal([0L, 0, 0, 1], days.Take(4).Select(d => d.Step));
         Assert.Equal([true, false, false, true], days.Take(4).Select(d => d.IsBusinessDay)); // Friday, the weekend, Monday
-        Assert.All(days, d => Assert.Equal(Buckets.Week, d.Granularity));
     }
 
     [Fact]
-    public void Weeks_may_begin_on_another_day_and_the_last_runs_past_the_horizon()
+    public void Weeks_may_begin_on_another_day()
     {
-        Assert.Equal(["0 07-13 07-19 partial", "1 07-20 07-26", "2 07-27 08-02", "3 08-03 08-09 partial"], Buckets_(Calendar(AsOf, 2, start: DayOfWeek.Sunday)));
+        Assert.Equal(["0 07-13 07-19", "1 07-20 07-26", "2 07-27 07-31", "3 08-01 08-02", "4 08-03 08-09"], Kept(Calendar(AsOf, 2, DayOfWeek.Sunday)));
         // Planned on the day its week begins: the first week is whole.
-        Assert.Equal(["0 07-15 07-21", "1 07-22 07-28", "2 07-29 08-04 partial"], Buckets_(Calendar(new(2025, 7, 15), 2, start: DayOfWeek.Tuesday)));
-    }
-
-    [Fact]
-    public void Months_and_days_are_buckets_too()
-    {
-        Assert.Equal(["0 07-01 07-31 partial", "1 08-01 08-31 partial"], Buckets_(Calendar(AsOf, 2, Buckets.Month)));
-        List<CalendarDay> days = Calendar(AsOf, 1, Buckets.Day);
-        Assert.Equal(10, days.Count);
-        Assert.All(days, d => Assert.Equal((d.Date, d.Date, false), (d.BucketStart, d.BucketEnd, d.Partial)));
+        List<CalendarDay> tuesdays = Calendar(new(2025, 7, 15), 2, DayOfWeek.Tuesday);
+        Assert.Equal(["0 07-15 07-21", "1 07-22 07-28", "2 07-29 07-31", "3 08-01 08-04"], Kept(tuesdays));
+        Assert.False(tuesdays[0].WeekIncomplete);
+        Assert.True(tuesdays[^1].WeekIncomplete);
     }
 
     private static EtaRow Eta(string line, DateOnly date, double quantity) =>
         new("a", "1", "p", line, "v", "Air", quantity, date, Etas.Single, null, "N", null, 0, null, date < new DateOnly(2025, 7, 14) ? "True" : "False");
 
+    /// <summary>The plan as kept, by partial week, then in buckets of <paramref name="bucket"/>.</summary>
     private static string[] Plan(EtaRow[] etas, ForecastWeek[] forecast, int weeks, string bucket = Buckets.Week, DayOfWeek start = DayOfWeek.Monday, DateOnly? asOf = null)
     {
         DateOnly day = asOf ?? AsOf;
-        using DataFrame calendar = PlanCalendar.Of(day, weeks, new() { Bucket = bucket, WeekStart = start });
+        using DataFrame calendar = PlanCalendar.Of(day, weeks, new() { WeekStart = start });
         IQueryable<InventoryMove> query = InventoryPlan.Of(etas.AsPolarsQueryable(), forecast.AsPolarsQueryable(), calendar.AsQueryable<CalendarDay>(), day);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        return [.. query.ToList().Select(m => FormattableString.Invariant($"{m.BucketStart:yyyy-MM-dd} {m.BucketEnd:MM-dd} {m.StockChangeType} {m.QtyChange}"))];
+        using DataFrame kept = query.ToDataFrame();
+        IQueryable<InventoryBucket> shown = InventoryPlan.InBuckets(kept.AsQueryable<InventoryMove>(), calendar.AsQueryable<CalendarDay>(), bucket);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", shown.Explain());
+        return [.. shown.ToList().Select(m => FormattableString.Invariant(
+            $"{m.BucketStart:yyyy-MM-dd} {m.BucketEnd:MM-dd}{(m.Incomplete ? " incomplete" : "")} {m.StockChangeType} {m.QtyChange}"))];
     }
 
     private static ForecastWeek[] Weekly(params double?[] quantities) =>
@@ -73,7 +75,7 @@ public sealed class PlanningTests
 
         // What is overdue or due before the as-of comes on it; the forecast's first week is the next; nothing is no movement.
         Assert.Equal(
-            ["2025-07-14 07-20 ETAInbound 7", "2025-07-21 07-27 ETAInbound 11", "2025-07-21 07-27 ForecastDemand -2"],
+            ["2025-07-14 07-20 incomplete ETAInbound 7", "2025-07-21 07-27 ETAInbound 11", "2025-07-21 07-27 ForecastDemand -2"],
             Plan(etas, Weekly(2, 0, null), 3));
     }
 
@@ -88,15 +90,41 @@ public sealed class PlanningTests
     }
 
     [Fact]
-    public void A_week_across_two_buckets_is_shared_by_its_days()
+    public void A_week_across_a_month_end_is_kept_in_two_and_adds_up_to_both()
     {
         // The second week, 28 July to 3 August: four days in July, three in August.
-        Assert.Equal(["2025-07-01 07-31 ForecastDemand -11", "2025-08-01 08-31 ForecastDemand -3"], Plan([], Weekly(7, 7), 2, Buckets.Month));
+        Assert.Equal(
+            ["2025-07-21 07-27 ForecastDemand -7", "2025-07-28 07-31 ForecastDemand -4", "2025-08-01 08-03 ForecastDemand -3"],
+            Plan([], Weekly(7, 7), 2, Buckets.PartialWeek));
+        Assert.Equal(["2025-07-21 07-27 ForecastDemand -7", "2025-07-28 08-03 ForecastDemand -7"], Plan([], Weekly(7, 7), 2));
+        Assert.Equal(["2025-07-01 07-31 incomplete ForecastDemand -11", "2025-08-01 08-31 incomplete ForecastDemand -3"], Plan([], Weekly(7, 7), 2, Buckets.Month));
         // Weeks from Sunday: each takes six days of one forecast week and one of the next.
         Assert.Equal(
-            ["2025-07-20 07-26 ForecastDemand -6", "2025-07-27 08-02 ForecastDemand -13", "2025-08-03 08-09 ForecastDemand -2"],
+            ["2025-07-20 07-26 ForecastDemand -6", "2025-07-27 08-02 ForecastDemand -13", "2025-08-03 08-09 incomplete ForecastDemand -2"],
             Plan([], Weekly(7, 14), 2, start: DayOfWeek.Sunday));
-        Assert.Equal(7, Plan([], Weekly(7), 1, Buckets.Day).Length);
+    }
+
+    [Fact]
+    public void Every_level_comes_from_one_grouping_and_adds_up_the_same()
+    {
+        using DataFrame calendar = PlanCalendar.Of(AsOf, 6);
+        EtaRow[] etas = [Eta("1", new(2025, 7, 30), 5), Eta("2", new(2025, 8, 2), 1)];
+        using DataFrame kept = InventoryPlan.Of(etas.AsPolarsQueryable(), Weekly(7, 7, 3.5, 1, 2, 9).AsPolarsQueryable(), calendar.AsQueryable<CalendarDay>(), AsOf).ToDataFrame();
+
+        IQueryable<InventoryBucket> all = InventoryPlan.InBuckets(kept.AsQueryable<InventoryMove>(), calendar.AsQueryable<CalendarDay>());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", all.Explain());
+        List<InventoryBucket> rows = all.ToList();
+
+        Assert.Equal(Buckets.All.Order(), rows.Select(r => r.Granularity).Distinct().Order());
+        foreach (string kind in new[] { InventoryPlan.Inbound, InventoryPlan.Demand })
+            Assert.All(Buckets.All, level => Assert.Equal(
+                rows.Where(r => r.Granularity == Buckets.PartialWeek && r.StockChangeType == kind).Sum(r => r.QtyChange),
+                rows.Where(r => r.Granularity == level && r.StockChangeType == kind).Sum(r => r.QtyChange), 9));
+        // Six weeks of forecast from 21 July to 31 August, the week of 28 July cut by the month's end: seven partial weeks;
+        // the as-of's week moves nothing; two months.
+        Assert.Equal((7, 6, 2), (rows.Count(r => r.Granularity == Buckets.PartialWeek && r.StockChangeType == InventoryPlan.Demand),
+            rows.Where(r => r.Granularity == Buckets.Week).Select(r => r.BucketStart).Distinct().Count(),
+            rows.Where(r => r.Granularity == Buckets.Month).Select(r => r.BucketStart).Distinct().Count()));
     }
 
     [Fact]
@@ -105,8 +133,9 @@ public sealed class PlanningTests
         DateOnly christmas = new(2025, 12, 24);
         EtaRow[] etas = [Eta("1", new(2025, 12, 31), 1), Eta("2", new(2026, 1, 2), 2)];
 
-        Assert.Equal(["2025-12-01 12-31 ETAInbound 1", "2026-01-01 01-31 ETAInbound 2"], Plan(etas, [], 2, Buckets.Month, asOf: christmas));
+        Assert.Equal(["2025-12-01 12-31 incomplete ETAInbound 1", "2026-01-01 01-31 incomplete ETAInbound 2"], Plan(etas, [], 2, Buckets.Month, asOf: christmas));
         Assert.Equal(["2025-12-29 01-04 ETAInbound 3"], Plan(etas, [], 2, asOf: christmas));
+        Assert.Equal(["2025-12-29 12-31 ETAInbound 1", "2026-01-01 01-04 ETAInbound 2"], Plan(etas, [], 2, Buckets.PartialWeek, asOf: christmas));
     }
 }
 
@@ -158,6 +187,31 @@ public sealed class LakeMigrationTests : IDisposable
             Assert.Equal(["ITEMNUM", "Warehouse", "BucketStart", "BucketEnd", "StockChangeType", "QtyChange"], shape.Columns);
 
         Assert.Empty(LakeMigration.Run(published));
+    }
+
+    private sealed record OldDay(DateOnly Date, long Bucket, DateOnly BucketStart, DateOnly BucketEnd, string Granularity, bool Partial, bool IsBusinessDay, long Step);
+
+    [Fact]
+    public void A_calendar_kept_by_weeks_gets_its_weeks_and_months_in_place_and_keeps_its_granularity()
+    {
+        DateOnly july18 = new(2025, 7, 18);
+        PlanLake lake = new(_root);
+        using (DataFrame days = DataFrame.From<OldDay>(
+        [
+            new(july18, 0, new(2025, 7, 14), new(2025, 7, 20), Buckets.Week, true, true, 0),
+            new(new(2025, 7, 31), 2, new(2025, 7, 28), new(2025, 8, 3), Buckets.Week, false, true, 2),
+        ]))
+            lake.Write(PlanCalendar.Name, days, july18);
+
+        Assert.Equal([PlanCalendar.Name], LakeMigration.Run(lake).Select(m => m.Table));
+
+        using DataFrame migrated = lake.ReadDay(PlanCalendar.Name, july18, PlanLake.Main);
+        Assert.DoesNotContain("Partial", migrated.Columns);
+        Assert.Equal(
+            ["07-18 week 07-14 07-20 True 07-01 07-31 ", "07-31 week 07-28 08-03 False 07-01 07-31 "],
+            migrated.AsQueryable<CalendarDay>().ToList().Select(d =>
+                $"{d.Date:MM-dd} {d.Granularity} {d.WeekStart:MM-dd} {d.WeekEnd:MM-dd} {d.WeekIncomplete} {d.MonthStart:MM-dd} {d.MonthEnd:MM-dd} {d.MonthIncomplete}"));
+        Assert.Empty(LakeMigration.Run(lake));
     }
 
     private sealed record NewMove(DateOnly BucketStart, DateOnly BucketEnd, DateOnly PlanDate);

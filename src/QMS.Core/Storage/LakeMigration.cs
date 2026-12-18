@@ -22,7 +22,42 @@ public static class LakeMigration
     public const string EtaWeek = "ETA_Week";
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
-    public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) => [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake)];
+    public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) => [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake)];
+
+    /// <summary>
+    /// PLAN_CALENDAR with each day's week and month, in place on each branch, its one Partial flag split into theirs. The
+    /// days were kept by one granularity then (say week): its week (or month) is the day's bucket and takes the flag, the
+    /// other's flag stays unknown, and the weeks of other granularities are Monday's. The granularity stays as kept, so
+    /// that nothing is added up from them into another level.
+    /// </summary>
+    private static IEnumerable<LakeMigrated> CalendarWeeksAndMonths(PlanLake lake)
+    {
+        if (!lake.Has(PlanCalendar.Name)) yield break;
+        string[] columns = Columns(lake, PlanCalendar.Name);
+        if (!columns.Contains("Partial") || columns.Contains("WeekStart")) yield break;
+        string location = lake.Location(PlanCalendar.Name);
+        List<string> branches = [.. Branches(lake, PlanCalendar.Name)];
+        Iceberg.AddColumns(location,
+        [
+            new("WeekStart", DataType.Date, After: "Granularity"), new("WeekEnd", DataType.Date, After: "WeekStart"),
+            new("WeekIncomplete", DataType.Boolean, After: "WeekEnd"), new("MonthStart", DataType.Date, After: "WeekIncomplete"),
+            new("MonthEnd", DataType.Date, After: "MonthStart"), new("MonthIncomplete", DataType.Boolean, After: "MonthEnd"),
+        ]);
+        Expr week = Col("Granularity") == Lit(Buckets.Week), month = Col("Granularity") == Lit(Buckets.Month);
+        Expr weekStart = When(week).Then(Col("BucketStart")).Otherwise(PlanCalendar.WeekStartOf(Col("Date"), DayOfWeek.Monday));
+        Dictionary<string, Expr> set = new()
+        {
+            ["WeekStart"] = weekStart,
+            ["WeekEnd"] = PlanCalendar.Plus(weekStart, 6),
+            ["WeekIncomplete"] = When(week).Then(Col("Partial")).Otherwise(LitNull().Cast(DataType.Boolean)),
+            ["MonthStart"] = Col("Date").Dt.MonthStart(),
+            ["MonthEnd"] = Col("Date").Dt.MonthEnd(),
+            ["MonthIncomplete"] = When(month).Then(Col("Partial")).Otherwise(LitNull().Cast(DataType.Boolean)),
+        };
+        foreach (string branch in branches) Iceberg.Update(location, null, set, branch: branch);
+        Iceberg.DropColumns(location, ["Partial"]);
+        yield return new(PlanCalendar.Name, "each day's week and month, in place; Partial split into WeekIncomplete and MonthIncomplete");
+    }
 
     /// <summary>PO_ETA_RECOMMENDATION without ETA_Week: a bucket is found from ETA_Date by the plan's calendar.</summary>
     private static IEnumerable<LakeMigrated> DropEtaWeek(PlanLake lake)

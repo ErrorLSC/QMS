@@ -84,25 +84,19 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
 }
 
 /// <summary>
-/// [calendar]: the buckets plans are kept in (<c>bucket</c>: day, week or month) and the day a week begins on
-/// (<c>week_start</c>, monday to sunday). The statistics stay weekly; this is how their results are shown.
+/// [calendar]: the day a week begins on (<c>week_start</c>, monday to sunday). Plans are kept by partial week (a week cut
+/// at a month's end) and shown by partial week, week or month as asked; the statistics stay weekly.
 /// </summary>
-public sealed record CalendarConfig(string? Bucket, string? WeekStart)
+public sealed record CalendarConfig(string? WeekStart)
 {
     public CalendarSettings ToSettings()
     {
         CalendarSettings d = new();
-        if (Bucket is string b && !Buckets.All.Contains(b))
-            throw new InvalidDataException($"calendar.bucket is \"{b}\": {string.Join(", ", Buckets.All.Select(k => $"\"{k}\""))}.");
-        DayOfWeek start = d.WeekStart;
-        if (WeekStart is string w)
-        {
-            // By name only: Enum.TryParse takes "3" too.
-            DayOfWeek[] named = [.. Enum.GetValues<DayOfWeek>().Where(day => string.Equals(day.ToString(), w, StringComparison.OrdinalIgnoreCase))];
-            if (named.Length == 0) throw new InvalidDataException($"calendar.week_start is \"{w}\": a day of the week, \"monday\" to \"sunday\".");
-            start = named[0];
-        }
-        return d with { Bucket = Bucket ?? d.Bucket, WeekStart = start };
+        if (WeekStart is not string w) return d;
+        // By name only: Enum.TryParse takes "3" too.
+        DayOfWeek[] named = [.. Enum.GetValues<DayOfWeek>().Where(day => string.Equals(day.ToString(), w, StringComparison.OrdinalIgnoreCase))];
+        if (named.Length == 0) throw new InvalidDataException($"calendar.week_start is \"{w}\": a day of the week, \"monday\" to \"sunday\".");
+        return d with { WeekStart = named[0] };
     }
 }
 
@@ -236,8 +230,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         CalendarConfig? calendar = null;
         if (Table(root, "calendar") is TomlTable cl)
         {
-            Known(cl, "calendar.", "bucket", "week_start");
-            calendar = new(Text(cl, "bucket"), Text(cl, "week_start"));
+            Known(cl, "calendar.", "week_start");
+            calendar = new(Text(cl, "week_start"));
             calendar.ToSettings(); // checked as the file is read
         }
         int planning = forecast?.ToParams().HorizonWeeks ?? ForecastParams.DefaultHorizonWeeks;

@@ -10,6 +10,13 @@ namespace QMS.Core.Planning;
 /// <summary>A row of INVENTORY_PLAN: what is expected to come into stock (above 0) or go out of it in a bucket.</summary>
 public sealed record InventoryMove(string ITEMNUM, string Warehouse, DateOnly BucketStart, DateOnly BucketEnd, string StockChangeType, double QtyChange);
 
+/// <summary>
+/// The inventory plan in the buckets of a level (<paramref name="Granularity"/>, <see cref="InventoryPlan.InBuckets(IQueryable{InventoryMove}, IQueryable{CalendarDay})"/>): <paramref name="Incomplete"/>
+/// where the plan holds only part of the bucket (begun before the as-of, or ending past the horizon).
+/// </summary>
+public sealed record InventoryBucket(
+    string Granularity, string ITEMNUM, string Warehouse, DateOnly BucketStart, DateOnly BucketEnd, bool Incomplete, string StockChangeType, double QtyChange);
+
 /// <summary>What an inventory plan wrote: the calendar and the plan, and the ETAs after the horizon, which it leaves out.</summary>
 public sealed record InventoryPlanRun(TableReplacement Calendar, TableReplacement Plan, long EtasBeyond, DateOnly HorizonEnd, DateOnly? LastEta);
 
@@ -28,8 +35,8 @@ public static class InventoryPlan
     /// of nothing is left out, and so is an ETA after the calendar's end (the horizon's).
     /// </summary>
     /// <remarks>
-    /// With weekly buckets that begin on Monday, a bucket is a week of the forecast and takes its quantity whole; other
-    /// buckets take a week's quantity by the share of its days they hold (a week across two months, half and half by days).
+    /// The buckets are the calendar's partial weeks. A partial week that is a whole Monday week takes its forecast week's
+    /// quantity whole; others take a week's quantity by the share of its days they hold (a week across two months, by days).
     /// </remarks>
     public static IQueryable<InventoryMove> Of(IQueryable<EtaRow> etas, IQueryable<ForecastWeek> forecast, IQueryable<CalendarDay> calendar, DateOnly asOf)
     {
@@ -59,6 +66,72 @@ public static class InventoryPlan
             orderby g.Key.ITEMNUM, g.Key.Warehouse, g.Key.BucketStart, g.Key.Kind
             select new InventoryMove(g.Key.ITEMNUM, g.Key.Warehouse, g.Key.BucketStart, g.Key.BucketEnd, g.Key.Kind, total);
     }
+
+    /// <summary>
+    /// The plan kept by partial week (<paramref name="plan"/>, of <paramref name="calendar"/>'s day) in the buckets of
+    /// every level at once (<see cref="Buckets.All"/>, as <see cref="InventoryBucket.Granularity"/>): each partial week's
+    /// movements added into its week's and its month's by one grouping of several sets (GROUPING SETS), each bucket marked
+    /// where the calendar holds only some of its days.
+    /// </summary>
+    public static IQueryable<InventoryBucket> InBuckets(IQueryable<InventoryMove> plan, IQueryable<CalendarDay> calendar)
+    {
+        // Each level's buckets, with whether the calendar holds all their days: one grouping of three sets.
+        var spans = calendar
+            // Nullable keys: a key outside a set's level is null in its groups.
+            .GroupBy(d => new
+            {
+                BucketStart = (DateOnly?)d.BucketStart, BucketEnd = (DateOnly?)d.BucketEnd, WeekStart = (DateOnly?)d.WeekStart, WeekEnd = (DateOnly?)d.WeekEnd,
+                MonthStart = (DateOnly?)d.MonthStart, MonthEnd = (DateOnly?)d.MonthEnd,
+            }, d => d.Date)
+            .GroupingSets(k => new { k.BucketStart, k.BucketEnd }, k => new { k.WeekStart, k.WeekEnd }, k => new { k.MonthStart, k.MonthEnd })
+            .Select(g => new
+            {
+                Granularity = g.Key.BucketStart != null ? Buckets.PartialWeek : g.Key.WeekStart != null ? Buckets.Week : Buckets.Month,
+                Start = g.Key.BucketStart ?? g.Key.WeekStart ?? g.Key.MonthStart,
+                End = g.Key.BucketEnd ?? g.Key.WeekEnd ?? g.Key.MonthEnd,
+                First = g.Min(),
+                Last = g.Max(),
+            });
+        var kept = calendar.Select(d => new { d.BucketStart, d.WeekStart, d.MonthStart }).Distinct();
+
+        // The movements of each partial week into the three levels: one grouping of three sets again.
+        var added =
+            (from m in plan
+             join k in kept on m.BucketStart equals k.BucketStart
+             select new { m.ITEMNUM, m.Warehouse, m.StockChangeType, m.QtyChange, k.BucketStart, k.WeekStart, k.MonthStart })
+            .GroupBy(x => new
+            {
+                x.ITEMNUM, x.Warehouse, x.StockChangeType, BucketStart = (DateOnly?)x.BucketStart, WeekStart = (DateOnly?)x.WeekStart,
+                MonthStart = (DateOnly?)x.MonthStart,
+            }, x => x.QtyChange)
+            .GroupingSets(
+                k => new { k.ITEMNUM, k.Warehouse, k.StockChangeType, k.BucketStart },
+                k => new { k.ITEMNUM, k.Warehouse, k.StockChangeType, k.WeekStart },
+                k => new { k.ITEMNUM, k.Warehouse, k.StockChangeType, k.MonthStart })
+            .Select(g => new
+            {
+                g.Key.ITEMNUM,
+                g.Key.Warehouse,
+                g.Key.StockChangeType,
+                Granularity = g.Key.BucketStart != null ? Buckets.PartialWeek : g.Key.WeekStart != null ? Buckets.Week : Buckets.Month,
+                Start = g.Key.BucketStart ?? g.Key.WeekStart ?? g.Key.MonthStart,
+                Quantity = g.Sum(),
+            });
+
+        return
+            from a in added
+            join s in spans on new { a.Granularity, a.Start } equals new { s.Granularity, s.Start }
+            orderby a.Granularity, a.ITEMNUM, a.Warehouse, a.Start, a.StockChangeType
+            select new InventoryBucket(
+                s.Granularity, a.ITEMNUM, a.Warehouse, s.Start!.Value, s.End!.Value, s.First > s.Start || s.Last < s.End, a.StockChangeType, a.Quantity);
+    }
+
+    /// <summary>The plan kept by partial week in the buckets of one <paramref name="bucket"/> level (see <see cref="InBuckets(IQueryable{InventoryMove}, IQueryable{CalendarDay})"/>).</summary>
+    /// <exception cref="ArgumentException">The bucket is not one of <see cref="Buckets.All"/>.</exception>
+    public static IQueryable<InventoryBucket> InBuckets(IQueryable<InventoryMove> plan, IQueryable<CalendarDay> calendar, string bucket) =>
+        Buckets.All.Contains(bucket)
+            ? InBuckets(plan, calendar).Where(b => b.Granularity == bucket)
+            : throw new ArgumentException($"There is no bucket {bucket}: {string.Join(", ", Buckets.All)}.", nameof(bucket));
 
     /// <summary>
     /// Makes the plan's calendar as of <paramref name="asOf"/> over the planning horizon, and the movements from

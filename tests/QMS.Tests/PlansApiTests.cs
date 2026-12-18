@@ -6,6 +6,9 @@ using Apache.Arrow.Types;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Polars.CSharp;
 using QMS.Core.Demand;
+using QMS.Core.Planning;
+using QMS.Core.Eta;
+using Polars.CSharp.Linq;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -137,5 +140,51 @@ public sealed class PlansApiTests : IDisposable
 
         Assert.Equal(0, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders")).Sum(b => b.Length));
         Assert.Equal(1, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders?ref=draft")).Sum(b => b.Length));
+    }
+
+    private void Inventory(DateOnly day)
+    {
+        using DataFrame calendar = PlanCalendar.Of(day, 3);
+        ForecastWeek[] forecast = [.. Enumerable.Range(1, 3).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, 7))];
+        using DataFrame moves = InventoryPlan.Of(System.Array.Empty<EtaRow>().AsPolarsQueryable(), forecast.AsPolarsQueryable(), calendar.AsQueryable<CalendarDay>(), day).ToDataFrame();
+        PlanLake lake = new(_root);
+        lake.Write(PlanCalendar.Name, calendar, day);
+        lake.Write(InventoryPlan.Name, moves, day);
+    }
+
+    private sealed record Shown(string Granularity, DateOnly BucketStart, DateOnly BucketEnd, bool Incomplete, double QtyChange);
+
+    [Fact]
+    public async Task The_inventory_plan_is_shown_by_the_bucket_asked()
+    {
+        Inventory(Friday);
+        HttpClient client = _factory.CreateClient();
+
+        async Task<string[]> Show(string bucket)
+        {
+            HttpResponseMessage response = await client.GetAsync($"/api/plans/inventory_plan?day=2025-07-18&bucket={bucket}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using DataFrame rows = DataFrame.ReadIpcStream(await response.Content.ReadAsByteArrayAsync());
+            return [.. rows.AsQueryable<Shown>().ToList().Select(r => FormattableString.Invariant($"{r.BucketStart:MM-dd} {r.BucketEnd:MM-dd} {r.Incomplete} {r.QtyChange}"))];
+        }
+
+        // Three weeks from 21 July, the second cut by July's end.
+        Assert.Equal(["07-21 07-27 False -7", "07-28 07-31 False -4", "08-01 08-03 False -3", "08-04 08-10 False -7"], await Show("partial-week"));
+        Assert.Equal(["07-21 07-27 False -7", "07-28 08-03 False -7", "08-04 08-10 False -7"], await Show("week"));
+        Assert.Equal(["07-01 07-31 True -11", "08-01 08-31 True -10"], await Show("month"));
+    }
+
+    [Theory]
+    [InlineData("/api/plans/inventory_plan?day=2025-07-18&bucket=quarter", HttpStatusCode.BadRequest)]
+    [InlineData("/api/plans/inventory_plan?bucket=week", HttpStatusCode.BadRequest)]
+    [InlineData("/api/plans/smart_mrp_orders?day=2025-07-18&bucket=week", HttpStatusCode.BadRequest)]
+    [InlineData("/api/plans/inventory_plan?day=2025-07-11&bucket=week", HttpStatusCode.Conflict)] // a day without a calendar
+    public async Task A_bucket_is_asked_of_one_days_inventory_plan(string url, HttpStatusCode status)
+    {
+        Inventory(Friday);
+        using (DataFrame none = DataFrame.From<InventoryMove>([new("a", "1", new(2025, 7, 7), new(2025, 7, 13), InventoryPlan.Inbound, 1)]))
+            new PlanLake(_root).Write(InventoryPlan.Name, none, new(2025, 7, 11));
+
+        Assert.Equal(status, (await _factory.CreateClient().GetAsync(url)).StatusCode);
     }
 }

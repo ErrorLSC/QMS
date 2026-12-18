@@ -19,7 +19,7 @@ What using Polars.NET here has turned up is listed in [docs/polars-net-findings.
 - **SmartMRP.** What to order now, from which vendor, by sea or by air: planned by the sea's lead time, flying only what would fall short before the sea arrives.
 - **Container consolidation.** The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding.
 - **Backtest and simulations.** The chain run again at past cuts against the demand that followed, to compare forecast methods (an ML.NET model among them, fed through `Polars.NET.ML`) and safety-stock policies; shipping and consolidation policies played again week by week.
-- **Inventory plan.** The ETAs coming in and the forecast going out over the planning horizon (26 weeks by default), in the buckets of a plan calendar: days, weeks (beginning on any day) or calendar months. The statistics stay weekly; a week is shared by the buckets its days fall in, and a bucket the plan holds only part of (begun before the as-of, or cut by the horizon) is marked partial.
+- **Inventory plan.** The ETAs coming in and the forecast going out over the planning horizon (26 weeks by default), kept by partial week (a week, beginning on any day, cut where a calendar month ends) so that weeks and months both add up from it. The statistics stay weekly; a week is shared by the buckets its days fall in, and a week or month the plan holds only part of (begun before the as-of, or cut by the horizon) is marked incomplete.
 - **Plans and decisions.** Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. Planners approve, change or reject published order lines, each change with a reason, in an append-only SQLite log.
 
 ## Running it
