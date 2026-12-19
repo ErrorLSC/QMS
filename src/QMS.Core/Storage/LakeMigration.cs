@@ -26,7 +26,7 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake)];
 
     /// <summary>
     /// CONSOLIDATION_ORDERS with OrderWeek, last: a line was ordered the week it shipped then, the vendor's days to have it
@@ -39,6 +39,15 @@ public static class LakeMigration
         Iceberg.AddColumns(lake.Location(Consolidation.Name), [new(orderWeek, DataType.Int64)]);
         UpdateBranches(lake, Consolidation.Name, new Dictionary<string, Expr> { [orderWeek] = Col(nameof(ConsolidationLine.ShipWeek)) });
         yield return new(Consolidation.Name, $"added {orderWeek} (the week shipped, for the days kept before)");
+    }
+
+    /// <summary>CONSOLIDATION_OPEN_PO with what its lines take up and the last week they sail in time, last; the rows kept before have neither.</summary>
+    private static IEnumerable<LakeMigrated> OpenCargoVolume(PlanLake lake)
+    {
+        const string litres = nameof(OpenCargoLine.Litres), inTime = nameof(OpenCargoLine.InTimeWeek);
+        if (!lake.Has(Consolidation.OpenName) || Columns(lake, Consolidation.OpenName).Contains(litres)) yield break;
+        Iceberg.AddColumns(lake.Location(Consolidation.OpenName), [new(litres, DataType.Float64), new(inTime, DataType.Int64)]);
+        yield return new(Consolidation.OpenName, $"added {litres} and {inTime} (empty for the days kept before)");
     }
 
     /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>

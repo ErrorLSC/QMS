@@ -103,7 +103,7 @@ public static class ProposedOrders
     }
 
     /// <summary>The kilograms from which the last of <paramref name="boxes"/> costs less than sending what is in it by LCL.</summary>
-    private static double? BoxFrom(Lane lane, long? boxes) =>
+    public static double? BoxFrom(Lane lane, long? boxes) =>
         boxes is long n && n > 0 && lane.LclPerTon > 0 ? (n - 1) * lane.BoxKg + Math.Max(lane.BoxPrice - lane.LclBase, 0) / lane.LclPerTon * 1000 : null;
 
     private static string Why(ConsolidationPlan plan, ConsolidationLine line, long due, List<ConsolidationLine> early)

@@ -33,13 +33,14 @@ public sealed record OpenCargo(
 /// <see cref="Consolidation.Stuck"/>: overdue so long that it is not counted on, to ask the vendor about. The week's boxes,
 /// kilograms and freight are its vendor's, as in <see cref="ConsolidationLine"/>.
 /// </summary>
+/// <param name="InTimeWeek">The last week it can sail and meet the first demand pegged to it, the as-of's 0 (negative: past); null where none waits for it.</param>
 public sealed record OpenCargoLine(
     string PONUM, string POLINE, string ITEMNUM, string Warehouse, string VendorCode, double Quantity, double Kg, double Value, DateOnly POEntryDate,
     DateOnly ReadyDate, DateOnly? NeededBy, string State, long? ShipWeek, DateOnly? ShipWeekStart, long? WeekBoxes, double? WeekKg, double? WeekFreight,
-    DateOnly CalcDate);
+    DateOnly CalcDate, double? Litres = null, long? InTimeWeek = null);
 
-/// <summary>The new lines and the open PO lines of a consolidation.</summary>
-public sealed record ConsolidationPlan(List<ConsolidationLine> Lines, List<OpenCargoLine> Open);
+/// <summary>The new lines and the open PO lines of a consolidation, and the charges its vendors' sailings were planned by.</summary>
+public sealed record ConsolidationPlan(List<ConsolidationLine> Lines, List<OpenCargoLine> Open, List<LaneRow> Lanes);
 
 /// <summary>
 /// A row of CONSOLIDATION_ORDERS: a sea-only PO line MRP orders now or would order in a coming week (<paramref name="DueWeek"/>),
@@ -150,6 +151,9 @@ public static class Consolidation
         // The last line due is ready some weeks after the horizon.
         int sailings = settings.Horizon + (items.Count == 0 ? 0 : items.Max(p => p.ReadyWeeks));
         bool IsStuck(OpenCargo o) => asOf.DayNumber - o.Ready.DayNumber > settings.StuckDays;
+        // Not past the last sailing that brings it in time; without days at sea, nobody knows which that is: when it is ready.
+        int? InTime(OpenCargo o) => o.NeededBy is not DateOnly need ? null
+            : o.SeaDays is double days ? WeekOf(need.AddDays(-(int)Math.Ceiling(days)), asOf) : Math.Max(WeekOf(o.Ready, asOf), 0);
         List<ConsolidationLine> rows = [];
         List<OpenCargoLine> loads = [];
 
@@ -165,9 +169,7 @@ public static class Consolidation
                 .. ordered.Select(o =>
                 {
                     int ready = Math.Max(WeekOf(o.Ready, asOf), 0);
-                    // Not past the last sailing that brings it in time; without days at sea, nobody knows which that is.
-                    int inTime = o.NeededBy is not DateOnly need ? int.MaxValue
-                        : o.SeaDays is double days ? WeekOf(need.AddDays(-(int)Math.Ceiling(days)), asOf) : ready;
+                    int inTime = InTime(o) ?? int.MaxValue;
                     return new CargoLine($"{o.PONUM}|{o.POLINE}", o.Kg, o.Litres, o.Value, Math.Max(Math.Min(ready + settings.MaxWait, inTime), ready), ready, Ordered: true);
                 }),
             ];
@@ -192,11 +194,17 @@ public static class Consolidation
         loads.AddRange(open.Where(o => !IsStuck(o) && WeekOf(o.Ready, asOf) >= sailings).Select(o => Row(o, NotReady, null, null)));
         return new(
             [.. rows.OrderBy(r => r.VendorCode).ThenBy(r => r.OrderWeek).ThenBy(r => r.Warehouse).ThenBy(r => r.ITEMNUM).ThenBy(r => r.DueWeek)],
-            [.. loads.OrderBy(r => r.VendorCode).ThenBy(r => r.ShipWeek ?? long.MaxValue).ThenBy(r => r.PONUM, StringComparer.Ordinal).ThenBy(r => r.POLINE, StringComparer.Ordinal)]);
+            [.. loads.OrderBy(r => r.VendorCode).ThenBy(r => r.ShipWeek ?? long.MaxValue).ThenBy(r => r.PONUM, StringComparer.Ordinal).ThenBy(r => r.POLINE, StringComparer.Ordinal)],
+            [
+                .. from v in rows.Select(r => r.VendorCode).Union(loads.Select(l => l.VendorCode)).Order(StringComparer.Ordinal)
+                   where lanes.ContainsKey(v)
+                   let l = lanes[v]
+                   select new LaneRow(v, l.LclBase, l.LclPerTon, l.BoxPrice, l.BoxKg, l.BoxLitres, l.Domestic, asOf),
+            ]);
 
         OpenCargoLine Row(OpenCargo o, string state, int? ship, ShipWeek? week) => new(
             o.PONUM, o.POLINE, o.ITEMNUM, o.Warehouse, o.VendorCode, o.Quantity, o.Kg, o.Value, o.Ordered, o.Ready, o.NeededBy, state, ship,
-            ship is int s ? monday.AddDays(7 * s) : null, week?.Boxes, week?.Kg, week?.Freight, asOf);
+            ship is int s ? monday.AddDays(7 * s) : null, week?.Boxes, week?.Kg, week?.Freight, asOf, o.Litres, InTime(o));
     }
 }
 
@@ -218,13 +226,13 @@ public static class ConsolidationTable
     /// and what they are pegged to; the rows put in place of both tables', and what is
     /// ordered now in place of SmartMRP's lines by sea in the orders proposed (<see cref="ProposedOrders"/>).
     /// </summary>
-    public static (TableReplacement Replaced, TableReplacement Open, TableReplacement Proposed, ConsolidationPlan Plan) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
+    public static (TableReplacement Replaced, TableReplacement Open, TableReplacement Proposed, TableReplacement Lanes, ConsolidationPlan Plan) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
     {
         ConsolidationSettings s = settings ?? new();
         int planning = (s.Forecast ?? new()).HorizonWeeks;
         if (s.Horizon > planning)
             throw new ArgumentException($"Consolidation looks {s.Horizon} weeks ahead, past the planning horizon of {planning} weeks ([forecast] horizon_weeks).", nameof(settings));
-        TableReplacement? replaced = null, loaded = null, proposed = null;
+        TableReplacement? replaced = null, loaded = null, proposed = null, charged = null;
         ConsolidationPlan? result = null;
         store.Step(() =>
         {
@@ -288,6 +296,8 @@ public static class ConsolidationTable
             using DataFrame frame = DataFrame.From<ConsolidationLine>(result.Lines), loads = DataFrame.From<OpenCargoLine>(result.Open);
             replaced = store.Replace(Consolidation.Name, frame, new(Key));
             loaded = store.Replace(Consolidation.OpenName, loads, new(OpenKey));
+            using DataFrame charges = DataFrame.From<LaneRow>(result.Lanes);
+            charged = store.Replace(Loading.Lanes, charges, new(Loading.LaneKey));
 
             IQueryable<SmartOrder> mrp = source.Table(MrpTable.Name).AsQueryable<SmartOrder>();
             using DataFrame theirs = ProposedOrders.FromMrp(mrp, ProposedOrders.Items(result, asOf).AsPolarsQueryable()).ToDataFrame();
@@ -295,7 +305,7 @@ public static class ConsolidationTable
             using DataFrame proposals = DataFrame.Concat([theirs, ours]);
             proposed = store.Replace(ProposedOrders.Name, proposals, new(ProposedOrders.Key));
         });
-        return (replaced!, loaded!, proposed!, result!);
+        return (replaced!, loaded!, proposed!, charged!, result!);
     }
 
     /// <summary>

@@ -160,4 +160,33 @@ public sealed class ConsolidationTests
         Assert.Contains("not for want of stock; to sail the week of 2025-07-14: ", line.Why);
         Assert.Contains("with 2.0 t on order already, 1 box, ", line.Why);
     }
+
+    [Fact]
+    public void The_sailings_loaded_as_planned_cost_what_the_plan_says_and_loaded_otherwise_what_that_costs()
+    {
+        // 2 t ready now and 1 t overdue too long to count on; 1 t of a new item is due a week.
+        ConsolidationPlan plan = Consolidation.Plan(
+            [Item("a", 40, 10, 10)], [Open("1", 2_000, 0, needed: 1), Open("stuck", 1_000, 0, late: 32)], Lanes, AsOf, new ConsolidationSettings());
+        List<LoadLine> cargo = Loading.Of(plan.Lines, plan.Open, AsOf);
+        Lane lane = Assert.Single(plan.Lanes).ToLane();
+        Assert.Equal(Lanes["v"], lane);
+
+        List<Sailing> planned = Loading.Sailings(cargo, l => l.Planned, lane, AsOf);
+        Assert.Equal(
+            plan.Lines.Select(l => (l.ShipWeekStart, l.WeekBoxes, l.WeekKg, l.WeekFreight)).Concat(plan.Open.Where(o => o.ShipWeek != null).Select(o => (o.ShipWeekStart!.Value, o.WeekBoxes, o.WeekKg, o.WeekFreight)))
+                .Distinct().Order(),
+            planned.Select(s => (s.Start, (long?)s.Boxes, (double?)s.Kg, (double?)s.Freight)));
+
+        LoadLine first = cargo.Single(l => l.POLINE == "1"), stuck = cargo.Single(l => l.POLINE == "stuck");
+        Assert.Equal((0, 1, 0), (first.Ready, first.InTime, first.Planned));
+        Assert.Equal((null, (int?)null), (stuck.Planned, stuck.InTime)); // nothing waits for it
+        Assert.All(cargo.Where(l => l.PONUM == null), l => Assert.True(l.Planned <= l.InTime));
+
+        // The vendor has the overdue one after all: a ton in a box that is paid for already costs nothing.
+        Sailing with = Loading.Sailings([first, stuck], l => 0, lane, AsOf).Single(), without = Loading.Sailings([first, stuck], l => l.Planned, lane, AsOf).Single();
+        Assert.Equal((1, 3_000L, 135_000.0, 0L), (with.Boxes, with.Kg, with.Freight, with.LclKg));
+        Assert.Equal((0, 2_000L, 127_000.0, 2_000L), (without.Boxes, without.Kg, without.Freight, without.LclKg)); // below 2.2 t, LCL
+        Assert.Equal(3.0 / 18, with.Fill, 6);
+        Assert.Empty(Loading.Sailings([first], _ => null, lane, AsOf));
+    }
 }

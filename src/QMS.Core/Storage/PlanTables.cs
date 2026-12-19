@@ -31,6 +31,7 @@ public static class PlanTables
         new(Flights.Name, Flights.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
         new(Consolidation.OpenName, ConsolidationTable.OpenKey),
+        new(Loading.Lanes, Loading.LaneKey),
         new(ProposedOrders.Name, ProposedOrders.Key),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),

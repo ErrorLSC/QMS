@@ -96,9 +96,9 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
-            TableReplacement replaced, open, proposed;
+            TableReplacement replaced, open, proposed, lanes;
             ConsolidationPlan plan;
-            try { (replaced, open, proposed, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
+            try { (replaced, open, proposed, lanes, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
             catch (ArgumentException e)
             {
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
@@ -106,7 +106,7 @@ internal static class ChainCommands
             }
             ShowShipments(plan);
             Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
-                Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
+                Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
             Finish(store);
             return 0;
         });
@@ -140,9 +140,9 @@ internal static class ChainCommands
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
         new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS), with the PO lines not shipped yet (CONSOLIDATION_OPEN_PO).", (db, asOf, config) =>
         {
-            var (replaced, open, proposed, _) = ConsolidationTable.Update(db, asOf, settings);
+            var (replaced, open, proposed, lanes, _) = ConsolidationTable.Update(db, asOf, settings);
             return [Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
-                Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")];
+                Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")];
         });
 
     private static Command Run()

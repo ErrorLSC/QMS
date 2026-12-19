@@ -175,6 +175,22 @@ public sealed class LakeMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Open_cargo_kept_before_has_no_volume()
+    {
+        PlanLake lake = new(_root);
+        DateOnly day = new(2025, 7, 18);
+        using (DataFrame rows = DataFrame.From<QMS.Core.Fcl.OpenCargoLine>([new("PO", "1", "a", "1", "v", 5, 100, 10, day, day, null, "Load", 0, day, 0, 100, 10, day)]))
+        using (DataFrame before = rows.Drop("Litres", "InTimeWeek"))
+            lake.Write(QMS.Core.Fcl.Consolidation.OpenName, before, day);
+
+        Assert.Equal([QMS.Core.Fcl.Consolidation.OpenName], LakeMigration.Run(lake).Select(m => m.Table));
+        using DataFrame kept = lake.ReadDay(QMS.Core.Fcl.Consolidation.OpenName, day, PlanLake.Main);
+        QMS.Core.Fcl.OpenCargoLine line = Assert.Single(kept.AsQueryable<QMS.Core.Fcl.OpenCargoLine>().ToList());
+        Assert.Equal((100.0, null, null), (line.Kg, line.Litres, line.InTimeWeek));
+        Assert.Empty(LakeMigration.Run(lake));
+    }
+
+    [Fact]
     public void An_earlier_lake_gets_the_inventory_plan_and_loses_the_eta_week_in_place()
     {
         DateOnly july11 = new(2025, 7, 11), july18 = new(2025, 7, 18);

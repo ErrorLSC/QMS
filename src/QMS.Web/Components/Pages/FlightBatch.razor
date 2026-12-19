@@ -43,9 +43,6 @@
 </aside>
 
 @code {
-    /// <summary>What a mail link may hold: some programs cut it at about two thousand characters.</summary>
-    private const int LinkLimit = 1_900;
-
     [Parameter, EditorRequired] public List<FlightCase> Flights { get; set; } = [];
     [Parameter, EditorRequired] public List<Approver> Approvers { get; set; } = [];
     [Parameter] public bool Busy { get; set; }
@@ -59,7 +56,7 @@
 
     private long Together => FlightLetter.Together(Flights);
     private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _approver && a.AmountLimit >= Together);
-    private bool Long => Who != null && FlightLetter.Mail(Who.Email, FlightLetter.Subject(Flights), _body).Length > LinkLimit;
+    private bool Long => Who != null && FlightLetter.Mail(Who.Email, FlightLetter.Subject(Flights), _body).Length > FlightLetter.LinkLimit;
 
     protected override void OnParametersSet()
     {

@@ -40,6 +40,9 @@ public sealed record OrderBook(DateOnly Day, long Version, DataFrame Frame, Held
 /// <summary>A flight the rule stops, as it stands, and who waits without it.</summary>
 public sealed record FlightCase(FlightRow Row, Waiting Waiting);
 
+/// <summary>A day's cargo for the sailings, the charges of its vendors, and the items' descriptions.</summary>
+public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, Lane> Lanes, IReadOnlyDictionary<string, string?> Names);
+
 /// <summary>What is wrong with an item, and why, in the planners' words.</summary>
 public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQty, IReadOnlyList<IssueCause> Causes);
 
@@ -55,6 +58,8 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// </summary>
 public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals)
 {
+    private sealed record Name(string ITEMNUM, string? IDESC);
+
     private sealed record Line(
         string ITEMNUM, string? ITEMDESC, string Warehouse, string VendorCode, string TransportMode, string Source, string Plan, long OrderQty, long? DueQty,
         long? EarlyQty, DateOnly? NeedDate, DateOnly ArrivalDate, string InTime, long LeadDays, long MOQ, string DemandType, string ActivityLevel,
@@ -138,6 +143,18 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     {
         if (refusal == null) Changed?.Invoke(day);
         return refusal;
+    }
+
+    /// <summary>The day's sailings to load; null where its plan kept none, or was kept before it kept their charges.</summary>
+    public LoadingBook? Loading(DateOnly day)
+    {
+        using DataFrame? lanes = Published(Core.Fcl.Loading.Lanes, day), lines = Published(Consolidation.Name, day), open = Published(Consolidation.OpenName, day);
+        if (lanes == null || lanes.IsEmpty) return null;
+        List<LoadLine> cargo = Core.Fcl.Loading.Of(lines?.AsQueryable<ConsolidationLine>().ToList() ?? [], open?.AsQueryable<OpenCargoLine>().ToList() ?? [], day);
+        string[] items = [.. cargo.Select(l => l.ITEMNUM).Distinct()];
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC");
+        return new(day, cargo, lanes.AsQueryable<LaneRow>().ToList().ToDictionary(l => l.VendorCode, l => l.ToLane()),
+            masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC));
     }
 
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>

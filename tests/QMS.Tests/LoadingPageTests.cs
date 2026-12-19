@@ -1,0 +1,93 @@
+using Bunit;
+using Microsoft.Data.Sqlite;
+using Polars.CSharp;
+using QMS.Core.Demand;
+using QMS.Core.Fcl;
+using QMS.Core.Storage;
+using QMS.Web.Components.Pages;
+
+namespace QMS.Tests;
+
+/// <summary>The loading page: the plan's sailings, a line moved, and the instruction that follows.</summary>
+public sealed class LoadingPageTests : IDisposable
+{
+    private sealed record Master(string ITEMNUM, string IDESC);
+
+    private static readonly DateOnly Friday = new(2025, 7, 18), Monday = new(2025, 7, 14);
+
+    // A box at 100,000 pays from 2.2 t of LCL at 40,000 a ton and 12,000 a shipment; 35,000 a shipment to clear it.
+    private static readonly Lane Lane = new(12_000, 40_000, 100_000, Domestic: 35_000);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"qms-loading-{Guid.NewGuid():N}");
+    private readonly BunitContext _page = new();
+    private PlanLake Lake => new(Path.Combine(_root, "lake"));
+
+    public LoadingPageTests()
+    {
+        Directory.CreateDirectory(_root);
+        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
+        _page.JSInterop.Mode = JSRuntimeMode.Loose;
+        using DataFrame masters = DataFrame.From<Master>([new("rod", "LONG ROD"), new("bit", "BUTTON BIT")]);
+        Lake.Seed("IIM", masters, byDay: false);
+        using DataFrame mrp = DataFrame.From<Master>([new("rod", "x")]); // gives the days there are
+        Lake.Write(MrpTable.Name, mrp, Friday);
+    }
+
+    public void Dispose()
+    {
+        _page.Dispose();
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    /// <summary>1 t to load now, needed by the sailing of next week; 1 t held for week 2, 5 t there ready then; 1 t long overdue.</summary>
+    private void Publish()
+    {
+        static OpenCargo Open(string line, string item, double kg, int ready, int? needed = null, int late = 0) => new(
+            "PO", line, item, "5", "v", kg / 100, kg, kg / 2, kg * 200, Friday.AddDays(-90), Monday.AddDays(7 * ready - late), needed is int n ? Monday.AddDays(7 * n + 21) : null, 21);
+        ConsolidationPlan plan = Consolidation.Plan(
+            [], [Open("1", "rod", 1_000, 0, needed: 0), Open("2", "bit", 1_000, 0), Open("3", "rod", 5_000, 2), Open("4", "bit", 1_000, 0, late: 40)],
+            new Dictionary<string, Lane> { ["v"] = Lane }, Friday, new ConsolidationSettings());
+        using DataFrame open = DataFrame.From<OpenCargoLine>(plan.Open), lanes = DataFrame.From<LaneRow>(plan.Lanes);
+        Lake.Write(Consolidation.OpenName, open, Friday);
+        Lake.Write(Loading.Lanes, lanes, Friday);
+    }
+
+    [Fact]
+    public void A_line_moved_is_charged_and_the_instruction_follows()
+    {
+        Publish();
+        IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
+        page.WaitForElement(".sailing");
+        string[] Sailings() => [.. page.FindAll(".sailing").Select(s => $"{s.Children[0].TextContent} {s.Children[1].TextContent} {s.Children[4].TextContent}")];
+        // 1 t LCL: 12,000 + 40,000 + 35,000; 6 t in a box: 100,000 + 35,000.
+        Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 box ¥135,000"], Sailings());
+        string letter = page.Find("textarea").GetAttribute("value")!;
+        Assert.Contains("Please load for the sailing in the week of 2025-07-14, by LCL:\n- PO PO line 1: rod LONG ROD, 10 pcs, 1000 kg\nTogether 1,000 kg, packed.", letter);
+        Assert.Contains("Please keep these for a later one:\n- PO PO line 2: bit BUTTON BIT, 10 pcs, 1000 kg, for the week of 2025-07-28", letter);
+        Assert.Contains("should have been ready long ago. When can they go?\n- PO PO line 4:", letter);
+        Assert.Contains("A box is cheaper from 2.2 t", page.Markup);
+
+        // Into the box of week 2: a shipment saved, but too late for what waits for it.
+        page.Find("select[aria-label='Week rod PO sails']").Change("2");
+        Assert.Equal(["Week of 07-28 1 box ¥135,000"], Sailings());
+        Assert.Contains("−¥87,000 against the plan", page.Markup);
+        Assert.Contains("too late for its demand", page.Markup);
+
+        // The vendor has the overdue one after all.
+        page.FindAll("button").Single(b => b.TextContent == "Back to the plan").Click();
+        page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0");
+        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 box ¥135,000"], Sailings());
+        Assert.Contains("+¥40,000 against the plan", page.Markup);
+        letter = page.Find("textarea").GetAttribute("value")!;
+        Assert.Contains("- PO PO line 4: bit", letter);
+        Assert.DoesNotContain("long ago", letter);
+    }
+
+    [Fact]
+    public void A_plan_without_the_charges_says_so()
+    {
+        IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
+        page.WaitForAssertion(() => Assert.Contains("keeps no sailings to load", page.Markup));
+    }
+}

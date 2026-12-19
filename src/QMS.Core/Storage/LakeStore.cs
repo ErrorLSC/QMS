@@ -37,6 +37,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),
         [Consolidation.Name] = () => DataFrame.From<ConsolidationLine>([]),
         [Consolidation.OpenName] = () => DataFrame.From<OpenCargoLine>([]),
+        [Loading.Lanes] = () => DataFrame.From<LaneRow>([]),
         [Flights.Name] = () => DataFrame.From<BlockedFlight>([]),
         [ProposedOrders.Name] = () => DataFrame.From<ProposedOrder>([]),
         [PlanCalendar.Name] = () => DataFrame.From<CalendarDay>([]),
