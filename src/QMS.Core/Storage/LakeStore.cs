@@ -122,10 +122,16 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];
 
     /// <summary>
-    /// The route priorities of the run: those fed in from outside (the lake's <see cref="QMS.Core.Route.RoutePriorities.Table"/>,
-    /// imported as the warehouse's tables are) and the planners' (<see cref="Planners"/>).
+    /// The route priorities of the run: the manual ones (<see cref="Manual"/>), those fed in from outside (the lake's
+    /// <see cref="QMS.Core.Route.RoutePriorities.Table"/>, imported as the warehouse's tables are) and the planners' (<see cref="Planners"/>).
     /// </summary>
-    public IReadOnlyList<QMS.Core.Route.RoutePriority> Priorities => [.. External(), .. Planners];
+    public IReadOnlyList<QMS.Core.Route.RoutePriority> Priorities => [.. Manual, .. External(), .. Planners];
+
+    /// <summary>
+    /// The manual route priorities, before all others: a scenario's own, and those published scenarios left valid on the
+    /// run's day (<see cref="QMS.Core.Route.RoutePriorities.Manual"/>); none by default.
+    /// </summary>
+    public IReadOnlyList<QMS.Core.Route.RoutePriority> Manual { get; init; } = [];
 
     private IEnumerable<QMS.Core.Route.RoutePriority> External()
     {

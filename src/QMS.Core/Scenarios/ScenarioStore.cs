@@ -313,6 +313,89 @@ public sealed class ScenarioStore
         command.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Sets a route priority in the scenario (again: the new one), of the routes a match names (a key left empty matches
+    /// any): in its run it comes before every other (the manual tier). The scenario goes back to draft.
+    /// </summary>
+    /// <exception cref="ArgumentException">The match names nothing, or the priority is below 1.</exception>
+    public void SetPriority(long scenario, string? item, string? warehouse, string? vendor, string? mode, long priority, string? note, string setBy)
+    {
+        if (new[] { item, warehouse, vendor, mode }.All(string.IsNullOrWhiteSpace)) throw new ArgumentException("A priority names the routes it is of: an item, a warehouse, a vendor or a mode.");
+        if (priority < 1) throw new ArgumentException($"Priorities count from 1 (first), not {priority}.", nameof(priority));
+        if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("A priority is set by someone.", nameof(setBy));
+        Open(scenario);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        RemovePriority(connection, transaction, scenario, item, warehouse, vendor, mode);
+        using (SqliteCommand insert = connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO scenario_priority (scenario_id, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by, set_at)
+                VALUES ($id, $item, $warehouse, $vendor, $mode, $priority, $note, $by, $at)
+                """;
+            insert.Parameters.AddWithValue("$id", scenario);
+            MatchOf(insert.Parameters, item, warehouse, vendor, mode);
+            insert.Parameters.AddWithValue("$priority", priority);
+            insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(note) ? DBNull.Value : note.Trim());
+            insert.Parameters.AddWithValue("$by", setBy);
+            insert.Parameters.AddWithValue("$at", Now());
+            insert.ExecuteNonQuery();
+        }
+        Changed(connection, transaction, scenario, Draft, Now());
+        transaction.Commit();
+    }
+
+    /// <summary>Takes a route priority out of the scenario. False where it had none for that match; else back to draft.</summary>
+    public bool UnsetPriority(long scenario, string? item, string? warehouse, string? vendor, string? mode)
+    {
+        Open(scenario);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        bool removed = RemovePriority(connection, transaction, scenario, item, warehouse, vendor, mode);
+        if (removed) Changed(connection, transaction, scenario, Draft, Now());
+        transaction.Commit();
+        return removed;
+    }
+
+    /// <summary>The scenario's route priorities, of the manual tier, each saying it is the scenario's.</summary>
+    public List<Route.RoutePriority> Priorities(long scenario)
+    {
+        Scenario found = Find(scenario.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"There is no scenario {scenario}.");
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note FROM scenario_priority WHERE scenario_id = $id ORDER BY priority, id";
+        command.Parameters.AddWithValue("$id", scenario);
+        using SqliteDataReader r = command.ExecuteReader();
+        List<Route.RoutePriority> kept = [];
+        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+        while (r.Read())
+            kept.Add(new(Text(0), Text(1), Text(2), Text(3), r.GetInt64(4), Route.RoutePriorities.Manual,
+                $"scenario '{found.Name}'" + (Text(5) is string note ? $": {note}" : "")));
+        return kept;
+    }
+
+    private static bool RemovePriority(SqliteConnection connection, SqliteTransaction transaction, long scenario, string? item, string? warehouse, string? vendor, string? mode)
+    {
+        using SqliteCommand remove = connection.CreateCommand();
+        remove.Transaction = transaction;
+        remove.CommandText = """
+            DELETE FROM scenario_priority WHERE scenario_id = $id AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
+            """;
+        remove.Parameters.AddWithValue("$id", scenario);
+        MatchOf(remove.Parameters, item, warehouse, vendor, mode);
+        return remove.ExecuteNonQuery() > 0;
+    }
+
+    private static void MatchOf(SqliteParameterCollection p, string? item, string? warehouse, string? vendor, string? mode)
+    {
+        static object Blank(string? value) => string.IsNullOrWhiteSpace(value) ? DBNull.Value : value.Trim();
+        p.AddWithValue("$item", Blank(item));
+        p.AddWithValue("$warehouse", Blank(warehouse));
+        p.AddWithValue("$vendor", Blank(vendor));
+        p.AddWithValue("$mode", Blank(mode));
+    }
+
     /// <summary>A computed scenario with a run, ready to publish; refused otherwise, saying why.</summary>
     public (Scenario Scenario, ScenarioRun Run) Publishable(long scenario)
     {

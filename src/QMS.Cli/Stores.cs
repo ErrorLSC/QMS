@@ -19,7 +19,7 @@ internal static class Stores
             throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
-        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf) };
+        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf), Manual = Produced(config)(asOf) };
     }
 
     /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>
@@ -40,11 +40,19 @@ internal static class Stores
     public static Func<DateOnly, IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay>> Standing(QmsConfig config) => day =>
         config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ValidOn(day) : [];
 
+    /// <summary>The route priorities published scenarios left valid on a day (the manual tier), from the planners' file; none without one.</summary>
+    public static Func<DateOnly, IReadOnlyList<QMS.Core.Route.RoutePriority>> Produced(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).PrioritiesOn(day) : [];
+
     /// <summary>Warns of the production overrides valid on <paramref name="asOf"/> that end within a week: the statistics take over then.</summary>
     public static void WarnEnding(QmsConfig config, DateOnly asOf)
     {
         if (config.OverridesPath is not string path || !File.Exists(path)) return;
-        foreach (QMS.Core.Scenarios.ProductionOverride o in new QMS.Core.Scenarios.ProductionOverrides(path).Ending(asOf))
+        QMS.Core.Scenarios.ProductionOverrides kept = new(path);
+        foreach (QMS.Core.Scenarios.ProductionPriority p in kept.Priorities().Where(p => p.ValidOn(asOf) && p.EndedOn == null && p.Until <= asOf.AddDays(QMS.Core.Scenarios.ProductionOverrides.WarnDays)))
+            Spectre.Console.AnsiConsole.MarkupLine(
+                $"[yellow]Route priority {p.Id} ({p.Priority.Priority} of {Spectre.Console.Markup.Escape(string.Join(" ", new[] { p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode }.Select(k => k ?? "*")))}, scenario {Spectre.Console.Markup.Escape(p.Scenario)}) ends {p.Until:yyyy-MM-dd}.[/]");
+        foreach (QMS.Core.Scenarios.ProductionOverride o in kept.Ending(asOf))
             Spectre.Console.AnsiConsole.MarkupLine(
                 $"[yellow]Override {o.Id} ({Spectre.Console.Markup.Escape(o.Cell.Cell)} = {Spectre.Console.Markup.Escape(o.Cell.Value)}, scenario {Spectre.Console.Markup.Escape(o.Scenario)}) ends {o.Until:yyyy-MM-dd}: the measured days take over then.[/]");
     }

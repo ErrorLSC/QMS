@@ -26,7 +26,8 @@ public static class ScenarioLake
     /// <param name="demandDate">The day an order line's demand counts on, as the published run counted it.</param>
     public static (LakeStore Store, ScenarioRun Run) Begin(
         PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy, IReadOnlyList<Route.RoutePriority>? planners = null,
-        Demand.DemandDate demandDate = Demand.DemandDate.Requested, Func<DateOnly, IReadOnlyList<ScenarioOverlay>>? standing = null)
+        Demand.DemandDate demandDate = Demand.DemandDate.Requested, Func<DateOnly, IReadOnlyList<ScenarioOverlay>>? standing = null,
+        IReadOnlyList<Route.RoutePriority>? priorities = null, Func<DateOnly, IReadOnlyList<Route.RoutePriority>>? produced = null)
     {
         string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
         if (stale.Length > 0)
@@ -36,9 +37,17 @@ public static class ScenarioLake
             ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
         Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
         foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
-        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) { Planners = planners ?? [], DemandDate = demandDate, Standing = standing?.Invoke(day) ?? [] };
+        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) 
+        {
+            Planners = planners ?? [], DemandDate = demandDate, Standing = standing?.Invoke(day) ?? [],
+            // The scenario's own priorities, then those published scenarios left in production for the matches it does not set.
+            Manual = [.. priorities ?? [], .. (produced?.Invoke(day) ?? []).Where(p => !(priorities ?? []).Any(o => Same(o, p)))],
+        };
         return (store, new ScenarioRun(day, snapshots, runBy, DateTime.UtcNow));
     }
+
+    private static bool Same(Route.RoutePriority a, Route.RoutePriority b) =>
+        (a.ITEMNUM, a.Warehouse, a.VendorCode, a.TransportMode) == (b.ITEMNUM, b.Warehouse, b.VendorCode, b.TransportMode);
 
     /// <summary>The tables whose published plans moved since the scenario's run began: it no longer compares with main as it is.</summary>
     public static List<string> Moved(PlanLake lake, ScenarioRun run) =>

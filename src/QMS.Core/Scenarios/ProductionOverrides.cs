@@ -19,6 +19,13 @@ public sealed record ProductionOverride(
     public string Why => $"scenario '{Scenario}' until {Until:yyyy-MM-dd}" + (string.IsNullOrWhiteSpace(Cell.Note) ? "" : $": {Cell.Note.Trim()}");
 }
 
+/// <summary>A route priority a published scenario left in production (<see cref="ProductionOverrides.MakePriorities"/>), valid for a while.</summary>
+public sealed record ProductionPriority(long Id, long ScenarioId, string Scenario, Route.RoutePriority Priority, DateOnly From, DateOnly Until, DateOnly? EndedOn, string? EndNote)
+{
+    /// <summary>Whether a run as of <paramref name="asOf"/> takes it.</summary>
+    public bool ValidOn(DateOnly asOf) => From <= asOf && asOf <= Until && (EndedOn is not DateOnly ended || asOf < ended);
+}
+
 /// <summary>
 /// The production overrides published scenarios leave in the planners' file: the cells that compete with the statistics
 /// (<see cref="Overlays.Overriding"/>: a mode's transport days) come before what is measured for a while, then the
@@ -36,6 +43,55 @@ public sealed class ProductionOverrides(string path)
     private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     private readonly OverridesFile _file = new(path);
+
+    /// <summary>
+    /// The route priorities of scenarios and those a published one leaves in production for a while, the file's ninth
+    /// migration: a scenario's frozen once it is published, a production one kept as it was once ended, none deleted.
+    /// Never edit it: add the next.
+    /// </summary>
+    public const string PrioritySchema = """
+        CREATE TABLE scenario_priority (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario (id),
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            priority INTEGER NOT NULL CHECK (priority >= 1),
+            note TEXT,
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            CHECK (ITEMNUM IS NOT NULL OR Warehouse IS NOT NULL OR VendorCode IS NOT NULL OR TransportMode IS NOT NULL)
+        ) STRICT;
+        CREATE UNIQUE INDEX scenario_priority_match ON scenario_priority (
+            scenario_id, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''));
+        CREATE TRIGGER scenario_priority_frozen_insert BEFORE INSERT ON scenario_priority
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = NEW.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its priorities are kept as they were'); END;
+        CREATE TRIGGER scenario_priority_frozen_delete BEFORE DELETE ON scenario_priority
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its priorities are kept as they were'); END;
+        CREATE TRIGGER scenario_priority_frozen_update BEFORE UPDATE ON scenario_priority
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its priorities are kept as they were'); END;
+        CREATE TABLE production_priority (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario_publish (scenario_id),
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            priority INTEGER NOT NULL CHECK (priority >= 1),
+            note TEXT,
+            valid_from TEXT NOT NULL CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            valid_until TEXT NOT NULL CHECK (valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND valid_until >= valid_from),
+            created_by TEXT NOT NULL CHECK (created_by <> ''),
+            created_at TEXT NOT NULL,
+            ended_on TEXT CHECK (ended_on IS NULL OR ended_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            ended_by TEXT,
+            end_note TEXT,
+            CHECK ((ended_on IS NULL) = (ended_by IS NULL) AND (ended_on IS NULL) = (end_note IS NULL)),
+            CHECK (ITEMNUM IS NOT NULL OR Warehouse IS NOT NULL OR VendorCode IS NOT NULL OR TransportMode IS NOT NULL)
+        ) STRICT;
+        CREATE TRIGGER production_priority_ended_once BEFORE UPDATE ON production_priority WHEN OLD.ended_on IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'a priority ended is kept as it was'); END;
+        CREATE TRIGGER production_priority_kept BEFORE DELETE ON production_priority
+            BEGIN SELECT RAISE(ABORT, 'a priority is a record: it is never deleted'); END;
+        """;
 
     /// <summary>The production overrides' part of the file's schema: its eighth migration. Never edit it: add the next.</summary>
     public const string Schema = """
@@ -136,6 +192,83 @@ public sealed class ProductionOverrides(string path)
     /// <summary>The overrides valid on <paramref name="asOf"/> that end within <see cref="WarnDays"/> after it.</summary>
     public List<ProductionOverride> Ending(DateOnly asOf) =>
         [.. List().Where(o => o.ValidOn(asOf) && o.EndedOn == null && o.Until <= asOf.AddDays(WarnDays))];
+
+    /// <summary>
+    /// Makes the production priorities of a scenario just published: each of its route priorities, valid from
+    /// <paramref name="from"/> for <paramref name="days"/>, of the manual tier (before those fed in and the planners').
+    /// </summary>
+    public List<ProductionPriority> MakePriorities(long scenario, IReadOnlyList<Route.RoutePriority> priorities, DateOnly from, int days, string by)
+    {
+        if (days < 1) throw new ArgumentException($"A priority is valid a day at least, not {days}.", nameof(days));
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        foreach (Route.RoutePriority p in priorities)
+        {
+            using SqliteCommand insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO production_priority (scenario_id, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, valid_from, valid_until, created_by, created_at)
+                SELECT $scenario, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, $from, $until, $by, $at FROM scenario_priority
+                WHERE scenario_id = $scenario AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
+                """;
+            insert.Parameters.AddWithValue("$scenario", scenario);
+            insert.Parameters.AddWithValue("$item", (object?)p.ITEMNUM ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$warehouse", (object?)p.Warehouse ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$vendor", (object?)p.VendorCode ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$mode", (object?)p.TransportMode ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$from", Day(from));
+            insert.Parameters.AddWithValue("$until", Day(from.AddDays(days - 1)));
+            insert.Parameters.AddWithValue("$by", by);
+            insert.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
+            insert.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return [.. Priorities().Where(p => p.ScenarioId == scenario)];
+    }
+
+    /// <summary>Every production priority, newest first.</summary>
+    public List<ProductionPriority> Priorities()
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.id, p.scenario_id, s.name, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode, p.priority, p.note, p.valid_from, p.valid_until,
+                p.ended_on, p.end_note
+            FROM production_priority p JOIN scenario s ON s.id = p.scenario_id ORDER BY p.id DESC
+            """;
+        using SqliteDataReader r = command.ExecuteReader();
+        List<ProductionPriority> found = [];
+        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
+        while (r.Read())
+        {
+            DateOnly until = Day(r.GetString(10));
+            string why = $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}" + (Text(8) is string note ? $": {note}" : "");
+            found.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
+                new(Text(3), Text(4), Text(5), Text(6), r.GetInt64(7), Route.RoutePriorities.Manual, why), Day(r.GetString(9)), until,
+                Text(11) is string ended ? Day(ended) : null, Text(12)));
+        }
+        return found;
+    }
+
+    /// <summary>The production priorities a run as of <paramref name="asOf"/> takes: of each match the newest valid one.</summary>
+    public List<Route.RoutePriority> PrioritiesOn(DateOnly asOf) =>
+        [.. Priorities().Where(p => p.ValidOn(asOf)).GroupBy(p => (p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode))
+            .Select(g => g.First().Priority)];
+
+    /// <summary>Ends a production priority early: runs as of <paramref name="on"/> and after no longer take it.</summary>
+    /// <exception cref="InvalidOperationException">There is no such priority, or it is ended already.</exception>
+    public void EndPriority(long id, DateOnly on, string by, string note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A priority ended early says why.", nameof(note));
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "UPDATE production_priority SET ended_on = $on, ended_by = $by, end_note = $note WHERE id = $id AND ended_on IS NULL";
+        command.Parameters.AddWithValue("$on", Day(on));
+        command.Parameters.AddWithValue("$by", by);
+        command.Parameters.AddWithValue("$note", note.Trim());
+        command.Parameters.AddWithValue("$id", id);
+        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no priority {id} still running.");
+    }
 
     /// <summary>Ends an override early: runs as of <paramref name="on"/> and after no longer take it.</summary>
     /// <exception cref="InvalidOperationException">There is no such override, or it is ended already.</exception>

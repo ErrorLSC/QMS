@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(8, DecisionStore.Version);
+        Assert.Equal(9, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -456,6 +456,45 @@ public sealed class ScenarioTests : IDisposable
             Standing = overrides.ValidOn(July18),
         };
         Assert.Equal(["50 scenario 'own': port strike"], scenario.Overrides.Select(o => $"{o.Value} {o.Note}"));
+    }
+
+    [Fact]
+    public void A_scenarios_route_priorities_come_first_in_its_run_and_once_published_in_production_for_a_while()
+    {
+        ScenarioStore scenarios = new(File);
+        Scenario s = scenarios.Create("ranked", null, "planner");
+        s = scenarios.Running(s.Id);
+        scenarios.Ran(s.Id, s.ChangedAt, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow));
+        Assert.Throws<ArgumentException>(() => scenarios.SetPriority(s.Id, null, null, null, null, 1, null, "planner"));
+        Assert.Throws<ArgumentException>(() => scenarios.SetPriority(s.Id, null, null, "v", null, 0, null, "planner"));
+        scenarios.SetPriority(s.Id, null, null, "v", "Air", 1, "air first", "planner");
+        scenarios.SetPriority(s.Id, "a", null, null, null, 2, null, "planner");
+        Assert.Equal(ScenarioStore.Draft, scenarios.Find(s.Name)!.State); // an edit after the run
+        Assert.True(scenarios.UnsetPriority(s.Id, "a", null, null, null));
+        Assert.False(scenarios.UnsetPriority(s.Id, "a", null, null, null));
+        RoutePriority own = Assert.Single(scenarios.Priorities(s.Id));
+        Assert.Equal((RoutePriorities.Manual, "scenario 'ranked': air first"), (own.Source, own.Why));
+
+        scenarios.Published(s.Id, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow), 0, "planner");
+        Assert.Contains("is published", Assert.Throws<InvalidOperationException>(() => scenarios.SetPriority(s.Id, null, null, "w", null, 1, null, "planner")).Message);
+        ProductionOverrides overrides = new(File);
+        ProductionPriority made = Assert.Single(overrides.MakePriorities(s.Id, scenarios.Priorities(s.Id), July11, 30, "planner"));
+        Assert.Equal("scenario 'ranked' until 2025-08-09: air first", made.Priority.Why);
+        Assert.Empty(overrides.PrioritiesOn(new(2025, 8, 10)));
+        Assert.Single(overrides.PrioritiesOn(July18));
+
+        // A scenario run: its own priorities, then production's for the matches it does not set; production: the valid ones.
+        PlanLake lake = Planned();
+        Scenario other = scenarios.Create("other", null, "planner");
+        var (run, _) = ScenarioLake.Begin(lake, other, [], "planner", priorities: [new(null, null, "v", "Air", 4, RoutePriorities.Manual, "own")],
+            produced: overrides.PrioritiesOn);
+        Assert.Equal(["4 own"], run.Manual.Select(p => $"{p.Priority} {p.Why}"));
+        var (bare, _) = ScenarioLake.Begin(lake, other, [], "planner", produced: overrides.PrioritiesOn);
+        Assert.Equal([1L], bare.Manual.Select(p => p.Priority));
+
+        overrides.EndPriority(made.Id, July18, "planner", "air is back to normal");
+        Assert.Empty(overrides.PrioritiesOn(July18));
+        Assert.Throws<InvalidOperationException>(() => overrides.EndPriority(made.Id, July18, "planner", "again"));
     }
 
     [Theory]

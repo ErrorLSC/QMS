@@ -72,4 +72,24 @@ public sealed class RoutesTests
         Assert.Equal(["a Air 5 Internal", "a Vessel 3 Internal", "b Vessel 9 External"],
             query.ToList().Select(r => $"{r.ITEMNUM} {r.TransportMode} {r.Priority} {r.Source}").Order());
     }
+
+    [Fact]
+    public void A_manual_priority_a_scenario_sets_comes_before_the_fed_in_and_the_planners_and_hides_them()
+    {
+        VendorRoute[] routes = [new("a", "1", "v", "Vessel"), new("b", "1", "v", "Vessel")];
+        RoutePriority[] priorities =
+        [
+            new("a", null, "v", "Vessel", 3, RoutePriorities.Internal),
+            new("b", null, null, null, 9, RoutePriorities.External),
+            new("b", null, null, null, 7, RoutePriorities.Internal),
+            new(null, null, "v", null, 8, RoutePriorities.Manual, "scenario 'x'"), // less specific, yet first
+        ];
+        IQueryable<RouteRank> query = RoutePriorities.Resolve(routes.AsPolarsQueryable(), priorities.AsPolarsQueryable());
+
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Assert.Equal(["a 8 Manual", "b 8 Manual"], query.ToList().Select(r => $"{r.ITEMNUM} {r.Priority} {r.Source}").Order());
+        Assert.Equal([7L], RoutePriorities.Shadowed(priorities).Select(p => p.Priority)); // b's planners' under the one fed in
+        Assert.Equal([3L, 9L, 7L], RoutePriorities.Shadowed([.. priorities, new("a", null, "v", "Vessel", 1, RoutePriorities.Manual), new("b", null, null, null, 2, RoutePriorities.Manual)])
+            .Select(p => p.Priority));
+    }
 }

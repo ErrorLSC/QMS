@@ -15,7 +15,7 @@ internal static class ScenarioCommands
 {
     public static Command Scenario() => new("scenario", "What-if scenarios: master-data cells (IWI, IIM weight, VENDOR_MASTER) changed for a run of their own, compared with the published plan.")
     {
-        Create(), Set(), Unset(), Import(), Show(), List(), Run(), Diff(), Publish(), Discard(),
+        Create(), Set(), Unset(), Import(), Prioritize(), Unprioritize(), Show(), List(), Run(), Diff(), Publish(), Discard(),
     };
 
     private static Argument<string> Which() => new("scenario") { Description = "the scenario's id or name" };
@@ -147,6 +147,37 @@ internal static class ScenarioCommands
         return overlays;
     }
 
+    private static Command Prioritize()
+    {
+        Argument<string> which = Which();
+        Argument<long> number = new("priority") { Description = "1 first: in the scenario's run it comes before every other priority" };
+        Option<string?> note = new("--note") { Description = "why" };
+        CellOptions match = CellOptions.Make();
+        return On("prioritize", "Sets a route priority in the scenario (again: the new one) for the routes the options name (one left out: any). The scenario goes back to draft.",
+            [which, number], [.. match.All, note], (parsed, _, _, store) =>
+            {
+                Scenario scenario = Find(store, parsed.GetRequiredValue(which));
+                store.SetPriority(scenario.Id, parsed.GetValue(match.Item), parsed.GetValue(match.Warehouse), parsed.GetValue(match.Vendor), parsed.GetValue(match.Mode),
+                    parsed.GetValue(number), parsed.GetValue(note), Environment.UserName);
+                AnsiConsole.MarkupLine($"[green]✔[/] priority {parsed.GetValue(number)} set in {Markup.Escape(scenario.Name)}.");
+                return 0;
+            });
+    }
+
+    private static Command Unprioritize()
+    {
+        Argument<string> which = Which();
+        CellOptions match = CellOptions.Make();
+        return On("unprioritize", "Takes a route priority out of the scenario: the routes the options name are ranked as in production again. The scenario goes back to draft.",
+            [which], match.All, (parsed, _, _, store) =>
+            {
+                Scenario scenario = Find(store, parsed.GetRequiredValue(which));
+                bool removed = store.UnsetPriority(scenario.Id, parsed.GetValue(match.Item), parsed.GetValue(match.Warehouse), parsed.GetValue(match.Vendor), parsed.GetValue(match.Mode));
+                AnsiConsole.MarkupLine(removed ? "[green]✔[/] priority taken out." : $"[yellow]{Markup.Escape(scenario.Name)} had no priority for those routes.[/]");
+                return 0;
+            });
+    }
+
     private static Command Show()
     {
         Argument<string> which = Which();
@@ -161,6 +192,14 @@ internal static class ScenarioCommands
             foreach (KeptOverlay o in overlays)
                 cells.AddRow(Markup.Escape(o.Overlay.Cell), Markup.Escape(o.Overlay.Value), Markup.Escape(o.Overlay.Note ?? ""), $"{Markup.Escape(o.SetBy)} {o.SetAt.ToLocalTime():yyyy-MM-dd HH:mm}");
             AnsiConsole.Write(cells);
+            List<QMS.Core.Route.RoutePriority> priorities = store.Priorities(scenario.Id);
+            if (priorities.Count > 0)
+            {
+                Table ranked = Cli.Table($"{priorities.Count} route priorities (before every other)", "Priority", "Item", "Warehouse", "Vendor", "Mode", "Why");
+                foreach (QMS.Core.Route.RoutePriority p in priorities)
+                    ranked.AddRow($"{p.Priority}", Markup.Escape(p.ITEMNUM ?? "*"), Markup.Escape(p.Warehouse ?? "*"), Markup.Escape(p.VendorCode ?? "*"), Markup.Escape(p.TransportMode ?? "*"), Markup.Escape(p.Why ?? ""));
+                AnsiConsole.Write(ranked);
+            }
             RunNote(lake, store.LastRun(scenario.Id));
             return 0;
         });
@@ -217,7 +256,9 @@ internal static class ScenarioCommands
                 if (scenario.State == ScenarioStore.Discarded) throw new InvalidOperationException($"Scenario {scenario.Name} is discarded.");
                 scenario = store.Running(scenario.Id);
                 List<ScenarioOverlay> overlays = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
-                var (run, begun) = ScenarioLake.Begin(lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate, Stores.Standing(file));
+                var (run, begun) = ScenarioLake.Begin(
+                    lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate, Stores.Standing(file), store.Priorities(scenario.Id),
+                    Stores.Produced(file));
                 Cli.Note($"{scenario.Name}: {overlays.Count} cells, as of {begun.BaseDay:yyyy-MM-dd} (the newest published day), on branch {scenario.Branch}.");
                 ChainCommands.Show(ChainCommands.RunSteps(ChainCommands.Chain(file), run, file));
                 store.Ran(scenario.Id, scenario.ChangedAt, begun);
@@ -325,6 +366,17 @@ internal static class ScenarioCommands
                         shown.AddRow($"{o.Id}", Markup.Escape(o.Cell.Cell), Markup.Escape(o.Cell.Value), $"{o.From:yyyy-MM-dd} to {o.Until:yyyy-MM-dd}");
                     AnsiConsole.Write(shown);
                     Cli.Note("Runs as of those days take them, saying so (LeadTimeSource); qms override end <id> ends one early.");
+                }
+                // Its route priorities too, before those fed in and the planners'.
+                List<ProductionPriority> priorities = new ProductionOverrides(store.Path).MakePriorities(scenario.Id, store.Priorities(scenario.Id), run.BaseDay, days, Environment.UserName);
+                if (priorities.Count > 0)
+                {
+                    Table shown = Cli.Table("Route priorities in production (before all others, then as before)", "Id", "Priority", "Routes", "Valid");
+                    foreach (ProductionPriority p in priorities)
+                        shown.AddRow($"{p.Id}", $"{p.Priority.Priority}", Markup.Escape(string.Join(" ", new[] { p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode }.Select(k => k ?? "*"))),
+                            $"{p.From:yyyy-MM-dd} to {p.Until:yyyy-MM-dd}");
+                    AnsiConsole.Write(shown);
+                    Cli.Note("qms override end <id> --priority ends one early.");
                 }
                 return 0;
             });
