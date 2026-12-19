@@ -193,6 +193,21 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day);
     }
 
+    /// <summary>What to move in a warehouse, as a CSV for who moves it: what makes room goes first.</summary>
+    public string MovesCsv(string warehouse, double liftKg)
+    {
+        static string Cell(object? value) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) is { Length: > 0 } text
+            ? text.AsSpan().ContainsAny(",\"\r\n") ? $"\"{text.Replace("\"", "\"\"")}\"" : text : "";
+        System.Text.StringBuilder csv = new("Step,Item,Description,KgEach,Pieces,From,To,Why,ForkliftPicksLessAYear,MetresLessAYear\r\n");
+        int step = 0;
+        foreach (SlotMove m in Slotting.Of(Bins(warehouse), liftKg).Moves)
+        {
+            if (m.Other is HomedItem o) csv.AppendJoin(',', new object?[] { ++step, o.ITEMNUM, o.IDESC, o.Kg, o.Quantity, o.WLOC, m.OtherTo, $"makes room for {m.Item.ITEMNUM}", null, null }.Select(Cell)).Append("\r\n");
+            csv.AppendJoin(',', new object?[] { ++step, m.Item.ITEMNUM, m.Item.IDESC, m.Item.Kg, m.Item.Quantity, m.From, m.To, m.Why == Slotting.Lift ? "light, needs no forklift below" : "shorter walk", m.Trucks, m.Metres }.Select(Cell)).Append("\r\n");
+        }
+        return csv.ToString();
+    }
+
     /// <summary>The day's return to forecast; null where its plan kept none.</summary>
     public PromiseBook? Promises(DateOnly day)
     {

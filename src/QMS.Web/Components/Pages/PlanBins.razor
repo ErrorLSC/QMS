@@ -117,10 +117,10 @@ else
                 <header><div><h2>@_map.Items.Sum(i => i.Picks).ToString("N0") picks</h2><p>order lines of the last @BinMap.PickMonths months</p></div></header>
                 <p>@_map.Items.Count(i => i.Class == "A").ToString("N0") items (A) make 80% of them, of @_map.Items.Count.ToString("N0"). @_map.Items.Where(i => i.WLOC == null).Sum(i => i.Picks).ToString("N0") picks are of items with no home bin on the map.</p>
                 <section>
-                    <h3>Picked often, stored above @Reach.ToString("0.0", CultureInfo.InvariantCulture) m</h3>
+                    <h3>Picked often, by forklift</h3>
                     @if (High().Count == 0)
                     {
-                        <p class="quiet">None: what is picked often is within reach.</p>
+                        <p class="quiet">None: what is picked often is on the first level or a shelf.</p>
                     }
                     else
                     {
@@ -155,6 +155,45 @@ else
                     <p>@Shared().Count.ToString("N0") of the @_stockAt.Count.ToString("N0") places in use hold goods of more than one line; each is coloured by the line worth most there.</p>
                     <button type="button" class="small" @onclick="Mixed">Show them</button>
                 </section>
+            }
+            else if (_view == Moves)
+            {
+                <header><div><h2>What to move</h2><p>so that light goods need no forklift, and what is picked often is near</p></div></header>
+                <label>One person lifts up to
+                    <select value="@_kg" @onchange="e => Weigh((string)e.Value!)">
+                        @foreach (int kg in new[] { 5, 10, 15, 20 })
+                        {
+                            <option value="@kg">@kg kg</option>
+                        }
+                    </select>
+                </label>
+                @if (_plan == null)
+                {
+                    <p class="quiet">Walking the year's orders again…</p>
+                }
+                else
+                {
+                    <section>
+                        <h3>Light goods down to the first level</h3>
+                        <p>@_plan.LightUp.Count items of @_kg kg or less lie above it: @_plan.TrucksYear.ToString("N0") forklift picks a year. These moves save @_plan.Moves.Sum(m => m.Trucks).ToString("N0").@(_plan.NoRoom > 0 ? $" {_plan.NoRoom} find no room below." : "")@(_plan.Unknown > 0 ? $" {_plan.Unknown} more up there have no weight on file." : "")</p>
+                        <MoveTable Moves="_plan.Moves.Where(m => m.Why == Slotting.Lift).ToList()" Chosen="_move" OnChoose="Move" />
+                    </section>
+                    <section>
+                        <h3>Nearer to the picking point</h3>
+                        @if (_plan.MetresYear is double metres)
+                        {
+                            double less = _plan.Moves.Where(m => m.Why == Slotting.Walk).Sum(m => m.Metres);
+                            <p>The year's orders, each walked on its own, take @((metres / 1000).ToString("N0")) km. These moves save @((less / 1000).ToString("N1")) km, @((less / Math.Max(metres, 1) * 100).ToString("0.0"))%.</p>
+                            <MoveTable Moves="_plan.Moves.Where(m => m.Why == Slotting.Walk).ToList()" Chosen="_move" OnChoose="Move" />
+                        }
+                        else
+                        {
+                            <p class="quiet">The map has no picking point to walk from.</p>
+                        }
+                    </section>
+                    <p><a href="@($"warehouse/moves.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
+                    <p class="quiet">Goods stay in racks of their kind. We have no measures of goods or bins: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
+                }
             }
             else
             {
@@ -201,12 +240,12 @@ else
     /// <summary>A business line: what it has in stock, where, and its picks. The name is empty where the item has none.</summary>
     private sealed record LineRow(string Name, int Items, IReadOnlyList<int> Places, double Value, long Picks);
 
-    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together";
+    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together", Moves = "moves";
 
-    /// <summary>Metres: above this nobody picks without a step or a truck; from this on two bins are far apart.</summary>
-    private const double Reach = 1.7, Far = 5;
+    /// <summary>Metres: from this on two bins are far apart.</summary>
+    private const double Far = 5;
 
-    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together")];
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move")];
 
     private BinMap? _map;
     private List<string> _warehouses = [];
@@ -219,6 +258,10 @@ else
     private List<ItemGroup> _groups = [];
     private List<LineRow> _lineRows = [];
     private string? _line;
+    private SlotPlan? _plan;
+    private SlotMove? _move;
+    private int _kg = (int)Slotting.LiftKg;
+    private HashSet<int> _lightUp = [];
     private string _view = Stock;
     private string? _text, _asked, _none;
     private int? _place, _group;
@@ -236,6 +279,7 @@ else
         {
             if (_view == Lines)
                 return [("bin-0", "nothing in stock"), .. _lineRows.Take(Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))), .. _lineRows.Count > Told ? [($"line-{Told + 1}", "other lines")] : Array.Empty<(string, string)>()];
+            if (_view == Moves) return [("bin-3", "light goods above the first level"), ("bin-0", "the rest")];
             string[] steps = _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
                 : _view == Picks ? ["none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"] : ["in no group", "in a group"];
             return steps.Select((s, i) => ($"bin-{i}", s));
@@ -293,8 +337,9 @@ else
         ];
         await Drop();
         if (_gone) return;
-        _map = map;
+        (_map, _plan, _lightUp) = (map, null, []);
         Clear();
+        if (_view == Moves) await Replan();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -314,6 +359,7 @@ else
     private int Colour(int p) =>
         _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
         : _view == Lines ? (Here(p) is [string most, ..] ? 10 + Slot(_line != null && _lit.Contains(p) ? _line : most) : 0)
+        : _view == Moves ? (_lightUp.Contains(p) ? 3 : 0)
         : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
 
     /// <summary>The lines with stock in a place, the one worth most first.</summary>
@@ -327,14 +373,45 @@ else
         return bins + ": " + (_view == Stock ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items, {Yen(_stockAt[p].Sum(s => s.STOCKVAL))}" : "empty")
             : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
             : _view == Lines ? string.Join(", ", Here(p).Select(l => $"{Called(l)} {Yen(_stockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty"))
+            : _view == Moves ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items" : "empty")
             : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
     }
 
-    private void Show(string view) { _view = view; Clear(); }
+    private async Task Show(string view)
+    {
+        _view = view;
+        Clear();
+        if (view == Moves && _plan == null) await Replan();
+    }
+
+    private Task Weigh(string kg)
+    {
+        _kg = int.Parse(kg, CultureInfo.InvariantCulture);
+        return Replan();
+    }
+
+    private async Task Replan()
+    {
+        (_plan, _lightUp) = (null, []);
+        Clear();
+        (BinMap map, int kg) = (_map!, _kg);
+        SlotPlan plan = await Task.Run(() => Slotting.Of(map, kg));
+        if (_gone || map != _map || kg != _kg) return; // asked anew meanwhile
+        (_plan, _lightUp, _paint) = (plan, [.. plan.LightUp.Select(i => _at[i.WLOC])], true);
+    }
+
+    private void Move(SlotMove move)
+    {
+        (_place, _move) = (null, move);
+        int from = _at[move.From], to = _at[move.To];
+        int[][] lines = move.OtherTo is string up && move.OtherTo != move.From ? [[from, to], [to, _at[up]]] : [[from, to]];
+        Light(lines.SelectMany(l => l), lines);
+        _asked = $"{move.Item.ITEMNUM}: {move.From} to {move.To}" + (move.Other == null ? "" : move.OtherTo == move.From ? $", changing places with {move.Other.ITEMNUM}" : $", once {move.Other.ITEMNUM} has gone to {move.OtherTo}");
+    }
 
     private void Clear()
     {
-        (_place, _group, _asked, _text, _line) = (null, null, null, null, null);
+        (_place, _group, _asked, _text, _line, _move) = (null, null, null, null, null, null);
         Light([]);
     }
 
@@ -402,7 +479,7 @@ else
         if (_lit.Count == 1) _place = _lit[0];
     }
 
-    private List<PickedItem> High() => [.. _map!.Items.Where(i => i.Class == "A" && i.WLOC != null && _places[_at[i.WLOC]].Z > Reach).Take(12)];
+    private List<PickedItem> High() => [.. _map!.Items.Where(i => i.Class == "A" && i.WLOC != null && _places[_at[i.WLOC]].Z > Slotting.TruckFrom).Take(12)];
 
     private string Name(string item) => _items.GetValueOrDefault(item)?.IDESC ?? "";
 

@@ -1,0 +1,246 @@
+namespace QMS.Core.Bins;
+
+/// <summary>
+/// An item to move to a bin that suits it better, and the one that makes room for it, which goes first: <paramref name="Other"/>
+/// to <paramref name="OtherTo"/> (null: the bin is free).
+/// </summary>
+/// <param name="Why"><see cref="Slotting.Lift"/> or <see cref="Slotting.Walk"/>.</param>
+/// <param name="Trucks">The orders a year it is picked for that need a forklift no more.</param>
+/// <param name="Metres">What the year's orders would have walked less; below 0, more.</param>
+public sealed record SlotMove(string Why, HomedItem Item, string From, string To, HomedItem? Other, string? OtherTo, long Trucks, double Metres);
+
+/// <summary>What to move in a warehouse, and what it is worth a year.</summary>
+/// <param name="LightUp">The light items stored where only a forklift reaches; <paramref name="NoRoom"/> of them have no place to go.</param>
+/// <param name="Unknown">The items up there of unknown weight: nobody can say.</param>
+/// <param name="TrucksYear">The orders a year picked by forklift though the item is light.</param>
+/// <param name="MetresYear">What the year's orders walk, each on its own from the picking point and back; null where the map has none.</param>
+public sealed record SlotPlan(IReadOnlyList<SlotMove> Moves, IReadOnlyList<HomedItem> LightUp, int NoRoom, int Unknown, long TrucksYear, double? MetresYear);
+
+/// <summary>
+/// Where goods should lie. First the forklift: goods a person lifts belong on the first level even when seldom picked, for
+/// above it every pick takes a forklift; heavy goods take one anyway, so they go up to make room. Then the walk: what is
+/// picked often goes nearer the picking point and what it is ordered with.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Goods stay in the racks of their kind: the tall ones along the walls for what is big and heavy, the shelves for what is
+/// small. A column of bins that reaches above <see cref="TruckFrom"/> is a tall rack. Of the shelves, the bins that share a
+/// place are small boxes or drawers: an item goes only to a bin of a like size. The data hold no measures of goods or bins,
+/// nor what a rack bears: a heavy item goes up only where as much lies at that height already.
+/// </para>
+/// <para>
+/// The walk is the year's orders walked again: each from the picking point along the aisles (across and along, not aslant)
+/// to the nearest bin next, and back. Moves are tried one after another, each on the warehouse the ones before left: a
+/// sequence, so plain C#.
+/// </para>
+/// </remarks>
+public static class Slotting
+{
+    public const string Lift = "Lift", Walk = "Walk";
+
+    /// <summary>Metres: a bin higher than this takes a forklift. The shelves end at 1.8, the second level of the racks starts at 1.95.</summary>
+    public const double TruckFrom = 1.9;
+
+    /// <summary>The most a person lifts, kilograms a piece, where nobody says otherwise.</summary>
+    public const double LiftKg = 10;
+
+    /// <summary>The walk: how often an item is picked a year to be worth a move, what a move must save (metres a year), and the most moves.</summary>
+    private const int Often = 10, Worth = 100, Most = 40;
+
+    public static SlotPlan Of(BinMap map, double liftKg = LiftKg) => new Planner(map, liftKg).Plan();
+
+    /// <summary>The bins of tall racks: their column reaches above <see cref="TruckFrom"/>.</summary>
+    public static HashSet<string> Tall(IReadOnlyList<Bin> bins) =>
+        [.. bins.GroupBy(b => (b.X, b.Y)).Where(c => c.Max(b => b.Z) > TruckFrom).SelectMany(c => c.Select(b => b.WLOC))];
+
+    private sealed class Planner
+    {
+        private readonly double _lift;
+        private readonly Dictionary<string, Bin> _bins;
+        private readonly Dictionary<string, HomedItem> _items;
+        private readonly Dictionary<string, string> _kind, _home;
+        private readonly Dictionary<string, HashSet<string>> _inside;
+        private readonly HashSet<string> _touched = [];
+        private readonly Bin? _pick;
+        private readonly string[][] _orders;
+        private readonly Dictionary<string, int[]> _ordersOf;
+        private readonly double[] _walk;
+
+        public Planner(BinMap map, double lift)
+        {
+            _lift = lift;
+            _pick = map.Bins.FirstOrDefault(b => b.WLTYP == BinMap.PickingPoint);
+            _bins = map.Bins.Where(b => b != _pick).ToDictionary(b => b.WLOC);
+            HashSet<string> tall = Tall(map.Bins);
+            Dictionary<(double, double, double), int> share = _bins.Values.GroupBy(b => (b.X, b.Y, b.Z)).ToDictionary(g => g.Key, g => g.Count());
+            _kind = _bins.Values.ToDictionary(b => b.WLOC, b => tall.Contains(b.WLOC) ? (b.Z > TruckFrom ? "rack above" : "rack")
+                : share[(b.X, b.Y, b.Z)] switch { > 20 => "drawer", > 2 => "box", _ => "shelf" });
+            _items = map.Homes.Where(h => _bins.ContainsKey(h.WLOC)).ToDictionary(h => h.ITEMNUM);
+            _home = _items.Values.ToDictionary(h => h.ITEMNUM, h => h.WLOC);
+            _inside = _bins.Keys.ToDictionary(b => b, _ => new HashSet<string>());
+            foreach (HomedItem h in _items.Values) _inside[h.WLOC].Add(h.ITEMNUM);
+            foreach (BinStock s in map.Stock.Where(s => _bins.ContainsKey(s.LOCATION))) _inside[s.LOCATION].Add(s.ITEMNUM);
+            _orders = [.. map.Orders.Where(o => _home.ContainsKey(o.ITEMNUM)).GroupBy(o => o.Order).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Select(o => o.ITEMNUM).Distinct().Order(StringComparer.Ordinal).ToArray())];
+            _ordersOf = _orders.SelectMany((o, i) => o.Select(item => (item, i))).GroupBy(x => x.item).ToDictionary(g => g.Key, g => g.Select(x => x.i).ToArray());
+            _walk = _pick == null ? [] : [.. _orders.Select(Tour)];
+        }
+
+        private bool Light(HomedItem i) => i.Kg > 0 && i.Kg <= _lift;
+
+        private bool Alone(string item) => _inside[_home[item]].Count == 1;
+
+        private static double Load(HomedItem i) => (i.Kg ?? 0) * Math.Max(i.Quantity, 1);
+
+        private double Far(Bin a) => _pick == null ? 0 : Apart(a, _pick);
+
+        private static double Apart(Bin a, Bin b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+
+        public SlotPlan Plan()
+        {
+            List<HomedItem> up = [.. _items.Values.Where(i => _kind[i.WLOC] == "rack above")];
+            List<HomedItem> light = [.. up.Where(Light).OrderByDescending(i => i.OrdersYear).ThenBy(i => i.Kg).ThenBy(i => i.ITEMNUM, StringComparer.Ordinal)];
+            double before = _walk.Sum();
+            List<SlotMove> moves = [];
+            foreach (HomedItem item in light)
+                if (Down(item) is SlotMove move) moves.Add(move);
+            int placed = moves.Count;
+            if (_pick != null) moves.AddRange(Nearer());
+            return new(moves, light, light.Count - placed, up.Count(i => i.Kg is not > 0), light.Sum(i => i.OrdersYear), _pick == null ? null : before);
+        }
+
+        /// <summary>A place for a light item on the racks' first level: a free one, else a heavy item's, the least picked first, which goes up.</summary>
+        private SlotMove? Down(HomedItem item)
+        {
+            if (Free("rack").OrderBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin free) return Do(Lift, item, free.WLOC, null, null);
+            foreach (HomedItem heavy in _items.Values
+                .Where(h => _kind[_home[h.ITEMNUM]] == "rack" && h.Kg > _lift && !_touched.Contains(_home[h.ITEMNUM]) && !_touched.Contains(h.ITEMNUM) && Alone(h.ITEMNUM))
+                .OrderBy(h => h.OrdersYear).ThenBy(Load).ThenBy(h => h.ITEMNUM, StringComparer.Ordinal))
+            {
+                IEnumerable<Bin> above = Free("rack above");
+                if (Alone(item.ITEMNUM)) above = above.Append(_bins[item.WLOC]);
+                if (above.Where(b => Load(heavy) <= Borne(b.Z)).OrderBy(b => b.Z).ThenBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin room)
+                    return Do(Lift, item, _home[heavy.ITEMNUM], heavy, room.WLOC);
+            }
+            return null;
+        }
+
+        private Dictionary<double, double>? _borne;
+
+        /// <summary>The heaviest load that lies at a height of the tall racks now; none known: nothing goes there.</summary>
+        private double Borne(double z) => (_borne ??= _items.Values.Where(i => _kind[i.WLOC] == "rack above" && i.Quantity > 0).GroupBy(i => i.WLOC)
+            .GroupBy(g => _bins[g.Key].Z, g => g.Sum(Load)).ToDictionary(g => g.Key, g => g.Max())).GetValueOrDefault(z, -1);
+
+        private IEnumerable<Bin> Free(string kind) => _bins.Values.Where(b => _kind[b.WLOC] == kind && _inside[b.WLOC].Count == 0 && !_touched.Contains(b.WLOC));
+
+        /// <summary>Who goes to which bin: the item, and the one that makes room for it.</summary>
+        private static (string Item, string Bin)[] Changes(HomedItem item, string to, HomedItem? other, string? otherTo)
+        {
+            if (other == null) return [(item.ITEMNUM, to)];
+            return [(item.ITEMNUM, to), (other.ITEMNUM, otherTo!)];
+        }
+
+        private SlotMove Do(string why, HomedItem item, string to, HomedItem? other, string? otherTo)
+        {
+            string from = _home[item.ITEMNUM];
+            (string, string)[] changes = Changes(item, to, other, otherTo);
+            double saved = _pick == null ? 0 : Saved(changes, keep: true);
+            foreach (var (i, b) in changes)
+            {
+                _inside[_home[i]].Remove(i);
+                _home[i] = b;
+                _touched.Add(i);
+            }
+            foreach (var (i, b) in changes) { _inside[b].Add(i); _touched.Add(b); }
+            // A bin left empty above may take a heavy item next; any other stays as it is, so that no bin is moved into twice.
+            if (why == Walk) _touched.Add(from);
+            return new(why, item, from, to, other, otherTo, why == Lift ? item.OrdersYear : 0, Math.Round(saved));
+        }
+
+        /// <summary>The moves that shorten the walk, the one that saves most first.</summary>
+        private IEnumerable<SlotMove> Nearer()
+        {
+            var tried = _items.Values.Where(i => i.OrdersYear >= Often && !_touched.Contains(i.ITEMNUM) && _kind[_home[i.ITEMNUM]] != "rack above")
+                .Select(Best).Where(b => b != null).Select(b => b!.Value).OrderByDescending(b => b.Saved).ThenBy(b => b.Item.ITEMNUM, StringComparer.Ordinal).ToList();
+            List<SlotMove> moves = [];
+            foreach (var (item, to, other, _) in tried)
+            {
+                if (moves.Count == Most) break;
+                string from = _home[item.ITEMNUM];
+                if (_touched.Contains(item.ITEMNUM) || _touched.Contains(to) || _touched.Contains(from) || (other != null && _touched.Contains(other.ITEMNUM))) continue;
+                // As the moves before it left things.
+                if (Saved(Changes(item, to, other, from), keep: false) < Worth) continue;
+                moves.Add(Do(Walk, item, to, other, other == null ? null : from));
+            }
+            return moves;
+        }
+
+        /// <summary>The bin of a like kind that saves an item's orders most: those that look best by the detour to them are walked.</summary>
+        private (HomedItem Item, string To, HomedItem? Other, double Saved)? Best(HomedItem item)
+        {
+            Bin here = _bins[_home[item.ITEMNUM]];
+            string kind = _kind[here.WLOC];
+            double now = Detour(item.ITEMNUM, here);
+            IEnumerable<(Bin To, HomedItem? Other, double Gain)> places = Free(kind).Select(b => (b, (HomedItem?)null, now - Detour(item.ITEMNUM, b)));
+            if (Alone(item.ITEMNUM))
+                places = places.Concat(
+                    from b in _bins.Values
+                    where _kind[b.WLOC] == kind && b != here && !_touched.Contains(b.WLOC) && _inside[b.WLOC].Count == 1
+                    let other = _items.GetValueOrDefault(_inside[b.WLOC].First())
+                    where other != null && _home[other.ITEMNUM] == b.WLOC && !_touched.Contains(other.ITEMNUM)
+                    select (b, (HomedItem?)other, now - Detour(item.ITEMNUM, b) + Detour(other.ITEMNUM, b) - Detour(other.ITEMNUM, here)));
+            (HomedItem, string, HomedItem?, double Saved)? best = null;
+            foreach (var (to, other, _) in places.Where(p => p.Gain >= Worth).OrderByDescending(p => p.Gain).ThenBy(p => p.To.WLOC, StringComparer.Ordinal).Take(8))
+            {
+                double saved = Saved(Changes(item, to.WLOC, other, here.WLOC), keep: false);
+                if (saved >= Worth && saved > (best?.Saved ?? 0)) best = (item, to.WLOC, other, saved);
+            }
+            return best;
+        }
+
+        /// <summary>The way out to a bin and back from the nearest other stop of each of an item's orders, or from the picking point.</summary>
+        private double Detour(string item, Bin bin)
+        {
+            double sum = 0;
+            foreach (int o in _ordersOf.GetValueOrDefault(item, []))
+            {
+                double near = Apart(bin, _pick!);
+                foreach (string stop in _orders[o])
+                    if (stop != item) near = Math.Min(near, Apart(bin, _bins[_home[stop]]));
+                sum += 2 * near;
+            }
+            return sum;
+        }
+
+        /// <summary>What the orders walk less with the items in other bins; kept as the walk from now on with <paramref name="keep"/>.</summary>
+        private double Saved((string Item, string Bin)[] changes, bool keep)
+        {
+            int[] orders = [.. changes.SelectMany(c => _ordersOf.GetValueOrDefault(c.Item, [])).Distinct()];
+            string[] were = [.. changes.Select(c => _home[c.Item])];
+            foreach (var (i, b) in changes) _home[i] = b;
+            double saved = 0;
+            foreach (int o in orders)
+            {
+                double walk = Tour(_orders[o]);
+                saved += _walk[o] - walk;
+                if (keep) _walk[o] = walk;
+            }
+            for (int c = 0; c < changes.Length; c++) _home[changes[c].Item] = were[c];
+            return saved;
+        }
+
+        private double Tour(string[] order)
+        {
+            List<Bin> left = [.. order.Select(i => _bins[_home[i]]).DistinctBy(b => (b.X, b.Y))];
+            Bin at = _pick!;
+            double metres = 0;
+            while (left.Count > 0)
+            {
+                Bin next = left.MinBy(b => Apart(at, b))!;
+                metres += Apart(at, next);
+                left.Remove(next);
+                at = next;
+            }
+            return metres + Apart(at, _pick!);
+        }
+    }
+}

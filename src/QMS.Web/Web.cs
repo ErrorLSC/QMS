@@ -18,6 +18,8 @@ public sealed class Web
         WebApplication app = builder.Build();
         app.UseAntiforgery();
         app.MapStaticAssets();
+        app.MapGet("/warehouse/moves.csv", (string warehouse, double kg, PlannerDesk desk) => kg > 0 && desk.BinWarehouses().Contains(warehouse)
+            ? Results.File(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(desk.MovesCsv(warehouse, kg))).ToArray(), "text/csv", $"moves-{warehouse}.csv") : Results.NotFound());
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.Run();
     }

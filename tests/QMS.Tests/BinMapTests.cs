@@ -13,13 +13,13 @@ namespace QMS.Tests;
 /// <summary>The warehouse by its bins: stock, picks and what is ordered together.</summary>
 public sealed class BinMapTests : IDisposable
 {
-    private sealed record Location(string Warehouse, string WLOC, double X, double Y, double Z);
+    private sealed record Location(string Warehouse, string WLOC, double X, double Y, double Z, string? WLTYP = null);
 
     private sealed record Held(string Warehouse, string LOCATION, string ITEMNUM, string? ITEMDESC, double? QTYOH, double? STOCKVAL);
 
     private sealed record Home(string ITEMNUM, string Warehouse, string? WLOC);
 
-    private sealed record Master(string ITEMNUM, string? IDESC, string? IVEND, string? VNDNAM, string? CXPPLC);
+    private sealed record Master(string ITEMNUM, string? IDESC, string? IVEND, string? VNDNAM, string? CXPPLC, double? NETWEIGHT_KG = null);
 
     private sealed record Line(
         string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED, DateOnly? CHANGE_DATE);
@@ -53,7 +53,7 @@ public sealed class BinMapTests : IDisposable
             ("ILM", DataFrame.From<Location>([new("5", "A1", 1, 1, 0.5), new("5", "B1", 6, 13, 2.4), new("5", "D1", 3, 3, 1), new("5", "D2", 3, 3, 1)])),
             ("STKOH", DataFrame.From<Held>([new("5", "A1", "a", "SEAL", 5, 500_000), new("5", "D2", "c", "BOLT", 2, 20), new("5", "D1", "b", "NUT", 0, 0), new("5", "ELSEWHERE", "a", "SEAL", 9, 9), new("6", "A1", "a", "SEAL", 9, 9)])),
             ("IWI", DataFrame.From<Home>([new("a", "5", "A1"), new("b", "5", "B1"), new("c", "5", "ELSEWHERE"), new("a", "6", "B1")])),
-            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, "P"), new("b", "NUT", null, null, "Q"), new("c", "BOLT", null, null, null)])),
+            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, "P"), new("b", "NUT", null, null, "Q", 0.5), new("c", "BOLT", null, null, null)])),
             ("DEMANDHISTORY_RAW", DataFrame.From<Line>(lines)),
         ];
     }
@@ -69,6 +69,8 @@ public sealed class BinMapTests : IDisposable
         // 15 picks: a makes 7 and b 6, the first 80 in 100; c the rest.
         Assert.Equal([new PickedItem("a", "SEAL", "A1", 7, "A", 0, "P"), new PickedItem("b", "NUT", "B1", 6, "A", 0, "Q"), new PickedItem("c", "BOLT", null, 2, "B", null)], map.Items);
         Assert.Equal([new ItemPair("a", "b", 6, 13)], map.Pairs);
+        Assert.Equal([new HomedItem("a", "SEAL", "A1", null, 5, 7), new HomedItem("b", "NUT", "B1", 0.5, 0, 6)], map.Homes); // c has no home on the map
+        Assert.Equal(15, map.Orders.Count);
     }
 
     [Fact]
@@ -117,7 +119,7 @@ public sealed class BinMapTests : IDisposable
         Assert.Contains("3 of the bins hold nothing", shown.Markup); // what D2 holds is not planned
 
         shown.FindAll("button").Single(b => b.TextContent == "Picks").Click();
-        shown.WaitForAssertion(() => Assert.Contains("Picked often, stored above 1.7 m", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Picked often, by forklift", shown.Markup));
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
         shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
         shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
@@ -128,6 +130,11 @@ public sealed class BinMapTests : IDisposable
         shown.WaitForAssertion(() => Assert.Contains("1 groups ordered together", shown.Markup));
         shown.FindAll("button.item").First(b => b.TextContent.StartsWith("a, b")).Click();
         shown.WaitForAssertion(() => Assert.Contains("a in A1, b in B1: 13.0 m apart", shown.Markup));
+
+        shown.FindAll("button").Single(b => b.TextContent == "Where to move").Click();
+        shown.WaitForAssertion(() => Assert.Contains("1 items of 10 kg or less lie above it: 6 forklift picks a year", shown.Markup));
+        Assert.Contains("1 find no room below", shown.Markup); // the only rack here is its own
+        Assert.Contains("The map has no picking point", shown.Markup);
 
         shown.Find("input[type=search]").Change("seal");
         shown.WaitForAssertion(() => Assert.Contains("SEAL", shown.Find("aside").TextContent)); // one place: opened

@@ -5,8 +5,11 @@ using QMS.Core.Storage;
 
 namespace QMS.Core.Bins;
 
-/// <summary>A bin of a warehouse (ILM) and where it is, in metres.</summary>
-public sealed record Bin(string Warehouse, string WLOC, double X, double Y, double Z);
+/// <summary>A bin of a warehouse (ILM) and where it is, in metres; its kind (<see cref="BinMap.PickingPoint"/>, or nothing).</summary>
+public sealed record Bin(string Warehouse, string WLOC, double X, double Y, double Z, string? WLTYP = null);
+
+/// <summary>An item at home in a bin, in stock or picked within the year: what a piece weighs (null: not known), the pieces in the warehouse, and the orders of the year it was on.</summary>
+public sealed record HomedItem(string ITEMNUM, string? IDESC, string WLOC, double? Kg, double Quantity, long OrdersYear);
 
 /// <summary>An item's home bin (IWI.WLOC), where it is picked from.</summary>
 public sealed record HomeBin(string ITEMNUM, string WLOC, double X, double Y, double Z);
@@ -31,13 +34,19 @@ public sealed record ItemPair(string A, string B, long Orders, double? Metres);
 /// the <see cref="PickMonths"/> months to the day; a pair counts the orders of the <see cref="PairMonths"/> months that
 /// hold both items, from <see cref="PairOrders"/> on.
 /// </remarks>
-public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs)
+public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs,
+    IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders)
 {
+    /// <summary>The kind (ILM.WLTYP) of the place orders are picked from and brought to.</summary>
+    public const string PickingPoint = "P";
+
     public const int PickMonths = 6, PairMonths = 12, PairOrders = 5;
 
     private sealed record Home(string ITEMNUM, string Warehouse, string? WLOC);
 
     private sealed record Located(string Warehouse, string LOCATION, string ITEMNUM, string? ITEMDESC, double? QTYOH, double? STOCKVAL);
+
+    private sealed record Called(string ITEMNUM, string? IDESC);
 
     /// <summary>An item on an order.</summary>
     public sealed record OnOrder(string Order, string ITEMNUM);
@@ -49,14 +58,14 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
     /// <summary>The warehouses with bins of known places.</summary>
     public static List<string> Warehouses(ITableStore store)
     {
-        using DataFrame bins = store.Read("ILM", "Warehouse", "WLOC", "X", "Y", "Z");
+        using DataFrame bins = store.Read("ILM", "Warehouse", "WLOC", "X", "Y", "Z", "WLTYP");
         return [.. bins.AsQueryable<Bin>().Select(b => b.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal)];
     }
 
     public static BinMap Of(ITableStore store, string warehouse, DateOnly day)
     {
         using Sources source = new(store);
-        IQueryable<Bin> places = source.Table("ILM", "Warehouse", "WLOC", "X", "Y", "Z").AsQueryable<Bin>().Where(b => b.Warehouse == warehouse);
+        IQueryable<Bin> places = source.Table("ILM", "Warehouse", "WLOC", "X", "Y", "Z", "WLTYP").AsQueryable<Bin>().Where(b => b.Warehouse == warehouse);
         List<Bin> bins = places.OrderBy(b => b.WLOC).ToList();
         List<BinStock> stock = (
             from s in source.Table("STKOH", "Warehouse", "LOCATION", "ITEMNUM", "ITEMDESC", "QTYOH", "STOCKVAL").AsQueryable<Located>()
@@ -82,6 +91,12 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         Dictionary<string, int> groups = Communities.Of(together.Select(p => (p.A, p.B, (double)p.Orders)));
         Dictionary<string, HomeBin> at = home.ToList().DistinctBy(h => h.ITEMNUM).ToDictionary(h => h.ITEMNUM);
 
+        List<OnOrder> orders = onOrders.AsQueryable<OnOrder>().ToList();
+        Dictionary<string, long> year = orders.GroupBy(o => o.ITEMNUM).ToDictionary(g => g.Key, g => g.LongCount());
+        Dictionary<string, double> held = stock.GroupBy(s => s.ITEMNUM).ToDictionary(g => g.Key, g => g.Sum(s => s.QTYOH));
+        Dictionary<string, string?> called = source.Descriptions().Select(n => new Called(n.ITEMNUM, n.IDESC)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC);
+        Dictionary<string, double?> weighs = source.Weights().ToList().DistinctBy(w => w.ITEMNUM).ToDictionary(w => w.ITEMNUM, w => w.NETWEIGHT_KG);
+
         List<PickedItem> items = [];
         double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
         foreach (Picks p in picks)
@@ -95,7 +110,15 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
                let metres = at.TryGetValue(p.A, out HomeBin? a) && at.TryGetValue(p.B, out HomeBin? b) ? Math.Round(Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y)), 1) : (double?)null
                orderby p.Orders * (metres ?? 0) descending, p.Orders descending, p.A, p.B
                select new ItemPair(p.A, p.B, p.Orders, metres),
-        ]);
+        ],
+        [
+            .. from h in at.Values
+               let pieces = held.GetValueOrDefault(h.ITEMNUM)
+               let picked = year.GetValueOrDefault(h.ITEMNUM)
+               where pieces > 0 || picked > 0
+               orderby h.ITEMNUM
+               select new HomedItem(h.ITEMNUM, called.GetValueOrDefault(h.ITEMNUM), h.WLOC, weighs.GetValueOrDefault(h.ITEMNUM), pieces, picked),
+        ], orders);
     }
 
     /// <summary>The items of the order lines, the most picked first.</summary>
