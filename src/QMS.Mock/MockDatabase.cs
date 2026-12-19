@@ -92,10 +92,10 @@ public static class MockDatabase
             world.Items.Where(i => i.Successor != null).Select(i => new object?[] { i.Number, i.Successor!.Number, 1, "1", "Y" }));
         yield return ("VENDOR_MASTER", "VendorCode TEXT, VendorName TEXT, TransportMode TEXT, TransportLeadTimeDays INTEGER, VendorType TEXT, GlobalCode TEXT, IS_ACTIVE TEXT",
             world.Vendors.SelectMany(v => v.Modes.Select(m => new object?[] { v.Code, v.Name, m.Mode, m.MasterDays, v.Type, v.GlobalCode, v.Active ? "Y" : "N" })));
-        // Who supplies whom: the branch is sent its goods from the main warehouse, and sends none back. By a chartered truck of
-        // 10 t, its bed some 9.6 by 2.4 by 2.4 m, or by parcel; the yen are round figures, nobody's tariff.
-        yield return (SupplyLanes.Table, "FromWarehouse TEXT, ToWarehouse TEXT, VendorCode TEXT, TransportMode TEXT, ParcelBase REAL, ParcelPerTon REAL, TruckPrice REAL, TruckKg INTEGER, TruckLitres INTEGER, IS_ACTIVE TEXT",
-            [[MockWorld.Main, MockWorld.Branch, MockWorld.InternalVendor, "Truck", 1_500.0, 20_000.0, 80_000.0, 10_000, 55_000, "Y"]]);
+        // Who supplies whom: the branch is sent its goods from the main warehouse and the yard run with it, and sends none
+        // back. By parcel or by truck (the settings' [[network.trucks]]); the yen are round figures, nobody's tariff.
+        yield return (SupplyLanes.Table, "FromWarehouse TEXT, ToWarehouse TEXT, VendorCode TEXT, TransportMode TEXT, ParcelBase REAL, ParcelPerTon REAL, IS_ACTIVE TEXT",
+            [[MockWorld.Main, MockWorld.Branch, MockWorld.InternalVendor, "Truck", 1_500.0, 20_000.0, "Y"], [MockWorld.Long, MockWorld.Branch, MockWorld.YardVendor, "Truck", 1_500.0, 20_000.0, "Y"]]);
         // The branch orders as a customer of its own code, and that is no demand; everyone else's orders are.
         yield return (Customer.Table, "CustomerCode TEXT, CustomerName TEXT, IS_DEMAND TEXT",
             world.Customers.Concat(world.BranchCustomers).Select(c => new object?[] { c, $"Mock customer {c}", "Y" }).Append([MockWorld.BranchCustomer, "Mock Regional Branch", "N"]));

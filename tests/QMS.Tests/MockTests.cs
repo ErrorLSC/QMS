@@ -90,7 +90,22 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     {
         List<PlannedTransfer> transfers = Rows<PlannedTransfer>(Transfers.Name);
         Assert.NotEmpty(transfers);
-        Assert.All(transfers, t => Assert.Equal(("1", "3"), (t.FromWarehouse, t.ToWarehouse)));
+        Assert.All(transfers, t => Assert.Equal("3", t.ToWarehouse));
+        Assert.Equal(["1", "2"], transfers.Select(t => t.FromWarehouse).Distinct().Order());
+
+        // The yard's rods go by truck only, one whose bed takes them; nothing pays for a parcel where it could ride along.
+        List<PlannedTransfer> soon = [.. transfers.Where(t => t.DueWeek < Transfers.TruckWeeks)];
+        Assert.All(soon, t => Assert.Equal(t.FromWarehouse == "2", t.Carrier == Transfers.TruckOnly));
+        Assert.All(transfers.Where(t => t.FromWarehouse == "2"), t => Assert.True(t.LengthM > 2));
+        Assert.All(transfers.Where(t => t.DueWeek >= Transfers.TruckWeeks), t => Assert.Null(t.Carrier));
+        foreach (var week in soon.GroupBy(t => t.ShipWeek))
+        {
+            List<PlannedTransfer> loaded = [.. week.Where(t => t.Carrier != Transfers.Parcel)];
+            Assert.Equal(loaded.Count > 0, week.First().WeekTrucks > 0);
+            Assert.True(loaded.Sum(t => t.Kg) <= week.First().TrucksKg + 1 && loaded.Sum(t => t.Litres) <= week.First().TrucksLitres + 1);
+            if (loaded.Max(t => t.LengthM) is double longest) Assert.Contains(TruckType.Common, k => k.LengthM >= longest && week.First().Trucks!.Contains(k.Name));
+        }
+        Assert.Contains(soon, t => t.Carrier == Transfers.OnTruck);
         Assert.All(transfers, t => Assert.InRange(t.ShipWeek, Math.Max(t.DueWeek - Transfers.MostEarly, 0), t.DueWeek)); // a little earlier to share a truck, never later
 
         // Each is demand of the main warehouse, all of it and once.
@@ -99,7 +114,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.Equal(
             transfers.GroupBy(t => t.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(t => t.Quantity)))),
             pegs.Where(p => p.DemandKind == Pegging.Transfer).GroupBy(p => p.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(p => p.Quantity)))));
-        Assert.All(pegs.Where(p => p.DemandKind == Pegging.Transfer), p => Assert.Equal("1", p.Warehouse));
+        Assert.All(pegs.Where(p => p.DemandKind == Pegging.Transfer), p => Assert.Contains(p.Warehouse, new[] { "1", "2" }));
 
         // What leaves now is the branch's order now, and it orders nothing else: no vendor sells to it.
         List<SmartOrder> orders = Rows<SmartOrder>(MrpTable.Name);
@@ -128,6 +143,10 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.Contains(shown.FindAll(".flow title"), t => t.TextContent.StartsWith("MOCK MAIN WAREHOUSE to MOCK REGIONAL BRANCH, truck"));
         Assert.DoesNotContain(shown.FindAll(".flow title"), t => t.TextContent.StartsWith("MOCK REGIONAL BRANCH to"));
         Assert.NotEmpty(shown.FindAll(".sailing"));
+        Assert.Equal("MOCK MAIN WAREHOUSE and MOCK LONG GOODS YARD to MOCK REGIONAL BRANCH", shown.FindAll("h2").Last().TextContent);
+        int truck = shown.FindAll(".sailing").ToList().FindIndex(s => s.TextContent.Contains(" truck"));
+        shown.FindAll(".sailing")[truck].Click();
+        Assert.Contains("of long goods", shown.Find(".why").TextContent);
         shown.FindAll(".node.site")[2].Click();
         Assert.NotEmpty(shown.FindAll(".flow.faded"));
     }
@@ -136,7 +155,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     public void An_internal_customers_orders_are_no_demand_and_a_consignment_customers_are()
     {
         using Sources source = Read();
-        Assert.Equal(["1 to 3"], source.Network.Select(n => $"{n.FromWarehouse} to {n.ToWarehouse}"));
+        Assert.Equal(["1 to 3", "2 to 3"], source.Network.Select(n => $"{n.FromWarehouse} to {n.ToWarehouse}").Order());
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", source.Lines().Explain());
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", source.CustomerOrders().Explain());
         using DataFrame raw = DataFrame.ReadIceberg(Lake.Location("DEMANDHISTORY_RAW"));
@@ -149,7 +168,10 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
 
         // The main warehouse's safety stock covers the branch's customers too: each piece they ask for, at both.
         double Sum(IQueryable<DemandLine> lines, string warehouse) => lines.Where(l => l.Warehouse == warehouse).Select(l => l.LQORD).ToList().Sum();
-        Assert.Equal(Sum(source.Lines(), "1") + Sum(source.Lines(), "3"), Sum(source.EchelonLines(), "1"), 3);
+        double all = Sum(source.Lines(), "1") + Sum(source.Lines(), "2") + Sum(source.Lines(), "3");
+        Assert.Equal(all, Sum(source.EchelonLines(), "1") + Sum(source.EchelonLines(), "2"), 3); // the parts at the one, the rods at the other
+        Assert.True(Sum(source.EchelonLines(), "2") > Sum(source.Lines(), "2") && Sum(source.EchelonLines(), "1") > Sum(source.Lines(), "1"));
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", source.EchelonLines().Explain());
         Assert.Equal(Sum(source.Lines(), "3"), Sum(source.EchelonLines(), "3"), 3);
     }
 
@@ -158,11 +180,16 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     [Fact]
     public void A_warehouse_is_planned_after_those_it_supplies()
     {
-        static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck", 0, 0, 0, 1, 1);
+        static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck", 0, 0);
         Assert.Equal(["b>d,b>e", "a>b,a>c"], SupplyLanes.Levels([Lane("a", "b"), Lane("b", "e"), Lane("a", "c"), Lane("b", "d")])
             .Select(l => string.Join(",", l.Select(n => $"{n.FromWarehouse}>{n.ToWarehouse}"))));
         Assert.Equal([("a", "b"), ("a", "d"), ("b", "d")], SupplyLanes.Supplied([Lane("a", "b"), Lane("b", "d")]).Order());
-        Assert.Contains("one source", Assert.Throws<InvalidOperationException>(() => SupplyLanes.Levels([Lane("a", "c"), Lane("b", "c")])).Message);
+        // Two sources of one warehouse are planned together, after it; but an item has one source.
+        Assert.Equal(["a>c,b>c", "a>b"], SupplyLanes.Levels([Lane("b", "c"), Lane("a", "b"), Lane("a", "c")]).Select(l => string.Join(",", l.Select(n => $"{n.FromWarehouse}>{n.ToWarehouse}"))));
+        SupplyLane[] two = [Lane("a", "c"), Lane("b", "c")];
+        static IQueryable<WarehouseItem> Kept(params (string Item, string Warehouse)[] at) => at.Select(k => new WarehouseItem(k.Item, k.Warehouse, null, null)).AsPolarsQueryable();
+        Assert.Equal([("rod", "b"), ("seal", "a")], Transfers.Laned(two, Kept(("seal", "a"), ("seal", "c"), ("rod", "b"), ("rod", "c"), ("own", "c"))).Select(l => (l.Key.ITEMNUM, l.Value.FromWarehouse)).Order());
+        Assert.Contains("one source an item", Assert.Throws<InvalidOperationException>(() => Transfers.Laned(two, Kept(("seal", "a"), ("seal", "b"), ("seal", "c")))).Message);
         Assert.Contains("supplies itself", Assert.Throws<InvalidOperationException>(() => SupplyLanes.Levels([Lane("a", "b"), Lane("b", "a")])).Message);
     }
 
@@ -199,7 +226,9 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
 
         ILookup<string, Movement> ledger = Ledger().Where(l => l.Warehouse == warehouse).ToLookup(l => l.ITEMNUM);
         ILookup<string, BinLot> lots = weeks.Lots.ToLookup(l => l.ITEMNUM);
-        string[] moved = [.. weeks.Flows.Where(f => f.Step <= weeks.Now).Select(f => f.ITEMNUM).Distinct()];
+        // The branch's rods, wanted faster than they come, wait by the hundred: what it cannot know (below).
+        HashSet<string> rods = [.. Ledger().Where(l => l.Warehouse == "2").Select(l => l.ITEMNUM)];
+        string[] moved = [.. weeks.Flows.Where(f => f.Step <= weeks.Now && !rods.Contains(f.ITEMNUM)).Select(f => f.ITEMNUM).Distinct()];
         foreach (int step in new[] { weeks.Now, weeks.Now - 4, 0 })
         {
             double True(string item) => ledger[item].LastOrDefault(l => l.TRANS_DATE <= weeks.Buckets[step].End)?.BALANCE ?? 0;

@@ -66,6 +66,16 @@ public static class Cargo
     public static IQueryable<ItemKey> NeverFly(IQueryable<ItemGoods> items, CargoRules rules) =>
         Of(items, rules).Where(c => c.SeaOnly).Select(c => new ItemKey(c.ITEMNUM));
 
+    /// <summary>How long a piece is by its description, in metres ("T38 3.66M", "3660MM", "3660", "12 FT"); null where it does not say.</summary>
+    public static double? LengthOf(string? description)
+    {
+        string text = (description ?? "").ToUpperInvariant();
+        static double Number(Match m) => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        if (Regex.Match(text, @"(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?M(?![A-Z0-9])") is { Success: true } metres) return Number(metres);
+        if (Regex.Match(text, @"(?<![\d.])(\d{4})\s?(?:MM)?(?![\dA-Z])") is { Success: true } millimetres) return Number(millimetres) / 1000;
+        return Regex.Match(text, @"(?<![\d.])(\d{1,2})\s?FT(?![A-Z0-9])") is { Success: true } feet ? Number(feet) * 0.3048 : null;
+    }
+
     public static IQueryable<ItemCargo> Of(IQueryable<ItemGoods> items, CargoRules rules)
     {
         string[] lines = [.. rules.ConsolidatedLines];

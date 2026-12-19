@@ -41,20 +41,21 @@ else
         </svg>
     </figure>
 
-    @foreach (SupplyLane lane in _map.Lanes)
+    @foreach (var lanes in _map.Lanes.GroupBy(l => l.ToWarehouse))
     {
-        List<TransferLine> all = [.. _map.Transfers.Where(t => t.Transfer.FromWarehouse == lane.FromWarehouse && t.Transfer.ToWarehouse == lane.ToWarehouse)];
+        List<TransferLine> all = [.. _map.Transfers.Where(t => t.Transfer.ToWarehouse == lanes.Key)];
         List<TransferLine> week = [.. all.Where(t => t.Transfer.ShipWeek == _week)];
-        <section class="head"><h2>@Called(lane.FromWarehouse) to @Called(lane.ToWarehouse)</h2><p class="quiet">By parcel, or by truck where that is cheaper. It goes one way: nothing comes back.</p></section>
+        <section class="head"><h2>@string.Join(" and ", lanes.Select(l => Called(l.FromWarehouse))) to @Called(lanes.Key)</h2><p class="quiet">@(lanes.Count() > 1 ? "Loaded together. " : "")Long goods need a truck; what else it has room for rides along for nothing. Without one, parcels, unless a truck is cheaper. Nothing comes back.</p></section>
         <div class="sailings">
             @foreach (var g in all.Where(t => t.Transfer.ShipWeek < Transfers.TruckWeeks).GroupBy(t => t.Transfer.ShipWeek).OrderBy(g => g.Key))
             {
                 PlannedTransfer f = g.First().Transfer;
-                double share = Math.Max((f.WeekKg ?? 0) / lane.TruckKg, (f.WeekLitres ?? 0) / lane.TruckLitres) / Math.Max(f.WeekTrucks ?? 1, 1);
+                List<PlannedTransfer> loaded = [.. g.Select(t => t.Transfer).Where(t => t.Carrier != Transfers.Parcel)];
+                double share = f.TrucksKg > 0 && f.TrucksLitres > 0 ? Math.Max(loaded.Sum(t => t.Kg) / f.TrucksKg.Value, loaded.Sum(t => t.Litres) / f.TrucksLitres.Value) : 0;
                 <button type="button" class="sailing" aria-pressed="@(_week == g.Key ? "true" : "false")" @onclick="() => _week = g.Key">
                     <b>@(g.Key == 0 ? "This week" : $"Week of {f.ShipWeekStart:MM-dd}")</b>
-                    <span>@(f.WeekTrucks > 0 ? $"{f.WeekTrucks} truck{(f.WeekTrucks == 1 ? "" : "s")}" : "Parcels")</span>
-                    <span class="fill"><i class="@(f.WeekTrucks > 0 ? null : "lcl")" style="width: @N(Math.Min(share, 1) * 100)%"></i></span>
+                    <span>@(f.WeekTrucks > 0 ? $"{f.Trucks} truck{(f.WeekTrucks == 1 ? "" : "s")}{(loaded.Count < g.Count() ? ", parcels" : "")}" : "Parcels")</span>
+                    <span class="fill"><i style="width: @N(Math.Min(share, 1) * 100)%"></i></span>
                     <span class="quiet">@((f.WeekKg ?? 0).ToString("N0")) kg, @Cubic(f.WeekLitres ?? 0)</span>
                     <span>¥@((f.WeekFreight ?? 0).ToString("N0"))</span>
                 </button>
@@ -66,15 +67,17 @@ else
         }
         else
         {
+            <p class="why">@Why([.. week.Select(t => t.Transfer)], lanes)</p>
             <div class="table">
                 <table>
-                    <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">kg</th><th>Due</th><th>In time</th></tr></thead>
+                    <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">kg</th><th>Goes by</th><th>Due</th><th>In time</th></tr></thead>
                     <tbody>
-                        @foreach (TransferLine t in week.OrderByDescending(t => t.Late > 0).ThenBy(t => t.Transfer.DueWeek).ThenBy(t => t.Transfer.ITEMNUM, StringComparer.Ordinal).Take(_whole ? int.MaxValue : 25))
+                        @foreach (TransferLine t in week.OrderByDescending(t => t.Transfer.Carrier is Transfers.TruckOnly or Transfers.TooLong).ThenByDescending(t => t.Late > 0).ThenBy(t => t.Transfer.DueWeek).ThenBy(t => t.Transfer.ITEMNUM, StringComparer.Ordinal).Take(_whole ? int.MaxValue : 25))
                         {
                             <tr>
                                 <td><b>@t.Transfer.ITEMNUM</b><span class="sub">@t.Name</span></td><td class="num">@t.Transfer.Quantity.ToString("N0")</td><td class="num">@t.Transfer.Kg.ToString("N1")</td>
-                                <td>@(t.Transfer.DueWeek == 0 ? "now" : _map.Day.AddDays(-(((int)_map.Day.DayOfWeek + 6) % 7) + 7 * (int)t.Transfer.DueWeek).ToString("yyyy-MM-dd"))@(t.Transfer.ShipWeek < t.Transfer.DueWeek ? ", fills the truck" : "")</td>
+                                <td class="@(t.Transfer.Carrier == Transfers.TooLong ? "short" : null)">@By(t.Transfer)</td>
+                                <td>@(t.Transfer.DueWeek == 0 ? "now" : _map.Day.AddDays(-(((int)_map.Day.DayOfWeek + 6) % 7) + 7 * (int)t.Transfer.DueWeek).ToString("yyyy-MM-dd"))@(t.Transfer.ShipWeek < t.Transfer.DueWeek ? ", early with the truck" : "")</td>
                                 <td class="@(t.Late > 0 ? "short" : null)">@(t.Late > 0 ? $"{t.Late:N0} not there in time" : "yes")</td>
                             </tr>
                         }
@@ -132,6 +135,29 @@ else
     }
 
     private void Choose(string code) => _chosen = _chosen == code ? null : code;
+
+    /// <summary>What a week's truck goes for, what rides along, and what that spares in parcels.</summary>
+    private static string Why(IReadOnlyList<PlannedTransfer> week, IEnumerable<SupplyLane> lanes)
+    {
+        if (week.Count == 0 || week[0].WeekTrucks is not > 0) return "";
+        List<PlannedTransfer> goes = [.. week.Where(t => t.Carrier is Transfers.TruckOnly or Transfers.TooLong)], rides = [.. week.Where(t => t.Carrier == Transfers.OnTruck)];
+        double Parcels(IEnumerable<PlannedTransfer> sent) => sent.GroupBy(t => t.FromWarehouse).Sum(g => lanes.First(l => l.FromWarehouse == g.Key) is var l ? l.ParcelBase + l.ParcelPerTon * Math.Max(g.Sum(t => t.Kg), g.Sum(t => t.Litres)) / 1000 : 0);
+        double spared = Parcels(week.Except(goes)) - Parcels(week.Where(t => t.Carrier == Transfers.Parcel));
+        static string Lines(int n) => $"{n:N0} line{(n == 1 ? "" : "s")}";
+        string along = rides.Count == 0 ? "" : $"{Lines(rides.Count)} ({rides.Sum(t => t.Kg):N0} kg)";
+        if (goes.Count == 0) return $"{week[0].Trucks}: cheaper than parcels for {along}, which would cost ¥{spared:N0}.";
+        string length = goes.Max(t => t.LengthM) is double m ? $", up to {m:0.##} m" : "";
+        return $"{week[0].Trucks}: goes for {Lines(goes.Count)} of long goods ({goes.Sum(t => t.Kg):N0} kg{length})." + (along == "" ? "" : $" {along} ride along, sparing ¥{spared:N0} of parcels.");
+    }
+
+    private static string By(PlannedTransfer t) => t.Carrier switch
+    {
+        Transfers.TruckOnly => t.LengthM is double m ? $"truck, {m:0.##} m long" : "truck, length unknown",
+        Transfers.TooLong => $"longer than any truck's bed: {t.LengthM:0.##} m",
+        Transfers.OnTruck => "rides along",
+        Transfers.Parcel => "parcel",
+        _ => "",
+    };
 
     private static int Mode(string mode) => mode == "Vessel" ? 0 : mode is "Air" or "Courier" ? 1 : 2;
 

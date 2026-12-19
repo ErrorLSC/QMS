@@ -72,8 +72,8 @@ public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, 
         // A lane nothing came by yet is there all the same.
         flows.AddRange(lanes.Where(l => !flows.Any(f => f.From == l.FromWarehouse && f.To == l.ToWarehouse)).Select(l => new NetworkFlow(l.FromWarehouse, l.ToWarehouse, l.TransportMode, 0, 0, 0)));
 
-        Dictionary<string, SupplyLane> to = lanes.ToDictionary(l => l.ToWarehouse);
-        int Level(string warehouse) => to.TryGetValue(warehouse, out SupplyLane? lane) ? Level(lane.FromWarehouse) + 1 : 1;
+        ILookup<string, string> sources = lanes.ToLookup(l => l.ToWarehouse, l => l.FromWarehouse);
+        int Level(string warehouse) => sources[warehouse].Select(Level).DefaultIfEmpty(0).Max() + 1;
         ILookup<string, string> waiting = exceptions.Where(e => e.Symptom is PlanExceptions.OrderLate or PlanExceptions.TransferLate).ToLookup(e => e.Warehouse, e => e.ITEMNUM);
         int small = moved.Select(m => m.VendorCode).Distinct().Count(v => Node(v) == Others);
         List<NetworkNode> nodes =

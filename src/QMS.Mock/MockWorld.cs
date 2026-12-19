@@ -83,7 +83,7 @@ internal sealed class Item
 /// <summary>The business before anything happens: vendors, items, customers, bins. Every name and number is made up here.</summary>
 internal sealed class MockWorld
 {
-    public const string InternalVendor = "W01", Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2", Branch = "3";
+    public const string InternalVendor = "W01", YardVendor = "W02", Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2", Branch = "3";
 
     /// <summary>The code the branch orders under at the main warehouse; and codes of places the map does not show: the yard next door, and the floor.</summary>
     public const string BranchCustomer = "BR3", NextDoor = "ANNEX", Floor = "FLOOR", Nowhere = "DEFAULT";
@@ -117,7 +117,7 @@ internal sealed class MockWorld
     private static readonly (string Name, string Group, double Kg, double Yen, string[] Kinds)[] DrillNames =
     [
         ("BUTTON BIT", "BT10", 0.9, 11_000, ["45MM", "51MM", "64MM", "76MM"]), ("HAMMER BIT", "BT20", 14, 92_000, ["115MM", "140MM"]), ("SHANK ADAPTER", "BT30", 6, 52_000, ["R32", "T38", "T45"]),
-        ("COUPLING", "BT31", 1.6, 9_500, ["R32", "T38"]), ("DRIFTER ROD", "LR10", 19, 38_000, ["R32 3.0M", "T38 3.7M", "T38 4.3M"]), ("EXTENSION ROD", "LR20", 23, 41_000, ["T38 3.0M", "T45 3.7M", "T51 3.7M"]),
+        ("COUPLING", "BT31", 1.6, 9_500, ["R32", "T38"]), ("DRIFTER ROD", "LR10", 19, 38_000, ["R32 3.0M", "T38 3.7M", "T38 4.3M", "T45 6.4M"]), ("EXTENSION ROD", "LR20", 23, 41_000, ["T38 3.0M", "T45 3.7M", "T51 3.7M"]),
     ];
 
     private static readonly (string Name, string Group, double Kg, double Yen, string[] Kinds)[] ShopNames =
@@ -137,7 +137,9 @@ internal sealed class MockWorld
         Vendor[] domestic = [.. Enumerable.Range(0, 24).Select(i => new Vendor($"D{i + 10}", $"{Makers[i % Makers.Length]} {(i < 12 ? "Seisakusho" : "Shoji")}", "DOMESTIC_EXTERNAL", null, "JPY", 12 + i, [("Truck", 3, 0, 2)]))];
         // The main warehouse, as the branch's orders name it.
         Vendor house = new(InternalVendor, "Mock Main Warehouse", Vendor.Internal, null, "JPY", 1, [("Truck", 2, 1, 2)]);
-        Vendors = [hub, north, jade, gone, swift, house, .. domestic];
+        // The long goods yard is run with it, and its goods are loaded on the same trucks.
+        Vendor yard = new(YardVendor, "Mock Long Goods Yard", Vendor.Internal, null, "JPY", 1, [("Truck", 2, 1, 2)]);
+        Vendors = [hub, north, jade, gone, swift, house, yard, .. domestic];
         Customers = [.. Enumerable.Range(1, settings.Count(220)).Select(i => $"C{i:D4}")];
 
         DateOnly end = settings.AsOf;
@@ -241,6 +243,18 @@ internal sealed class MockWorld
         Item[] kept = [.. BranchItems];
         BranchTogether = [.. Enumerable.Range(0, settings.Count(14)).Select(_ => (Item[])[.. Enumerable.Range(0, apart.Next(2, 5)).Select(_ => kept[apart.Next(kept.Length)]).Distinct()]).Where(g => g.Length > 1)];
         Shelve(BranchItems, branch, apart, shelves: 0.75);
+
+        // And rods from the yard, of every length there is, by the ton: the branch is in mining country, and its buyer behind the boom. They are too long for parcels, and for the bins (no place of their own).
+        Random lengths = new(settings.Seed + 3);
+        Item[] rods = [.. Items.Where(i => i.Warehouse == Long && i.Kind is (Demand.Active or Demand.Slow) && i.Successor == null && i.Vendor is { Active: true } && i.Vendor != swift)
+            .GroupBy(i => i.Name[^4..]).OrderBy(g => g.Key, StringComparer.Ordinal).SelectMany(g => g.Take(Math.Max(settings.Count(4), 1)))];
+        Item[] branchRods = [.. rods.Select(i => new Item
+        {
+            Number = i.Number, Name = i.Name, Line = i.Line, Group = i.Group, Vendor = yard, Mode = "Truck", Source = i, Warehouse = Branch, Kg = i.Kg, Cost = i.Cost, Kind = Demand.Active, From = settings.Start, To = end,
+            WeightKnown = i.WeightKnown, Rate = 1 + lengths.NextDouble(), Size = 30, Belief = 0.4 + lengths.NextDouble() * 0.3,
+        })];
+        foreach (Item i in branchRods) i.Source!.PassedOn = i.PiecesAWeek;
+        BranchItems = [.. BranchItems, .. branchRods];
     }
 
     /// <summary>The bins of a warehouse that was: where each was, in metres. Their codes are made here, by row, bay and level.</summary>

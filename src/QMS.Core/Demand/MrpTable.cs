@@ -33,9 +33,10 @@ public static class MrpTable
     /// time among the exceptions.
     /// </summary>
     /// <param name="cargo">Which goods may never fly (none if null).</param>
+    /// <param name="fleet">The trucks between the warehouses of the network (<see cref="TruckType.Common"/> if null).</param>
     public static MrpRun Update(
         ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null,
-        RtfParams? rtfSettings = null, NettingParams? netting = null)
+        RtfParams? rtfSettings = null, NettingParams? netting = null, IReadOnlyList<TruckType>? fleet = null)
     {
         RtfParams rtf = rtfSettings ?? new();
         int horizon = (forecastSettings ?? new()).HorizonWeeks;
@@ -58,10 +59,10 @@ public static class MrpTable
             Transfers.Result sent = new([], []);
             if (source.Network.Count > 0)
             {
-                HashSet<(string ITEMNUM, string Warehouse)> laned = Transfers.Laned(source.Network, source.WarehouseItems());
-                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon);
+                Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned = Transfers.Laned(source.Network, source.WarehouseItems());
+                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, fleet);
                 net = net.With(sent.Lines);
-                data = data with { Classes = kinds.ToList().Where(k => !laned.Contains((k.ITEMNUM, k.Warehouse))).AsPolarsQueryable(), Forecast = net.Planned };
+                data = data with { Classes = kinds.ToList().Where(k => !laned.ContainsKey((k.ITEMNUM, k.Warehouse))).AsPolarsQueryable(), Forecast = net.Planned };
             }
             using DataFrame bought = SmartMrp.Of(data, asOf, settings, horizon).ToDataFrame(), moved = DataFrame.From<SmartOrder>(sent.Orders);
             using DataFrame all = sent.Orders.Count == 0 ? bought.Clone() : DataFrame.Concat([bought, moved]);

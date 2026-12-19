@@ -1,3 +1,4 @@
+using System.Globalization;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
@@ -9,13 +10,16 @@ namespace QMS.Core.Network;
 
 /// <summary>
 /// A row of PLANNED_TRANSFERS: what a warehouse is to be sent of an item in a week, due in the week <paramref name="DueWeek"/>
-/// after the as-of's (0: now) and sent in <paramref name="ShipWeek"/>, earlier where it shares a truck. The week's trucks (0:
-/// parcels), kilograms, litres and freight are all the lane sends that week, the same in each of its lines; null beyond the
-/// weeks the trucks are planned for.
+/// after the as-of's (0: now) and sent in <paramref name="ShipWeek"/>, earlier where it shares a truck. <paramref name="Carrier"/>:
+/// <see cref="Transfers.TruckOnly"/> (long goods, what a truck has to go for), <see cref="Transfers.OnTruck"/> (it goes
+/// along), <see cref="Transfers.Parcel"/>, or <see cref="Transfers.TooLong"/>, counted to the longest truck though its bed is shorter. The week's trucks (how many, and which: "10 t + 2 t"), what they can carry, and the
+/// kilograms, litres and freight are all the warehouse is sent that week, the same in each of its lines; null, as the
+/// carrier, beyond the weeks the trucks are planned for. <paramref name="LengthM"/>: of long goods, where it is known.
 /// </summary>
 public sealed record PlannedTransfer(
     string ITEMNUM, string FromWarehouse, string ToWarehouse, long DueWeek, long ShipWeek, DateOnly ShipWeekStart, long Quantity, double Kg, double Litres,
-    long? WeekTrucks, double? WeekKg, double? WeekLitres, double? WeekFreight, DateOnly CalcDate);
+    long? WeekTrucks, double? WeekKg, double? WeekLitres, double? WeekFreight, DateOnly CalcDate,
+    string? Carrier = null, double? LengthM = null, string? Trucks = null, double? TrucksKg = null, double? TrucksLitres = null);
 
 /// <summary>
 /// The transfers between the warehouses of the network (<see cref="SupplyLane"/>): what each needs sent, week by week, and so
@@ -33,8 +37,9 @@ public sealed record PlannedTransfer(
 /// A transfer order placed and not sent is on order at the one end and allocated at the other: it is planned no more.
 /// </para>
 /// <para>
-/// The trucks of the coming <see cref="TruckWeeks"/> weeks are the containers' model (<see cref="LotSizing"/>): a parcel is an
-/// LCL shipment, a truck a box; what is due later leaves up to <see cref="MostEarly"/> weeks earlier where it fills one, at the
+/// The trucks of the coming <see cref="TruckWeeks"/> weeks are <see cref="TruckPlans"/>'s. Long goods (those that never fly,
+/// <see cref="Cargo"/>) are too long for parcels: a truck whose bed takes them goes for them, and what else it has room for
+/// rides along for nothing. What is due later leaves up to <see cref="MostEarly"/> weeks earlier where a truck goes, at the
 /// cost of holding it. No more: what lies at the source can still go to anyone, what lies at a branch is sold there or not at
 /// all. A truck to fill makes no demand: the source needs the goods in the week they are due, and sends them earlier if it has them.
 /// </para>
@@ -45,6 +50,8 @@ public static class Transfers
 
     public static readonly string[] Key = ["ITEMNUM", "ToWarehouse", "DueWeek"];
 
+    public const string TruckOnly = "Truck only", OnTruck = "Truck", Parcel = "Parcel", TooLong = "Too long";
+
     /// <summary>The weeks trucks are planned for: what is due later is sent when it is due.</summary>
     public const int TruckWeeks = 8;
 
@@ -54,21 +61,31 @@ public static class Transfers
     /// <summary>The transfers, and those to send now as orders of the warehouses they go to.</summary>
     public sealed record Result(IReadOnlyList<PlannedTransfer> Lines, IReadOnlyList<SmartOrder> Orders);
 
+    private sealed record Described(string ITEMNUM, string? IDESC);
+
     private sealed record Arriving(string ITEMNUM, string Warehouse, int Week, double Quantity);
 
-    /// <summary>Whether an item comes to a warehouse by its lane: where the warehouse it comes from keeps the item.</summary>
-    public static HashSet<(string ITEMNUM, string Warehouse)> Laned(IReadOnlyList<SupplyLane> network, IQueryable<WarehouseItem> items)
+    /// <summary>The lane an item comes to a warehouse by: that from the warehouse that keeps it.</summary>
+    /// <exception cref="InvalidOperationException">Two that supply a warehouse keep the same item.</exception>
+    public static Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> Laned(IReadOnlyList<SupplyLane> network, IQueryable<WarehouseItem> items)
     {
         HashSet<(string, string)> kept = [.. items.Select(i => new ItemPlace(i.ITEMNUM, i.Warehouse)).ToList().Select(i => (i.ITEMNUM, i.Warehouse))];
-        return [.. from l in network from k in kept where k.Item2 == l.ToWarehouse && kept.Contains((k.Item1, l.FromWarehouse)) select k];
+        ILookup<(string, string), SupplyLane> lanes = (from l in network from k in kept where k.Item2 == l.ToWarehouse && kept.Contains((k.Item1, l.FromWarehouse)) select (Key: k, Lane: l)).ToLookup(x => x.Key, x => x.Lane);
+        if (lanes.FirstOrDefault(g => g.Count() > 1) is { } twice)
+            throw new InvalidOperationException($"{SupplyLanes.Table}: item {twice.Key.Item1} at warehouse {twice.Key.Item2} is supplied from {string.Join(" and ", twice.Select(l => l.FromWarehouse))}: one source an item.");
+        return lanes.ToDictionary(g => g.Key, g => g.Single());
     }
 
     /// <param name="net">The demand of every warehouse's own customers.</param>
     /// <param name="laned">The items that come by a lane (<see cref="Laned"/>).</param>
+    /// <param name="fleet">The trucks there are to charter; null: <see cref="TruckType.Common"/>.</param>
     public static Result Of(
-        IReadOnlyList<SupplyLane> network, HashSet<(string ITEMNUM, string Warehouse)> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon, Holding? holding = null)
+        IReadOnlyList<SupplyLane> network, Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon, IReadOnlyList<TruckType>? fleet = null, Holding? holding = null)
     {
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
+        fleet ??= TruckType.Common;
+        double longest = fleet.Max(t => t.LengthM);
+        Dictionary<string, double?> lengths = data.Goods!.Select(g => new Described(g.ITEMNUM, g.IDESC)).ToList().DistinctBy(g => g.ITEMNUM).ToDictionary(g => g.ITEMNUM, g => Cargo.LengthOf(g.IDESC));
         Dictionary<string, ItemCargo> goods = Cargo.Of(data.Goods!, data.Cargo ?? CargoRules.None).ToList().ToDictionary(g => g.ITEMNUM);
         ILookup<(string, string), (int Week, double Quantity)> coming = (
             from e in data.Etas
@@ -80,46 +97,53 @@ public static class Transfers
         List<SmartOrder> orders = [];
         foreach (IReadOnlyList<SupplyLane> level in SupplyLanes.Levels(network))
         {
-            Dictionary<string, SupplyLane> to = level.ToDictionary(l => l.ToWarehouse);
-            List<DemandClass> here = [.. classes.Where(c => to.ContainsKey(c.Warehouse) && laned.Contains((c.ITEMNUM, c.Warehouse)))];
+            HashSet<string> to = [.. level.Select(l => l.ToWarehouse)];
+            List<DemandClass> here = [.. classes.Where(c => to.Contains(c.Warehouse) && laned.ContainsKey((c.ITEMNUM, c.Warehouse)))];
             if (here.Count == 0) continue;
             // What the warehouses of the levels before are sent is demand of these.
             using DataFrame planned = net.With(all).Planned.ToDataFrame();
             Dictionary<(string, string), long> days = SmartMrp.PlannedLeads(here.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)).AsPolarsQueryable(), SmartMrp.Masters(data)).ToList()
                 .Where(l => l.LeadDays != null).ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays!.Value);
-            IQueryable<OrderLead> leads = days.Select(l => new OrderLead(l.Key.Item1, l.Key.Item2, l.Value, RouteSimulation.WeeksOf(l.Value), to[l.Key.Item2].TransportMode)).AsPolarsQueryable();
+            IQueryable<OrderLead> leads = days.Select(l => new OrderLead(l.Key.Item1, l.Key.Item2, l.Value, RouteSimulation.WeeksOf(l.Value), laned[l.Key].TransportMode)).AsPolarsQueryable();
             List<MrpOrder> needs = Mrp.Orders(
                 data.Lines, data.Replacements, here.AsPolarsQueryable(), planned.AsQueryable<ForecastWeek>(), data.Safeties, data.Descriptions, data.Orderings, data.Stock, leads,
                 SmartMrp.Algorithm, asOf, mrp).ToList();
             ILookup<ItemPlace, double> weeks = DemandForecast.ByItem(planned.AsQueryable<ForecastWeek>());
 
-            foreach (SupplyLane lane in level)
+            foreach (IGrouping<string, SupplyLane> lanes in level.GroupBy(l => l.ToWarehouse))
             {
-                List<MrpOrder> items = [.. needs.Where(n => n.Warehouse == lane.ToWarehouse).OrderBy(n => n.ITEMNUM, StringComparer.Ordinal)];
+                // What comes from each of its sources shares the trucks: their goods are loaded together.
+                SupplyLane[] sources = [.. lanes];
+                List<MrpOrder> items = [.. needs.Where(n => n.Warehouse == lanes.Key).OrderBy(n => n.ITEMNUM, StringComparer.Ordinal)];
                 var lines = (
                     from n in items
                     let forecast = weeks[new ItemPlace(n.ITEMNUM, n.Warehouse)].ToArray()
                     from o in Consolidation.Project(n.AvailableStock + n.InTransitStock, n.FinalSafetyStock, forecast, RouteSimulation.WeeksOf(n.WLEAD), n.MOQ, horizon, n.RecommendedQty, mrp: mrp)
                     let cargo = goods.GetValueOrDefault(n.ITEMNUM)
-                    select (Item: n, o.Due, o.Quantity, Kg: o.Quantity * (cargo?.GrossKg ?? 0), Litres: o.Quantity * (cargo?.Litres ?? 0), Value: o.Quantity * (cargo?.Cost ?? 0))).ToList();
+                    let length = cargo?.SeaOnly == true ? lengths.GetValueOrDefault(n.ITEMNUM) : null
+                    select (Item: n, Due: o.Due, Quantity: o.Quantity, Length: length, Cargo: new TruckCargo(
+                        o.Quantity * (cargo?.GrossKg ?? 0), o.Quantity * (cargo?.Litres ?? 0), o.Quantity * (cargo?.Cost ?? 0), o.Due, Array.IndexOf(sources, laned[(n.ITEMNUM, n.Warehouse)]),
+                        cargo?.SeaOnly == true, length))).ToList();
                 int trucks = Math.Min(TruckWeeks, horizon);
                 var near = lines.Where(l => l.Due < trucks).ToList();
-                LotPlan plan = LotSizing.SolveByDue([.. near.Select((l, i) => new CargoLine($"{i}", l.Kg, l.Litres, l.Value, l.Due))], trucks, lane.Charges, (holding ?? new()) with { MaxEarlyWeeks = MostEarly }, seconds: 30);
-                Dictionary<int, ShipWeek> sent = plan.Weeks.ToDictionary(w => w.Week);
-                PlannedTransfer Row(MrpOrder n, int due, int ship, long quantity, double kg, double litres)
+                TruckPlan plan = TruckPlans.Solve([.. near.Select(l => l.Cargo)], trucks, sources, fleet, (holding ?? new()) with { MaxEarlyWeeks = MostEarly });
+                Dictionary<int, TruckWeek> sent = plan.Weeks.ToDictionary(w => w.Week);
+                PlannedTransfer Row(MrpOrder n, int due, int ship, long quantity, TruckCargo cargo, double? length, string? carrier)
                 {
-                    ShipWeek? week = due < trucks ? sent.GetValueOrDefault(ship) : null;
-                    return new(n.ITEMNUM, lane.FromWarehouse, lane.ToWarehouse, due, ship, monday.AddDays(7 * ship), quantity, kg, litres, week?.Boxes, week?.Kg, week?.Litres, week?.Freight, asOf);
+                    TruckWeek? week = carrier == null ? null : sent[ship];
+                    return new(n.ITEMNUM, sources[cargo.Source].FromWarehouse, lanes.Key, due, ship, monday.AddDays(7 * ship), quantity, cargo.Kg, cargo.Litres, week?.Trucks.Count, week?.Kg, week?.Litres, week?.Freight, asOf,
+                        carrier, length, week == null ? null : Named(week.Trucks), week?.Trucks.Sum(t => t.Kg), week?.Trucks.Sum(t => t.Litres));
                 }
                 List<(MrpOrder Item, PlannedTransfer Line)> rows =
                 [
-                    .. near.Select((l, i) => (l.Item, Row(l.Item, l.Due, plan.LineWeeks[i], l.Quantity, l.Kg, l.Litres))),
-                    .. lines.Where(l => l.Due >= trucks).Select(l => (l.Item, Row(l.Item, l.Due, l.Due, l.Quantity, l.Kg, l.Litres))),
+                    .. near.Select((l, i) => (l.Item, Row(l.Item, l.Due, plan.Lines[i].Week, l.Quantity, l.Cargo, l.Length, l.Cargo.Long ? l.Length > longest ? TooLong : TruckOnly : plan.Lines[i].OnTruck ? OnTruck : Parcel))),
+                    .. lines.Where(l => l.Due >= trucks).Select(l => (l.Item, Row(l.Item, l.Due, l.Due, l.Quantity, l.Cargo, l.Length, null))),
                 ];
                 all.AddRange(rows.Select(r => r.Line));
                 orders.AddRange(rows.Where(r => r.Line.ShipWeek == 0).GroupBy(r => r.Item.ITEMNUM).Select(g =>
                 {
                     MrpOrder n = g.First().Item;
+                    SupplyLane lane = laned[(n.ITEMNUM, n.Warehouse)];
                     DateOnly arrives = asOf.AddDays((int)n.WLEAD);
                     DateOnly? need = Needed(n, weeks[new ItemPlace(n.ITEMNUM, n.Warehouse)].ToArray(), coming[(n.ITEMNUM, n.Warehouse)], horizon) is int w ? monday.AddDays(7 * w) : null;
                     return new SmartOrder(
@@ -132,6 +156,10 @@ public static class Transfers
         return new([.. all.OrderBy(t => t.ToWarehouse, StringComparer.Ordinal).ThenBy(t => t.ShipWeek).ThenBy(t => t.ITEMNUM, StringComparer.Ordinal).ThenBy(t => t.DueWeek)],
             [.. orders.OrderBy(o => o.Warehouse, StringComparer.Ordinal).ThenBy(o => o.ITEMNUM, StringComparer.Ordinal)]);
     }
+
+    /// <summary>The trucks of a week by name, the largest first: "10 t + 2 × 4 t"; none: "".</summary>
+    private static string Named(IReadOnlyList<TruckType> trucks) =>
+        string.Join(" + ", trucks.GroupBy(t => t).OrderByDescending(g => g.Key.Kg).Select(g => g.Count() == 1 ? g.Key.Name : $"{g.Count().ToString(CultureInfo.InvariantCulture)} × {g.Key.Name}"));
 
     /// <summary>The first week the stock falls below the safety stock, what is on order coming and the forecast going; null: none.</summary>
     private static int? Needed(MrpOrder item, double[] forecast, IEnumerable<(int Week, double Quantity)> coming, int horizon)

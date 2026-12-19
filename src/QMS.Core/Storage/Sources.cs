@@ -88,8 +88,13 @@ public sealed class Sources(ITableStore store) : IDisposable
     {
         if (Network.Count == 0) return Lines();
         IQueryable<DemandLine> lines = Keep(Lines().ToDataFrame()).AsQueryable<DemandLine>(), all = lines;
-        foreach (var (from, to) in SupplyLanes.Supplied(Network))
-            all = all.Concat(lines.Where(l => l.Warehouse == to).Select(l => new DemandLine(l.ITEMNUM, from, l.Date, l.LQORD)));
+        // Only of the items the other keeps: a warehouse may have its parts from one and its long goods from another.
+        foreach (var (source, to) in SupplyLanes.Supplied(Network))
+            all = all.Concat(
+                from l in lines
+                where l.Warehouse == to
+                join w in WarehouseItems().Where(w => w.Warehouse == source) on l.ITEMNUM equals w.ITEMNUM
+                select new DemandLine(l.ITEMNUM, source, l.Date, l.LQORD));
         return all;
     }
 

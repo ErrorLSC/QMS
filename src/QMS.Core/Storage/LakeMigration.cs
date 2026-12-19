@@ -26,7 +26,19 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake)];
+
+    /// <summary>PLANNED_TRANSFERS with the trucks by their size and what each line goes by, last; the days kept before have none.</summary>
+    private static IEnumerable<LakeMigrated> TransferTrucks(PlanLake lake)
+    {
+        if (!lake.Has(Network.Transfers.Name) || Columns(lake, Network.Transfers.Name).Contains(nameof(Network.PlannedTransfer.Carrier))) yield break;
+        Iceberg.AddColumns(lake.Location(Network.Transfers.Name),
+        [
+            new(nameof(Network.PlannedTransfer.Carrier), DataType.String), new(nameof(Network.PlannedTransfer.LengthM), DataType.Float64), new(nameof(Network.PlannedTransfer.Trucks), DataType.String),
+            new(nameof(Network.PlannedTransfer.TrucksKg), DataType.Float64), new(nameof(Network.PlannedTransfer.TrucksLitres), DataType.Float64),
+        ]);
+        yield return new(Network.Transfers.Name, "added the trucks by size and each line's carrier (empty for the days kept before)");
+    }
 
     /// <summary>
     /// CONSOLIDATION_ORDERS with OrderWeek, last: a line was ordered the week it shipped then, the vendor's days to have it

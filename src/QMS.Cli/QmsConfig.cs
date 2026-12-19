@@ -1,6 +1,7 @@
 using System.Globalization;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Network;
 using QMS.Core.Planning;
 using Tomlyn;
 using Tomlyn.Model;
@@ -169,6 +170,9 @@ public sealed record NettingConfig(IReadOnlyList<string>? Priority)
     }
 }
 
+/// <summary>[network]: the trucks there are to charter between the warehouses ([[network.trucks]], which replace the common ones whole).</summary>
+public sealed record NetworkConfig(IReadOnlyList<TruckType>? Trucks);
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -186,8 +190,11 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
     ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
-    RtfConfig? Rtf = null, NettingConfig? Netting = null)
+    RtfConfig? Rtf = null, NettingConfig? Netting = null, NetworkConfig? Network = null)
 {
+    /// <summary>The trucks to charter between the warehouses; without [[network.trucks]], the common ones.</summary>
+    public IReadOnlyList<TruckType> Fleet => Network?.Trucks ?? TruckType.Common;
+
     /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
     public string? OverridesPath =>
         Overrides?.Path is string path ? System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path) : null;
@@ -239,7 +246,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "network");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -303,6 +310,12 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(rt, "rtf.", "planned");
             rtf = new(Flag(rt, "planned"));
         }
+        NetworkConfig? network = null;
+        if (Table(root, "network") is TomlTable nw)
+        {
+            Known(nw, "network.", "trucks");
+            network = new(nw.TryGetValue("trucks", out object? trucks) ? Trucks(trucks) : null);
+        }
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
@@ -326,7 +339,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, network);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
@@ -347,6 +360,20 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         string[] unknown = [.. table.Keys.Where(k => !keys.Contains(k))];
         if (unknown.Length > 0)
             throw new InvalidDataException($"Unknown setting{(unknown.Length > 1 ? "s" : "")} {string.Join(", ", unknown.Select(k => prefix + k))}; known: {string.Join(", ", keys.Select(k => prefix + k))}.");
+    }
+
+    private static TruckType[] Trucks(object value)
+    {
+        TomlTable[] rows = value switch { TomlTableArray tables => [.. tables], TomlArray array when array.All(x => x is TomlTable) => [.. array.Cast<TomlTable>()], _ => [] };
+        if (rows.Length == 0) throw new InvalidDataException("network.trucks is a list of trucks, one at least: [[network.trucks]], each with its name, kg, litres, length_m and price.");
+        TruckType[] trucks = [.. rows.Select(t =>
+        {
+            Known(t, "network.trucks.", "name", "kg", "litres", "length_m", "price");
+            string name = Text(t, "name") ?? throw new InvalidDataException("network.trucks: a truck has no name.");
+            double Above0(string key) => Number(t, key) is double n and > 0 ? n : throw new InvalidDataException($"network.trucks \"{name}\": {key} must be a number above 0.");
+            return new TruckType(name, Above0("kg"), Above0("litres"), Above0("length_m"), Above0("price"));
+        })];
+        return trucks.Select(t => t.Name).Distinct().Count() == trucks.Length ? trucks : throw new InvalidDataException("network.trucks: two trucks have the same name.");
     }
 
     private static TomlTable? Table(TomlTable table, string key) =>
