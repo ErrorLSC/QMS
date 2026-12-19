@@ -87,6 +87,10 @@ public sealed class SlottingTests
         Assert.Equal(Slotting.Above, new PutAway(map).Of(New("MOTOR", 90, "P")).Choices[0].Kind);
         Assert.All(new PutAway(map).Of(New("MOTOR", 150, "P")).Choices, c => Assert.NotEqual(Slotting.Above, c.Kind));
 
+        // A heavy filter is not for the shelves, though its likes lie there; one of which nothing is known gets no advice.
+        Assert.All(new PutAway(map).Of(New("FILTER", 40, "P")).Choices, c => Assert.Contains(c.Kind, new[] { Slotting.Rack, Slotting.Above }));
+        Assert.Empty(new PutAway(map).Of(new("new", null, null, null, null, 1, 0, 0)).Choices);
+
         // Several: what the first takes is not free for the next.
         PlacelessItem[] three = [New("FILTER", 0.5, "P") with { ITEMNUM = "n1" }, New("FILTER", 0.5, "P") with { ITEMNUM = "n2" }, New("FILTER", 0.5, "P") with { ITEMNUM = "n3" }];
         List<Placing> all = new PutAway(map).All(three);

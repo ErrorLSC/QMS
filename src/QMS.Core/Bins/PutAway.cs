@@ -4,7 +4,9 @@ namespace QMS.Core.Bins;
 /// An item in use with no home bin: in stock somewhere, ordered by customers within the year or on its way; what a piece
 /// weighs (null: not known), its business line and product group.
 /// </summary>
-public sealed record PlacelessItem(string ITEMNUM, string? IDESC, double? Kg, string? Line, string? Pgc, double Quantity, double OnOrder, long OrdersYear);
+/// <param name="Lies">The code it is at home at where that stands for the floor; null: nowhere.</param>
+public sealed record PlacelessItem(string ITEMNUM, string? IDESC, double? Kg, string? Line, string? Pgc, double Quantity, double OnOrder, long OrdersYear,
+    string? Lies = null);
 
 /// <summary>
 /// A bin an item may go to: its kind (<see cref="Slotting.Kinds"/>), the items there already, the share of the goods alike
@@ -21,8 +23,9 @@ public sealed record Placing(PlacelessItem Item, IReadOnlyList<BinChoice> Choice
 /// bin suits, and where it is.
 /// </summary>
 /// <remarks>
-/// Light goods go where no forklift is needed (<see cref="Slotting"/>), heavy ones of the tall racks above the first level
-/// where as much lies already. A bin takes another item while it holds fewer than the fuller tenth of its kind do. Whether
+/// Light goods go where no forklift is needed (<see cref="Slotting"/>); heavy ones into the tall racks whatever the goods
+/// alike do, the shelves being for small goods, and there above the first level where as much lies already. An item of
+/// which nothing is on file gets no advice. A bin takes another item while it holds fewer than the fuller tenth of its kind do. Whether
 /// there is room is to be seen on the spot: so several bins are named.
 /// </remarks>
 public sealed class PutAway
@@ -62,6 +65,7 @@ public sealed class PutAway
     /// <summary>The choices for one item, as the warehouse is.</summary>
     public Placing Of(PlacelessItem item)
     {
+        if (item.Kg is not > 0 && string.IsNullOrWhiteSpace(item.IDESC) && string.IsNullOrWhiteSpace(item.Line)) return new(item, [], []);
         bool light = item.Kg is not > 0 || item.Kg <= _lift;
         List<(HomedItem Home, double Unlike)> alike = [.. _homes.Where(h => h.ITEMNUM != item.ITEMNUM).Select(h => (h, Unlike(item, h))).OrderBy(x => x.Item2).ThenBy(x => x.h.ITEMNUM, StringComparer.Ordinal).Take(Kindred)];
         if (alike.Count == 0) return new(item, [], []);
@@ -70,7 +74,7 @@ public sealed class PutAway
         // The racks' level is the rules' to say, not the likes'.
         Dictionary<string, double> shares = alike.GroupBy(a => _kinds[a.Home.WLOC] is Slotting.Rack or Slotting.Above ? (light ? Slotting.Rack : Slotting.Above) : _kinds[a.Home.WLOC])
             .ToDictionary(g => g.Key, g => g.Sum(a => Weight(a.Unlike)) / all);
-        if (shares.TryGetValue(Slotting.Above, out double tall)) shares[Slotting.Rack] = tall / 2; // heavy goods may stay below where nothing above takes them
+        if (!light) shares = new() { [Slotting.Above] = 1, [Slotting.Rack] = 0.5 }; // below where nothing above takes them
         var near = alike.Take(Nearest).Select(a => (Bin: _bins[a.Home.WLOC], Weight: Weight(a.Unlike))).ToList();
         double nearAll = near.Sum(n => n.Weight), load = (item.Kg ?? 0) * Math.Max(item.Quantity + item.OnOrder, 1);
 

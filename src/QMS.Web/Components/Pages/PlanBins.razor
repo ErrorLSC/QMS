@@ -181,7 +181,7 @@ else
                             <p class="quiet">@(_placing.Item.Line ?? "no line")@(_placing.Item.Kg > 0 ? $", {_placing.Item.Kg:0.##} kg" : ", weight not known")</p>
                             @if (_placing.Choices.Count == 0)
                             {
-                                <p>No bin of a kind that suits has room.</p>
+                                <p>@(_placing.Alike.Count == 0 ? "Nothing of it is on file, neither name nor line nor weight: no advice." : "No bin of a kind that suits has room.")</p>
                             }
                             else
                             {
@@ -195,7 +195,10 @@ else
                                     </tbody>
                                 </table>
                             }
-                            <p class="quiet">Most like it: @string.Join(", ", _placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
+                            @if (_placing.Alike.Count > 0)
+                            {
+                                <p class="quiet">Most like it: @string.Join(", ", _placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
+                            }
                         </section>
                     }
                     <section>
@@ -206,7 +209,7 @@ else
                                 @foreach (Placing p in _placings.Take(_whole ? int.MaxValue : 15))
                                 {
                                     <tr class="@(p == _placing ? "current" : null)">
-                                        <td><button type="button" class="item" @onclick="() => ShowPlacing(p)"><b>@p.Item.ITEMNUM</b><span>@p.Item.IDESC@(p.Item.Kg > 0 ? $", {p.Item.Kg:0.##} kg" : "")</span></button></td>
+                                        <td><button type="button" class="item" @onclick="() => ShowPlacing(p)"><b>@p.Item.ITEMNUM</b><span>@p.Item.IDESC@(p.Item.Kg > 0 ? $", {p.Item.Kg:0.##} kg" : "")@(p.Item.Lies != null ? ", on the floor" : "")</span></button></td>
                                         <td class="num">@(p.Item.Quantity > 0 ? p.Item.Quantity.ToString("N0") : "")</td><td class="num">@(p.Item.OnOrder > 0 ? p.Item.OnOrder.ToString("N0") : "")</td><td class="num">@(p.Item.OrdersYear > 0 ? p.Item.OrdersYear.ToString("N0") : "")</td><td>@(p.Choices.FirstOrDefault()?.WLOC ?? "–")</td>
                                     </tr>
                                 }
@@ -218,7 +221,7 @@ else
                         }
                     </section>
                     <p><a href="@($"warehouse/places.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
-                    <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(_map.OffTheMap > 0 ? $" {_map.OffTheMap:N0} more items have a bin whose place is not on file: they are not here." : "")</p>
+                    <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(_map.OffTheMap > 0 ? $" {_map.OffTheMap:N0} more items have a bin that is not on the map: they are not here." : "")</p>
                 }
             }
             else if (_view == Moves)

@@ -76,6 +76,27 @@ public sealed class BinMapTests : IDisposable
         Assert.Equal(15, map.Orders.Count);
         Assert.Equal([new PlacelessItem("d", "NUT", 0.6, "Q", null, 0, 7, 0)], map.Placeless);
         Assert.Equal(1, map.OffTheMap); // c: ELSEWHERE is a bin, but not on the map
+        // Unless it is said to be none: c, 2 pieces in the warehouse, is without a place; on the floor, it says so.
+        foreach (string meaning in new[] { BinCodes.None, BinCodes.Floor })
+        {
+            BinMap marked = BinMap.Of(raw, "5", Friday, [new("5", "ELSEWHERE", meaning, "planner", DateTime.UnixEpoch), new("6", "A1", BinCodes.None, "planner", DateTime.UnixEpoch)]);
+            Assert.Equal((0, 2), (marked.OffTheMap, marked.Placeless.Count));
+            Assert.Equal(new PlacelessItem("c", "BOLT", null, null, null, 2, 0, 2, meaning == BinCodes.Floor ? "ELSEWHERE" : null), marked.Placeless[0]);
+        }
+    }
+
+    [Fact]
+    public void What_a_bin_code_stands_for_is_said_changed_and_taken_back()
+    {
+        BinCodes codes = new(Path.Combine(_root, "overrides.db"));
+        codes.Mark("5", ["X", " Y ", "X"], BinCodes.None, "planner");
+        codes.Mark("5", ["Y"], BinCodes.Floor, "planner");
+        Assert.Equal(["5 X none", "5 Y floor"], codes.Now().Select(c => $"{c.Warehouse} {c.Code} {c.Meaning}"));
+        codes.Mark("5", ["X", "Z"], null, "planner");
+        Assert.Equal(["Y"], codes.Now().Select(c => c.Code));
+        Assert.Throws<ArgumentException>(() => codes.Mark("5", ["X"], "attic", "planner"));
+        using SqliteConnection connection = new OverridesFile(Path.Combine(_root, "overrides.db")).Open();
+        Assert.Contains("not deleted", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection, "DELETE FROM bin_code")).Message);
     }
 
     [Fact]

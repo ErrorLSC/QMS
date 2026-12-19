@@ -67,7 +67,8 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         return [.. bins.AsQueryable<Bin>().Select(b => b.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal)];
     }
 
-    public static BinMap Of(ITableStore store, string warehouse, DateOnly day)
+    /// <param name="codes">The bin codes that are no bins (<see cref="Decisions.BinCodes"/>): goods at home there are without a place.</param>
+    public static BinMap Of(ITableStore store, string warehouse, DateOnly day, IReadOnlyList<Decisions.BinCode>? codes = null)
     {
         using Sources source = new(store);
         IQueryable<Bin> places = source.Table("ILM", "Warehouse", "WLOC", "X", "Y", "Z", "WLTYP").AsQueryable<Bin>().Where(b => b.Warehouse == warehouse);
@@ -108,7 +109,15 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         // The bin the ERP names for each, on the map or not.
         Dictionary<string, string> assigned = source.Table("IWI", "ITEMNUM", "Warehouse", "WLOC").AsQueryable<Home>().Where(h => h.Warehouse == warehouse).ToList()
             .Where(h => !string.IsNullOrWhiteSpace(h.WLOC)).DistinctBy(h => h.ITEMNUM).ToDictionary(h => h.ITEMNUM, h => h.WLOC!);
-        List<string> elsewhere = [.. held.Keys.Union(year.Keys).Union(coming.Keys).Where(i => !at.ContainsKey(i))];
+        Dictionary<string, string> noBins = (codes ?? []).Where(c => c.Warehouse == warehouse).ToDictionary(c => c.Code, c => c.Meaning);
+        bool Placed(string item) => assigned.TryGetValue(item, out string? bin) && !noBins.ContainsKey(bin.Trim());
+        // All of it, what lies off the map too.
+        Dictionary<string, double> everywhere = (
+            from s in source.Table("STKOH", "Warehouse", "LOCATION", "ITEMNUM", "ITEMDESC", "QTYOH", "STOCKVAL").AsQueryable<Located>()
+            where s.Warehouse == warehouse && s.QTYOH > 0
+            group s by s.ITEMNUM into g
+            select new Awaited(g.Key, g.Sum(s => s.QTYOH ?? 0))).ToList().ToDictionary(s => s.ITEMNUM, s => s.Quantity);
+        List<string> elsewhere = [.. everywhere.Keys.Union(year.Keys).Union(coming.Keys).Where(i => !at.ContainsKey(i))];
 
         List<PickedItem> items = [];
         double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
@@ -135,13 +144,15 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         ], orders,
         [
             .. from i in elsewhere
-               where !assigned.ContainsKey(i)
+               where !Placed(i)
                let g = goods.GetValueOrDefault(i)
-               let pieces = held.GetValueOrDefault(i)
+               let pieces = everywhere.GetValueOrDefault(i)
+               let lies = assigned.GetValueOrDefault(i)?.Trim()
                let awaited = coming.GetValueOrDefault(i)
                orderby pieces > 0 ? 0 : awaited > 0 ? 1 : 2, year.GetValueOrDefault(i) descending, i
-               select new PlacelessItem(i, g?.IDESC, g?.NETWEIGHT_KG, g?.CXPPLC, g?.PGC, pieces, awaited, year.GetValueOrDefault(i)),
-        ], elsewhere.Count(assigned.ContainsKey));
+               select new PlacelessItem(i, g?.IDESC, g?.NETWEIGHT_KG, g?.CXPPLC, g?.PGC, pieces, awaited, year.GetValueOrDefault(i),
+                   lies != null && noBins[lies] == Decisions.BinCodes.Floor ? lies : null),
+        ], elsewhere.Count(Placed));
     }
 
     /// <summary>The items of the order lines, the most picked first.</summary>

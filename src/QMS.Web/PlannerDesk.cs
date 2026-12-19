@@ -59,7 +59,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -190,7 +190,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public BinMap Bins(string warehouse)
     {
         DateOnly day = Days() is [DateOnly newest, ..] ? newest : DateOnly.FromDateTime(DateTime.Today);
-        return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day);
+        return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day, codes.Now());
     }
 
     /// <summary>What to move in a warehouse, as a CSV for who moves it: what makes room goes first.</summary>
@@ -220,9 +220,9 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     {
         BinMap map = Bins(warehouse);
         PutAway away = new(map, liftKg, Slotting.Of(map, liftKg).Moves.Select(m => m.To));
-        System.Text.StringBuilder csv = new("Item,Description,Line,KgEach,Pieces,OnOrder,OrdersAYear,Bin,Or,OrElse\r\n");
+        System.Text.StringBuilder csv = new("Item,Description,Line,KgEach,Pieces,LiesOnTheFloor,OnOrder,OrdersAYear,Bin,Or,OrElse\r\n");
         foreach (Placing p in away.All(map.Placeless))
-            csv.AppendJoin(',', new object?[] { p.Item.ITEMNUM, p.Item.IDESC, p.Item.Line, p.Item.Kg, p.Item.Quantity, p.Item.OnOrder, p.Item.OrdersYear }
+            csv.AppendJoin(',', new object?[] { p.Item.ITEMNUM, p.Item.IDESC, p.Item.Line, p.Item.Kg, p.Item.Quantity, p.Item.Lies, p.Item.OnOrder, p.Item.OrdersYear }
                 .Concat(Enumerable.Range(0, 3).Select(i => (object?)p.Choices.ElementAtOrDefault(i)?.WLOC)).Select(Cell)).Append("\r\n");
         return csv.ToString();
     }

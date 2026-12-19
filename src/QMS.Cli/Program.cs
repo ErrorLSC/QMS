@@ -9,7 +9,7 @@ using Spectre.Console;
 if (Console.IsOutputRedirected) AnsiConsole.Profile.Width = 160;
 
 RootCommand root = [with("Supply planning for spare parts: demand, forecast, safety stock, lead times, ETAs and what to order next.")];
-foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake()).Append(ScenarioCommands.Scenario()).Append(ReasonCommands.Reason()).Append(CauseCommands.Cause()).Append(PriorityCommands.Priority()).Append(ItemCommands.Item()).Append(ApproverCommands.Approver()).Append(OrderCommands.Order()).Append(RequestCommands.Request()).Append(OverrideCommands.Override())) root.Subcommands.Add(command);
+foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake()).Append(ScenarioCommands.Scenario()).Append(ReasonCommands.Reason()).Append(CauseCommands.Cause()).Append(PriorityCommands.Priority()).Append(ItemCommands.Item()).Append(BinCommands.Bin()).Append(ApproverCommands.Approver()).Append(OrderCommands.Order()).Append(RequestCommands.Request()).Append(OverrideCommands.Override())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
     ("The chain: each step writes its tables", [.. ChainCommands.Names, "consolidate", "run"]),
@@ -17,7 +17,7 @@ SpectreHelp help = new([
     ("The lake: the warehouse imported, the plans kept, drafted and published", ["lake"]),
     ("What-if: master data changed for a run of its own, compared with the published plan", ["scenario"]),
     ("For others to act on: the approved lines for the buyers, the master data to change in the ERP", ["order", "request"]),
-    ("The planners' file: the reasons their decisions give, the words of the plan exceptions' causes, route priorities, who approves a flight, the items left out", ["reason", "cause", "priority", "approver", "item"]),
+    ("The planners' file: the reasons their decisions give, the words of the plan exceptions' causes, route priorities, who approves a flight, the items left out, the bin codes that are no bins", ["reason", "cause", "priority", "approver", "item", "bin"]),
 ]);
 foreach (HelpOption option in root.Options.OfType<HelpOption>()) option.Action = help;
 root.SetAction(help.Invoke); // `qms` alone: the commands
