@@ -6,6 +6,8 @@ export function create(canvas, places, page) {
   const g = canvas.getContext("2d"), tip = canvas.nextElementSibling;
   const xs = places.map(p => p[0]), ys = places.map(p => p[1]);
   const box = { x0: Math.min(...xs) - 1, x1: Math.max(...xs) + 1, y0: Math.min(...ys) - 1, y1: Math.max(...ys) + 1 };
+  // As wide as its diagonal, however it is turned; as high as its highest bin, and some air.
+  const across = Math.hypot(box.x1 - box.x0, box.y1 - box.y0), top = Math.max(...places.map(p => p[2] + p[5] / 2)) * stretch;
   const middle = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
   let yaw = -0.6, pitch = 0.65, zoom = 1, levels = places.map(() => 0), labels = [], on = new Set(), lines = [], own = false, colours = [], drawn = [], hover = -1, frame = 0, wide = 1, high = 1;
 
@@ -20,8 +22,8 @@ export function create(canvas, places, page) {
     const a = x - middle[0], b = y - middle[1], r = a * Math.cos(yaw) - b * Math.sin(yaw), d = a * Math.sin(yaw) + b * Math.cos(yaw), h = z * stretch;
     return [r, d * Math.sin(pitch) + h * Math.cos(pitch), d * Math.cos(pitch) - h * Math.sin(pitch)];
   };
-  const scale = () => zoom * Math.min(wide / 54, high / (56 * Math.sin(pitch) + 13 * Math.cos(pitch)));
-  const point = (x, y, z) => { const [r, u] = turn(x, y, z), s = scale(); return [wide / 2 + r * s, high / 2 - (u - 2.5 * stretch * Math.cos(pitch)) * s]; };
+  const scale = () => zoom * Math.min(wide / across, high / (1.04 * across * Math.sin(pitch) + (top + 4) * Math.cos(pitch)));
+  const point = (x, y, z) => { const [r, u] = turn(x, y, z), s = scale(); return [wide / 2 + r * s, high / 2 - (u - top / 2 * Math.cos(pitch)) * s]; };
   const path = ps => { g.beginPath(); ps.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); };
 
   function draw() {

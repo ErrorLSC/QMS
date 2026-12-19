@@ -184,6 +184,16 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         Changed?.Invoke(day);
     }
 
+    private sealed record Site(string Warehouse, string? LDESC);
+
+    /// <summary>What the warehouses are called (IWM), where they are called anything.</summary>
+    public Dictionary<string, string> WarehouseNames()
+    {
+        if (!lake.Has("IWM")) return [];
+        using DataFrame sites = new LakeWarehouse(lake).Read("IWM", "Warehouse", "LDESC");
+        return sites.AsQueryable<Site>().Where(s => s.LDESC != null).ToList().DistinctBy(s => s.Warehouse).ToDictionary(s => s.Warehouse, s => s.LDESC!.Trim());
+    }
+
     /// <summary>The warehouses whose bins have known places.</summary>
     public List<string> BinWarehouses() => lake.Has("ILM") ? BinMap.Warehouses(new LakeWarehouse(lake)) : [];
 

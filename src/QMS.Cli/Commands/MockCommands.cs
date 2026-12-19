@@ -49,7 +49,7 @@ internal static class MockCommands
     /// <summary>What planners would have set up: which code is the floor, and who may approve a flight.</summary>
     private static void Desk(string overrides, PlanLake lake)
     {
-        new BinCodes(overrides).Mark(MockDatabase.MainWarehouse, [MockDatabase.FloorCode], BinCodes.Floor, "mock");
+        foreach (string warehouse in MockDatabase.Mapped) new BinCodes(overrides).Mark(warehouse, [MockDatabase.FloorCode], BinCodes.Floor, "mock");
         DecisionStore decisions = new(overrides);
         FlightApprovals approvals = new(new Worklist(lake, decisions), decisions);
         approvals.Save("team.lead@example.com", "Robin Example", "Supply team lead", 500_000);

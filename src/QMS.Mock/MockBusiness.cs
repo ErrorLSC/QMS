@@ -40,28 +40,32 @@ internal sealed class PurchaseLine
 internal sealed record LedgerRow(DateOnly Day, Item Item, string Type, int Quantity, int Balance, string Reference);
 
 /// <summary>
-/// The business from day to day: customers order, the warehouse ships what it has, a buyer reorders once a week by rules of
+/// The business of a warehouse, or of those run together, from day to day: customers order, the warehouse ships what it has, a buyer reorders once a week by rules of
 /// thumb (not by QMS's own), vendors ship and goods arrive. Everything the ERP's tables say is taken from here, so they
 /// agree.
 /// </summary>
 internal sealed class MockBusiness
 {
     private readonly MockSettings _settings;
-    private readonly MockWorld _world;
+    private readonly IReadOnlyList<Item> _items;
+    private readonly IReadOnlyList<Item[]> _together;
+    private readonly string[] _customers;
+    private readonly int _series;
     private readonly Random _random;
     private readonly Dictionary<Item, int> _stock = [], _onOrder = [];
     private readonly Dictionary<DateOnly, List<(PurchaseLine Line, Batch Batch)>> _arriving = [];
     private readonly Dictionary<Item, List<OrderLine>> _waiting = [];
-    private int _purchases = 500_000;
+    private int _purchases;
 
     public List<OrderLine> Orders { get; } = [];
     public List<PurchaseLine> Purchases { get; } = [];
     public List<LedgerRow> Ledger { get; } = [];
     public IReadOnlyDictionary<Item, int> Stock => _stock;
 
-    public MockBusiness(MockSettings settings, MockWorld world, Random random)
+    /// <param name="series">What its documents' numbers begin at, above those of another business.</param>
+    public MockBusiness(MockSettings settings, IReadOnlyList<Item> items, IReadOnlyList<Item[]> together, string[] customers, Random random, int series = 0)
     {
-        (_settings, _world, _random) = (settings, world, random);
+        (_settings, _items, _together, _customers, _random, _series, _purchases) = (settings, items, together, customers, random, series, 500_000 + series);
         TakeOrders();
         Run();
     }
@@ -90,9 +94,9 @@ internal sealed class MockBusiness
     private void TakeOrders()
     {
         List<(DateOnly Day, Item Item, int Quantity, string Customer)> asked = [];
-        string Customer() => _world.Customers[(int)(_world.Customers.Length * Math.Pow(_random.NextDouble(), 2.4))];
+        string Customer() => _customers[(int)(_customers.Length * Math.Pow(_random.NextDouble(), 2.4))];
         DateOnly first = Monday(_settings.Start);
-        foreach (Item item in _world.Items)
+        foreach (Item item in _items)
         {
             if (item.Kind == Demand.None) continue;
             string[] regulars = [Customer(), Customer(), Customer()];
@@ -109,7 +113,7 @@ internal sealed class MockBusiness
                     asked.Add((monday.AddDays(_random.Next(5)), item, Draw.Pieces(_random, size), _random.NextDouble() < 0.7 ? regulars[_random.Next(3)] : Customer()));
             }
         }
-        foreach (Item[] group in _world.Together)
+        foreach (Item[] group in _together)
         {
             double rate = 0.1 + _random.NextDouble() * 0.3;
             string[] regulars = [Customer(), Customer()];
@@ -122,7 +126,7 @@ internal sealed class MockBusiness
                 }
         }
 
-        int number = 100_000;
+        int number = 100_000 + _series;
         foreach (var order in asked.Where(a => a.Day >= a.Item.From && a.Day <= a.Item.To && a.Day >= _settings.Start && a.Day <= _settings.AsOf)
             .GroupBy(a => (a.Day, a.Customer)).OrderBy(g => g.Key.Day).ThenBy(g => g.Key.Customer, StringComparer.Ordinal))
         {
@@ -157,7 +161,7 @@ internal sealed class MockBusiness
     private void Run()
     {
         ILookup<DateOnly, OrderLine> due = Orders.ToLookup(o => o.Wanted);
-        foreach (Item item in _world.Items)
+        foreach (Item item in _items)
         {
             double daily = Daily(item);
             _stock[item] = item.From > _settings.Start ? 0 : item.Kind switch
@@ -168,11 +172,11 @@ internal sealed class MockBusiness
             };
             (_onOrder[item], _waiting[item]) = (0, []);
         }
-        int job = 900_000;
+        int job = 900_000 + _series;
         for (DateOnly day = _settings.Start; day <= _settings.AsOf; day = day.AddDays(1))
         {
             if (day == _settings.From)
-                foreach (Item item in _world.Items.Where(i => _stock[i] > 0)) Ledger.Add(new(day, item, "OPENING", _stock[item], _stock[item], ""));
+                foreach (Item item in _items.Where(i => _stock[i] > 0)) Ledger.Add(new(day, item, "OPENING", _stock[item], _stock[item], ""));
             if (_arriving.Remove(day, out List<(PurchaseLine Line, Batch Batch)>? came))
                 foreach (var (line, batch) in came)
                 {
@@ -188,7 +192,7 @@ internal sealed class MockBusiness
             }
             if (!Works(day)) continue;
             Return(day);
-            foreach (Item kit in _world.Items.Where(i => i.Parts != null)) Pack(day, kit, ref job);
+            foreach (Item kit in _items.Where(i => i.Parts != null)) Pack(day, kit, ref job);
             Reorder(day);
         }
     }
@@ -217,7 +221,7 @@ internal sealed class MockBusiness
         OrderLine[] sold = [.. Orders.Where(o => o.Shipped is DateOnly s && s < day && s > day.AddDays(-40) && o.Quantity > 0 && o.Work == null).Take(400)];
         if (sold.Length == 0) return;
         OrderLine back = sold[_random.Next(sold.Length)];
-        Orders.Add(new() { Order = $"R{900_000 + Orders.Count}", Number = 1, Item = back.Item, Customer = back.Customer, Type = "S", Work = "REP", Ordered = day, Wanted = day, Quantity = -1, Shipped = day });
+        Orders.Add(new() { Order = $"R{900_000 + _series + Orders.Count}", Number = 1, Item = back.Item, Customer = back.Customer, Type = "S", Work = "REP", Ordered = day, Wanted = day, Quantity = -1, Shipped = day });
         Move(day, back.Item, "RETURN", 1, back.Order);
         Serve(day, back.Item);
     }
@@ -241,7 +245,7 @@ internal sealed class MockBusiness
     private void Reorder(DateOnly day)
     {
         List<PurchaseLine> placed = [];
-        foreach (var (item, index) in _world.Items.Select((item, i) => (item, i)))
+        foreach (var (item, index) in _items.Select((item, i) => (item, i)))
         {
             // Each item is looked at on its own day of the week.
             if (index % 5 != (int)day.DayOfWeek - 1 || item.Vendor == null || day >= item.Forgotten || day > item.To || day < item.From) continue;

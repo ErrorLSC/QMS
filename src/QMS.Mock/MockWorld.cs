@@ -75,16 +75,21 @@ internal sealed class Item
 /// <summary>The business before anything happens: vendors, items, customers, bins. Every name and number is made up here.</summary>
 internal sealed class MockWorld
 {
-    public const string Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2";
+    public const string Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2", Branch = "3";
 
     /// <summary>Codes of places the map does not show: the yard next door, and the floor.</summary>
     public const string NextDoor = "ANNEX", Floor = "FLOOR", Nowhere = "DEFAULT";
 
     public IReadOnlyList<Vendor> Vendors { get; }
     public IReadOnlyList<Item> Items { get; }
+
+    /// <summary>What the regional branch keeps: items of the main warehouse, under their numbers, with a demand and a home bin of their own.</summary>
+    public IReadOnlyList<Item> BranchItems { get; }
     public IReadOnlyList<Item[]> Together { get; }
+    public IReadOnlyList<Item[]> BranchTogether { get; }
     public IReadOnlyList<Bin> Bins { get; }
     public string[] Customers { get; }
+    public string[] BranchCustomers { get; }
 
     private static readonly string[] Makers = ["Amberg", "Birchwood", "Coralline", "Dunmore", "Eastfield", "Fennel", "Greystone", "Hazelton", "Ivybridge", "Juniper", "Kestrel", "Larkspur"];
 
@@ -205,8 +210,26 @@ internal sealed class MockWorld
         // Wanted together, on one order.
         Together = [.. Enumerable.Range(0, settings.Count(70)).Select(_ => (Item[])[.. Enumerable.Range(0, random.Next(2, 6)).Select(_ => used[random.Next(used.Length)]).Distinct()]).Where(g => g.Length > 1 && g.All(i => i.Successor == null))];
         Items = items;
-        Bins = ReadBins();
-        Shelve(random);
+        List<Bin> main = ReadBins(), branch = BranchBins();
+        Bins = [.. main, .. branch];
+        Shelve([.. Items.Where(i => i.Warehouse == Main)], main, random);
+
+        // Drawn apart, so that the main warehouse is the same with it or without.
+        Random apart = new(settings.Seed + 1);
+        // Parts and shop goods the main warehouse sells too, fewer of each; it buys from the same vendors itself.
+        Item[] common = [.. used.Where(i => i.Line != Drill && i.Successor == null && i.Vendor != gone && i.Mode != "Vessel")];
+        BranchCustomers = [.. Enumerable.Range(1, settings.Count(45)).Select(i => $"C{5000 + i}")];
+        BranchItems =
+        [
+            .. common.Where(i => i.Kind == Demand.Active).Take(settings.Count(130)).Concat(common.Where(i => i.Kind == Demand.Slow).Take(settings.Count(270))).Select(i => new Item
+            {
+                Number = i.Number, Name = i.Name, Line = i.Line, Group = i.Group, Vendor = i.Vendor, Mode = i.Mode, Warehouse = Branch, Kg = i.Kg, Cost = i.Cost, Kind = i.Kind, From = settings.Start, To = end,
+                Moq = i.Moq, WeightKnown = i.WeightKnown, Splits = i.Splits, Rate = i.Rate * 0.6, Size = i.Size, Belief = 0.7 + apart.NextDouble(),
+            }),
+        ];
+        Item[] kept = [.. BranchItems];
+        BranchTogether = [.. Enumerable.Range(0, settings.Count(14)).Select(_ => (Item[])[.. Enumerable.Range(0, apart.Next(2, 5)).Select(_ => kept[apart.Next(kept.Length)]).Distinct()]).Where(g => g.Length > 1)];
+        Shelve(BranchItems, branch, apart, shelves: 0.75);
     }
 
     /// <summary>The bins of a warehouse that was: where each was, in metres. Their codes are made here, by row, bay and level.</summary>
@@ -215,6 +238,32 @@ internal sealed class MockWorld
         using StreamReader reader = new(typeof(MockWorld).Assembly.GetManifestResourceStream("bins.csv")!);
         List<(double X, double Y, double Z, bool Picking)> places = [.. reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(l => l.Split(','))
             .Select(c => (Number(c[0]), Number(c[1]), Number(c[2]), c[3].Trim() == "1"))];
+        return Coded(Main, places);
+
+        static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The bins of the regional branch, a floor of 12 by 17 m, a fifth of the main warehouse's, and nothing like it but in
+    /// being a warehouse: pallet racks along one wall only, shelves back to back with a metre to walk between, boxes of
+    /// small parts along the other wall, two drawer cabinets and the picking point by the door.
+    /// </summary>
+    private static List<Bin> BranchBins()
+    {
+        List<(double X, double Y, double Z, bool Picking)> places = [(6, 1.2, 1, true)];
+        void Row(double x, double stepX, double y, double stepY, int bays, double[] levels, int share = 1) =>
+            places.AddRange(from bay in Enumerable.Range(0, bays) from z in levels from _ in Enumerable.Range(0, share) select (Math.Round(x + bay * stepX, 2), Math.Round(y + bay * stepY, 2), z, false));
+        Row(0.6, 0, 2, 1.3, 11, [0.7, 2.1, 3.5]);
+        for (int pair = 0; pair < 6; pair++)
+            foreach (double back in new[] { 0, 0.45 }) Row(3, 0.9, 4 + 2 * pair + back, 0, 8, [0.3, 0.75, 1.2, 1.65]);
+        Row(11.4, 0, 3.65, 0.9, 11, [0.4, 0.8, 1.2, 1.6], share: 4);
+        Row(9.8, 0.9, 1, 0, 2, [0.5], share: 24);
+        return Coded(Branch, places);
+    }
+
+    /// <summary>The bins at these places, with codes by row, bay and level; those that share a place numbered.</summary>
+    private static List<Bin> Coded(string warehouse, List<(double X, double Y, double Z, bool Picking)> places)
+    {
         List<double> rows = [.. places.Select(p => p.Y).Distinct().Order()], bays = [.. places.Select(p => p.X).Distinct().Order()];
         Dictionary<(double, double), List<double>> levels = places.GroupBy(p => (p.X, p.Y)).ToDictionary(g => g.Key, g => g.Select(p => p.Z).Distinct().Order().ToList());
         List<Bin> bins = [];
@@ -222,22 +271,21 @@ internal sealed class MockWorld
         {
             string at = $"{rows.IndexOf(place.Key.Y) + 1:D2}-{bays.IndexOf(place.Key.X) + 1:D2}-{levels[(place.Key.X, place.Key.Y)].IndexOf(place.Key.Z) + 1}";
             int many = place.Count();
-            for (int i = 1; i <= many; i++) bins.Add(new(Main, many == 1 ? at : $"{at}.{i:D2}", place.Key.X, place.Key.Y, place.Key.Z, ""));
+            for (int i = 1; i <= many; i++) bins.Add(new(warehouse, many == 1 ? at : $"{at}.{i:D2}", place.Key.X, place.Key.Y, place.Key.Z, ""));
         }
-        foreach (var p in places.Where(p => p.Picking)) bins.Add(new(Main, "PICK", p.X, p.Y, p.Z, BinMap.PickingPoint));
+        foreach (var p in places.Where(p => p.Picking)) bins.Add(new(warehouse, "PICK", p.X, p.Y, p.Z, BinMap.PickingPoint));
         return bins;
-
-        static double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
     }
 
+    /// <param name="shelves">The share of small goods put on the shelves though a drawer or a box would do.</param>
     /// <summary>A home bin for what is in use, as storekeepers would: where it fits, heavy goods into the tall racks; with the mistakes they make.</summary>
-    private void Shelve(Random random)
+    private static void Shelve(IReadOnlyList<Item> items, IReadOnlyList<Bin> bins, Random random, double shelves = 0)
     {
-        Bin[] real = [.. Bins.Where(b => b.WLTYP != BinMap.PickingPoint)];
+        Bin[] real = [.. bins.Where(b => b.WLTYP != BinMap.PickingPoint)];
         Dictionary<string, BinSize> sizes = BinSizes.Of(real);
         Dictionary<string, double> free = sizes.ToDictionary(s => s.Key, s => s.Value.Litres);
         ILookup<string, string> byKind = real.ToLookup(b => sizes[b.WLOC].Kind, b => b.WLOC);
-        foreach (Item item in Items.Where(i => i.Warehouse == Main))
+        foreach (Item item in items)
         {
             if (item.Kind == Demand.None) { if (random.NextDouble() < 0.7) continue; }
             double what = random.NextDouble();
@@ -246,7 +294,7 @@ internal sealed class MockWorld
             if (what < 0.056) { item.Bin = Floor; continue; }
             double wanted = item.Litres * (Math.Max(item.Moq, 2 * item.Size) + item.PiecesAWeek * (item.Mode == "Vessel" ? 22 : 12));
             string[] kinds = item.Kg > 10 ? random.NextDouble() < 0.6 ? [Slotting.Rack, Slotting.Above] : [Slotting.Above, Slotting.Rack]
-                : random.NextDouble() < 0.06 ? [Slotting.Above] : wanted < 6 ? [Slotting.Drawer, Slotting.Box, Slotting.Shelf] : wanted < 60 ? [Slotting.Box, Slotting.Shelf] : [Slotting.Shelf, Slotting.Rack];
+                : random.NextDouble() < 0.06 ? [Slotting.Above] : shelves > 0 && random.NextDouble() < shelves ? [Slotting.Shelf] : wanted < 6 ? [Slotting.Drawer, Slotting.Box, Slotting.Shelf] : wanted < 60 ? [Slotting.Box, Slotting.Shelf] : [Slotting.Shelf, Slotting.Rack];
             string? bin = null, roomiest = null;
             foreach (string kind in kinds)
             {

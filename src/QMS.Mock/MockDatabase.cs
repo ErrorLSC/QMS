@@ -8,7 +8,7 @@ public sealed record Mocked(string Database, string Settings, IReadOnlyList<(str
 
 /// <summary>
 /// A test environment: a warehouse's SQLite database of an invented business, as `qms lake import` reads the real one, and
-/// the settings for it. Nothing in it is taken from a business that is or was, but where the bins of one warehouse were.
+/// the settings for it. Nothing in it is taken from a business that is or was, but where the bins of the main warehouse were.
 /// </summary>
 /// <remarks>
 /// Invented through and through: the items, their names, the vendors, the customers, every order. It is made from a seed, and
@@ -17,7 +17,10 @@ public sealed record Mocked(string Database, string Settings, IReadOnlyList<(str
 /// </remarks>
 public static class MockDatabase
 {
-    public const string Database = "warehouse.db", Settings = "qms.toml", Ledger = "STOCK_LEDGER", MainWarehouse = MockWorld.Main, FloorCode = MockWorld.Floor;
+    public const string Database = "warehouse.db", Settings = "qms.toml", Ledger = "STOCK_LEDGER", FloorCode = MockWorld.Floor;
+
+    /// <summary>The warehouses whose bins are on the map: the main one, and a regional branch of a fifth its floor.</summary>
+    public static readonly IReadOnlyList<string> Mapped = [MockWorld.Main, MockWorld.Branch];
 
     /// <summary>Writes the database and the settings to <paramref name="folder"/>.</summary>
     /// <exception cref="IOException">There is a database already.</exception>
@@ -29,14 +32,15 @@ public static class MockDatabase
         if (File.Exists(path)) throw new IOException($"{path} is there already.");
         Random random = new(s.Seed);
         MockWorld world = new(s, random);
-        MockBusiness business = new(s, world, random);
+        // Two books: what the branch sells and buys does not touch the main warehouse's stock.
+        MockBusiness business = new(s, world.Items, world.Together, world.Customers, random), branch = new(s, world.BranchItems, world.BranchTogether, world.BranchCustomers, new Random(s.Seed + 2), series: 5_000_000);
 
         List<(string, int)> written = [];
         using (SqliteConnection connection = new(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
         {
             connection.Open();
             using SqliteTransaction all = connection.BeginTransaction();
-            foreach (var (name, columns, rows) in Tables(s, world, business, random)) written.Add((name, Write(connection, name, columns, rows)));
+            foreach (var (name, columns, rows) in Tables(s, world, [business, branch], random)) written.Add((name, Write(connection, name, columns, rows)));
             all.Commit();
         }
         if (!File.Exists(toml))
@@ -69,17 +73,22 @@ public static class MockDatabase
 
     private static string Text(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static IEnumerable<(string Name, string Columns, IEnumerable<object?[]> Rows)> Tables(MockSettings s, MockWorld world, MockBusiness business, Random random)
+    private static IEnumerable<(string Name, string Columns, IEnumerable<object?[]> Rows)> Tables(MockSettings s, MockWorld world, MockBusiness[] businesses, Random random)
     {
+        // Each item where it is kept; its master data are one.
+        Item[] kept = [.. world.Items, .. world.BranchItems];
+        OrderLine[] allOrders = [.. businesses.SelectMany(b => b.Orders)];
+        PurchaseLine[] purchases = [.. businesses.SelectMany(b => b.Purchases)];
+        Dictionary<Item, int> stock = businesses.SelectMany(b => b.Stock).ToDictionary();
         DateOnly today = s.AsOf;
         yield return ("IWM", "Warehouse TEXT, LDESC TEXT, COUNTRYCODE TEXT, STATUSCODE INTEGER",
-            [[MockWorld.Main, "MOCK MAIN WAREHOUSE", "JP", 1], [MockWorld.Long, "MOCK LONG GOODS YARD", "JP", 1]]);
+            [[MockWorld.Main, "MOCK MAIN WAREHOUSE", "JP", 1], [MockWorld.Long, "MOCK LONG GOODS YARD", "JP", 1], [MockWorld.Branch, "MOCK REGIONAL BRANCH", "JP", 1]]);
         yield return ("ILM", "Warehouse TEXT, WLOC TEXT, WDESC TEXT, X REAL, Y REAL, Z REAL, WLTYP TEXT, WZONE TEXT, VOLCAP INTEGER, WEIGHTCAP INTEGER",
             world.Bins.Select(b => new object?[] { b.Warehouse, b.WLOC, "", b.X, b.Y, b.Z, b.WLTYP, "", 0, 0 }));
         yield return ("IIM", "IITYP TEXT, ITEMNUM TEXT, IDESC TEXT, IDSCE TEXT, IVEND TEXT, VNDNAM TEXT, ISCST REAL, CXPPLC TEXT, PGC TEXT, GAC TEXT, NETWEIGHT_KG REAL, RPFLAG TEXT",
             world.Items.Select(i => new object?[] { "S", i.Number, i.Name, "", i.Vendor?.Code ?? "", i.Vendor?.Name ?? "", i.Cost, i.Line, i.Group, i.Group, i.WeightKnown ? i.Kg : null, i.Successor != null ? "Y" : null }));
         yield return ("IWI", "Warehouse TEXT, ITEMNUM TEXT, WLOTS INTEGER, WLEAD INTEGER, WLOC TEXT, WSAFE INTEGER, MOQ INTEGER",
-            world.Items.Select(i => new object?[] { i.Warehouse, i.Number, 1, i.Vendor == null ? 14 : (int)i.Vendor.PrepareDays + i.Vendor.Modes[0].MasterDays, i.Bin, 0, i.Moq }));
+            kept.Select(i => new object?[] { i.Warehouse, i.Number, 1, i.Vendor == null ? 14 : (int)i.Vendor.PrepareDays + i.Vendor.Modes[0].MasterDays, i.Bin, 0, i.Moq }));
         yield return ("DPS", "ITEMNUM_PARENT TEXT, ITEMNUM_CHILD TEXT, PSCQTY INTEGER, TYPE TEXT, USING_EXISTING TEXT",
             world.Items.Where(i => i.Successor != null).Select(i => new object?[] { i.Number, i.Successor!.Number, 1, "1", "Y" }));
         yield return ("VENDOR_MASTER", "VendorCode TEXT, VendorName TEXT, TransportMode TEXT, TransportLeadTimeDays INTEGER, VendorType TEXT, GlobalCode TEXT, IS_ACTIVE TEXT",
@@ -88,7 +97,7 @@ public static class MockDatabase
             world.Items.Where((_, n) => n % 97 == 0).Select(i => new object?[] { i.Number, i.Warehouse, "WLEAD", "30", "21", today.AddDays(-random.Next(30, 300)), "ERP Sync" }));
 
         // The order lines; one that was changed has both its versions, the later one marked.
-        OrderLine[] orders = [.. business.Orders.Where(o => o.Ordered >= s.From).OrderBy(o => o.Ordered).ThenBy(o => o.Order, StringComparer.Ordinal).ThenBy(o => o.Number)];
+        OrderLine[] orders = [.. allOrders.Where(o => o.Ordered >= s.From).OrderBy(o => o.Ordered).ThenBy(o => o.Order, StringComparer.Ordinal).ThenBy(o => o.Number)];
         object?[] Line(OrderLine o, int quantity, int changed, DateOnly? day) =>
             [o.Order, $"{o.Number}", o.Item.Warehouse, o.Type, o.Customer, o.Ordered, o.Item.Number, (double)quantity, o.Wanted, o.Shipped ?? o.Wanted, o.Work, changed, day, changed == 1 ? "Field(s) changed: LQORD" : null];
         yield return ("DEMANDHISTORY_RAW", "LORD TEXT, LLINE TEXT, Warehouse TEXT, HDTYP TEXT, HCUST TEXT, LODTE DATE, ITEMNUM TEXT, LQORD FLOAT, LRDTE DATE, LSDTE DATE, SBSWKT TEXT, IS_CHANGED INTEGER, CHANGE_DATE DATE, CHANGE_REASON TEXT",
@@ -97,7 +106,7 @@ public static class MockDatabase
         // Delivered, on its way, not shipped yet.
         static string Part(PurchaseLine l, int batch) => l.Batches.Length == 1 ? $"{l.Number}" : $"{l.Number}-{batch + 1}";
         yield return ("PO_DELIVERY_HISTORY_RAW", "PONUM TEXT, POLINE TEXT, VendorCode TEXT, Warehouse TEXT, ITEMNUM TEXT, OrderedQty REAL, ReceivedQty REAL, POEntryDate DATE, InvoiceDate DATE, ActualDeliveryDate DATE, PrepareTime INTEGER, TransportTime INTEGER, TotalLeadTime INTEGER, TransportMode TEXT, IsClosed TEXT",
-            from l in business.Purchases
+            from l in purchases
             from b in l.Batches.Select((b, n) => (Batch: b, N: n))
             where b.Batch.Arrives <= today && b.Batch.Arrives >= s.From
             orderby b.Batch.Arrives, l.Order, l.Number, b.N
@@ -110,7 +119,7 @@ public static class MockDatabase
             });
         List<object?[]> open = [];
         Dictionary<Item, int> coming = [];
-        foreach (PurchaseLine l in business.Purchases.Where(l => l.Batches.Any(b => b.Arrives > today)))
+        foreach (PurchaseLine l in purchases.Where(l => l.Batches.Any(b => b.Arrives > today)))
         {
             void Open(string line, int left, int shipped, DateOnly? invoice, string comment) =>
                 open.Add([l.Order, line, l.Item.Number, l.Item.Warehouse, l.Item.Vendor!.Code, (double)l.Quantity, (double)left, (double)shipped, l.Entered, invoice, l.Mode, "UR", comment, (double)left]);
@@ -128,14 +137,14 @@ public static class MockDatabase
         yield return ("PO_INTRANSIT_RAW", "PONUM TEXT, POLINE TEXT, ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, OrderedQty REAL, RemainingQty REAL, InTransitQty REAL, POEntryDate DATE, InvoiceDate TEXT, TransportMode TEXT, OrderType TEXT, Comment TEXT, PQREM_Corrected REAL", open);
 
         // Orders hold the stock once entered, but for those wanted far off.
-        Dictionary<Item, int> held = business.Orders.Where(o => o.Shipped == null && o.Quantity > 0 && o.Ordered >= s.From && o.Wanted <= today.AddDays(21)).GroupBy(o => o.Item).ToDictionary(g => g.Key, g => g.Sum(o => o.Quantity));
-        Item[] counted = [.. world.Items.Where(i => business.Stock[i] > 0 || held.ContainsKey(i) || coming.ContainsKey(i))];
-        double Free(Item i) => business.Stock[i] - held.GetValueOrDefault(i);
+        Dictionary<Item, int> held = allOrders.Where(o => o.Shipped == null && o.Quantity > 0 && o.Ordered >= s.From && o.Wanted <= today.AddDays(21)).GroupBy(o => o.Item).ToDictionary(g => g.Key, g => g.Sum(o => o.Quantity));
+        Item[] counted = [.. kept.Where(i => stock[i] > 0 || held.ContainsKey(i) || coming.ContainsKey(i))];
+        double Free(Item i) => stock[i] - held.GetValueOrDefault(i);
         yield return ("STKOH_IWI_AVAIL", "Warehouse TEXT, ITEMNUM TEXT, ITEMDESC TEXT, ISCST REAL, QTYOH REAL, AVAIL REAL, IONOD REAL, STOCKVAL REAL",
-            counted.Select(i => new object?[] { i.Warehouse, i.Number, i.Name, i.Cost, (double)business.Stock[i], Free(i), (double)coming.GetValueOrDefault(i), business.Stock[i] * i.Cost }));
+            counted.Select(i => new object?[] { i.Warehouse, i.Number, i.Name, i.Cost, (double)stock[i], Free(i), (double)coming.GetValueOrDefault(i), stock[i] * i.Cost }));
         yield return ("STKOH", "Warehouse TEXT, LOCATION TEXT, ITEMNUM TEXT, ITEMDESC TEXT, ISCST REAL, QTYOH REAL, AVAIL REAL, LIALOC REAL, IONOD REAL, STOCKVAL REAL, SERIAL TEXT",
-            from i in world.Items
-            let all = business.Stock[i]
+            from i in kept
+            let all = stock[i]
             where all > 0
             from at in i.SecondBin != null && all > 1 ? [(Bin: i.Bin, Pieces: all - all / 3 - 1 + (all == 1 ? 1 : 0)), (i.SecondBin, all / 3 + 1)] : new[] { (Bin: i.Bin.Length > 0 ? i.Bin : MockWorld.Nowhere, Pieces: all) }
             where at.Pieces > 0
@@ -143,7 +152,7 @@ public static class MockDatabase
 
         // A shipment is what a vendor sent on one day by one mode; those without a group's code invoice no freight.
         yield return ("PO_FREIGHT_CHARGE", "InvoiceDate DATE, TransportMode TEXT, ShipmentNum TEXT, SupplierGlobalCode TEXT, InvoiceTotal FLOAT, POCurrency TEXT, ItemTotal FLOAT, Warehouse TEXT, GrossWeight FLOAT, FreightCharge FLOAT",
-            (from l in business.Purchases
+            (from l in purchases
              where l.Item.Vendor!.GlobalCode != null
              from b in l.Batches
              where b.Invoiced >= s.From && b.Invoiced <= today
@@ -164,7 +173,7 @@ public static class MockDatabase
             from currency in new[] { "USD", "EUR", "CNY" }
             select new object?[] { month, currency, "JPY", "SPOT", Rate(currency, month), "M" });
         yield return (Ledger, "TRANS_DATE DATE, Warehouse TEXT, ITEMNUM TEXT, TRANS_TYPE TEXT, QTY REAL, BALANCE REAL, REFERENCE TEXT",
-            business.Ledger.Select(l => new object?[] { l.Day, l.Item.Warehouse, l.Item.Number, l.Type, (double)l.Quantity, (double)l.Balance, l.Reference }));
+            businesses.SelectMany(b => b.Ledger).OrderBy(l => l.Day).Select(l => new object?[] { l.Day, l.Item.Warehouse, l.Item.Number, l.Type, (double)l.Quantity, (double)l.Balance, l.Reference }));
     }
 
     /// <summary>Yen for a currency in a month: round figures that swing a little, not a market's.</summary>

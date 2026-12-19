@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bunit;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Polars.CSharp;
@@ -10,6 +11,7 @@ using QMS.Core.Fcl;
 using QMS.Core.Storage;
 using QMS.Mock;
 using QMS.Web;
+using QMS.Web.Components.Pages;
 
 namespace QMS.Tests;
 
@@ -67,13 +69,15 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.NotEmpty(Rows<BlockedFlight>(Flights.Name));
     }
 
-    private (BinMap Map, StockWeeks Weeks) Warehouse()
+    private void AddDesk(IServiceCollection services) => Web.Web.AddDesk(services, Path.Combine(mock.Root, "lake"), Path.Combine(mock.Root, "overrides.db"));
+
+    private (BinMap Map, StockWeeks Weeks) Warehouse(string warehouse)
     {
         ServiceCollection services = new();
-        Web.Web.AddDesk(services, Path.Combine(mock.Root, "lake"), Path.Combine(mock.Root, "overrides.db"));
+        AddDesk(services);
         using ServiceProvider provider = services.BuildServiceProvider();
         PlannerDesk desk = provider.GetRequiredService<PlannerDesk>();
-        BinMap map = desk.Bins(Assert.Single(desk.BinWarehouses()));
+        BinMap map = desk.Bins(warehouse);
         return (map, desk.Weeks(map, true)!);
     }
 
@@ -88,22 +92,27 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     {
         using DataFrame stock = DataFrame.ReadIceberg(Lake.Location("STKOH_IWI_AVAIL"));
         using DataFrame lots = DataFrame.ReadIceberg(Lake.Location("STKOH"));
-        Dictionary<string, double> held = stock.AsQueryable<OnHand>().Where(s => s.QTYOH > 0).ToList().ToDictionary(s => s.ITEMNUM, s => s.QTYOH!.Value);
-        Assert.Equal(held.OrderBy(h => h.Key), Ledger().GroupBy(l => l.ITEMNUM).Select(g => KeyValuePair.Create(g.Key, g.Sum(l => l.QTY))).Where(h => h.Value > 0).OrderBy(h => h.Key));
+        Dictionary<string, double> held = stock.AsQueryable<OnHand>().Where(s => s.QTYOH > 0).ToList().ToDictionary(s => $"{s.Warehouse} {s.ITEMNUM}", s => s.QTYOH!.Value);
+        Assert.Equal(held.OrderBy(h => h.Key), Ledger().GroupBy(l => $"{l.Warehouse} {l.ITEMNUM}").Select(g => KeyValuePair.Create(g.Key, g.Sum(l => l.QTY))).Where(h => h.Value > 0).OrderBy(h => h.Key));
         Assert.Equal(held.Values.Sum(), lots.AsQueryable<BinStock>().Select(l => l.QTYOH).ToList().Sum());
         Assert.All(Ledger(), l => Assert.True(l.BALANCE >= 0));
     }
 
-    [Fact]
-    public void The_warehouse_worked_back_comes_near_the_ledger()
+    [Theory]
+    [InlineData("1")]
+    [InlineData("3")]
+    public void The_warehouse_worked_back_comes_near_the_ledger(string warehouse)
     {
-        var (map, weeks) = Warehouse();
-        Assert.NotEmpty(map.Pairs);
-        Assert.NotEmpty(map.Placeless);
-        Assert.True(map.OffTheMap > 0);
-        Assert.NotEmpty(Slotting.Of(map).LightUp);
+        var (map, weeks) = Warehouse(warehouse);
+        if (warehouse == "1")
+        {
+            Assert.NotEmpty(map.Pairs);
+            Assert.NotEmpty(map.Placeless);
+            Assert.True(map.OffTheMap > 0);
+            Assert.NotEmpty(Slotting.Of(map).LightUp);
+        }
 
-        ILookup<string, Movement> ledger = Ledger().ToLookup(l => l.ITEMNUM);
+        ILookup<string, Movement> ledger = Ledger().Where(l => l.Warehouse == warehouse).ToLookup(l => l.ITEMNUM);
         ILookup<string, BinLot> lots = weeks.Lots.ToLookup(l => l.ITEMNUM);
         string[] moved = [.. weeks.Flows.Where(f => f.Step <= weeks.Now).Select(f => f.ITEMNUM).Distinct()];
         foreach (int step in new[] { weeks.Now, weeks.Now - 4, 0 })
@@ -113,8 +122,33 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
             double right = off.Count(o => o < 0.5) / (double)off.Length, pieces = off.Sum() / moved.Sum(True);
             // Kits received and orders that waited are what it cannot know.
             if (step == weeks.Now) Assert.Equal((1, 0), (right, pieces));
-            else Assert.True(right > 0.85 && pieces < 0.1, $"step {step}: {right:P0} of the items right, {pieces:P1} of the pieces off");
+            // The branch has some sixty items here: a few orders that waited show.
+            else Assert.True(warehouse == "1" ? right > 0.85 && pieces < 0.1 : right > 0.75 && pieces < 0.2, $"step {step}: {right:P0} of the items right, {pieces:P1} of the pieces off");
         }
+    }
+
+    [Fact]
+    public void The_branch_is_a_fifth_of_the_main_warehouse_and_the_page_goes_from_one_to_the_other()
+    {
+        BinMap main = Warehouse("1").Map, branch = Warehouse("3").Map;
+        static double Floor(BinMap m) => (m.Bins.Max(b => b.X) - m.Bins.Min(b => b.X)) * (m.Bins.Max(b => b.Y) - m.Bins.Min(b => b.Y));
+        Assert.InRange(Floor(branch) / Floor(main), 0.14, 0.21);
+        Assert.Equal([Slotting.Box, Slotting.Drawer, Slotting.Rack, Slotting.Above, Slotting.Shelf], branch.Sizes!.Values.Select(s => s.Kind).Distinct().Order(StringComparer.Ordinal));
+        Assert.NotEmpty(branch.Stock);
+
+        using BunitContext page = new();
+        AddDesk(page.Services);
+        page.JSInterop.Mode = JSRuntimeMode.Loose;
+        page.JSInterop.SetupModule(_ => true).Mode = JSRuntimeMode.Loose;
+        IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
+        shown.WaitForAssertion(() => Assert.Equal("Warehouse 1", shown.Find("h1").TextContent), TimeSpan.FromSeconds(20));
+        Assert.Equal(["1, MOCK MAIN WAREHOUSE", "3, MOCK REGIONAL BRANCH"], shown.FindAll(".head option").Select(o => o.TextContent));
+        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
+        shown.WaitForElement("input[type=range]", TimeSpan.FromSeconds(20));
+        shown.Find(".head select").Change("3");
+        shown.WaitForAssertion(() => Assert.Equal("Warehouse 3", shown.Find("h1").TextContent), TimeSpan.FromSeconds(20));
+        shown.WaitForAssertion(() => Assert.Contains("of goods in the bins", shown.Markup), TimeSpan.FromSeconds(20)); // the view stays
+        Assert.Contains($"{branch.Bins.Count:N0} bins in", shown.Markup);
     }
 
     [Fact]

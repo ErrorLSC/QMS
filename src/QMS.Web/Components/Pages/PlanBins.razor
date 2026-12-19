@@ -15,14 +15,18 @@ else
         <h1>Warehouse @_map.Warehouse</h1>
         @if (_warehouses.Count > 1)
         {
-            <label>Show
-                <select value="@_map.Warehouse" @onchange="e => Read((string)e.Value!)">
+            <label>Warehouse
+                <select value="@(_wanted ?? _map.Warehouse)" @onchange="e => Read((string)e.Value!)">
                     @foreach (string w in _warehouses)
                     {
-                        <option value="@w">@w</option>
+                        <option value="@w">@w@(_called.TryGetValue(w, out string? name) ? $", {name}" : "")</option>
                     }
                 </select>
             </label>
+        }
+        @if (_wanted != null)
+        {
+            <span role="status">Reading warehouse @_wanted…</span>
         }
         <p class="quiet">@_map.Bins.Count.ToString("N0") bins in @_places.Count.ToString("N0") places; orders to @_map.Day.ToString("yyyy-MM-dd").</p>
     </section>
@@ -483,6 +487,10 @@ else
 
     private BinMap? _map;
     private List<string> _warehouses = [];
+    private Dictionary<string, string> _called = [];
+
+    /// <summary>The warehouse being read; null: none is.</summary>
+    private string? _wanted;
     private List<Place> _places = [];
     private Dictionary<string, int> _at = [];
     private HashSet<string> _used = [];
@@ -557,15 +565,18 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        _warehouses = await Task.Run(Desk.BinWarehouses);
+        (_warehouses, _called) = await Task.Run(() => (Desk.BinWarehouses(), Desk.WarehouseNames()));
         if (_warehouses.Count == 0) { _none = "No warehouse has bins with known places (ILM)."; return; }
         await Read(_warehouses[0]);
     }
 
     private async Task Read(string warehouse)
     {
+        Stop();
+        _wanted = warehouse;
         BinMap map = await Task.Run(() => Desk.Bins(warehouse));
-        if (_gone) return;
+        if (_gone || _wanted != warehouse) return; // another was asked for meanwhile
+        _wanted = null;
         // Bins of a drawer share a place: one box for all.
         _places = [.. map.Bins.GroupBy(b => (b.X, b.Y, b.Z)).Select(g =>
         {
