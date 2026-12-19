@@ -8,8 +8,6 @@ QMS is a supply planning system for a spare parts business. From order history, 
 
 Every query in QMS is written in LINQ over plain C# records, and every one of them is executed by the native Polars engine: none falls back to running .NET code row by row. The tests check this by asserting that a query's plan reads `100% Native Pushdown`. The only C# loops are the week-by-week simulations and MRP's projection of the coming weeks, whose state carries from one week to the next; they prepare their data with LINQ. Container lot sizing is a model for OR-Tools' CP-SAT solver.
 
-What using Polars.NET here has turned up is listed in [docs/polars-net-findings.md](docs/polars-net-findings.md).
-
 ## What it does
 
 - **Demand classification.** Each item at each warehouse by the shape of its weekly demand (steady, intermittent, burst, trended, seasonal, …) and how active it is; a replaced item's demand counts for its replacement.

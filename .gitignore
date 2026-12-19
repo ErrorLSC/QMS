@@ -93,3 +93,6 @@ qms.toml
 
 # Private lists the tests read (the names of the business QMS was built on): never published
 .secrets/
+
+# Notes kept on this machine only
+docs/polars-net-findings.md

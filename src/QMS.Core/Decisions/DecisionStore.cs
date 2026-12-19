@@ -292,7 +292,7 @@ public sealed class DecisionStore
 
     /// <summary>
     /// The rows of the table or view for a day, as <see cref="LineDecision"/>'s columns and types. SQLite types values,
-    /// and the provider reports a column's type from what it holds (docs/polars-net-findings.md, 3); the STRICT table
+    /// and the provider reports a column's type from what it holds; the STRICT table
     /// keeps every value of its column's type, so they agree. Polars casts them after, which also types a column of
     /// nulls and a day with no rows at all.
     /// </summary>
