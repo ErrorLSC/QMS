@@ -33,6 +33,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
         [Pegging.Name] = () => DataFrame.From<Peg>([]),
+        [Netting.Name] = () => DataFrame.From<NettedWeek>([]),
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),
         [Consolidation.Name] = () => DataFrame.From<ConsolidationLine>([]),
         [PlanCalendar.Name] = () => DataFrame.From<CalendarDay>([]),
@@ -162,6 +163,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         using DataFrame? shape = Added.TryGetValue(table, out Func<DataFrame>? make) ? make() : null;
         Lake.WriteDraft(table, rows, AsOf, shape, Branch);
     }
+
+    public DataFrame? Previous(string table) =>
+        Lake.Has(table) && Lake.LatestDay(table, AsOf.AddDays(-1), PlanLake.Main) is DateOnly day ? Lake.ReadDay(table, day, PlanLake.Main) : null;
 
     /// <summary>The table as the run reads it: a log whole, any other on the newest day at or before the as-of.</summary>
     private DataFrame Current(string table)

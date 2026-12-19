@@ -8,8 +8,9 @@ using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
 
-/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the pegs and the return to forecast.</summary>
-public sealed record MrpRun(TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Pegs, TableReplacement Rtf);
+/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs and the return to forecast.</summary>
+public sealed record MrpRun(
+    TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -23,7 +24,8 @@ public static class MrpTable
     /// Plans the orders as of <paramref name="asOf"/>, by the classification in ITEM_DEMAND_TYPE, the forecast it gives,
     /// the safety stock in ITEM_SAFETY, the stock, the ETAs in PO_ETA_RECOMMENDATION and the lead-time tables, and puts
     /// them in place of the table's rows, created if it is not there; what cannot be bought, and what comes too late, as
-    /// PLAN_EXCEPTIONS and their causes (<see cref="PlanExceptions"/>); which supply meets which demand, as PEGGING
+    /// PLAN_EXCEPTIONS and their causes (<see cref="PlanExceptions"/>); the demand told apart by what
+    /// the plan before committed, as DEMAND_NETTING (<see cref="Netting"/>); which supply meets which demand, as PEGGING
     /// (<see cref="Pegging"/>), and the customers' orders met late among the exceptions; what supply commits to the
     /// forecast week by week, as RETURN_TO_FORECAST (<see cref="ReturnToForecast"/>), and the forecast not returned in
     /// time among the exceptions.
@@ -59,31 +61,32 @@ public static class MrpTable
             var (overSymptoms, overCauses) = ForecastConsumption.Exceptions(net);
             var (gapSymptoms, gapCauses) = ForecastConsumption.UnallocatedExceptions(net);
             List<PlanException> mrpSymptoms = symptoms.ToList();
-            using DataFrame pegRows = Pegging.Of(
-                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf).ToDataFrame();
-            List<Peg> pegs = pegRows.AsQueryable<Peg>().ToList();
-            // Demand short or late beyond its item's lead time is bought by a later order: only that needed sooner is an exception.
-            IQueryable<ItemPlace> missedItems = pegs
-                .Where(p => (p.DemandKind == Pegging.Order || p.DemandKind == Pegging.Forecast) && (p.SupplyKind == "" || p.DaysLate > 0))
-                .Select(p => new ItemPlace(p.ITEMNUM, p.Warehouse)).Distinct().AsPolarsQueryable();
-            // The routes as MRP takes them: goods that never fly have no air route.
-            using DataFrame leadRows = SmartMrp.PlannedLeads(missedItems, SmartMrp.Masters(data)).ToDataFrame();
+            Netting.Result netted = Netting.Of(net, source.Commitments(), source.Orders(), lines, replacements, asOf, horizon);
+            // Demand short or late beyond its item's lead time is bought by a later order: only that needed sooner is an exception,
+            // and only that has a priority. The routes as MRP takes them: goods that never fly have no air route.
+            IQueryable<ItemPlace> wanted = netted.Demand.Select(d => new ItemPlace(d.ITEMNUM, d.Warehouse)).Distinct().AsPolarsQueryable();
+            using DataFrame leadRows = SmartMrp.PlannedLeads(wanted, SmartMrp.Masters(data)).ToDataFrame();
             Dictionary<(string, string), long?> leads = leadRows.AsQueryable<ItemLead>().ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
+            using DataFrame pegRows = Pegging.ByPriority(
+                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads);
+            List<Peg> pegs = pegRows.AsQueryable<Peg>().ToList();
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);
             var (unreturnedSymptoms, unreturnedCauses) = ReturnToForecast.Exceptions(pegs, mrpIds, leads, asOf);
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
-                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon);
+                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads);
+            using DataFrame nettedRows = DataFrame.From<NettedWeek>(netted.Weeks);
             using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. unreturnedSymptoms]);
             using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. unreturnedCauses]);
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
             TableReplacement exceptions = store.Replace(PlanExceptions.Name, symptomRows, new(PlanExceptions.Key));
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));
+            TableReplacement classed = store.Replace(Netting.Name, nettedRows, new(Netting.Key));
             TableReplacement pegged = store.Replace(Pegging.Name, pegRows, new(Pegging.Key));
             TableReplacement returned = store.Replace(ReturnToForecast.Name, rtfRows, new(ReturnToForecast.Key));
-            replaced = new(ordered, exceptions, why, pegged, returned);
+            replaced = new(ordered, exceptions, why, classed, pegged, returned);
         });
         return replaced!;
     }

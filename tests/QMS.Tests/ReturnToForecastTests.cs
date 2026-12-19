@@ -113,7 +113,8 @@ public sealed class ReturnToForecastTests
             lines, none, AsOf).ToDataFrame();
         List<RtfWeek> all = ReturnToForecast.Of(pegs.AsQueryable<Peg>(), net, Array.Empty<ItemLead>().AsPolarsQueryable(), costs, AsOf, 26).ToList();
         using Polars.CSharp.DataFrame firm = ReturnToForecast.Firm(
-            net, Array.Empty<ItemSafety>().AsPolarsQueryable(), Array.Empty<OnHand>().AsPolarsQueryable(), etas.AsPolarsQueryable(), lines, none, costs, AsOf, 26);
+            net, Array.Empty<ItemSafety>().AsPolarsQueryable(), Array.Empty<OnHand>().AsPolarsQueryable(), etas.AsPolarsQueryable(), lines, none, costs, AsOf, 26,
+            [new("a", "1", Pegging.Forecast, "W02", 2, Netting.NewFcst, 2), new("a", "1", Pegging.Forecast, "W03", 3, Netting.NewFcst, 2)], new Dictionary<(string, string), long?>());
 
         Assert.Equal(
             ["a 07-28 W2: F2 O0 N2 D2 | oh0 po0 pl2 fu0 | late0 short0 | rtf2 gap0 0", "a 08-04 W3: F2 O0 N2 D2 | oh0 po2 pl0 fu0 | late0 short0 | rtf2 gap0 0"],

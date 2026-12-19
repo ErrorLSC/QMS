@@ -39,6 +39,12 @@ public interface ITableStore
     /// </summary>
     IReadOnlyList<ScenarioOverlay> Overrides => [];
 
+    /// <summary>
+    /// A table of the chain as the plan before this one was published: the newest day before the as-of, never the as-of's
+    /// own, so that a day planned again nets against the same plan. Null where there is none.
+    /// </summary>
+    DataFrame? Previous(string table) => null;
+
     /// <summary>The route priorities a run ranks routes by (<see cref="Route.RoutePriorities"/>): fed in and kept by the planners; none by default.</summary>
     IReadOnlyList<Route.RoutePriority> Priorities => [];
 

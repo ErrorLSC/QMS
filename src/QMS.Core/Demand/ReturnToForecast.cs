@@ -122,13 +122,15 @@ public static class ReturnToForecast
     /// The return to forecast of the supply there or bought only (<see cref="RtfParams.Planned"/> false): on hand and the
     /// open PO lines, pegged again without the planned orders (supply goes by date, so the pegs of the plan less its
     /// planned orders would not do: a PO line moves up to the demand a planned order met before it), nothing left to
-    /// later orders. The arguments are <see cref="Pegging.Of"/>'s and <see cref="Of"/>'s.
+    /// later orders. The arguments are <see cref="Pegging.ByPriority"/>'s and <see cref="Of"/>'s.
     /// </summary>
     public static DataFrame Firm(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<Eta.EtaRow> etas, IQueryable<DemandLine> lines,
-        IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly asOf, int horizon)
+        IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly asOf, int horizon, IReadOnlyList<NettedDemand> netted,
+        IReadOnlyDictionary<(string, string), long?> leads)
     {
-        using DataFrame pegs = Pegging.Of(net, safeties, stock, etas, Array.Empty<SmartOrder>().AsPolarsQueryable(), lines, replacements, asOf).ToDataFrame();
+        using DataFrame pegs = Pegging.ByPriority(
+            net, safeties, stock, etas, Array.Empty<SmartOrder>().AsPolarsQueryable(), lines, replacements, asOf, netted, leads);
         return Of(pegs.AsQueryable<Peg>(), net, Array.Empty<ItemLead>().AsPolarsQueryable(), costs, asOf, horizon).ToDataFrame();
     }
 

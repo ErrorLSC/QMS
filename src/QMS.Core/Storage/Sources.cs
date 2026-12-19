@@ -123,6 +123,13 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     public IQueryable<ItemMaster> ItemMasters() => Table("IIM", "ITEMNUM", "RPFLAG").AsQueryable<ItemMaster>();
 
+    /// <summary>What the plan before committed to each week (<see cref="ITableStore.Previous"/> of RETURN_TO_FORECAST); none at the first.</summary>
+    public IQueryable<Commitment> Commitments()
+    {
+        using DataFrame? before = store.Previous(ReturnToForecast.Name);
+        return Keep(before?.Select("ITEMNUM", "Warehouse", "WeekStart", "Rtf") ?? DataFrame.From<Commitment>([])).AsQueryable<Commitment>();
+    }
+
     public IQueryable<ItemCost> Costs() => Table("IIM", "ITEMNUM", "ISCST").AsQueryable<ItemCost>();
 
     public IQueryable<ItemDescription> Descriptions() => Table("IIM", "ITEMNUM", "IDESC", "IVEND", "VNDNAM", "CXPPLC").AsQueryable<ItemDescription>();

@@ -1,3 +1,4 @@
+using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Eta;
 
@@ -57,6 +58,12 @@ public static class Pegging
     /// <summary>A demand or a supply: <paramref name="Tier"/> 1 for safety stock, which comes after all else; then by day and rank.</summary>
     private sealed record Element(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, int Tier, int Rank, double Quantity, string Vendor);
 
+    /// <summary>The demand and the supply of every item.</summary>
+    private sealed record Sides(IQueryable<Element> Demand, IQueryable<Element> Supply);
+
+    /// <summary>How pegging names a forecast week.</summary>
+    internal static string WeekRef(int step) => "W" + step.ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>An element as an interval of its item's axis, ending at <paramref name="End"/>.</summary>
     private sealed record Interval(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, string Vendor, double End);
 
@@ -76,6 +83,144 @@ public static class Pegging
     /// <param name="lines">The demand history, which says where a replaced item's stock went.</param>
     /// <param name="planned">SmartMRP's orders that are bought (not its unsourced lines).</param>
     public static IQueryable<Peg> Of(
+        NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
+    {
+        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf);
+        return Match(Intervals(sides.Demand), Intervals(sides.Supply));
+    }
+
+    /// <summary>
+    /// The pegs of the plan with the demand's classes (<see cref="Netting"/>) served by priority where supply does not meet
+    /// all that is needed within the lead time.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An item whose demand within its lead time is all met in time by date (<see cref="Of"/>) keeps those pegs: there is
+    /// nothing to choose. Of the others, each demand is promised a day, one after another: the allocated block, then the
+    /// classes by <see cref="Netting.Priority"/>, earliest needed first, then the demand beyond the lead time, which a later
+    /// order can still buy in time and so holds nothing back. A demand is promised the day it is needed as far as the
+    /// supply there by then is not wanted for what was promised before it, the rest the first later day supply allows.
+    /// The promises are all kept by serving the demand in their order, which the same columnar matching does.
+    /// </para>
+    /// <para>
+    /// So a forecast committed before does not take the stock on hand where a PO line comes in time for it: an order new
+    /// since has the stock. Only where one of the two must wait does the priority decide. The promises go one after another,
+    /// each on what those before left: C#, for the items in short supply only.
+    /// </para>
+    /// </remarks>
+    /// <param name="leads">The lead time each item is planned by; an item without one has all its demand within it.</param>
+    public static DataFrame ByPriority(
+        NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IReadOnlyList<NettedDemand> netted,
+        IReadOnlyDictionary<(string, string), long?> leads)
+    {
+        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf);
+        DataFrame byDate = Match(Intervals(sides.Demand), Intervals(sides.Supply)).ToDataFrame();
+        bool InLead(string item, string warehouse, DateOnly need) =>
+            leads.GetValueOrDefault((item, warehouse)) is not long days || need <= asOf.AddDays((int)days);
+        HashSet<(string, string)> contested =
+        [
+            .. byDate.AsQueryable<Peg>().Where(p => (p.DemandKind == Order || p.DemandKind == Forecast) && (p.SupplyKind == "" || p.DaysLate > 0)).ToList()
+                .Where(p => InLead(p.ITEMNUM, p.Warehouse, p.NeedDate!.Value)).Select(p => (p.ITEMNUM, p.Warehouse)),
+        ];
+        if (contested.Count == 0) return byDate;
+
+        using (byDate)
+        {
+            using DataFrame places = DataFrame.From<Route.ItemPlace>([.. contested.Select(c => new Route.ItemPlace(c.Item1, c.Item2))]);
+            IQueryable<Element> Contested(IQueryable<Element> elements) =>
+                from e in elements
+                join i in places.AsQueryable<Route.ItemPlace>() on new { e.ITEMNUM, e.Warehouse } equals new { i.ITEMNUM, i.Warehouse }
+                select e;
+            List<Element> demand = Contested(sides.Demand).Where(e => e.Quantity > 1e-9).ToList(), supply = Contested(sides.Supply).Where(e => e.Quantity > 1e-9).ToList();
+            ILookup<(string, string), Element> supplies = supply.ToLookup(e => (e.ITEMNUM, e.Warehouse));
+            ILookup<(string, string, string, string), NettedDemand> classes = netted.ToLookup(n => (n.ITEMNUM, n.Warehouse, n.DemandKind, n.DemandRef));
+
+            string[] ranks = [.. Netting.Priority];
+            List<Promise> promises = [];
+            foreach (var item in demand.GroupBy(e => (e.ITEMNUM, e.Warehouse)))
+            {
+                // What each element is of: its classes, in their order of priority (the allocated block before them).
+                var parts =
+                    from e in item
+                    where e.Kind != Safety
+                    from part in e.Kind == Allocated
+                        ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
+                        : classes[(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref)].Select(n => (Rank: Array.IndexOf(ranks, n.DemandClass), Millionths: Netting.Millionths(n.Quantity)))
+                    let beyond = e.Kind != Allocated && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
+                    // Beyond the lead time by date, as Of has it.
+                    orderby beyond, beyond ? 0 : part.Rank, e.Date, e.Rank, e.Ref, part.Rank
+                    select (Element: e, part.Millionths);
+                promises.AddRange(Promised(parts, [.. supplies[item.Key]]));
+                promises.AddRange(item.Where(e => e.Kind == Safety).Select(e => new Promise(e, e.Date, Netting.Millionths(e.Quantity))));
+            }
+            using DataFrame promised = DataFrame.From<PromisedElement>(
+            [
+                .. promises.GroupBy(p => (p.Element.ITEMNUM, p.Element.Warehouse, p.Element.Kind, p.Element.Ref, p.Day)).Select(g =>
+                {
+                    Element e = g.First().Element;
+                    return new PromisedElement(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref, e.Date, e.Tier, e.Rank, g.Sum(p => p.Millionths) / 1e6, g.Key.Day);
+                }),
+            ]);
+            using DataFrame there = DataFrame.From<Element>([.. supply.Select(e => e with { Quantity = Netting.Millionths(e.Quantity) / 1e6 })]);
+            IQueryable<Interval> needed =
+                from e in promised.AsQueryable<PromisedElement>()
+                let end = e.Quantity.CumSum().Over(new { e.ITEMNUM, e.Warehouse }, new { e.Tier, e.Day, e.Date, e.Rank, e.Ref })
+                select new Interval(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref, e.Date, "", Math.Round(end * 1e6) / 1e6);
+            using DataFrame byPriority = Match(needed, Intervals(there.AsQueryable<Element>())).ToDataFrame();
+            return (
+                from p in byDate.AsQueryable<Peg>().Where(p => !places.AsQueryable<Route.ItemPlace>().Any(i => i.ITEMNUM == p.ITEMNUM && i.Warehouse == p.Warehouse))
+                    .Concat(byPriority.AsQueryable<Peg>())
+                orderby p.ITEMNUM, p.Warehouse, p.NeedDate, p.DemandKind, p.DemandRef, p.AvailableDate, p.SupplyRef
+                select p).ToDataFrame();
+        }
+    }
+
+    /// <summary>A demand, or the part of it, promised for a day.</summary>
+    private sealed record Promise(Element Element, DateOnly Day, long Millionths);
+
+    private sealed record PromisedElement(
+        string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, int Tier, int Rank, double Quantity, DateOnly Day);
+
+    /// <summary>
+    /// The days <paramref name="demand"/> is promised, in its order. On each day supply comes, the free is what is there by
+    /// then less what is promised by then; a demand promised for a day takes from the free of that day and all after it, so
+    /// it can have at most the least of them. In whole millionths: the ends of two promises never fall together. What no supply is left for is promised for no day (the last there is).
+    /// </summary>
+    private static IEnumerable<Promise> Promised(IEnumerable<(Element Element, long Millionths)> demand, List<Element> supply)
+    {
+        // Days of supply, and the free on each, which holds until the day before the next. Promises cut further days in.
+        SortedDictionary<DateOnly, long> there = [];
+        foreach (Element s in supply) there[s.Date] = there.GetValueOrDefault(s.Date) + Netting.Millionths(s.Quantity);
+        List<DateOnly> days = [.. there.Keys];
+        List<long> free = [];
+        foreach (long quantity in there.Values) free.Add((free.Count == 0 ? 0 : free[^1]) + quantity);
+
+        foreach (var (element, quantity) in demand)
+        {
+            long rest = quantity;
+            int at = days.BinarySearch(element.Date);
+            if (at < 0)
+            {
+                at = ~at;
+                days.Insert(at, element.Date);
+                free.Insert(at, at == 0 ? 0 : free[at - 1]);
+            }
+            for (; at < days.Count && rest > 0; at++)
+            {
+                long least = rest;
+                for (int i = at; i < days.Count; i++) least = Math.Min(least, free[i]);
+                if (least <= 0) continue;
+                for (int i = at; i < days.Count; i++) free[i] -= least;
+                rest -= least;
+                yield return new(element, days[at], least);
+            }
+            if (rest > 0) yield return new(element, DateOnly.MaxValue, rest);
+        }
+    }
+
+    private static Sides Elements(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
     {
@@ -127,8 +272,12 @@ public static class Pegging
                 from o in planned
                 select new Element(o.ITEMNUM, o.Warehouse, Planned, o.VendorCode + "|" + o.TransportMode, o.ArrivalDate, 0, 2, o.OrderQty, o.VendorCode));
 
-        IQueryable<Interval> needed = Intervals(demand), there = Intervals(supply);
+        return new(demand, supply);
+    }
 
+    /// <summary>The pegs of the demand and the supply, each laid end to end on its item's axis.</summary>
+    private static IQueryable<Peg> Match(IQueryable<Interval> needed, IQueryable<Interval> there)
+    {
         IQueryable<Segment> segments =
             from p in needed.Select(i => new Point(i.ITEMNUM, i.Warehouse, i.End)).Union(there.Select(i => new Point(i.ITEMNUM, i.Warehouse, i.End)))
             let start = ((double?)p.End).Shift(1).Over(new { p.ITEMNUM, p.Warehouse }, p.End)
