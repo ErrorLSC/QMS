@@ -84,11 +84,14 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
 
     /// <summary>
     /// What the buyers may have to act on: the lines (<see cref="Of"/>) and, of the blocked flights, those decided, which an
-    /// approval did (<see cref="FlightApprovals"/>), their source <see cref="Flight"/>.
+    /// approval did (<see cref="FlightApprovals"/>), their source <see cref="Flight"/>. Not the transfers (<see cref="SmartMrp.Transfer"/>).
     /// </summary>
     internal DataFrame? ForBuyers(DateOnly day)
     {
-        if (Of(day) is not DataFrame lines) return null;
+        if (Of(day) is not DataFrame every) return null;
+        // What another warehouse sends is no buyer's to order.
+        DataFrame lines;
+        using (every) lines = every.Filter(Col(nameof(ProposedOrder.Plan)) != Lit(SmartMrp.Transfer));
         using DataFrame? flights = Flights(day);
         if (flights == null || flights.IsEmpty) return lines;
         using (lines)

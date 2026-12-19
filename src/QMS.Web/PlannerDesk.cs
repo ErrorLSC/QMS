@@ -184,6 +184,17 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         Changed?.Invoke(day);
     }
 
+    /// <summary>The supply network of the newest plan: who sends what to whom, and the transfers planned; null where nothing is published.</summary>
+    public NetworkMap? Network()
+    {
+        if (Days() is not [DateOnly day, ..]) return null;
+        using DataFrame? volumes = Published(Cargo.Name, day), transfers = Published(Core.Network.Transfers.Name, day), pegs = Published(Pegging.Name, day), exceptions = Published(PlanExceptions.Name, day);
+        using DataFrame sizes = volumes?.Clone() ?? DataFrame.From<ItemVolume>([]);
+        return NetworkMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, day, WarehouseNames(), sizes.AsQueryable<ItemVolume>(),
+            transfers?.AsQueryable<Core.Network.PlannedTransfer>().ToList() ?? [], pegs?.AsQueryable<Peg>().Where(p => p.DemandKind == Pegging.Transfer).ToList() ?? [],
+            exceptions?.AsQueryable<PlanException>().ToList() ?? []);
+    }
+
     private sealed record Site(string Warehouse, string? LDESC);
 
     /// <summary>What the warehouses are called (IWM), where they are called anything.</summary>

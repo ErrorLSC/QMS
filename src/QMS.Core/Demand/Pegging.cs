@@ -50,7 +50,7 @@ public static class Pegging
     public static readonly string[] Key = ["ITEMNUM", "Warehouse", "DemandKind", "DemandRef", "SupplyKind", "SupplyRef"];
 
     /// <summary>The kinds of demand.</summary>
-    public const string Allocated = "allocated", Order = "order", Forecast = "forecast", Safety = "safety";
+    public const string Allocated = "allocated", Order = "order", Forecast = "forecast", Safety = "safety", Transfer = "transfer";
 
     /// <summary>The kinds of supply.</summary>
     public const string OnHandSupply = "on_hand", PoLine = "po_line", Planned = "planned";
@@ -121,7 +121,7 @@ public static class Pegging
             leads.GetValueOrDefault((item, warehouse)) is not long days || need <= asOf.AddDays((int)days);
         HashSet<(string, string)> contested =
         [
-            .. byDate.AsQueryable<Peg>().Where(p => (p.DemandKind == Order || p.DemandKind == Forecast) && (p.SupplyKind == "" || p.DaysLate > 0)).ToList()
+            .. byDate.AsQueryable<Peg>().Where(p => (p.DemandKind == Order || p.DemandKind == Forecast || p.DemandKind == Transfer) && (p.SupplyKind == "" || p.DaysLate > 0)).ToList()
                 .Where(p => InLead(p.ITEMNUM, p.Warehouse, p.NeedDate!.Value)).Select(p => (p.ITEMNUM, p.Warehouse)),
         ];
         if (contested.Count == 0) return byDate;
@@ -147,6 +147,8 @@ public static class Pegging
                     where e.Kind != Safety
                     from part in e.Kind == Allocated
                         ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
+                        // Another warehouse's need is served as a customer's new order is: whoever is first, has it.
+                        : e.Kind == Transfer ? [(Rank: Array.IndexOf(ranks, Netting.NewOrder), Millionths: Netting.Millionths(e.Quantity))]
                         : classes[(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref)].Select(n => (Rank: Array.IndexOf(ranks, n.DemandClass), Millionths: Netting.Millionths(n.Quantity)))
                     let beyond = e.Kind != Allocated && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
                     // Beyond the lead time by date, as Of has it.
@@ -259,6 +261,12 @@ public static class Pegging
                 where f.FinalSafetyStock > 0
                 select new Element(f.ITEMNUM, f.Warehouse, Safety, "", asOf, 1, 3, f.FinalSafetyStock, ""));
 
+        // What other warehouses are to be sent, each week's due on its Monday (now: at once), an order like the customers'.
+        if (net.Transfers.Count > 0)
+            demand = demand.Concat(net.Transfers
+                .Select(t => new Element(t.ITEMNUM, t.FromWarehouse, Transfer, t.ToWarehouse + "|" + WeekRef((int)t.DueWeek), t.DueWeek == 0 ? asOf : week.AddDays(7 * (int)t.DueWeek), 0, 1, t.Quantity, ""))
+                .AsPolarsQueryable());
+
         IQueryable<Element> supply =
             held.Select(h => new Element(h.ITEMNUM, h.Warehouse, OnHandSupply, "", asOf, 0, 0, h.OnHand, ""))
             .Concat(
@@ -326,18 +334,30 @@ public static class Pegging
     /// where it has none): MRP orders what is needed now, and one wanted later is bought in time by a later order.
     /// </summary>
     public static (List<PlanException> Symptoms, List<ExceptionCause> Causes) Exceptions(
-        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null)
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null) =>
+        Late(pegs, exceptionIds, leads, asOf, Order, PlanExceptions.OrderLate, p => p.Warehouse);
+
+    /// <summary>
+    /// The transfers sent late or not at all (<see cref="PlanExceptions.TransferLate"/>), as <see cref="Exceptions"/> has the orders: an
+    /// exception of the warehouse that waits, its causes at the one that sends.
+    /// </summary>
+    public static (List<PlanException> Symptoms, List<ExceptionCause> Causes) TransferExceptions(
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null) =>
+        Late(pegs, exceptionIds, leads, asOf, Transfer, PlanExceptions.TransferLate, p => p.DemandRef.Split('|')[0]);
+
+    private static (List<PlanException> Symptoms, List<ExceptionCause> Causes) Late(
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads, DateOnly? asOf, string kind, string name, Func<Peg, string> waits)
     {
         bool InLead(Peg p) =>
             asOf is not DateOnly day || leads == null || leads.GetValueOrDefault((p.ITEMNUM, p.Warehouse)) is not long days || p.NeedDate!.Value <= day.AddDays((int)days);
-        List<Peg> late = [.. pegs.Where(p => p.DemandKind == Order && (p.SupplyKind == "" ? InLead(p) : p.DaysLate > 0))];
-        static string Id(Peg p) => p.ITEMNUM + "|" + p.Warehouse + "|" + PlanExceptions.OrderLate + "|" + p.DemandRef;
+        List<Peg> late = [.. pegs.Where(p => p.DemandKind == kind && (p.SupplyKind == "" ? InLead(p) : p.DaysLate > 0))];
+        string Id(Peg p) => p.ITEMNUM + "|" + waits(p) + "|" + name + "|" + p.DemandRef;
         string? Parent(Peg p, string symptom) => exceptionIds.Contains(p.ITEMNUM + "|" + p.Warehouse + "|" + symptom) ? p.ITEMNUM + "|" + p.Warehouse + "|" + symptom : null;
 
         List<PlanException> symptoms =
         [
             .. late.GroupBy(Id).Select(g => new PlanException(
-                g.Key, g.First().ITEMNUM, g.First().Warehouse, g.First().NeedDate!.Value, Math.Round(g.Sum(p => p.Quantity), 6), PlanExceptions.OrderLate)),
+                g.Key, g.First().ITEMNUM, waits(g.First()), g.First().NeedDate!.Value, Math.Round(g.Sum(p => p.Quantity), 6), name)),
         ];
         List<ExceptionCause> causes =
         [

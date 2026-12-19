@@ -86,6 +86,10 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .turns { margin-left: auto; display: flex; gap: 6px; }
 .scene { position: sticky; top: 12px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px 12px; }
 .scene canvas { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); touch-action: none; cursor: grab; }
+/* The network: its nodes, and the goods between them as wide as they are many. */
+.map { margin: 0; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; } .map svg { display: block; width: 100%; height: auto; overflow: visible; } .map text { fill: var(--ink); font-size: 13px; } .map .small { fill: var(--soft); font-size: 12px; } .map .name { font-weight: 600; }
+.map .node rect { fill: var(--ground); stroke: var(--line); } .map .node.site rect { fill: var(--pick); stroke: var(--act); } .map .flow { fill: none; stroke-opacity: .75; } .map [role=button] { cursor: pointer; } .map [role=button]:hover rect, .map .chosen rect { stroke: var(--act); stroke-width: 2; } .map .flow.faded { stroke-opacity: .18; } .map [role=button]:focus-visible { outline: 2px solid var(--act); }
+
 /* The weeks: what moves in each, and the slider under them, its thumb beneath the week's bar (16 px of thumb). */
 .weeks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; } .weeks input { flex: none; width: calc(100% * (var(--weeks) - 1) / var(--weeks) + 16px); margin: 0 calc(50% / var(--weeks) - 8px); min-height: 22px; padding: 0; border: 0; background: none; accent-color: var(--act); } .weeks output { font-weight: 600; font-variant-numeric: tabular-nums; } .weeks button { min-width: 56px; } .weeks label { margin-left: auto; }
 .pegs th:has(.dot) { white-space: nowrap; } .scene:has(.week-bars) canvas { height: max(380px, calc(100vh - 430px)); }

@@ -90,7 +90,7 @@ public sealed record StockWeeks(
             select new StockMoves(o.ITEMNUM, d.BucketStart, 0.0, o.Quantity, 0.0, 0.0);
         IQueryable<StockMoves> ordered =
             from p in pegs
-            where p.Warehouse == warehouse && (p.DemandKind == Pegging.Order || p.DemandKind == Pegging.Allocated) && p.NeedDate != null
+            where p.Warehouse == warehouse && (p.DemandKind == Pegging.Order || p.DemandKind == Pegging.Allocated || p.DemandKind == Pegging.Transfer) && p.NeedDate != null
             join d in calendar on p.NeedDate!.Value equals d.Date
             select new StockMoves(p.ITEMNUM, d.BucketStart, 0.0, 0.0, p.Quantity, 0.0);
         // Each forecast week, named by its Monday, over its seven days, as the inventory plan spreads it.

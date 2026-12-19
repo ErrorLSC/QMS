@@ -1,0 +1,149 @@
+@page "/network"
+@using QMS.Core.Network
+@inject PlannerDesk Desk
+
+<PageTitle>Network · QMS</PageTitle>
+
+@if (_map == null)
+{
+    <p class="quiet">@(_none ? "No plan is published yet." : "Reading the network…")</p>
+}
+else
+{
+    <section class="head">
+        <h1>Network</h1>
+        <p class="quiet">What came in the last @NetworkMap.WeeksBack weeks to @_map.Day.ToString("yyyy-MM-dd"), as wide as its volume; the plan of that day.</p>
+    </section>
+    <figure class="map">
+        <figcaption class="scale">
+            @foreach (var (mode, i) in Modes.Select((m, i) => (m, i)))
+            {
+                <span class="key"><i style="background: var(--line-@(i + 1))"></i>@mode</span>
+            }
+        </figcaption>
+        <svg viewBox="0 0 1100 @_high" role="group" aria-label="The supply network: vendors at the left, then each warehouse after the one that supplies it">
+            @foreach (var (flow, path, width) in _paths)
+            {
+                <path class="flow @(_chosen != null && flow.From != _chosen && flow.To != _chosen ? "faded" : null)" d="@path" style="stroke: var(--line-@(Mode(flow.Mode) + 1)); stroke-width: @N(width)">
+                    <title>@Called(flow.From) to @Called(flow.To), @flow.Mode.ToLowerInvariant(): @flow.Lines.ToString("N0") lines, @Cubic(flow.Litres)</title>
+                </path>
+            }
+            @foreach (NetworkNode n in _map.Nodes)
+            {
+                var (x, y) = _at[n.Code];
+                <g class="node @(n.Level > 0 ? "site" : null) @(_chosen == n.Code ? "chosen" : null)" role="button" tabindex="0" aria-label="@n.Name" transform="translate(@N(x) @N(y))"
+                   @onclick="() => Choose(n.Code)" @onkeydown='e => { if (e.Key is "Enter" or " ") Choose(n.Code); }'>
+                    <rect width="@Width" height="@Height" rx="6" />
+                    <text class="name" x="12" y="21">@(n.Level > 0 ? $"{n.Code}, {Short(n.Name)}" : Short(n.Name))</text>
+                    <text class="small" x="12" y="40">@Says(n)</text>
+                </g>
+            }
+        </svg>
+    </figure>
+
+    @foreach (SupplyLane lane in _map.Lanes)
+    {
+        List<TransferLine> all = [.. _map.Transfers.Where(t => t.Transfer.FromWarehouse == lane.FromWarehouse && t.Transfer.ToWarehouse == lane.ToWarehouse)];
+        List<TransferLine> week = [.. all.Where(t => t.Transfer.ShipWeek == _week)];
+        <section class="head"><h2>@Called(lane.FromWarehouse) to @Called(lane.ToWarehouse)</h2><p class="quiet">By parcel, or by truck where that is cheaper. It goes one way: nothing comes back.</p></section>
+        <div class="sailings">
+            @foreach (var g in all.Where(t => t.Transfer.ShipWeek < Transfers.TruckWeeks).GroupBy(t => t.Transfer.ShipWeek).OrderBy(g => g.Key))
+            {
+                PlannedTransfer f = g.First().Transfer;
+                double share = Math.Max((f.WeekKg ?? 0) / lane.TruckKg, (f.WeekLitres ?? 0) / lane.TruckLitres) / Math.Max(f.WeekTrucks ?? 1, 1);
+                <button type="button" class="sailing" aria-pressed="@(_week == g.Key ? "true" : "false")" @onclick="() => _week = g.Key">
+                    <b>@(g.Key == 0 ? "This week" : $"Week of {f.ShipWeekStart:MM-dd}")</b>
+                    <span>@(f.WeekTrucks > 0 ? $"{f.WeekTrucks} truck{(f.WeekTrucks == 1 ? "" : "s")}" : "Parcels")</span>
+                    <span class="fill"><i class="@(f.WeekTrucks > 0 ? null : "lcl")" style="width: @N(Math.Min(share, 1) * 100)%"></i></span>
+                    <span class="quiet">@((f.WeekKg ?? 0).ToString("N0")) kg, @Cubic(f.WeekLitres ?? 0)</span>
+                    <span>¥@((f.WeekFreight ?? 0).ToString("N0"))</span>
+                </button>
+            }
+        </div>
+        @if (all.Count == 0)
+        {
+            <p>Nothing is to be sent: the branch has what it needs.</p>
+        }
+        else
+        {
+            <div class="table">
+                <table>
+                    <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">kg</th><th>Due</th><th>In time</th></tr></thead>
+                    <tbody>
+                        @foreach (TransferLine t in week.OrderByDescending(t => t.Late > 0).ThenBy(t => t.Transfer.DueWeek).ThenBy(t => t.Transfer.ITEMNUM, StringComparer.Ordinal).Take(_whole ? int.MaxValue : 25))
+                        {
+                            <tr>
+                                <td><b>@t.Transfer.ITEMNUM</b><span class="sub">@t.Name</span></td><td class="num">@t.Transfer.Quantity.ToString("N0")</td><td class="num">@t.Transfer.Kg.ToString("N1")</td>
+                                <td>@(t.Transfer.DueWeek == 0 ? "now" : _map.Day.AddDays(-(((int)_map.Day.DayOfWeek + 6) % 7) + 7 * (int)t.Transfer.DueWeek).ToString("yyyy-MM-dd"))@(t.Transfer.ShipWeek < t.Transfer.DueWeek ? ", fills the truck" : "")</td>
+                                <td class="@(t.Late > 0 ? "short" : null)">@(t.Late > 0 ? $"{t.Late:N0} not there in time" : "yes")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (!_whole && week.Count > 25)
+            {
+                <button type="button" class="plain" @onclick="() => _whole = true">All @week.Count</button>
+            }
+        }
+    }
+    @if (_map.Lanes.Count == 0)
+    {
+        <p class="quiet">No warehouse supplies another: the ERP has no lanes between them (SUPPLY_LANE).</p>
+    }
+}
+
+@code {
+    private static readonly string[] Modes = ["By sea", "By air and courier", "By road"];
+    private const double Width = 230, Height = 52;
+
+    private NetworkMap? _map;
+    private bool _none, _whole;
+    private string? _chosen;
+    private long _week;
+    private double _high = 400;
+    private Dictionary<string, (double X, double Y)> _at = [];
+    private List<(NetworkFlow Flow, string Path, double Width)> _paths = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        NetworkMap? map = await Task.Run(Desk.Network);
+        if (map == null) { _none = true; return; }
+        // A column a level, its nodes spread over the height.
+        var levels = map.Nodes.GroupBy(n => n.Level).OrderBy(g => g.Key).ToList();
+        _high = Math.Max(levels.Max(g => g.Count()) * (Height + 18), 220);
+        double apart = levels.Count > 1 ? (1100 - Width) / (levels.Count - 1) : 0;
+        _at = levels.SelectMany((g, column) => g.Select((n, row) => (n.Code, At: (column * apart, (row + 0.5) * _high / g.Count() - Height / 2)))).ToDictionary(n => n.Code, n => n.At);
+        double most = Math.Max(map.Flows.Select(f => f.Litres).DefaultIfEmpty().Max(), 1);
+        _paths =
+        [
+            .. map.Flows.GroupBy(f => (f.From, f.To)).SelectMany(g => g.OrderBy(f => Mode(f.Mode)).Select((f, i) =>
+            {
+                // Modes between the same two run side by side; a wide line is a large volume, its area, not its width, alone telling too much.
+                double shift = (i - (g.Count() - 1) / 2.0) * 9;
+                var (x1, y1) = _at[f.From]; var (x2, y2) = _at[f.To];
+                (x1, y1, y2) = (x1 + Width, y1 + Height / 2 + shift, y2 + Height / 2 + shift);
+                double bend = Math.Max((x2 - x1) / 2, 40);
+                return (f, $"M{N(x1)} {N(y1)}C{N(x1 + bend)} {N(y1)} {N(x2 - bend)} {N(y2)} {N(x2)} {N(y2)}", 1.5 + 12 * Math.Sqrt(f.Litres / most));
+            })),
+        ];
+        _week = map.Transfers.Select(t => t.Transfer.ShipWeek).DefaultIfEmpty().Min();
+        _map = map;
+    }
+
+    private void Choose(string code) => _chosen = _chosen == code ? null : code;
+
+    private static int Mode(string mode) => mode == "Vessel" ? 0 : mode is "Air" or "Courier" ? 1 : 2;
+
+    private string Called(string code) => _map!.Nodes.FirstOrDefault(n => n.Code == code)?.Name ?? code;
+
+    private static string Short(string name) => name.Length > 26 ? name[..25] + "…" : name;
+
+    private string Says(NetworkNode n) => n.Level > 0
+        ? $"¥{n.StockValue / 1e6:N0} M, {n.Items:N0} items{(n.Waiting > 0 ? $", {n.Waiting} waited for" : "")}"
+        : $"{_map!.Flows.Where(f => f.From == n.Code).Sum(f => f.Lines):N0} lines, {Cubic(_map.Flows.Where(f => f.From == n.Code).Sum(f => f.Litres))}";
+
+    private static string Cubic(double litres) => litres >= 1000 ? $"{litres / 1000:N1} m³" : $"{litres:N0} l";
+
+    private static string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+}

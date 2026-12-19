@@ -12,12 +12,13 @@ public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT
 /// <summary>
 /// What the routes of an item are found in; <paramref name="Inactive"/>, the routes the master data switched off (none
 /// where null), <paramref name="Overrides"/>, the transport days that come before the measured (none where null), and
+/// <paramref name="Network"/>, the lanes between the warehouses (none where null): an item comes to a warehouse by its lane, and no other way, where the warehouse at its other end keeps the item; and
 /// <paramref name="NeverFly"/>, the goods no route by air or courier is allowed for (none where null).
 /// </summary>
 public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
     IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null,
-    IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null);
+    IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null, IQueryable<Network.SupplyLane>? Network = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -94,6 +95,21 @@ public static class Routes
                 join i in data.Items on o.ITEMNUM equals i.ITEMNUM
                 where i.IVEND != null
                 select new { o.ITEMNUM, o.Warehouse, VendorCode = i.IVEND! });
+
+        if (data.Network is IQueryable<Network.SupplyLane> network)
+        {
+            var laned =
+                from o in places
+                join n in network on o.Warehouse equals n.ToWarehouse
+                join w in data.WarehouseItems on new { o.ITEMNUM, Warehouse = n.FromWarehouse } equals new { w.ITEMNUM, w.Warehouse }
+                select new { o.ITEMNUM, o.Warehouse, n.VendorCode };
+            vendors =
+                (from v in vendors
+                 join n in laned on new { v.ITEMNUM, v.Warehouse } equals new { n.ITEMNUM, n.Warehouse } into ours
+                 from n in ours.DefaultIfEmpty()
+                 where n == null
+                 select v).Union(laned);
+        }
 
         var routes =
             (from v in vendors

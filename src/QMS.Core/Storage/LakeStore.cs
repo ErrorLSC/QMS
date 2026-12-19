@@ -1,4 +1,5 @@
 using Polars.CSharp;
+using Polars.CSharp.Linq;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
@@ -44,6 +45,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
         [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
+        [QMS.Core.Network.Transfers.Name] = () => DataFrame.From<QMS.Core.Network.PlannedTransfer>([]),
         [Pegging.Name] = () => DataFrame.From<Peg>([]),
         [Netting.Name] = () => DataFrame.From<NettedWeek>([]),
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),
@@ -174,6 +176,30 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     /// run's day (<see cref="QMS.Core.Route.RoutePriorities.Manual"/>); none by default.
     /// </summary>
     public IReadOnlyList<QMS.Core.Route.RoutePriority> Manual { get; init; } = [];
+
+    /// <summary>The lanes between the warehouses (SUPPLY_LANE, imported as the warehouse's tables are), those in use.</summary>
+    public IReadOnlyList<Network.SupplyLane> Network => _network ??= Lanes();
+
+    private IReadOnlyList<Network.SupplyLane>? _network;
+
+    /// <summary>The customers whose orders are no demand (CUSTOMER_MASTER, imported as the warehouse's tables are).</summary>
+    public IReadOnlyList<Network.Customer> Internal => _internal ??= Insiders();
+
+    private IReadOnlyList<Network.Customer>? _internal;
+
+    private List<Network.Customer> Insiders()
+    {
+        if (!Lake.Has(QMS.Core.Network.Customer.Table)) return [];
+        using DataFrame rows = warehouse.Read(QMS.Core.Network.Customer.Table, "CustomerCode", "IS_DEMAND");
+        return rows.AsQueryable<Network.Customer>().Where(c => c.IS_DEMAND == "N").ToList();
+    }
+
+    private List<Network.SupplyLane> Lanes()
+    {
+        if (!Lake.Has(QMS.Core.Network.SupplyLanes.Table)) return [];
+        using DataFrame rows = warehouse.Read(QMS.Core.Network.SupplyLanes.Table);
+        return rows.AsQueryable<Network.SupplyLane>().Where(l => l.IS_ACTIVE == "Y").ToList();
+    }
 
     private IEnumerable<QMS.Core.Route.RoutePriority> External()
     {

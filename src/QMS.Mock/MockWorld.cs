@@ -23,6 +23,8 @@ internal enum Demand
 
 internal sealed record Vendor(string Code, string Name, string Type, string? GlobalCode, string Currency, double PrepareDays, (string Mode, int MasterDays, int Least, int Most)[] Modes)
 {
+    public const string Internal = "INTERNAL";
+
     public bool Active { get; init; } = true;
 
     /// <summary>Yen a shipment and a kilogram, by mode.</summary>
@@ -67,6 +69,12 @@ internal sealed class Item
     /// <summary>Its share of the lines its vendor ships in batches.</summary>
     public double Splits { get; init; }
 
+    /// <summary>The same item where it is sent from; null: a vendor sells it here.</summary>
+    public Item? Source { get; init; }
+
+    /// <summary>The pieces a week another warehouse takes of it.</summary>
+    public double PassedOn { get; set; }
+
     public double PiecesAWeek => Rate * Size;
 
     public double Litres => Kg * 1.15 / (Line == MockWorld.Drill ? Group.StartsWith("LR", StringComparison.Ordinal) ? 1400 : 2000 : 250) * 1000;
@@ -75,10 +83,10 @@ internal sealed class Item
 /// <summary>The business before anything happens: vendors, items, customers, bins. Every name and number is made up here.</summary>
 internal sealed class MockWorld
 {
-    public const string Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2", Branch = "3";
+    public const string InternalVendor = "W01", Parts = "PARTS", Drill = "DRILL", Shop = "SHOP", Main = "1", Long = "2", Branch = "3";
 
-    /// <summary>Codes of places the map does not show: the yard next door, and the floor.</summary>
-    public const string NextDoor = "ANNEX", Floor = "FLOOR", Nowhere = "DEFAULT";
+    /// <summary>The code the branch orders under at the main warehouse; and codes of places the map does not show: the yard next door, and the floor.</summary>
+    public const string BranchCustomer = "BR3", NextDoor = "ANNEX", Floor = "FLOOR", Nowhere = "DEFAULT";
 
     public IReadOnlyList<Vendor> Vendors { get; }
     public IReadOnlyList<Item> Items { get; }
@@ -127,7 +135,9 @@ internal sealed class MockWorld
         // Only flies, and sold a few rods once: what never flies has no way from it.
         Vendor swift = new("X12", "Swiftlet Air Supply", "OVERSEA_EXTERNAL", null, "JPY", 6, [("Air", 7, 4, 9)]);
         Vendor[] domestic = [.. Enumerable.Range(0, 24).Select(i => new Vendor($"D{i + 10}", $"{Makers[i % Makers.Length]} {(i < 12 ? "Seisakusho" : "Shoji")}", "DOMESTIC_EXTERNAL", null, "JPY", 12 + i, [("Truck", 3, 0, 2)]))];
-        Vendors = [hub, north, jade, gone, swift, .. domestic];
+        // The main warehouse, as the branch's orders name it.
+        Vendor house = new(InternalVendor, "Mock Main Warehouse", Vendor.Internal, null, "JPY", 1, [("Truck", 2, 1, 2)]);
+        Vendors = [hub, north, jade, gone, swift, house, .. domestic];
         Customers = [.. Enumerable.Range(1, settings.Count(220)).Select(i => $"C{i:D4}")];
 
         DateOnly end = settings.AsOf;
@@ -216,17 +226,18 @@ internal sealed class MockWorld
 
         // Drawn apart, so that the main warehouse is the same with it or without.
         Random apart = new(settings.Seed + 1);
-        // Parts and shop goods the main warehouse sells too, fewer of each; it buys from the same vendors itself.
+        // Parts and shop goods the main warehouse sells too, fewer of each, sent from there: it buys nothing itself.
         Item[] common = [.. used.Where(i => i.Line != Drill && i.Successor == null && i.Vendor != gone && i.Mode != "Vessel")];
         BranchCustomers = [.. Enumerable.Range(1, settings.Count(45)).Select(i => $"C{5000 + i}")];
         BranchItems =
         [
             .. common.Where(i => i.Kind == Demand.Active).Take(settings.Count(130)).Concat(common.Where(i => i.Kind == Demand.Slow).Take(settings.Count(270))).Select(i => new Item
             {
-                Number = i.Number, Name = i.Name, Line = i.Line, Group = i.Group, Vendor = i.Vendor, Mode = i.Mode, Warehouse = Branch, Kg = i.Kg, Cost = i.Cost, Kind = i.Kind, From = settings.Start, To = end,
-                Moq = i.Moq, WeightKnown = i.WeightKnown, Splits = i.Splits, Rate = i.Rate * 0.6, Size = i.Size, Belief = 0.7 + apart.NextDouble(),
+                Number = i.Number, Name = i.Name, Line = i.Line, Group = i.Group, Vendor = house, Mode = "Truck", Source = i, Warehouse = Branch, Kg = i.Kg, Cost = i.Cost, Kind = i.Kind, From = settings.Start, To = end,
+                WeightKnown = i.WeightKnown, Rate = i.Rate * 0.6, Size = i.Size, Belief = 0.7 + apart.NextDouble(),
             }),
         ];
+        foreach (Item i in BranchItems) i.Source!.PassedOn = i.PiecesAWeek;
         Item[] kept = [.. BranchItems];
         BranchTogether = [.. Enumerable.Range(0, settings.Count(14)).Select(_ => (Item[])[.. Enumerable.Range(0, apart.Next(2, 5)).Select(_ => kept[apart.Next(kept.Length)]).Distinct()]).Where(g => g.Length > 1)];
         Shelve(BranchItems, branch, apart, shelves: 0.75);

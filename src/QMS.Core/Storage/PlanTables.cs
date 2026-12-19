@@ -26,6 +26,7 @@ public static class PlanTables
         new(PlanExceptions.Name, PlanExceptions.Key),
         new(PlanExceptions.Causes, PlanExceptions.CauseKey),
         new(Netting.Name, Netting.Key),
+        new(Network.Transfers.Name, Network.Transfers.Key),
         new(Pegging.Name, Pegging.Key),
         new(ReturnToForecast.Name, ReturnToForecast.Key),
         new(Flights.Name, Flights.Key),

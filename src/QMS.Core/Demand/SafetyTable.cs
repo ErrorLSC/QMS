@@ -45,7 +45,7 @@ public static class SafetyTable
             using Sources source = new(store);
             using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
             using DataFrame computed = SafetyStock.Of(
-                source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>(), source.Costs(),
+                source.EchelonLines(), source.Replacements(), source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>(), source.Costs(),
                 PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame();
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();

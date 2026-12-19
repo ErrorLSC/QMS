@@ -141,7 +141,7 @@
     internal static string Symptom(string symptom) => symptom switch
     {
         PlanExceptions.Unsourced => "Cannot be bought", PlanExceptions.Late => "Comes after it is needed", PlanExceptions.OverConsumed => "Orders above the forecast",
-        PlanExceptions.OrderLate => "A customer waits", PlanExceptions.Unallocated => "Orders without stock allocated",
+        PlanExceptions.OrderLate => "A customer waits", PlanExceptions.TransferLate => "The warehouse that sends it has none in time", PlanExceptions.Unallocated => "Orders without stock allocated",
         PlanExceptions.ForecastNotReturned => "Forecast not covered in time", _ => symptom,
     };
 

@@ -7,7 +7,9 @@ using Polars.CSharp.Linq;
 using QMS.Core.Bins;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Decisions;
 using QMS.Core.Fcl;
+using QMS.Core.Network;
 using QMS.Core.Storage;
 using QMS.Mock;
 using QMS.Web;
@@ -79,6 +81,89 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         PlannerDesk desk = provider.GetRequiredService<PlannerDesk>();
         BinMap map = desk.Bins(warehouse);
         return (map, desk.Weeks(map, true)!);
+    }
+
+    private Sources Read() => new(new LakeStore(Lake, new LakeWarehouse(Lake), Day));
+
+    [Fact]
+    public void What_the_branch_is_sent_is_what_the_main_warehouse_plans_to_send()
+    {
+        List<PlannedTransfer> transfers = Rows<PlannedTransfer>(Transfers.Name);
+        Assert.NotEmpty(transfers);
+        Assert.All(transfers, t => Assert.Equal(("1", "3"), (t.FromWarehouse, t.ToWarehouse)));
+        Assert.All(transfers, t => Assert.InRange(t.ShipWeek, Math.Max(t.DueWeek - Transfers.MostEarly, 0), t.DueWeek)); // a little earlier to share a truck, never later
+
+        // Each is demand of the main warehouse, all of it and once.
+        List<Peg> pegs = Rows<Peg>(Pegging.Name);
+        static double Round(double x) => Math.Round(x, 3);
+        Assert.Equal(
+            transfers.GroupBy(t => t.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(t => t.Quantity)))),
+            pegs.Where(p => p.DemandKind == Pegging.Transfer).GroupBy(p => p.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(p => p.Quantity)))));
+        Assert.All(pegs.Where(p => p.DemandKind == Pegging.Transfer), p => Assert.Equal("1", p.Warehouse));
+
+        // What leaves now is the branch's order now, and it orders nothing else: no vendor sells to it.
+        List<SmartOrder> orders = Rows<SmartOrder>(MrpTable.Name);
+        Assert.Equal(
+            transfers.Where(t => t.ShipWeek == 0).GroupBy(t => t.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, g.Sum(t => t.Quantity))),
+            orders.Where(o => o.Warehouse == "3").OrderBy(o => o.ITEMNUM).Select(o => (o.ITEMNUM, o.OrderQty)));
+        Assert.All(orders, o => Assert.Equal(o.Warehouse == "3", o.Plan == SmartMrp.Transfer));
+
+        // And no buyer is asked for it.
+        string planners = Path.Combine(mock.Root, "overrides.db");
+        Worklist worklist = new(Lake, new DecisionStore(planners));
+        using DataFrame proposed = worklist.Of(Day)!;
+        long undecided = new BuyerOrders(worklist, planners).Open(Day)!.Value.Held.Undecided;
+        Assert.True(undecided > 0);
+        Assert.Equal(proposed.Height - orders.Count(o => o.Plan == SmartMrp.Transfer), undecided);
+    }
+
+    [Fact]
+    public void The_network_page_shows_who_sends_what_to_whom()
+    {
+        using BunitContext page = new();
+        AddDesk(page.Services);
+        IRenderedComponent<PlanNetwork> shown = page.Render<PlanNetwork>();
+        shown.WaitForElement(".map svg", TimeSpan.FromSeconds(20));
+        Assert.Equal(["1, MOCK MAIN WAREHOUSE", "2, MOCK LONG GOODS YARD", "3, MOCK REGIONAL BRANCH"], shown.FindAll(".node.site .name").Select(n => n.TextContent));
+        Assert.Contains(shown.FindAll(".flow title"), t => t.TextContent.StartsWith("MOCK MAIN WAREHOUSE to MOCK REGIONAL BRANCH, truck"));
+        Assert.DoesNotContain(shown.FindAll(".flow title"), t => t.TextContent.StartsWith("MOCK REGIONAL BRANCH to"));
+        Assert.NotEmpty(shown.FindAll(".sailing"));
+        shown.FindAll(".node.site")[2].Click();
+        Assert.NotEmpty(shown.FindAll(".flow.faded"));
+    }
+
+    [Fact]
+    public void An_internal_customers_orders_are_no_demand_and_a_consignment_customers_are()
+    {
+        using Sources source = Read();
+        Assert.Equal(["1 to 3"], source.Network.Select(n => $"{n.FromWarehouse} to {n.ToWarehouse}"));
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", source.Lines().Explain());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", source.CustomerOrders().Explain());
+        using DataFrame raw = DataFrame.ReadIceberg(Lake.Location("DEMANDHISTORY_RAW"));
+        var nines = raw.AsQueryable<OrderType>().Where(o => o.HDTYP == "9").ToList();
+        HashSet<string> internals = [.. nines.Where(o => o.HCUST == "BR3").Select(o => o.LORD)], consigned = [.. nines.Where(o => o.HCUST != "BR3").Select(o => o.LORD)];
+        Assert.True(internals.Count > 0 && consigned.Count > 0);
+        HashSet<string> counted = [.. source.CustomerOrders().Select(o => o.LORD).ToList()], every = [.. source.Orders().Select(o => o.LORD).ToList()];
+        Assert.False(counted.Overlaps(internals));
+        Assert.True(counted.IsSupersetOf(consigned) && every.IsSupersetOf(internals)); // the picks are all of them
+
+        // The main warehouse's safety stock covers the branch's customers too: each piece they ask for, at both.
+        double Sum(IQueryable<DemandLine> lines, string warehouse) => lines.Where(l => l.Warehouse == warehouse).Select(l => l.LQORD).ToList().Sum();
+        Assert.Equal(Sum(source.Lines(), "1") + Sum(source.Lines(), "3"), Sum(source.EchelonLines(), "1"), 3);
+        Assert.Equal(Sum(source.Lines(), "3"), Sum(source.EchelonLines(), "3"), 3);
+    }
+
+    private sealed record OrderType(string LORD, string HDTYP, string HCUST);
+
+    [Fact]
+    public void A_warehouse_is_planned_after_those_it_supplies()
+    {
+        static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck", 0, 0, 0, 1, 1);
+        Assert.Equal(["b>d,b>e", "a>b,a>c"], SupplyLanes.Levels([Lane("a", "b"), Lane("b", "e"), Lane("a", "c"), Lane("b", "d")])
+            .Select(l => string.Join(",", l.Select(n => $"{n.FromWarehouse}>{n.ToWarehouse}"))));
+        Assert.Equal([("a", "b"), ("a", "d"), ("b", "d")], SupplyLanes.Supplied([Lane("a", "b"), Lane("b", "d")]).Order());
+        Assert.Contains("one source", Assert.Throws<InvalidOperationException>(() => SupplyLanes.Levels([Lane("a", "c"), Lane("b", "c")])).Message);
+        Assert.Contains("supplies itself", Assert.Throws<InvalidOperationException>(() => SupplyLanes.Levels([Lane("a", "b"), Lane("b", "a")])).Message);
     }
 
     private List<Movement> Ledger()

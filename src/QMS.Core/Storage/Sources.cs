@@ -4,6 +4,7 @@ using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
+using QMS.Core.Network;
 using QMS.Core.Route;
 
 namespace QMS.Core.Storage;
@@ -17,6 +18,10 @@ public sealed class Sources(ITableStore store) : IDisposable
     private sealed record DemandRow(
         string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED,
         DateOnly? CHANGE_DATE);
+
+    private sealed record TypedRow(
+        string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED,
+        DateOnly? CHANGE_DATE, string? HCUST);
 
     private sealed record VendorRow(string VendorCode, string TransportMode, long TransportLeadTimeDays, string? IS_ACTIVE);
 
@@ -52,6 +57,45 @@ public sealed class Sources(ITableStore store) : IDisposable
         where l.SBSWKT != "ASX" || l.LQORD >= 0 // C#'s !=: a null work type is not ASX
         select new OrderLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD, l.LORD, l.LLINE);
 
+    /// <summary>The lanes goods are transferred by between the warehouses.</summary>
+    public IReadOnlyList<SupplyLane> Network => store.Network;
+
+    /// <summary>The order lines, each told whether it is an internal customer's, whose orders are no demand.</summary>
+    private IQueryable<SentLine> Sent()
+    {
+        IQueryable<Customer> insiders = store.Internal.AsPolarsQueryable();
+        return
+            from l in Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "ITEMNUM", "Warehouse", "LODTE", "LRDTE", "LQORD", "SBSWKT", "IS_CHANGED", "CHANGE_DATE", "HCUST").AsQueryable<TypedRow>()
+            let line = new { l.LORD, l.LLINE }
+            where l.IS_CHANGED == l.IS_CHANGED.Max().Over(line) && (l.CHANGE_DATE == null || l.CHANGE_DATE == l.CHANGE_DATE.Max().Over(line))
+            where l.SBSWKT != "ASX" || l.LQORD >= 0
+            join c in insiders on l.HCUST equals c.CustomerCode into ours
+            from c in ours.DefaultIfEmpty()
+            select new SentLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD, l.LORD, l.LLINE, c != null);
+    }
+
+    private sealed record SentLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD, string LORD, string LLINE, bool Transfer);
+
+    /// <summary>The order lines (<see cref="Orders"/>) that are demand: not the internal customers' (<see cref="Customer"/>), whose need is planned, not forecast.</summary>
+    public IQueryable<OrderLine> CustomerOrders() =>
+        store.Internal.Count == 0 ? Orders() : Sent().Where(l => !l.Transfer).Select(l => new OrderLine(l.ITEMNUM, l.Warehouse, l.Ordered, l.Requested, l.LQORD, l.LORD, l.LLINE));
+
+    /// <summary>
+    /// The demand a warehouse's safety stock covers: its customers' and those of the warehouses it supplies, each on its
+    /// day. Not the transfer orders: they come in lumps. The same as <see cref="Lines()"/> without a network.
+    /// </summary>
+    public IQueryable<DemandLine> EchelonLines()
+    {
+        if (Network.Count == 0) return Lines();
+        IQueryable<DemandLine> lines = Keep(Lines().ToDataFrame()).AsQueryable<DemandLine>(), all = lines;
+        foreach (var (from, to) in SupplyLanes.Supplied(Network))
+            all = all.Concat(lines.Where(l => l.Warehouse == to).Select(l => new DemandLine(l.ITEMNUM, from, l.Date, l.LQORD)));
+        return all;
+    }
+
+    /// <summary>The transfers the plan in hand has (PLANNED_TRANSFERS, of the MRP run before); none without a network.</summary>
+    public IReadOnlyList<PlannedTransfer> PlannedTransfers() => Network.Count == 0 ? [] : Table(Transfers.Name).AsQueryable<PlannedTransfer>().ToList();
+
     /// <summary>The order lines as demand (<see cref="Orders"/>), each on the day the store's <see cref="ITableStore.DemandDate"/> counts it.</summary>
     public IQueryable<DemandLine> Lines() => Lines(store.DemandDate);
 
@@ -60,8 +104,15 @@ public sealed class Sources(ITableStore store) : IDisposable
     /// wanted later than ordered leaves a line of 0 on the day ordered as well: the item was asked for from then, and one
     /// whose orders are all wanted after the as-of is classified (a New Item) and planned, its orders waiting in its stock.
     /// </summary>
+    /// <remarks>
+    /// An internal customer's order (<see cref="Customer"/>) leaves a line of 0: no customer asked, but the
+    /// item is sent from here, and is to be planned here even where only the others sell it.
+    /// </remarks>
     public IQueryable<DemandLine> Lines(DemandDate basis) =>
-        basis == DemandDate.Requested
+        store.Internal.Count > 0
+            ? Sent().Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, basis == DemandDate.Requested && !o.Transfer ? o.Requested : o.Ordered, o.Transfer ? 0 : o.LQORD))
+                .Concat(Sent().Where(o => basis == DemandDate.Requested && !o.Transfer && o.Requested > o.Ordered).Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Ordered, 0)))
+            : basis == DemandDate.Requested
             ? Orders().Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Requested, o.LQORD))
                 .Concat(Orders().Where(o => o.Requested > o.Ordered).Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Ordered, 0)))
             : Orders().Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Ordered, o.LQORD));
@@ -158,7 +209,8 @@ public sealed class Sources(ITableStore store) : IDisposable
     public RouteMasters Routes() =>
         new(
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
-            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities());
+            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities(),
+            Network: Network.Count == 0 ? null : Network.AsPolarsQueryable());
 
     /// <summary>
     /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in

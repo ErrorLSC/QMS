@@ -25,7 +25,30 @@ public sealed record UnallocatedOrder(string ITEMNUM, string Warehouse, string L
 /// </summary>
 public sealed record NetForecast(
     IQueryable<ForecastWeek> Weeks, IReadOnlyList<Consumption> Consumptions, IReadOnlySet<(string ITEMNUM, string Warehouse)> Forecast,
-    IReadOnlyList<UnallocatedOrder> Unallocated, IQueryable<ForecastWeek> Planned);
+    IReadOnlyList<UnallocatedOrder> Unallocated, IQueryable<ForecastWeek> Planned)
+{
+    /// <summary>What is to be sent to other warehouses (<see cref="Network.Transfers"/>), which <see cref="Planned"/> holds too.</summary>
+    public IReadOnlyList<Network.PlannedTransfer> Transfers { get; init; } = [];
+
+    private sealed record Sending(string ITEMNUM, string Warehouse, int Step, double Quantity);
+
+    /// <summary>With the transfers as demand of the warehouses that send them, in the week each is due (now: the first).</summary>
+    public NetForecast With(IReadOnlyList<Network.PlannedTransfer> transfers)
+    {
+        if (transfers.Count == 0) return this;
+        IQueryable<Sending> sent = transfers.GroupBy(t => (t.ITEMNUM, t.FromWarehouse, Step: (int)Math.Max(1, t.DueWeek)))
+            .Select(g => new Sending(g.Key.ITEMNUM, g.Key.FromWarehouse, g.Key.Step, g.Sum(t => t.Quantity))).AsPolarsQueryable();
+        return this with
+        {
+            Transfers = transfers,
+            Planned =
+                from f in Planned
+                join s in sent on new { f.ITEMNUM, f.Warehouse, f.Step } equals new { s.ITEMNUM, s.Warehouse, s.Step } into leaving
+                from s in leaving.DefaultIfEmpty()
+                select new ForecastWeek(f.ITEMNUM, f.Warehouse, f.ForecastModel, f.Step, s == null ? f.Quantity : (f.Quantity ?? 0) + s.Quantity),
+        };
+    }
+}
 
 /// <summary>
 /// Forecast consumption: the customer orders known at the as-of take the place of the forecast they were part of, so that

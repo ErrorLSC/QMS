@@ -33,14 +33,18 @@ internal sealed class PurchaseLine
     public required DateOnly Entered { get; init; }
     public required int Quantity { get; init; }
     public required string Mode { get; init; }
-    public required Batch[] Batches { get; init; }
+
+    /// <summary>What was or will be shipped, as far as it is known: of a transfer, what left the main warehouse.</summary>
+    public required List<Batch> Batches { get; init; }
+
+    public int Arrived(DateOnly day) => Batches.Where(b => b.Arrives <= day).Sum(b => b.Quantity);
 }
 
 /// <summary>A movement of the stock: the ledger the ERP keeps.</summary>
 internal sealed record LedgerRow(DateOnly Day, Item Item, string Type, int Quantity, int Balance, string Reference);
 
 /// <summary>
-/// The business of a warehouse, or of those run together, from day to day: customers order, the warehouse ships what it has, a buyer reorders once a week by rules of
+/// The business from day to day, of the main warehouse and the branch it supplies: customers order, the warehouse ships what it has, a buyer reorders once a week by rules of
 /// thumb (not by QMS's own), vendors ship and goods arrive. Everything the ERP's tables say is taken from here, so they
 /// agree.
 /// </summary>
@@ -48,25 +52,25 @@ internal sealed class MockBusiness
 {
     private readonly MockSettings _settings;
     private readonly IReadOnlyList<Item> _items;
-    private readonly IReadOnlyList<Item[]> _together;
-    private readonly string[] _customers;
-    private readonly int _series;
     private readonly Random _random;
     private readonly Dictionary<Item, int> _stock = [], _onOrder = [];
     private readonly Dictionary<DateOnly, List<(PurchaseLine Line, Batch Batch)>> _arriving = [];
     private readonly Dictionary<Item, List<OrderLine>> _waiting = [];
-    private int _purchases;
+    private readonly Dictionary<OrderLine, PurchaseLine> _transfers = [];
+    private readonly Dictionary<DateOnly, List<OrderLine>> _sending = [];
+    private int _purchases = 500_000, _moved = 300_000;
 
     public List<OrderLine> Orders { get; } = [];
     public List<PurchaseLine> Purchases { get; } = [];
     public List<LedgerRow> Ledger { get; } = [];
     public IReadOnlyDictionary<Item, int> Stock => _stock;
 
-    /// <param name="series">What its documents' numbers begin at, above those of another business.</param>
-    public MockBusiness(MockSettings settings, IReadOnlyList<Item> items, IReadOnlyList<Item[]> together, string[] customers, Random random, int series = 0)
+    /// <param name="apart">For what the branch's customers order, so that the main warehouse's order the same with it or without.</param>
+    public MockBusiness(MockSettings settings, MockWorld world, Random random, Random apart)
     {
-        (_settings, _items, _together, _customers, _random, _series, _purchases) = (settings, items, together, customers, random, series, 500_000 + series);
-        TakeOrders();
+        (_settings, _random, _items) = (settings, random, [.. world.Items, .. world.BranchItems]);
+        TakeOrders(world.Items, world.Together, world.Customers, random, 100_000);
+        TakeOrders(world.BranchItems, world.BranchTogether, world.BranchCustomers, apart, 5_100_000);
         Run();
     }
 
@@ -91,59 +95,58 @@ internal sealed class MockBusiness
         };
     }
 
-    private void TakeOrders()
+    private void TakeOrders(IReadOnlyList<Item> items, IReadOnlyList<Item[]> together, string[] customers, Random random, int number)
     {
         List<(DateOnly Day, Item Item, int Quantity, string Customer)> asked = [];
-        string Customer() => _customers[(int)(_customers.Length * Math.Pow(_random.NextDouble(), 2.4))];
+        string Customer() => customers[(int)(customers.Length * Math.Pow(random.NextDouble(), 2.4))];
         DateOnly first = Monday(_settings.Start);
-        foreach (Item item in _items)
+        foreach (Item item in items)
         {
             if (item.Kind == Demand.None) continue;
             string[] regulars = [Customer(), Customer(), Customer()];
             if (item.Kind == Demand.Once)
             {
-                for (int n = _random.NextDouble() < 0.25 ? 2 : 1; n > 0; n--)
-                    asked.Add((Workday(_settings.Start.AddDays(_random.Next(_settings.AsOf.DayNumber - _settings.Start.DayNumber - 2))), item, Draw.Pieces(_random, item.Size), regulars[0]));
+                for (int n = random.NextDouble() < 0.25 ? 2 : 1; n > 0; n--)
+                    asked.Add((Workday(_settings.Start.AddDays(random.Next(_settings.AsOf.DayNumber - _settings.Start.DayNumber - 2))), item, Draw.Pieces(random, item.Size), regulars[0]));
                 continue;
             }
             for (DateOnly monday = first; monday <= _settings.AsOf; monday = monday.AddDays(7))
             {
                 var (lines, size) = Wanted(item, monday);
-                for (int n = lines > 0 ? Draw.Poisson(_random, lines) : 0; n > 0; n--)
-                    asked.Add((monday.AddDays(_random.Next(5)), item, Draw.Pieces(_random, size), _random.NextDouble() < 0.7 ? regulars[_random.Next(3)] : Customer()));
+                for (int n = lines > 0 ? Draw.Poisson(random, lines) : 0; n > 0; n--)
+                    asked.Add((monday.AddDays(random.Next(5)), item, Draw.Pieces(random, size), random.NextDouble() < 0.7 ? regulars[random.Next(3)] : Customer()));
             }
         }
-        foreach (Item[] group in _together)
+        foreach (Item[] group in together)
         {
-            double rate = 0.1 + _random.NextDouble() * 0.3;
+            double rate = 0.1 + random.NextDouble() * 0.3;
             string[] regulars = [Customer(), Customer()];
             for (DateOnly monday = first; monday <= _settings.AsOf; monday = monday.AddDays(7))
-                for (int n = Draw.Poisson(_random, rate); n > 0; n--)
+                for (int n = Draw.Poisson(random, rate); n > 0; n--)
                 {
-                    (DateOnly day, string customer) = (monday.AddDays(_random.Next(5)), regulars[_random.Next(2)]);
+                    (DateOnly day, string customer) = (monday.AddDays(random.Next(5)), regulars[random.Next(2)]);
                     foreach (Item item in group)
-                        if (_random.NextDouble() < 0.85) asked.Add((day, item, _random.Next(1, 3), customer));
+                        if (random.NextDouble() < 0.85) asked.Add((day, item, random.Next(1, 3), customer));
                 }
         }
 
-        int number = 100_000 + _series;
         foreach (var order in asked.Where(a => a.Day >= a.Item.From && a.Day <= a.Item.To && a.Day >= _settings.Start && a.Day <= _settings.AsOf)
             .GroupBy(a => (a.Day, a.Customer)).OrderBy(g => g.Key.Day).ThenBy(g => g.Key.Customer, StringComparer.Ordinal))
         {
-            double kind = _random.NextDouble();
-            (string type, string? work) = kind < 0.82 ? ("1", null) : kind < 0.86 ? ("9", null) : ("S", kind < 0.94 ? "REP" : kind < 0.99 ? "KIT" : "SPW");
-            DateOnly wanted = _random.NextDouble() < 0.88 ? order.Key.Day : Workday(order.Key.Day.AddDays(_random.Next(5, 80)));
-            bool holds = type == "1" && order.Key.Day > _settings.AsOf.AddDays(-150) && order.Key.Day < _settings.AsOf.AddDays(-20) && _random.NextDouble() < 0.006;
+            double kind = random.NextDouble();
+            (string type, string? work) = kind < 0.83 ? ("1", null) : kind < 0.86 ? ("9", null) : ("S", kind < 0.94 ? "REP" : kind < 0.99 ? "KIT" : "SPW");
+            DateOnly wanted = random.NextDouble() < 0.88 ? order.Key.Day : Workday(order.Key.Day.AddDays(random.Next(5, 80)));
+            bool holds = type == "1" && order.Key.Day > _settings.AsOf.AddDays(-150) && order.Key.Day < _settings.AsOf.AddDays(-20) && random.NextDouble() < 0.006;
             (string name, int line) = ($"S{++number}", 0);
             foreach (var asking in order.GroupBy(o => o.Item))
             {
                 int quantity = asking.Sum(a => a.Quantity);
-                DateOnly changed = Workday(order.Key.Day.AddDays(_random.Next(1, 5)));
-                bool change = _random.NextDouble() < 0.03 && changed <= _settings.AsOf && changed <= wanted;
+                DateOnly changed = Workday(order.Key.Day.AddDays(random.Next(1, 5)));
+                bool change = random.NextDouble() < 0.03 && changed <= _settings.AsOf && changed <= wanted;
                 Orders.Add(new()
                 {
                     Order = name, Number = ++line, Item = asking.Key, Customer = order.Key.Customer, Type = type, Work = work, Ordered = order.Key.Day, Wanted = wanted, Holds = holds,
-                    Quantity = quantity, Before = change ? quantity + _random.Next(1, 4) : null, Changed = change ? changed : null,
+                    Quantity = quantity, Before = change ? quantity + random.Next(1, 4) : null, Changed = change ? changed : null,
                 });
             }
         }
@@ -154,7 +157,7 @@ internal sealed class MockBusiness
     /// <summary>The days a PO line takes in all, as the buyer thinks.</summary>
     private static double Lead(Item item) => item.Vendor == null ? 14 : item.Vendor.PrepareDays + item.Vendor.Modes.First(m => m.Mode == item.Mode).MasterDays;
 
-    private static double Daily(Item item) => item.PiecesAWeek * item.Belief / 7;
+    private static double Daily(Item item) => (item.PiecesAWeek * item.Belief + item.PassedOn) / 7;
 
     private static double ReorderPoint(Item item) => Daily(item) < 0.02 ? 0 : Daily(item) * (Lead(item) + 10) + 1.1 * Math.Sqrt(Daily(item) * (Lead(item) + 10) * item.Size);
 
@@ -172,7 +175,7 @@ internal sealed class MockBusiness
             };
             (_onOrder[item], _waiting[item]) = (0, []);
         }
-        int job = 900_000 + _series;
+        int job = 900_000;
         for (DateOnly day = _settings.Start; day <= _settings.AsOf; day = day.AddDays(1))
         {
             if (day == _settings.From)
@@ -181,7 +184,7 @@ internal sealed class MockBusiness
                 foreach (var (line, batch) in came)
                 {
                     _onOrder[line.Item] -= batch.Quantity;
-                    Move(day, line.Item, "RECEIPT", batch.Quantity, line.Order);
+                    Move(day, line.Item, line.Item.Source == null ? "RECEIPT" : "TRANSFER IN", batch.Quantity, line.Order);
                     Serve(day, line.Item);
                 }
             foreach (OrderLine order in due[day])
@@ -190,6 +193,12 @@ internal sealed class MockBusiness
                 _waiting[order.Item].Add(order);
                 Serve(day, order.Item);
             }
+            if (_sending.Remove(day, out List<OrderLine>? leaving))
+                foreach (OrderLine order in leaving)
+                {
+                    _waiting[order.Item].Add(order);
+                    Serve(day, order.Item);
+                }
             if (!Works(day)) continue;
             Return(day);
             foreach (Item kit in _items.Where(i => i.Parts != null)) Pack(day, kit, ref job);
@@ -209,19 +218,36 @@ internal sealed class MockBusiness
         List<OrderLine> waiting = _waiting[item];
         while (waiting.Count > 0 && waiting[0].Quantity <= _stock[item])
         {
-            waiting[0].Shipped = day;
-            Move(day, item, "SHIPMENT", -waiting[0].Quantity, waiting[0].Order);
+            OrderLine next = waiting[0];
+            next.Shipped = day;
+            bool moved = _transfers.TryGetValue(next, out PurchaseLine? there);
+            Move(day, item, moved ? "TRANSFER OUT" : "SHIPMENT", -next.Quantity, next.Order);
+            // What leaves here is what comes there.
+            if (moved) Ship(there!, new(next.Quantity, day, Workday(day.AddDays(_random.Next(1, 3))), there!.Mode));
             waiting.RemoveAt(0);
         }
+    }
+
+    private void Ship(PurchaseLine line, Batch batch)
+    {
+        if (!line.Batches.Contains(batch)) line.Batches.Add(batch);
+        (_arriving.TryGetValue(batch.Arrives, out List<(PurchaseLine, Batch)>? that) ? that : _arriving[batch.Arrives] = []).Add((line, batch));
+    }
+
+    /// <summary>The next day a truck goes to the branch, Tuesdays and Fridays, after <paramref name="day"/>.</summary>
+    private static DateOnly TruckDay(DateOnly day)
+    {
+        do day = day.AddDays(1); while (day.DayOfWeek is not (DayOfWeek.Tuesday or DayOfWeek.Friday));
+        return day;
     }
 
     private void Return(DateOnly day)
     {
         if (_random.NextDouble() >= 0.04) return;
-        OrderLine[] sold = [.. Orders.Where(o => o.Shipped is DateOnly s && s < day && s > day.AddDays(-40) && o.Quantity > 0 && o.Work == null).Take(400)];
+        OrderLine[] sold = [.. Orders.Where(o => o.Shipped is DateOnly s && s < day && s > day.AddDays(-40) && o.Quantity > 0 && o.Work == null && o.Type == "1").Take(400)];
         if (sold.Length == 0) return;
         OrderLine back = sold[_random.Next(sold.Length)];
-        Orders.Add(new() { Order = $"R{900_000 + _series + Orders.Count}", Number = 1, Item = back.Item, Customer = back.Customer, Type = "S", Work = "REP", Ordered = day, Wanted = day, Quantity = -1, Shipped = day });
+        Orders.Add(new() { Order = $"R{900_000 + Orders.Count}", Number = 1, Item = back.Item, Customer = back.Customer, Type = "S", Work = "REP", Ordered = day, Wanted = day, Quantity = -1, Shipped = day });
         Move(day, back.Item, "RETURN", 1, back.Order);
         Serve(day, back.Item);
     }
@@ -256,10 +282,9 @@ internal sealed class MockBusiness
             if (point > 0 ? position > point : position >= 0) continue;
             int wanted = Math.Max((int)Math.Ceiling(point + Daily(item) * (item.Mode == "Vessel" ? 45 : 25)) - position, 1);
             int quantity = (wanted + item.Moq - 1) / item.Moq * item.Moq;
-            PurchaseLine line = new() { Order = "", Number = 0, Item = item, Entered = day, Quantity = quantity, Mode = item.Mode, Batches = Shipments(item, day, quantity) };
+            PurchaseLine line = new() { Order = "", Number = 0, Item = item, Entered = day, Quantity = quantity, Mode = item.Mode, Batches = item.Source == null ? [.. Shipments(item, day, quantity)] : [] };
             _onOrder[item] += quantity;
-            foreach (Batch b in line.Batches)
-                (_arriving.TryGetValue(b.Arrives, out List<(PurchaseLine, Batch)>? that) ? that : _arriving[b.Arrives] = []).Add((line, b));
+            foreach (Batch b in line.Batches) Ship(line, b);
             placed.Add(line);
         }
         foreach (var order in placed.GroupBy(p => (p.Item.Vendor!.Code, p.Mode, p.Item.Warehouse)))
@@ -269,6 +294,18 @@ internal sealed class MockBusiness
             foreach (PurchaseLine line in order) (line.Order, line.Number) = (name, ++number);
         }
         Purchases.AddRange(placed);
+
+        // The branch's purchase is the main warehouse's transfer order, to leave by the next truck.
+        PurchaseLine[] transfers = [.. placed.Where(p => p.Item.Source != null)];
+        if (transfers.Length == 0) return;
+        (string moved, DateOnly truck) = ($"T{++_moved}", TruckDay(day));
+        foreach (var (there, n) in transfers.Select((t, n) => (t, n)))
+        {
+            OrderLine here = new() { Order = moved, Number = n + 1, Item = there.Item.Source!, Customer = MockWorld.BranchCustomer, Type = "9", Ordered = day, Wanted = truck, Quantity = there.Quantity };
+            Orders.Add(here);
+            _transfers[here] = there;
+            (_sending.TryGetValue(truck, out List<OrderLine>? that) ? that : _sending[truck] = []).Add(here);
+        }
     }
 
     /// <summary>When the vendor ships a line, in how many parts, and when they come.</summary>

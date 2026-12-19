@@ -36,6 +36,9 @@ public static class SmartMrp
     /// <summary>What a line is for: by sea, flown before the sea comes, or by an item's only kind of route.</summary>
     public const string Sea = "Sea", Bridge = "Bridge", Main = "Main";
 
+    /// <summary>The plan of a line another warehouse of the network sends (<see cref="Network.Transfers"/>): no vendor is to be asked.</summary>
+    public const string Transfer = "Transfer";
+
     /// <summary>
     /// The plan of an item that cannot be bought: no route of its own is left to take (none known, or each switched off or
     /// not allowed for the goods). Not ordered: <see cref="MrpTable"/> keeps it apart, as a plan exception
