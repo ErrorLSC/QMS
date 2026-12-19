@@ -19,7 +19,7 @@ internal static class Stores
             throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
-        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config), DemandDate = config.DemandDate };
+        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf) };
     }
 
     /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>
@@ -35,6 +35,19 @@ internal static class Stores
 
     /// <summary>For reading only: the lake's tables as last kept.</summary>
     public static LakeStore Reading(QmsConfig config) => Open(config, DateOnly.MaxValue);
+
+    /// <summary>The production overrides valid on a day, from the planners' file; none without one.</summary>
+    public static Func<DateOnly, IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay>> Standing(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ValidOn(day) : [];
+
+    /// <summary>Warns of the production overrides valid on <paramref name="asOf"/> that end within a week: the statistics take over then.</summary>
+    public static void WarnEnding(QmsConfig config, DateOnly asOf)
+    {
+        if (config.OverridesPath is not string path || !File.Exists(path)) return;
+        foreach (QMS.Core.Scenarios.ProductionOverride o in new QMS.Core.Scenarios.ProductionOverrides(path).Ending(asOf))
+            Spectre.Console.AnsiConsole.MarkupLine(
+                $"[yellow]Override {o.Id} ({Spectre.Console.Markup.Escape(o.Cell.Cell)} = {Spectre.Console.Markup.Escape(o.Cell.Value)}, scenario {Spectre.Console.Markup.Escape(o.Scenario)}) ends {o.Until:yyyy-MM-dd}: the measured days take over then.[/]");
+    }
 
     /// <summary>
     /// Warns of the change requests published scenarios left that the ERP has not taken yet: the plan runs on the ERP's

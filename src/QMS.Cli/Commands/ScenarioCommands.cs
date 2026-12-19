@@ -217,7 +217,7 @@ internal static class ScenarioCommands
                 if (scenario.State == ScenarioStore.Discarded) throw new InvalidOperationException($"Scenario {scenario.Name} is discarded.");
                 scenario = store.Running(scenario.Id);
                 List<ScenarioOverlay> overlays = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
-                var (run, begun) = ScenarioLake.Begin(lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate);
+                var (run, begun) = ScenarioLake.Begin(lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate, Stores.Standing(file));
                 Cli.Note($"{scenario.Name}: {overlays.Count} cells, as of {begun.BaseDay:yyyy-MM-dd} (the newest published day), on branch {scenario.Branch}.");
                 ChainCommands.Show(ChainCommands.RunSteps(ChainCommands.Chain(file), run, file));
                 store.Ran(scenario.Id, scenario.ChangedAt, begun);
@@ -285,9 +285,17 @@ internal static class ScenarioCommands
     private static Command Publish()
     {
         Argument<string> which = Which();
+        Option<int> validDays = new("--valid-days")
+        {
+            Description = $"how many days (of the runs' as-of) the cells that compete with the measured come before it, from the scenario's day; then the statistics again",
+            DefaultValueFactory = _ => ProductionOverrides.DefaultDays,
+            HelpName = "days",
+        };
         return On("publish", "Publishes the scenario's run as the official plan of its day: what is published moves to it, the day is tagged; the scenario is kept as a record.",
-            [which], [], (parsed, _, lake, store) =>
+            [which], [validDays], (parsed, _, lake, store) =>
             {
+                int days = parsed.GetValue(validDays);
+                if (days < 1) throw new ArgumentException($"--valid-days is {days}: an override is valid a day at least.");
                 var (scenario, run) = store.Publishable(Find(store, parsed.GetRequiredValue(which)).Id);
                 List<ScenarioOverlay> cells = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
                 List<string> moved = ScenarioLake.Publish(lake, scenario, run);
@@ -307,8 +315,17 @@ internal static class ScenarioCommands
                     AnsiConsole.Write(shown);
                     Cli.Note("Until the ERP holds them, later runs plan without them and say so: qms request export for the mass update; qms lake import settles them.");
                 }
-                foreach (ScenarioOverlay o in cells.Where(o => !ChangeRequests.Requested(o)))
-                    AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(o.Cell)} competes with the measured transport: it becomes a production override (not built yet), not a change request.[/]");
+                // Its cells that compete with the measured come before it in production for a while.
+                List<ProductionOverride> overrides = new ProductionOverrides(store.Path).Make(scenario.Id, cells, run.BaseDay, days, Environment.UserName);
+                if (overrides.Count > 0)
+                {
+                    Table shown = Cli.Table("Production overrides (before the measured, then the statistics again)", "Id", "Cell", "Value", "Valid");
+                    shown.Columns[1].LeftAligned();
+                    foreach (ProductionOverride o in overrides)
+                        shown.AddRow($"{o.Id}", Markup.Escape(o.Cell.Cell), Markup.Escape(o.Cell.Value), $"{o.From:yyyy-MM-dd} to {o.Until:yyyy-MM-dd}");
+                    AnsiConsole.Write(shown);
+                    Cli.Note("Runs as of those days take them, saying so (LeadTimeSource); qms override end <id> ends one early.");
+                }
                 return 0;
             });
     }

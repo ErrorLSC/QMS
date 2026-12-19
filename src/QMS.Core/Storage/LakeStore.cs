@@ -137,8 +137,18 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
                     rows.GetValue<string?>(i, "TransportMode"), priority, QMS.Core.Route.RoutePriorities.External, "fed in");
     }
 
-    /// <summary>The warehouse's overrides: a scenario's cells that come before what is measured.</summary>
-    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides => warehouse.Overrides;
+    /// <summary>
+    /// The production overrides valid on the run's day (<see cref="QMS.Core.Scenarios.ProductionOverrides.ValidOn"/>), from
+    /// published scenarios; none by default.
+    /// </summary>
+    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Standing { get; init; } = [];
+
+    /// <summary>
+    /// What comes before what is measured: a scenario's own cells (the warehouse's overrides), then the production
+    /// overrides of the cells it does not set.
+    /// </summary>
+    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides =>
+        [.. warehouse.Overrides, .. Standing.Where(s => !warehouse.Overrides.Any(o => o.Cell == s.Cell))];
 
     private void Write(string table, DataFrame rows)
     {

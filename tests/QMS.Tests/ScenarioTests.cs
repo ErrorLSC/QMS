@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(7, DecisionStore.Version);
+        Assert.Equal(8, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -418,6 +418,44 @@ public sealed class ScenarioTests : IDisposable
             command.CommandText = sql;
             Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
         }
+    }
+
+    [Fact]
+    public void A_published_scenarios_transport_days_come_before_the_measured_for_their_validity_and_then_no_longer()
+    {
+        ScenarioOverlay vessel = new("VENDOR_MASTER", null, null, "v", "Vessel", "TransportLeadTimeDays", "40", "port strike");
+        long first = PublishedWith(vessel, Iwi("a", "1", "MOQ", "6"));
+        ProductionOverrides overrides = new(File);
+
+        ProductionOverride made = Assert.Single(overrides.Make(first, [.. new ScenarioStore(File).Overlays(first).Select(o => o.Overlay)], July11, 30, "planner"));
+        Assert.Equal((July11, July11.AddDays(29)), (made.From, made.Until)); // the MOQ is a change request, not an override
+        Assert.Empty(overrides.ValidOn(July11.AddDays(-1)));
+        Assert.Empty(overrides.ValidOn(July11.AddDays(30)));
+        ScenarioOverlay taken = Assert.Single(overrides.ValidOn(July18));
+        Assert.Equal(("40", $"scenario '{made.Scenario}' until 2025-08-09: port strike"), (taken.Value, taken.Note));
+        Assert.Empty(overrides.Ending(July18));
+        Assert.Single(overrides.Ending(new(2025, 8, 2)));
+
+        // A newer scenario's value of the same cell comes first; ended early, the older is back.
+        long second = PublishedWith(vessel with { Value = "35", Note = null });
+        ProductionOverride newer = Assert.Single(overrides.Make(second, [.. new ScenarioStore(File).Overlays(second).Select(o => o.Overlay)], July18, 10, "planner"));
+        Assert.Equal("35", Assert.Single(overrides.ValidOn(new(2025, 7, 20))).Value);
+        Assert.Throws<ArgumentException>(() => overrides.End(newer.Id, new(2025, 7, 20), "planner", ""));
+        overrides.End(newer.Id, new(2025, 7, 20), "planner", "the strike ended");
+        Assert.Equal("35", Assert.Single(overrides.ValidOn(new(2025, 7, 19))).Value);
+        Assert.Equal("40", Assert.Single(overrides.ValidOn(new(2025, 7, 20))).Value);
+        Assert.Throws<InvalidOperationException>(() => overrides.End(newer.Id, new(2025, 7, 21), "planner", "again"));
+
+        // A run takes them (on the 18th the newer: it ends the 20th) as transport days before the measured; a scenario's own cell comes first.
+        using RawTables master = Master();
+        LakeStore production = new(Planned(), master, July18) { Standing = overrides.ValidOn(July18) };
+        using (Sources source = new(production))
+            Assert.Equal([("v", "Vessel", 35L)], source.TransportOverrides().ToList().Select(t => (t.VendorCode, t.TransportMode, t.TransportLeadTimeDays)));
+        LakeStore scenario = new(new PlanLake(Lake), new ScenarioWarehouse(master, [vessel with { Value = "50" }], "own"), July18, "scenario-9")
+        {
+            Standing = overrides.ValidOn(July18),
+        };
+        Assert.Equal(["50 scenario 'own': port strike"], scenario.Overrides.Select(o => $"{o.Value} {o.Note}"));
     }
 
     [Theory]

@@ -13,7 +13,8 @@ public sealed class OverridesFile
 {
     /// <summary>The schema, one migration a version: never edit one that has shipped, add the next.</summary>
     public static readonly IReadOnlyList<string> Migrations = [DecisionStore.Schema, ScenarioStore.Schema, DecisionStore.ReasonSchema, CauseLabels.Schema, QMS.Core.Route.RoutePriorities.Schema,
-        Scenarios.ScenarioStore.PublishSchema, Scenarios.ChangeRequests.Schema];
+        Scenarios.ScenarioStore.PublishSchema, Scenarios.ChangeRequests.Schema,
+        Scenarios.ProductionOverrides.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

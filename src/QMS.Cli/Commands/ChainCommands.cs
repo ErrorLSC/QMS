@@ -154,6 +154,7 @@ internal static class ChainCommands
             Show(RunSteps(steps, store, file));
             Finish(store);
             Stores.WarnPending(file);
+            Stores.WarnEnding(file, day);
             return 0;
         });
         return command;
