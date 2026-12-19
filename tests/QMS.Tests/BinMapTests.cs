@@ -19,7 +19,9 @@ public sealed class BinMapTests : IDisposable
 
     private sealed record Home(string ITEMNUM, string Warehouse, string? WLOC);
 
-    private sealed record Master(string ITEMNUM, string? IDESC, string? IVEND, string? VNDNAM, string? CXPPLC, double? NETWEIGHT_KG = null);
+    private sealed record Master(string ITEMNUM, string? IDESC, string? IVEND, string? VNDNAM, string? CXPPLC, double? NETWEIGHT_KG = null, string? PGC = null, double? ISCST = null);
+
+    private sealed record Coming(string ITEMNUM, string Warehouse, double? RemainingQty);
 
     private sealed record Line(
         string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED, DateOnly? CHANGE_DATE);
@@ -53,7 +55,8 @@ public sealed class BinMapTests : IDisposable
             ("ILM", DataFrame.From<Location>([new("5", "A1", 1, 1, 0.5), new("5", "B1", 6, 13, 2.4), new("5", "D1", 3, 3, 1), new("5", "D2", 3, 3, 1)])),
             ("STKOH", DataFrame.From<Held>([new("5", "A1", "a", "SEAL", 5, 500_000), new("5", "D2", "c", "BOLT", 2, 20), new("5", "D1", "b", "NUT", 0, 0), new("5", "ELSEWHERE", "a", "SEAL", 9, 9), new("6", "A1", "a", "SEAL", 9, 9)])),
             ("IWI", DataFrame.From<Home>([new("a", "5", "A1"), new("b", "5", "B1"), new("c", "5", "ELSEWHERE"), new("a", "6", "B1")])),
-            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, "P"), new("b", "NUT", null, null, "Q", 0.5), new("c", "BOLT", null, null, null)])),
+            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, "P"), new("b", "NUT", null, null, "Q", 0.5), new("c", "BOLT", null, null, null), new("d", "NUT", null, null, "Q", 0.6)])),
+            ("PO_INTRANSIT_RAW", DataFrame.From<Coming>([new("d", "5", 4), new("d", "5", 3), new("d", "6", 9), new("a", "5", 1)])),
             ("DEMANDHISTORY_RAW", DataFrame.From<Line>(lines)),
         ];
     }
@@ -69,8 +72,10 @@ public sealed class BinMapTests : IDisposable
         // 15 picks: a makes 7 and b 6, the first 80 in 100; c the rest.
         Assert.Equal([new PickedItem("a", "SEAL", "A1", 7, "A", 0, "P"), new PickedItem("b", "NUT", "B1", 6, "A", 0, "Q"), new PickedItem("c", "BOLT", null, 2, "B", null)], map.Items);
         Assert.Equal([new ItemPair("a", "b", 6, 13)], map.Pairs);
-        Assert.Equal([new HomedItem("a", "SEAL", "A1", null, 5, 7), new HomedItem("b", "NUT", "B1", 0.5, 0, 6)], map.Homes); // c has no home on the map
+        Assert.Equal([new HomedItem("a", "SEAL", "A1", null, 5, 7, "P"), new HomedItem("b", "NUT", "B1", 0.5, 0, 6, "Q")], map.Homes); // c has no home on the map
         Assert.Equal(15, map.Orders.Count);
+        Assert.Equal([new PlacelessItem("d", "NUT", 0.6, "Q", null, 0, 7, 0)], map.Placeless);
+        Assert.Equal(1, map.OffTheMap); // c: ELSEWHERE is a bin, but not on the map
     }
 
     [Fact]
@@ -135,6 +140,16 @@ public sealed class BinMapTests : IDisposable
         shown.WaitForAssertion(() => Assert.Contains("1 items of 10 kg or less lie above it: 6 forklift picks a year", shown.Markup));
         Assert.Contains("1 find no room below", shown.Markup); // the only rack here is its own
         Assert.Contains("The map has no picking point", shown.Markup);
+
+        shown.FindAll("button").Single(b => b.TextContent == "Without a place").Click();
+        shown.WaitForAssertion(() => Assert.Contains("1 items without a place", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Where they may go", shown.Markup));
+        shown.Find("input[placeholder='Item number']").Change("a");
+        shown.Find("form").Submit();
+        shown.WaitForAssertion(() => Assert.Contains("Most like it: b in B1", shown.Markup));
+        shown.Find("input[placeholder='Item number']").Change("zz");
+        shown.Find("form").Submit();
+        shown.WaitForAssertion(() => Assert.Contains("The item master has no zz", shown.Markup));
 
         shown.Find("input[type=search]").Change("seal");
         shown.WaitForAssertion(() => Assert.Contains("SEAL", shown.Find("aside").TextContent)); // one place: opened

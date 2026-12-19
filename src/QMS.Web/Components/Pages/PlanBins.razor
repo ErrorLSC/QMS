@@ -156,12 +156,77 @@ else
                     <button type="button" class="small" @onclick="Mixed">Show them</button>
                 </section>
             }
+            else if (_view == Places)
+            {
+                <header><div><h2>@_map.Placeless.Count.ToString("N0") items without a place</h2><p>in stock, on order or ordered within the year, with no home bin</p></div></header>
+                <form class="decide" @onsubmit="Ask">
+                    <label class="wide">Where would this go?<input type="text" placeholder="Item number" @bind="_newItem" /></label>
+                    <label>Weighs, if you know better <input type="number" min="0" step="any" aria-label="Kilograms a piece" @bind="_newKg" /> kg</label>
+                    <button type="submit" disabled="@(_placings == null)">Find a place</button>
+                </form>
+                @if (_placings == null)
+                {
+                    <p class="quiet">Looking where goods alike lie…</p>
+                }
+                else
+                {
+                    @if (_unknownItem != null)
+                    {
+                        <p class="notice bad" role="alert">The item master has no @_unknownItem.</p>
+                    }
+                    @if (_placing != null)
+                    {
+                        <section>
+                            <h3>@_placing.Item.ITEMNUM @_placing.Item.IDESC</h3>
+                            <p class="quiet">@(_placing.Item.Line ?? "no line")@(_placing.Item.Kg > 0 ? $", {_placing.Item.Kg:0.##} kg" : ", weight not known")</p>
+                            @if (_placing.Choices.Count == 0)
+                            {
+                                <p>No bin of a kind that suits has room.</p>
+                            }
+                            else
+                            {
+                                <table class="pegs">
+                                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">There now</th><th class="num">Alike lie in such</th><th class="num">From them</th></tr></thead>
+                                    <tbody>
+                                        @foreach (BinChoice c in _placing.Choices)
+                                        {
+                                            <tr><td><button type="button" class="item" @onclick="() => Choose(_at[c.WLOC])"><b>@c.WLOC</b></button></td><td>@KindOf(c.Kind)</td><td class="num">@(c.Residents == 0 ? "free" : c.Residents)</td><td class="num">@((c.Share * 100).ToString("0"))%</td><td class="num">@c.Metres.ToString("0.0") m</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            <p class="quiet">Most like it: @string.Join(", ", _placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
+                        </section>
+                    }
+                    <section>
+                        <h3>Where they may go</h3>
+                        <table class="pegs">
+                            <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">To come</th><th class="num">Orders</th><th>Bin</th></tr></thead>
+                            <tbody>
+                                @foreach (Placing p in _placings.Take(_whole ? int.MaxValue : 15))
+                                {
+                                    <tr class="@(p == _placing ? "current" : null)">
+                                        <td><button type="button" class="item" @onclick="() => ShowPlacing(p)"><b>@p.Item.ITEMNUM</b><span>@p.Item.IDESC@(p.Item.Kg > 0 ? $", {p.Item.Kg:0.##} kg" : "")</span></button></td>
+                                        <td class="num">@(p.Item.Quantity > 0 ? p.Item.Quantity.ToString("N0") : "")</td><td class="num">@(p.Item.OnOrder > 0 ? p.Item.OnOrder.ToString("N0") : "")</td><td class="num">@(p.Item.OrdersYear > 0 ? p.Item.OrdersYear.ToString("N0") : "")</td><td>@(p.Choices.FirstOrDefault()?.WLOC ?? "–")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        @if (!_whole && _placings.Count > 15)
+                        {
+                            <button type="button" class="plain" @onclick="() => _whole = true">All @_placings.Count</button>
+                        }
+                    </section>
+                    <p><a href="@($"warehouse/places.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
+                    <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(_map.OffTheMap > 0 ? $" {_map.OffTheMap:N0} more items have a bin whose place is not on file: they are not here." : "")</p>
+                }
+            }
             else if (_view == Moves)
             {
                 <header><div><h2>What to move</h2><p>so that light goods need no forklift, and what is picked often is near</p></div></header>
                 <label>One person lifts up to
                     <select value="@_kg" @onchange="e => Weigh((string)e.Value!)">
-                        @foreach (int kg in new[] { 5, 10, 15, 20 })
+                        @foreach (int kg in new[] { 5, 10, 15, 20, 25 })
                         {
                             <option value="@kg">@kg kg</option>
                         }
@@ -240,12 +305,12 @@ else
     /// <summary>A business line: what it has in stock, where, and its picks. The name is empty where the item has none.</summary>
     private sealed record LineRow(string Name, int Items, IReadOnlyList<int> Places, double Value, long Picks);
 
-    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together", Moves = "moves";
+    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together", Moves = "moves", Places = "places";
 
     /// <summary>Metres: from this on two bins are far apart.</summary>
     private const double Far = 5;
 
-    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move")];
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move"), (Places, "Without a place")];
 
     private BinMap? _map;
     private List<string> _warehouses = [];
@@ -262,6 +327,11 @@ else
     private SlotMove? _move;
     private int _kg = (int)Slotting.LiftKg;
     private HashSet<int> _lightUp = [];
+    private PutAway? _away;
+    private List<Placing>? _placings;
+    private Placing? _placing;
+    private string? _newItem, _unknownItem;
+    private double? _newKg;
     private string _view = Stock;
     private string? _text, _asked, _none;
     private int? _place, _group;
@@ -279,6 +349,7 @@ else
         {
             if (_view == Lines)
                 return [("bin-0", "nothing in stock"), .. _lineRows.Take(Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))), .. _lineRows.Count > Told ? [($"line-{Told + 1}", "other lines")] : Array.Empty<(string, string)>()];
+            if (_view == Places) return [("bin-0", "in use"), ("bin-2", "free")];
             if (_view == Moves) return [("bin-3", "light goods above the first level"), ("bin-0", "the rest")];
             string[] steps = _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
                 : _view == Picks ? ["none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"] : ["in no group", "in a group"];
@@ -339,7 +410,7 @@ else
         if (_gone) return;
         (_map, _plan, _lightUp) = (map, null, []);
         Clear();
-        if (_view == Moves) await Replan();
+        if (_view is Moves or Places) await Replan();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -359,6 +430,7 @@ else
     private int Colour(int p) =>
         _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
         : _view == Lines ? (Here(p) is [string most, ..] ? 10 + Slot(_line != null && _lit.Contains(p) ? _line : most) : 0)
+        : _view == Places ? (_stockAt[p].Any() || _homeAt[p].Any() ? 0 : 2)
         : _view == Moves ? (_lightUp.Contains(p) ? 3 : 0)
         : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
 
@@ -373,7 +445,7 @@ else
         return bins + ": " + (_view == Stock ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items, {Yen(_stockAt[p].Sum(s => s.STOCKVAL))}" : "empty")
             : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
             : _view == Lines ? string.Join(", ", Here(p).Select(l => $"{Called(l)} {Yen(_stockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty"))
-            : _view == Moves ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items" : "empty")
+            : _view is Moves or Places ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items" : "empty")
             : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
     }
 
@@ -381,7 +453,7 @@ else
     {
         _view = view;
         Clear();
-        if (view == Moves && _plan == null) await Replan();
+        if (view is Moves or Places && _plan == null) await Replan();
     }
 
     private Task Weigh(string kg)
@@ -392,13 +464,49 @@ else
 
     private async Task Replan()
     {
-        (_plan, _lightUp) = (null, []);
+        (_plan, _lightUp, _away, _placings, _placing) = (null, [], null, null, null);
         Clear();
         (BinMap map, int kg) = (_map!, _kg);
-        SlotPlan plan = await Task.Run(() => Slotting.Of(map, kg));
+        (SlotPlan plan, PutAway away, List<Placing> places) = await Task.Run(() =>
+        {
+            SlotPlan moves = Slotting.Of(map, kg);
+            // What a move has promised to another is not offered; the one item asked for is placed as the warehouse is, not after all these.
+            string[] taken = [.. moves.Moves.Select(m => m.To)];
+            return (moves, new PutAway(map, kg, taken), new PutAway(map, kg, taken).All(map.Placeless));
+        });
         if (_gone || map != _map || kg != _kg) return; // asked anew meanwhile
+        (_away, _placings) = (away, places);
         (_plan, _lightUp, _paint) = (plan, [.. plan.LightUp.Select(i => _at[i.WLOC])], true);
     }
+
+    /// <summary>The item typed, with the weight typed where there is one.</summary>
+    private async Task Ask()
+    {
+        string wanted = _newItem?.Trim() ?? "";
+        if (wanted.Length == 0 || _away is not PutAway away) return;
+        double? kg = _newKg;
+        (PlacelessItem? item, Placing? found) = await Task.Run(() =>
+        {
+            PlacelessItem? known = _map!.Placeless.FirstOrDefault(p => p.ITEMNUM == wanted) ?? Desk.ToPlace(wanted);
+            if (known != null && kg > 0) known = known with { Kg = kg };
+            return (known, known == null ? null : away.Of(known));
+        });
+        _unknownItem = item == null ? wanted : null;
+        if (found != null) ShowPlacing(found);
+        else _placing = null;
+    }
+
+    private void ShowPlacing(Placing placing)
+    {
+        _placing = placing;
+        Light(placing.Choices.Select(c => _at[c.WLOC]));
+        _asked = $"{placing.Item.ITEMNUM}: {string.Join(", ", placing.Choices.Select(c => c.WLOC).DefaultIfEmpty("no bin"))}";
+    }
+
+    private static string KindOf(string kind) => kind switch
+    {
+        Slotting.Rack => "rack, first level", Slotting.Above => "rack, by forklift", Slotting.Shelf => "shelf", Slotting.Box => "small box", _ => kind,
+    };
 
     private void Move(SlotMove move)
     {

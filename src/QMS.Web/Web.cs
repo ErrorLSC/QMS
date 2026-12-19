@@ -18,8 +18,12 @@ public sealed class Web
         WebApplication app = builder.Build();
         app.UseAntiforgery();
         app.MapStaticAssets();
-        app.MapGet("/warehouse/moves.csv", (string warehouse, double kg, PlannerDesk desk) => kg > 0 && desk.BinWarehouses().Contains(warehouse)
-            ? Results.File(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(desk.MovesCsv(warehouse, kg))).ToArray(), "text/csv", $"moves-{warehouse}.csv") : Results.NotFound());
+        // With a byte order mark, by which Excel knows the text is UTF-8.
+        static IResult Csv(string name, string text) => Results.File([.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(text)], "text/csv", name);
+        app.MapGet("/warehouse/moves.csv", (string warehouse, double kg, PlannerDesk desk) =>
+            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"moves-{warehouse}.csv", desk.MovesCsv(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/warehouse/places.csv", (string warehouse, double kg, PlannerDesk desk) =>
+            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"places-{warehouse}.csv", desk.PlacesCsv(warehouse, kg)) : Results.NotFound());
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.Run();
     }

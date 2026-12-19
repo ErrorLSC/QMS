@@ -196,17 +196,39 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>What to move in a warehouse, as a CSV for who moves it: what makes room goes first.</summary>
     public string MovesCsv(string warehouse, double liftKg)
     {
-        static string Cell(object? value) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) is { Length: > 0 } text
-            ? text.AsSpan().ContainsAny(",\"\r\n") ? $"\"{text.Replace("\"", "\"\"")}\"" : text : "";
         System.Text.StringBuilder csv = new("Step,Item,Description,KgEach,Pieces,From,To,Why,ForkliftPicksLessAYear,MetresLessAYear\r\n");
         int step = 0;
         foreach (SlotMove m in Slotting.Of(Bins(warehouse), liftKg).Moves)
         {
             if (m.Other is HomedItem o) csv.AppendJoin(',', new object?[] { ++step, o.ITEMNUM, o.IDESC, o.Kg, o.Quantity, o.WLOC, m.OtherTo, $"makes room for {m.Item.ITEMNUM}", null, null }.Select(Cell)).Append("\r\n");
-            csv.AppendJoin(',', new object?[] { ++step, m.Item.ITEMNUM, m.Item.IDESC, m.Item.Kg, m.Item.Quantity, m.From, m.To, m.Why == Slotting.Lift ? "light, needs no forklift below" : "shorter walk", m.Trucks, m.Metres }.Select(Cell)).Append("\r\n");
+            csv.AppendJoin(',', new object?[] { ++step, m.Item.ITEMNUM, m.Item.IDESC, m.Item.Kg, m.Item.Quantity, m.From, m.To, m.Why == Slotting.Lift ? m.Residents > 0 ? $"light, needs no forklift below; shares the bin with {m.Residents}" : "light, needs no forklift below" : "shorter walk", m.Trucks, m.Metres }.Select(Cell)).Append("\r\n");
         }
         return csv.ToString();
     }
+
+    private sealed record Master(string ITEMNUM, string? IDESC, string? CXPPLC, string? PGC, double? NETWEIGHT_KG);
+
+    /// <summary>An item of the item master, to ask where it may go; null where there is none of that number.</summary>
+    public PlacelessItem? ToPlace(string item)
+    {
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC", "CXPPLC", "PGC", "NETWEIGHT_KG");
+        return masters.AsQueryable<Master>().Where(m => m.ITEMNUM == item).ToList().Select(m => new PlacelessItem(m.ITEMNUM, m.IDESC, m.NETWEIGHT_KG, m.CXPPLC, m.PGC, 0, 0, 0)).FirstOrDefault();
+    }
+
+    /// <summary>Where the goods without a bin may go, as a CSV.</summary>
+    public string PlacesCsv(string warehouse, double liftKg)
+    {
+        BinMap map = Bins(warehouse);
+        PutAway away = new(map, liftKg, Slotting.Of(map, liftKg).Moves.Select(m => m.To));
+        System.Text.StringBuilder csv = new("Item,Description,Line,KgEach,Pieces,OnOrder,OrdersAYear,Bin,Or,OrElse\r\n");
+        foreach (Placing p in away.All(map.Placeless))
+            csv.AppendJoin(',', new object?[] { p.Item.ITEMNUM, p.Item.IDESC, p.Item.Line, p.Item.Kg, p.Item.Quantity, p.Item.OnOrder, p.Item.OrdersYear }
+                .Concat(Enumerable.Range(0, 3).Select(i => (object?)p.Choices.ElementAtOrDefault(i)?.WLOC)).Select(Cell)).Append("\r\n");
+        return csv.ToString();
+    }
+
+    private static string Cell(object? value) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) is { Length: > 0 } text
+        ? text.AsSpan().ContainsAny(",\"\r\n") ? $"\"{text.Replace("\"", "\"\"")}\"" : text : "";
 
     /// <summary>The day's return to forecast; null where its plan kept none.</summary>
     public PromiseBook? Promises(DateOnly day)

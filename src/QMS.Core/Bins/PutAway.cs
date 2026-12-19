@@ -1,0 +1,113 @@
+namespace QMS.Core.Bins;
+
+/// <summary>
+/// An item in use with no home bin: in stock somewhere, ordered by customers within the year or on its way; what a piece
+/// weighs (null: not known), its business line and product group.
+/// </summary>
+public sealed record PlacelessItem(string ITEMNUM, string? IDESC, double? Kg, string? Line, string? Pgc, double Quantity, double OnOrder, long OrdersYear);
+
+/// <summary>
+/// A bin an item may go to: its kind (<see cref="Slotting.Kinds"/>), the items there already, the share of the goods alike
+/// that lie in bins of its kind, and how far it is from the most alike, in metres.
+/// </summary>
+public sealed record BinChoice(string WLOC, string Kind, int Residents, double Share, double Metres);
+
+/// <summary>Where an item may go, the best first, and the items most like it that say so.</summary>
+public sealed record Placing(PlacelessItem Item, IReadOnlyList<BinChoice> Choices, IReadOnlyList<HomedItem> Alike);
+
+/// <summary>
+/// Where goods without a bin may go: near what is like them. No measure of goods or bins is on file, but the storekeepers
+/// put goods where they fit: the bins of the items alike by business line, product group, name and weight say what kind of
+/// bin suits, and where it is.
+/// </summary>
+/// <remarks>
+/// Light goods go where no forklift is needed (<see cref="Slotting"/>), heavy ones of the tall racks above the first level
+/// where as much lies already. A bin takes another item while it holds fewer than the fuller tenth of its kind do. Whether
+/// there is room is to be seen on the spot: so several bins are named.
+/// </remarks>
+public sealed class PutAway
+{
+    /// <summary>How many of the items alike say what kind of bin suits, how many of them where, and the bins named.</summary>
+    private const int Kindred = 15, Nearest = 5, Named = 3;
+
+    /// <summary>A kind of bin is named from this share of the items alike on.</summary>
+    private const double Enough = 0.2;
+
+    private readonly double _lift;
+    private readonly IReadOnlyList<HomedItem> _homes;
+    private readonly Dictionary<string, Bin> _bins;
+    private readonly Dictionary<string, string> _kinds;
+    private readonly Dictionary<string, List<string?>> _lines;
+    private readonly Dictionary<string, int> _limits;
+    private readonly Dictionary<double, double> _borne;
+    private readonly HashSet<string> _taken;
+    private readonly Bin? _pick;
+
+    /// <param name="taken">Bins promised to others (<see cref="SlotPlan.Moves"/>), which are not named.</param>
+    public PutAway(BinMap map, double liftKg = Slotting.LiftKg, IEnumerable<string>? taken = null)
+    {
+        _lift = liftKg;
+        _pick = map.Bins.FirstOrDefault(b => b.WLTYP == BinMap.PickingPoint);
+        _bins = map.Bins.Where(b => b != _pick).ToDictionary(b => b.WLOC);
+        _kinds = Slotting.Kinds([.. _bins.Values]);
+        _homes = [.. map.Homes.Where(h => _bins.ContainsKey(h.WLOC))];
+        _taken = [.. taken ?? []];
+        _lines = _bins.Keys.ToDictionary(b => b, _ => new List<string?>());
+        foreach (var (bin, _, line) in _homes.Select(h => (h.WLOC, h.ITEMNUM, h.Line)).Union(map.Stock.Where(s => _bins.ContainsKey(s.LOCATION)).Select(s => (s.LOCATION, s.ITEMNUM, s.Line))).DistinctBy(x => (x.Item1, x.Item2)))
+            _lines[bin].Add(line);
+        _limits = Slotting.Limits(_kinds, _lines.ToDictionary(x => x.Key, x => x.Value.Count));
+        _borne = Slotting.Borne(_homes, _bins, _kinds);
+    }
+
+    /// <summary>The choices for one item, as the warehouse is.</summary>
+    public Placing Of(PlacelessItem item)
+    {
+        bool light = item.Kg is not > 0 || item.Kg <= _lift;
+        List<(HomedItem Home, double Unlike)> alike = [.. _homes.Where(h => h.ITEMNUM != item.ITEMNUM).Select(h => (h, Unlike(item, h))).OrderBy(x => x.Item2).ThenBy(x => x.h.ITEMNUM, StringComparer.Ordinal).Take(Kindred)];
+        if (alike.Count == 0) return new(item, [], []);
+        double Weight(double unlike) => 1 / (0.3 + unlike);
+        double all = alike.Sum(a => Weight(a.Unlike));
+        // The racks' level is the rules' to say, not the likes'.
+        Dictionary<string, double> shares = alike.GroupBy(a => _kinds[a.Home.WLOC] is Slotting.Rack or Slotting.Above ? (light ? Slotting.Rack : Slotting.Above) : _kinds[a.Home.WLOC])
+            .ToDictionary(g => g.Key, g => g.Sum(a => Weight(a.Unlike)) / all);
+        if (shares.TryGetValue(Slotting.Above, out double tall)) shares[Slotting.Rack] = tall / 2; // heavy goods may stay below where nothing above takes them
+        var near = alike.Take(Nearest).Select(a => (Bin: _bins[a.Home.WLOC], Weight: Weight(a.Unlike))).ToList();
+        double nearAll = near.Sum(n => n.Weight), load = (item.Kg ?? 0) * Math.Max(item.Quantity + item.OnOrder, 1);
+
+        var ranked = (
+            from b in _bins.Values
+            let kind = _kinds[b.WLOC]
+            where shares.GetValueOrDefault(kind) >= Enough && !_taken.Contains(b.WLOC)
+            let there = _lines[b.WLOC]
+            where there.Count < _limits[kind] && (kind != Slotting.Above || load <= _borne.GetValueOrDefault(b.Z, -1))
+            let metres = near.Sum(n => n.Weight * Slotting.Apart(b, n.Bin)) / nearAll
+            // In metres all: a less likely kind, goods of other lines only, each item there already, and the way for what is picked often.
+            let cost = metres + 10 * (1 - shares[kind]) + (there.Count > 0 && !there.Contains(item.Line) ? 4 : 0) + 2.0 * there.Count / _limits[kind]
+                + (_pick != null && item.OrdersYear >= Slotting.Often ? 0.2 * Slotting.Apart(b, _pick) : 0)
+            orderby cost, b.WLOC
+            select new BinChoice(b.WLOC, kind, there.Count, shares[kind], Math.Round(metres, 1))).ToList();
+        // The last is of another kind where one is likely: the kind is the surest to be wrong.
+        List<BinChoice> named = [.. ranked.Take(Named)];
+        if (named.Count == Named && named.Select(c => c.Kind).Distinct().Count() == 1 && ranked.FirstOrDefault(c => c.Kind != named[0].Kind) is BinChoice other) named[^1] = other;
+        return new(item, named, [.. alike.Take(Nearest).Select(a => a.Home)]);
+    }
+
+    /// <summary>The choices for several, one after another: each first choice is taken as made for those after it.</summary>
+    public List<Placing> All(IEnumerable<PlacelessItem> items)
+    {
+        List<Placing> placed = [];
+        foreach (PlacelessItem item in items)
+        {
+            Placing found = Of(item);
+            placed.Add(found);
+            if (found.Choices.Count > 0) _lines[found.Choices[0].WLOC].Add(item.Line);
+        }
+        return placed;
+    }
+
+    /// <summary>How unlike two items are: weight by its ratio, then the line, the group and the first word of the name. A weight not known counts as one like any other.</summary>
+    private static double Unlike(PlacelessItem a, HomedItem b) =>
+        (a.Kg > 0 && b.Kg > 0 ? Math.Abs(Math.Log(a.Kg.Value / b.Kg.Value)) : 1) + (a.Line == b.Line ? 0 : 2) + (a.Pgc == b.Pgc ? 0 : 1) + (Word(a.IDESC) == Word(b.IDESC) ? 0 : 1);
+
+    private static string Word(string? name) => name?.Split([' ', ',', '.', '-', '/'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToUpperInvariant() ?? "";
+}

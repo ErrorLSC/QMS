@@ -8,8 +8,9 @@ namespace QMS.Core.Bins;
 /// <summary>A bin of a warehouse (ILM) and where it is, in metres; its kind (<see cref="BinMap.PickingPoint"/>, or nothing).</summary>
 public sealed record Bin(string Warehouse, string WLOC, double X, double Y, double Z, string? WLTYP = null);
 
-/// <summary>An item at home in a bin, in stock or picked within the year: what a piece weighs (null: not known), the pieces in the warehouse, and the orders of the year it was on.</summary>
-public sealed record HomedItem(string ITEMNUM, string? IDESC, string WLOC, double? Kg, double Quantity, long OrdersYear);
+/// <summary>An item at home in a bin, in stock or picked within the year: what a piece weighs (null: not known), the pieces in the warehouse, and the orders of the year it was on; its business line (IIM.CXPPLC) and product group (PGC).</summary>
+public sealed record HomedItem(string ITEMNUM, string? IDESC, string WLOC, double? Kg, double Quantity, long OrdersYear,
+    string? Line = null, string? Pgc = null);
 
 /// <summary>An item's home bin (IWI.WLOC), where it is picked from.</summary>
 public sealed record HomeBin(string ITEMNUM, string WLOC, double X, double Y, double Z);
@@ -34,8 +35,10 @@ public sealed record ItemPair(string A, string B, long Orders, double? Metres);
 /// the <see cref="PickMonths"/> months to the day; a pair counts the orders of the <see cref="PairMonths"/> months that
 /// hold both items, from <see cref="PairOrders"/> on.
 /// </remarks>
+/// <param name="Placeless">The items in use without a home bin, what is in stock first, then what is on its way, the most ordered before.</param>
+/// <param name="OffTheMap">The items in use at home in a bin whose place is not known: not on the map, but not without a place.</param>
 public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs,
-    IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders)
+    IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders, IReadOnlyList<PlacelessItem> Placeless, int OffTheMap)
 {
     /// <summary>The kind (ILM.WLTYP) of the place orders are picked from and brought to.</summary>
     public const string PickingPoint = "P";
@@ -46,7 +49,9 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
 
     private sealed record Located(string Warehouse, string LOCATION, string ITEMNUM, string? ITEMDESC, double? QTYOH, double? STOCKVAL);
 
-    private sealed record Called(string ITEMNUM, string? IDESC);
+    private sealed record Coming(string ITEMNUM, string Warehouse, double? RemainingQty);
+
+    private sealed record Awaited(string ITEMNUM, double Quantity);
 
     /// <summary>An item on an order.</summary>
     public sealed record OnOrder(string Order, string ITEMNUM);
@@ -94,8 +99,16 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         List<OnOrder> orders = onOrders.AsQueryable<OnOrder>().ToList();
         Dictionary<string, long> year = orders.GroupBy(o => o.ITEMNUM).ToDictionary(g => g.Key, g => g.LongCount());
         Dictionary<string, double> held = stock.GroupBy(s => s.ITEMNUM).ToDictionary(g => g.Key, g => g.Sum(s => s.QTYOH));
-        Dictionary<string, string?> called = source.Descriptions().Select(n => new Called(n.ITEMNUM, n.IDESC)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC);
-        Dictionary<string, double?> weighs = source.Weights().ToList().DistinctBy(w => w.ITEMNUM).ToDictionary(w => w.ITEMNUM, w => w.NETWEIGHT_KG);
+        Dictionary<string, Fcl.ItemGoods> goods = source.Goods().ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM);
+        Dictionary<string, double> coming = (
+            from p in source.Table("PO_INTRANSIT_RAW", "ITEMNUM", "Warehouse", "RemainingQty").AsQueryable<Coming>()
+            where p.Warehouse == warehouse && p.RemainingQty > 0
+            group p by p.ITEMNUM into g
+            select new Awaited(g.Key, g.Sum(p => p.RemainingQty ?? 0))).ToList().ToDictionary(p => p.ITEMNUM, p => p.Quantity);
+        // The bin the ERP names for each, on the map or not.
+        Dictionary<string, string> assigned = source.Table("IWI", "ITEMNUM", "Warehouse", "WLOC").AsQueryable<Home>().Where(h => h.Warehouse == warehouse).ToList()
+            .Where(h => !string.IsNullOrWhiteSpace(h.WLOC)).DistinctBy(h => h.ITEMNUM).ToDictionary(h => h.ITEMNUM, h => h.WLOC!);
+        List<string> elsewhere = [.. held.Keys.Union(year.Keys).Union(coming.Keys).Where(i => !at.ContainsKey(i))];
 
         List<PickedItem> items = [];
         double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
@@ -117,8 +130,18 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
                let picked = year.GetValueOrDefault(h.ITEMNUM)
                where pieces > 0 || picked > 0
                orderby h.ITEMNUM
-               select new HomedItem(h.ITEMNUM, called.GetValueOrDefault(h.ITEMNUM), h.WLOC, weighs.GetValueOrDefault(h.ITEMNUM), pieces, picked),
-        ], orders);
+               let g = goods.GetValueOrDefault(h.ITEMNUM)
+               select new HomedItem(h.ITEMNUM, g?.IDESC, h.WLOC, g?.NETWEIGHT_KG, pieces, picked, g?.CXPPLC, g?.PGC),
+        ], orders,
+        [
+            .. from i in elsewhere
+               where !assigned.ContainsKey(i)
+               let g = goods.GetValueOrDefault(i)
+               let pieces = held.GetValueOrDefault(i)
+               let awaited = coming.GetValueOrDefault(i)
+               orderby pieces > 0 ? 0 : awaited > 0 ? 1 : 2, year.GetValueOrDefault(i) descending, i
+               select new PlacelessItem(i, g?.IDESC, g?.NETWEIGHT_KG, g?.CXPPLC, g?.PGC, pieces, awaited, year.GetValueOrDefault(i)),
+        ], elsewhere.Count(assigned.ContainsKey));
     }
 
     /// <summary>The items of the order lines, the most picked first.</summary>

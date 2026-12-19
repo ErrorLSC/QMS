@@ -18,7 +18,7 @@ else
                         }
                     </td>
                     <td>@m.From</td>
-                    <td>@m.To</td>
+                    <td>@m.To@(m.Residents > 0 ? $", with {m.Residents} more" : "")</td>
                     <td class="num">@(m.Why == Slotting.Lift ? $"{m.Trucks:N0} by forklift" : $"{m.Metres:N0} m")</td>
                 </tr>
             }
