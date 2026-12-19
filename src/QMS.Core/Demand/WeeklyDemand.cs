@@ -3,7 +3,7 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
 
-/// <summary>An order line, from DEMANDHISTORY (see <see cref="QMS.Core.Storage.Sources.Lines"/>).</summary>
+/// <summary>An order line, its latest version in DEMANDHISTORY_RAW (see <see cref="QMS.Core.Storage.Sources.Lines"/>).</summary>
 public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD);
 
 /// <summary>An item (the parent) replaced by another (the child), from DPS.</summary>

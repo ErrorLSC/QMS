@@ -30,7 +30,7 @@ public sealed class DemandTypeTableTests
     public void Only_what_differs_is_written_and_logged()
     {
         using TestLake lake = new TestLake(Root(), new(
-                ("DEMANDHISTORY", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 14), 5), new("b", "1", new(2025, 7, 15), 5), new("later", "1", new(2025, 7, 19), 5)])),
+                ("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 14), 5), new("b", "1", new(2025, 7, 15), 5), new("later", "1", new(2025, 7, 19), 5)])),
                 ("DPS", DataFrame.From<Replacement>([])),
                 ("IIM", DataFrame.From<Master>([new("a", null), new("b", "Y")]))))
             .Seed(DemandTypeTable.Name, DataFrame.From<TypeRow>(
@@ -62,8 +62,10 @@ public sealed class DemandTypeTableTests
     /// <summary>
     /// What the corrections change in the stored classification: 59 types and 107 activity levels by the numbering of
     /// weeks, 9 types by trend and seasonality, 3 types and 5 levels by the kits received from assembly, which no longer
-    /// count as negative demand. The metrics of these are new in every row that is not Replaced. The 9 items whose only
-    /// lines were kits received are not classified and keep the rows Python stored, of the same day.
+    /// count as negative demand (71 types and 112 levels in all, on DEMANDHISTORY); with the changed order lines, which
+    /// DEMANDHISTORY left out, 178 types and 223 levels change, and 54 items Python never classified come in. The metrics
+    /// are new in every row that is not Replaced. The 45 items left, those whose only lines were kits received among them,
+    /// are not classified and keep the rows Python stored, of the same day.
     /// </summary>
     [WarehouseFact]
     public void The_warehouse_is_updated_once()
@@ -73,15 +75,15 @@ public sealed class DemandTypeTableTests
         {
             PlanLake lake = Warehouse.InLake(root);
 
-            Assert.Equal((0, 6078, 59 + 107 + 9 + 8), Update(Warehouse.Store(lake, AsOf), AsOf, Morning));
+            Assert.Equal((54, 6103, 401), Update(Warehouse.Store(lake, AsOf), AsOf, Morning));
             Assert.Equal((0, 0, 0), Update(Warehouse.Store(lake, AsOf), AsOf, Morning.AddHours(1)));
 
             LakeStore store = Warehouse.Store(lake, AsOf);
             using DataFrame types = store.Read(DemandTypeTable.Name);
             List<Classified> rows = types.AsQueryable<Classified>().ToList();
-            Assert.Equal((6209, 70), (rows.Count, rows.Count(r => r.ClassifyDate != AsOf)));
+            Assert.Equal((6209 + 54, 45), (rows.Count, rows.Count(r => r.ClassifyDate != AsOf)));
             using DataFrame log = store.Read(DemandTypeTable.Log);
-            Assert.Equal(["ActivityLevel 112", "DemandType 71"],
+            Assert.Equal(["ActivityLevel 223", "DemandType 178"],
                 log.AsQueryable<Logged>().ToList().Where(l => l.CHANGE_DATE == Morning).GroupBy(l => l.FIELD_NAME).Select(g => $"{g.Key} {g.Count()}").Order());
         }
         finally

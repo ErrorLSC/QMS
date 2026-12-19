@@ -90,7 +90,7 @@ public sealed class BacktestTests
 
         using DataFrame rows = Backtest.Run(data, [new(2025, 1, 19), new(2025, 5, 11)], End);
         IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-        Assert.Equal([(new DateOnly(2025, 1, 19), 5030L), (new DateOnly(2025, 5, 11), 4832L)], Backtest.PerCut(measured));
+        Assert.Equal([(new DateOnly(2025, 1, 19), 5099L), (new DateOnly(2025, 5, 11), 4891L)], Backtest.PerCut(measured));
 
         // The actual demand of the first cut's items over one week, straight from the orders.
         List<DemandLine> ordered = source.Lines().ToList();

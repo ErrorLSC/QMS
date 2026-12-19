@@ -14,7 +14,8 @@ namespace QMS.Core.Storage;
 /// </summary>
 public sealed class Sources(ITableStore store) : IDisposable
 {
-    private sealed record DemandRow(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT);
+    private sealed record DemandRow(
+        string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT, long IS_CHANGED, DateOnly? CHANGE_DATE);
 
     private sealed record VendorRow(string VendorCode, string TransportMode, long TransportLeadTimeDays, string? IS_ACTIVE);
 
@@ -26,13 +27,22 @@ public sealed class Sources(ITableStore store) : IDisposable
     public DataFrame Table(string table, params string[] columns) => Keep(store.Read(table, columns));
 
     /// <summary>
-    /// The order lines that are demand: all of DEMANDHISTORY but the kits received from assembly. A service job of work
-    /// type ASX consumes its components (positive lines) and puts the finished kit into stock (a negative line); that
-    /// receipt is not a return, and counted it took from the kit's sales. Other negative lines are returns (REP: bought by
-    /// mistake and brought back) and do offset the demand. A line without a work type is demand. Python counted the receipts.
+    /// The order lines that are demand: the latest version of each line of DEMANDHISTORY_RAW, the real order table, but the
+    /// kits received from assembly. A line changed in the ERP (IS_CHANGED, logged from 2025-04-29) is there once, as it is
+    /// now; a line moved to another warehouse is there in both, the changed one the latest. DEMANDHISTORY, the table the
+    /// chain read before, holds only the lines never changed: it missed every changed one (1,210 lines, 9,418 pieces).
+    /// <para>
+    /// A service job of work type ASX consumes its components (positive lines) and puts the finished kit into stock (a
+    /// negative line); that receipt is not a return, and counted it took from the kit's sales. Other negative lines are
+    /// returns (REP: bought by mistake and brought back) and do offset the demand. A line without a work type is demand.
+    /// Python counted the receipts.
+    /// </para>
     /// </summary>
     public IQueryable<DemandLine> Lines() =>
-        from l in Table("DEMANDHISTORY", "ITEMNUM", "Warehouse", "LODTE", "LQORD", "SBSWKT").AsQueryable<DemandRow>()
+        from l in Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "ITEMNUM", "Warehouse", "LODTE", "LQORD", "SBSWKT", "IS_CHANGED", "CHANGE_DATE")
+            .AsQueryable<DemandRow>()
+        let line = new { l.LORD, l.LLINE }
+        where l.IS_CHANGED == l.IS_CHANGED.Max().Over(line) && (l.CHANGE_DATE == null || l.CHANGE_DATE == l.CHANGE_DATE.Max().Over(line))
         where l.SBSWKT != "ASX" || l.LQORD >= 0 // C#'s !=: a null work type is not ASX
         select new DemandLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LQORD);
 

@@ -15,7 +15,7 @@ public sealed class MergedTableTests
     public void Only_what_differs_is_written()
     {
         using TestLake lake = new TestLake(Root(), new(
-                ("DEMANDHISTORY", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 7), 4), new("a", "1", new(2025, 7, 14), 4), new("b", "1", new(2025, 7, 15), 5)])),
+                ("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 7), 4), new("a", "1", new(2025, 7, 14), 4), new("b", "1", new(2025, 7, 15), 5)])),
                 ("DPS", DataFrame.From<Replacement>([]))))
             .Seed(DemandTypeTable.Name, DataFrame.From<DemandKind>(
                 [new("a", "1", "Steady Demand", "Active"), new("b", "1", "New Item", "Active"), new("gone", "1", "Steady Demand", "Active")]))
@@ -46,7 +46,7 @@ public sealed class MergedTableTests
     public void Only_what_differs_in_the_safety_stock_is_written()
     {
         using TestLake lake = new TestLake(Root(), new(
-                ("DEMANDHISTORY", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 7), 4), new("a", "1", new(2025, 7, 14), 6), new("b", "1", new(2025, 7, 15), 5)])),
+                ("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 7), 4), new("a", "1", new(2025, 7, 14), 6), new("b", "1", new(2025, 7, 15), 5)])),
                 ("DPS", DataFrame.From<Replacement>([])),
                 ("IIM", DataFrame.From<Item>([new("a", "v", 1, 10), new("b", "v", 1, 10)])),
                 ("IWI", DataFrame.From<WarehouseItem>([new("a", "1", 14, 0), new("b", "1", 14, 3)])),

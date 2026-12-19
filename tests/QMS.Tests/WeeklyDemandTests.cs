@@ -12,8 +12,6 @@ public sealed class WeeklyDemandTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private sealed record HistoryRow(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT);
-
     private static DemandLine Line(string item, string date, double quantity, string warehouse = "1") => new(item, warehouse, DateOnly.Parse(date), quantity);
 
     private static string[] Weeks(DemandLine[] lines, Replacement[] replacements, string asOf) =>
@@ -25,7 +23,7 @@ public sealed class WeeklyDemandTests : IDisposable
     [Fact]
     public void A_kit_received_from_assembly_is_no_demand_but_a_return_offsets_it()
     {
-        using RawTables raw = new(("DEMANDHISTORY", DataFrame.From<HistoryRow>(
+        using RawTables raw = new(("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>(
         [
             new("component", "1", new(2025, 7, 1), 2, "ASX"), new("kit", "1", new(2025, 7, 1), -2, "ASX"),
             new("returned", "1", new(2025, 7, 2), -1, "REP"), new("sold", "1", new(2025, 7, 3), 3, null), new("untyped", "1", new(2025, 7, 4), -4, null),
@@ -35,6 +33,39 @@ public sealed class WeeklyDemandTests : IDisposable
 
         string[] expected = ["component 2", "returned -1", "sold 3", "untyped -4"];
         Assert.Equal(expected, source.Lines().ToList().Select(l => $"{l.ITEMNUM} {l.LQORD}").Order());
+    }
+
+    [Fact]
+    public void Each_order_line_counts_once_as_it_is_now()
+    {
+        using RawTables raw = new(("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>(
+        [
+            new("unchanged", "1", new(2025, 5, 1), 2, LORD: "1", LLINE: "1"),
+            new("changed", "1", new(2025, 5, 1), 5, LORD: "1", LLINE: "2", IS_CHANGED: 1, CHANGE_DATE: new(2025, 5, 9)),
+            new("moved", "6", new(2025, 7, 1), 4, LORD: "2", LLINE: "1"),
+            new("moved", "5", new(2025, 7, 1), 4, LORD: "2", LLINE: "1", IS_CHANGED: 1, CHANGE_DATE: new(2025, 7, 11)),
+            new("line 1 of another order", "1", new(2025, 7, 1), 1, LORD: "3", LLINE: "1"),
+        ])));
+        // DEMANDHISTORY held only the unchanged lines; a line moved to another warehouse is there in both, the changed latest.
+        using Sources source = new(raw);
+        IQueryable<DemandLine> lines = source.Lines();
+
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", lines.Explain());
+        string[] expected = ["changed/1 5", "line 1 of another order/1 1", "moved/5 4", "unchanged/1 2"];
+        Assert.Equal(expected, lines.ToList().Select(l => $"{l.ITEMNUM}/{l.Warehouse} {l.LQORD}").Order());
+    }
+
+    [WarehouseFact]
+    public void The_lines_are_the_raw_tables_latest_versions_changed_lines_included()
+    {
+        using RawTables raw = new();
+        using Sources source = new(raw);
+
+        List<DemandLine> lines = source.Lines().ToList();
+
+        // DEMANDHISTORY's lines, kit receipts left out, were 28,684 with 153,446 pieces: every changed line was missing.
+        Assert.Equal(28684 + 1210, lines.Count);
+        Assert.Equal(153446 + 9418, lines.Sum(l => l.LQORD), precision: 6);
     }
 
     [Fact]
