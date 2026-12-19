@@ -55,6 +55,8 @@ consolidated_lines = ["LINE_A", "LINE_B"]
 # Of those, the goods that may never fly (too long for air): product groups (IIM.PGC) starting so, whose description has the word.
 never_fly_groups = ["00", "01"]
 never_fly_word = "WORD"
+# The word alone bars an item from flying, whatever its group, where the item number is this many digits. Left out: never.
+never_fly_digits = 6
 # Gross weight is the net weight times this (packing).
 gross_factor = 1.15
 # Densities, kg/m3: goods that never fly (crated by their bounding box), other consolidated goods, everything else.

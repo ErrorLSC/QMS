@@ -26,7 +26,7 @@ public sealed record OverridesConfig(string? Path);
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
     IReadOnlyList<string>? ConsolidatedLines, IReadOnlyList<string>? NeverFlyGroups, string? NeverFlyWord, double? GrossFactor, double? NeverFlyDensity,
-    double? ConsolidatedDensity, double? OtherDensity, double? MaxAirKg = null)
+    double? ConsolidatedDensity, double? OtherDensity, double? MaxAirKg = null, int? NeverFlyDigits = null)
 {
     public CargoRules ToRules()
     {
@@ -34,7 +34,7 @@ public sealed record CargoConfig(
         return new(
             ConsolidatedLines ?? d.ConsolidatedLines, NeverFlyGroups ?? d.NeverFlyGroups, NeverFlyWord ?? d.NeverFlyWord, GrossFactor ?? d.GrossFactor,
             NeverFlyDensity ?? d.NeverFlyDensity, ConsolidatedDensity ?? d.ConsolidatedDensity, OtherDensity ?? d.OtherDensity,
-            MaxAirKg ?? d.MaxAirKg);
+            MaxAirKg ?? d.MaxAirKg, NeverFlyDigits ?? d.NeverFlyDigits);
     }
 }
 
@@ -258,10 +258,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         CargoConfig? cargo = null;
         if (Table(root, "cargo") is TomlTable g)
         {
-            Known(g, "cargo.", "consolidated_lines", "never_fly_groups", "never_fly_word", "gross_factor", "never_fly_density", "consolidated_density", "other_density", "max_air_kg");
+            Known(g, "cargo.", "consolidated_lines", "never_fly_groups", "never_fly_word", "gross_factor", "never_fly_density", "consolidated_density", "other_density", "max_air_kg", "never_fly_digits");
             cargo = new(
                 Texts(g, "consolidated_lines"), Texts(g, "never_fly_groups"), Text(g, "never_fly_word"), Number(g, "gross_factor"), Number(g, "never_fly_density"),
-                Number(g, "consolidated_density"), Number(g, "other_density"), Number(g, "max_air_kg"));
+                Number(g, "consolidated_density"), Number(g, "other_density"), Number(g, "max_air_kg"), Whole(g, "never_fly_digits"));
+            if (cargo.NeverFlyDigits < 1) throw new InvalidDataException($"cargo.never_fly_digits is how many digits an item number has, 1 or more, not {cargo.NeverFlyDigits}.");
         }
         SafetyConfig? safety = null;
         if (Table(root, "safety") is TomlTable f)

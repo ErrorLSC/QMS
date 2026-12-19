@@ -21,14 +21,16 @@ public sealed record ItemKey(string ITEMNUM);
 
 /// <summary>
 /// Which goods are which, as freight: the business lines (IIM.CXPPLC) that go by sea as a rule and are consolidated into
-/// boxes; of those, the goods that may never fly, by product group prefix and a word in the description (goods too long
-/// for air: the ERP's own mark was not exported); the packing factor; and the densities of never-flown, consolidated and
+/// boxes; of those, the goods that may never fly (too long for air: the ERP's own mark was not exported), by a word in the
+/// description and a product group prefix, or whatever the group an item number of <paramref name="NeverFlyDigits"/> digits
+/// (a maker's old numbers; null: none); the packing factor; and the densities of never-flown, consolidated and
 /// other goods (kg/m³); and the most gross kilograms a bridge line may fly (heavier, it all goes by sea; null: no limit).
 /// The real values are the business's and live in the settings, not in the code.
 /// </summary>
 public sealed record CargoRules(
     IReadOnlyList<string> ConsolidatedLines, IReadOnlyList<string> NeverFlyGroups, string? NeverFlyWord, double GrossFactor = 1.15,
-    double NeverFlyDensity = 1_400, double ConsolidatedDensity = 2_000, double OtherDensity = 250, double? MaxAirKg = null)
+    double NeverFlyDensity = 1_400, double ConsolidatedDensity = 2_000, double OtherDensity = 250, double? MaxAirKg = null,
+    int? NeverFlyDigits = null)
 {
     /// <summary>Nothing consolidated, nothing barred from flying.</summary>
     public static readonly CargoRules None = new([], [], null);
@@ -38,7 +40,8 @@ public sealed record CargoRules(
 /// <remarks>
 /// Gross weight is the net weight times the rules' packing factor. An item without a net weight takes the median net weight
 /// of its product group's items that have one. The volume is the gross weight over the density of its kind: consolidated
-/// goods are heavy and small, long goods crated by their bounding box, the rest light and bulky.
+/// goods are heavy and small, long goods crated by their bounding box, the rest light and bulky. A 0 in a description
+/// typed for an O is read as one when the word is looked for.
 /// </remarks>
 public static class Cargo
 {
@@ -51,9 +54,10 @@ public static class Cargo
     public static IQueryable<ItemCargo> Of(IQueryable<ItemGoods> items, CargoRules rules)
     {
         string[] lines = [.. rules.ConsolidatedLines];
-        bool anyNeverFly = rules.NeverFlyGroups.Count > 0 && !string.IsNullOrEmpty(rules.NeverFlyWord);
+        bool byWord = !string.IsNullOrEmpty(rules.NeverFlyWord), byGroup = byWord && rules.NeverFlyGroups.Count > 0, byNumber = byWord && rules.NeverFlyDigits > 0;
+        string number = $"^[0-9]{{{rules.NeverFlyDigits ?? 0}}}$";
         string groups = "^(" + string.Join("|", rules.NeverFlyGroups.Select(Regex.Escape)) + ")";
-        string word = (rules.NeverFlyWord ?? "").ToUpperInvariant();
+        string word = (rules.NeverFlyWord ?? "").ToUpperInvariant().Replace("0", "O");
         double factor = rules.GrossFactor, neverFly = rules.NeverFlyDensity, consolidated = rules.ConsolidatedDensity, other = rules.OtherDensity;
 
         var medians =
@@ -69,7 +73,8 @@ public static class Cargo
             let own = i.NETWEIGHT_KG > 0
             let net = own ? i.NETWEIGHT_KG!.Value : m == null ? 0 : m.Net ?? 0
             let sea = lines.Contains(i.CXPPLC)
-            let grounded = anyNeverFly && sea && i.PGC != null && Regex.IsMatch(i.PGC!, groups) && i.IDESC != null && i.IDESC!.ToUpper().Contains(word)
+            let named = sea && i.IDESC != null && i.IDESC!.ToUpper().Replace("0", "O").Contains(word)
+            let grounded = named && ((byGroup && i.PGC != null && Regex.IsMatch(i.PGC!, groups)) || (byNumber && Regex.IsMatch(i.ITEMNUM, number)))
             let density = grounded ? neverFly : sea ? consolidated : other
             let gross = net * factor
             select new ItemCargo(

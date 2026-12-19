@@ -209,6 +209,23 @@ public sealed class LotSizingTests
     }
 
     [Fact]
+    public void An_item_number_of_so_many_digits_never_flies_by_the_word_alone_also_typed_with_a_zero()
+    {
+        CargoRules rules = new(["HEAVY"], ["A1"], "Rod", NeverFlyDigits: 8);
+        (string Item, string Group, string Text, bool Grounded)[] cases =
+        [
+            ("94800000", "806", "COPROD BIT TUBE", true), ("94800001", "806", "TAPERED R0D", true), ("94800002", "806", "BUTTON BIT", false),
+            ("9480000000", "806", "COPROD TUBE", false), ("9480000A", "806", "ROD", false), ("5697000000", "A12", "EX.ROD 4M", true),
+        ];
+        IQueryable<ItemCargo> query = Cargo.Of(cases.Select(c => new ItemGoods(c.Item, "HEAVY", c.Group, c.Text, 18, 1)).Append(new("94800003", "LIGHT", "806", "ROD", 18, 1)).AsPolarsQueryable(), rules);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Dictionary<string, bool> grounded = query.ToList().ToDictionary(c => c.ITEMNUM, c => c.SeaOnly);
+        Assert.All(cases, c => Assert.Equal((c.Item, c.Grounded), (c.Item, grounded[c.Item])));
+        Assert.False(grounded["94800003"]); // not of a consolidated line
+        Assert.All(Cargo.Of(cases.Select(c => new ItemGoods(c.Item, "HEAVY", "806", c.Text, 18, 1)).AsPolarsQueryable(), rules with { NeverFlyDigits = null }).ToList(), c => Assert.False(c.SeaOnly));
+    }
+
+    [Fact]
     public void Without_rules_nothing_is_consolidated_nor_barred_from_flying()
     {
         IQueryable<ItemGoods> goods = new ItemGoods[] { new("bar", "HEAVY", "A13", "LONG BAR", 40, 50_000) }.AsPolarsQueryable();

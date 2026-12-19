@@ -29,6 +29,9 @@ public sealed class QmsConfigTests
         Assert.Equal(["LINE_A", "LINE_B"], cargo.ConsolidatedLines);
         Assert.Equal(["00", "01"], cargo.NeverFlyGroups);
         Assert.Equal("WORD", cargo.NeverFlyWord);
+        Assert.Equal(6, cargo.NeverFlyDigits);
+        Assert.Null(QmsConfig.Parse("").CargoRules.NeverFlyDigits);
+        Assert.Contains("never_fly_digits", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[cargo]\nnever_fly_digits = 0\n")).Message);
         Assert.Equal((1.15, 1_400.0, 2_000.0, 250.0), (cargo.GrossFactor, cargo.NeverFlyDensity, cargo.ConsolidatedDensity, cargo.OtherDensity));
         Assert.Equal(200, cargo.MaxAirKg);
         Assert.Same(cargo.ConsolidatedLines.GetType(), config.ConsolidationSettings().Cargo!.ConsolidatedLines.GetType());
