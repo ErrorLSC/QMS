@@ -189,4 +189,40 @@ public sealed class ConsolidationTests
         Assert.Equal(3.0 / 18, with.Fill, 6);
         Assert.Empty(Loading.Sailings([first], _ => null, lane, AsOf));
     }
+
+    private static QMS.Core.Decisions.LoadingAgreement Agreed(string line, int? week) => new("PO", line, week is int w ? Monday.AddDays(7 * w) : null, "planner", DateTime.UnixEpoch);
+
+    [Fact]
+    public void What_is_settled_with_the_vendor_is_kept_and_the_rest_planned_around_it()
+    {
+        // Left alone, line 1 waits for the big one of week 2, and the overdue one is not counted on.
+        OpenCargo[] open = [Open("1", 1_000, 0), Open("big", 6_000, 2), Open("stuck", 1_000, 0, late: 32)];
+        List<string> Loads(params QMS.Core.Decisions.LoadingAgreement[] agreed) =>
+            [.. Consolidation.Plan([], open, Lanes, AsOf, new ConsolidationSettings(Horizon: 4, Agreed: agreed)).Open.OrderBy(o => o.POLINE, StringComparer.Ordinal).Select(Show)];
+        Assert.Equal(["1 Wait 2", "big NotReady 2", "stuck Stuck "], Loads());
+        Assert.Equal(["1 Load 0", "big NotReady 2", "stuck Load 0"], Loads(Agreed("1", 0), Agreed("stuck", 0)));
+        Assert.Equal(["1 Held ", "big Wait 6", "stuck Stuck "], Loads(Agreed("1", null), Agreed("big", 6))); // past the weeks planned
+        Assert.Equal(["1 Wait 2", "big NotReady 2", "stuck Stuck "], Loads(Agreed("1", -1), Agreed("stuck", -1))); // its week has passed
+    }
+
+    [Fact]
+    public void The_cargo_to_order_is_what_planners_decided_and_is_planned_again_at_that()
+    {
+        static LoadLine New(string item, int due, double quantity, int planned) =>
+            new($"new|{item}|1|{due}", "v", null, null, item, "1", quantity, quantity * 100, quantity * 50, quantity * 20_000, Monday, 0, due, planned, "Due");
+        LoadLine[] cargo = [New("a", 0, 10, 0), New("a", 3, 20, 0), New("b", 0, 5, 0), New("c", 2, 5, 2)];
+        string[] As(long a, long b) => [.. Loading.Decided(cargo, new Dictionary<(string, string, string), long> { [("a", "1", "v")] = a, [("b", "1", "v")] = b, [("c", "1", "v")] = 99 })
+            .Select(l => $"{l.ITEMNUM}{l.InTime} {l.Quantity} {l.Kg}")];
+        Assert.Equal(["a0 10 1000", "a3 2 200", "b0 5 500", "c2 5 500"], As(12, 5)); // the early cut first; c is not ordered yet
+        Assert.Equal(["a0 14 1400", "a3 20 2000", "c2 5 500"], As(34, 0));
+
+        // Half a ton of a brought early for the box: with b's box gone it waits, unless the planner keeps it.
+        LaneRow lane = new("v", 12_000, 40_000, 100_000, 18_000, 28_000, 35_000, AsOf, 300, 0.05, 52, 2, 5);
+        LoadLine[] split = [New("a", 3, 5, 0), New("c", 3, 30, 3)];
+        Dictionary<string, int> found = Loading.Replan(split, l => l.Planned, _ => false, lane), kept = Loading.Replan(split, l => l.Planned, l => l.ITEMNUM == "a", lane);
+        Assert.Single(found.Values.Distinct()); // one shipment
+        Assert.Equal(0, kept["new|a|1|3"]);
+        Assert.DoesNotContain("new|a|1|3", Loading.Replan(split, l => l.ITEMNUM == "a" ? null : l.Planned, _ => false, lane).Keys);
+        Assert.Throws<InvalidOperationException>(() => Loading.Replan(split, l => l.Planned, _ => false, lane with { Sailings = null }));
+    }
 }

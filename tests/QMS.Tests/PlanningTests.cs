@@ -191,6 +191,21 @@ public sealed class LakeMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Sea_charges_kept_before_have_no_rules()
+    {
+        PlanLake lake = new(_root);
+        DateOnly day = new(2025, 7, 18);
+        using (DataFrame rows = DataFrame.From<QMS.Core.Fcl.LaneRow>([new("v", 1, 2, 3, 18_000, 28_000, 4, day)]))
+        using (DataFrame before = rows.Drop("StoragePerM3Week", "CapitalPerYear", "MaxEarlyWeeks", "MaxWait", "Sailings"))
+            lake.Write(QMS.Core.Fcl.Loading.Lanes, before, day);
+
+        Assert.Equal([QMS.Core.Fcl.Loading.Lanes], LakeMigration.Run(lake).Select(m => m.Table));
+        using DataFrame kept = lake.ReadDay(QMS.Core.Fcl.Loading.Lanes, day, PlanLake.Main);
+        Assert.Equal(new("v", 1, 2, 3, 18_000, 28_000, 4, day), Assert.Single(kept.AsQueryable<QMS.Core.Fcl.LaneRow>().ToList()));
+        Assert.Empty(LakeMigration.Run(lake));
+    }
+
+    [Fact]
     public void An_earlier_lake_gets_the_inventory_plan_and_loses_the_eta_week_in_place()
     {
         DateOnly july11 = new(2025, 7, 11), july18 = new(2025, 7, 18);

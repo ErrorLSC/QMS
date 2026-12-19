@@ -26,6 +26,10 @@ internal static class Stores
     public static IReadOnlyList<QMS.Core.Route.RoutePriority> Planners(QmsConfig config) =>
         config.OverridesPath is string path ? new QMS.Core.Route.RoutePriorities(path).All() : [];
 
+    /// <summary>The loadings settled with the vendors, where the settings name the planners' file; none else.</summary>
+    public static IReadOnlyList<QMS.Core.Decisions.LoadingAgreement> Agreed(QmsConfig config) =>
+        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Decisions.LoadingAgreements(path).Now() : [];
+
     /// <summary>The items planning leaves out, where the settings name the planners' file; none else.</summary>
     public static IReadOnlyList<QMS.Core.Decisions.InactiveItem> Inactive(QmsConfig config) =>
         config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Decisions.InactiveItems(path).Now() : [];

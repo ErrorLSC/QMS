@@ -26,7 +26,7 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake)];
 
     /// <summary>
     /// CONSOLIDATION_ORDERS with OrderWeek, last: a line was ordered the week it shipped then, the vendor's days to have it
@@ -48,6 +48,18 @@ public static class LakeMigration
         if (!lake.Has(Consolidation.OpenName) || Columns(lake, Consolidation.OpenName).Contains(litres)) yield break;
         Iceberg.AddColumns(lake.Location(Consolidation.OpenName), [new(litres, DataType.Float64), new(inTime, DataType.Int64)]);
         yield return new(Consolidation.OpenName, $"added {litres} and {inTime} (empty for the days kept before)");
+    }
+
+    /// <summary>CONSOLIDATION_LANES with the rules its sailings were planned by, last; the days kept before have none.</summary>
+    private static IEnumerable<LakeMigrated> LaneRules(PlanLake lake)
+    {
+        if (!lake.Has(Loading.Lanes) || Columns(lake, Loading.Lanes).Contains(nameof(LaneRow.Sailings))) yield break;
+        Iceberg.AddColumns(lake.Location(Loading.Lanes),
+        [
+            new(nameof(LaneRow.StoragePerM3Week), DataType.Float64), new(nameof(LaneRow.CapitalPerYear), DataType.Float64), new(nameof(LaneRow.MaxEarlyWeeks), DataType.Int64),
+            new(nameof(LaneRow.MaxWait), DataType.Int64), new(nameof(LaneRow.Sailings), DataType.Int64),
+        ]);
+        yield return new(Loading.Lanes, "added the holding, the weeks goods may wait and the sailings (empty for the days kept before)");
     }
 
     /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>

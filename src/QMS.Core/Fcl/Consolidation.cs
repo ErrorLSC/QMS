@@ -30,7 +30,8 @@ public sealed record OpenCargo(
 /// <summary>
 /// A row of CONSOLIDATION_OPEN_PO: an <see cref="OpenCargo"/> and the week it is best loaded: <see cref="Consolidation.Load"/>
 /// now, <see cref="Consolidation.Wait"/> for a later week though ready, <see cref="Consolidation.NotReady"/> until then, or
-/// <see cref="Consolidation.Stuck"/>: overdue so long that it is not counted on, to ask the vendor about. The week's boxes,
+/// <see cref="Consolidation.Stuck"/>: overdue so long that it is not counted on, to ask the vendor about; or
+/// <see cref="Consolidation.Held"/>, as settled with the vendor (<see cref="Decisions.LoadingAgreement"/>). The week's boxes,
 /// kilograms and freight are its vendor's, as in <see cref="ConsolidationLine"/>.
 /// </summary>
 /// <param name="InTimeWeek">The last week it can sail and meet the first demand pegged to it, the as-of's 0 (negative: past); null where none waits for it.</param>
@@ -58,11 +59,13 @@ public sealed record ConsolidationLine(
 /// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the box price (else what 7.5 t cost by LCL), the domestic charge,
 /// the weeks looked ahead, holding, the consolidated items' safety stock as a share of ITEM_SAFETY's, the weeks ready goods
 /// may wait at the vendor for a box (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
-/// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35).
+/// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35), and the
+/// loadings settled with the vendors (<paramref name="Agreed"/>), which the rest is planned around.
 /// </summary>
 public sealed record ConsolidationSettings(
     string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
-    CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35);
+    CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
+    IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -96,7 +99,7 @@ public static class Consolidation
 
     /// <summary>CONSOLIDATION_OPEN_PO, the open PO lines of the sailings, and what is to be done with each.</summary>
     public const string OpenName = "CONSOLIDATION_OPEN_PO";
-    public const string Load = "Load", Wait = "Wait", NotReady = "NotReady", Stuck = "Stuck";
+    public const string Load = "Load", Wait = "Wait", NotReady = "NotReady", Stuck = "Stuck", Held = "Held";
 
     /// <summary>The lines MRP would order of each item over the <paramref name="horizon"/>: the week each is due and its quantity.</summary>
     public static List<(int Due, long Quantity)> Projected(SeaPlanItem p, int horizon, MrpParams? mrp = null) =>
@@ -150,7 +153,13 @@ public static class Consolidation
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
         // The last line due is ready some weeks after the horizon.
         int sailings = settings.Horizon + (items.Count == 0 ? 0 : items.Max(p => p.ReadyWeeks));
-        bool IsStuck(OpenCargo o) => asOf.DayNumber - o.Ready.DayNumber > settings.StuckDays;
+        // Settled with the vendor: the week it sails, or held. One whose week has passed with the line here counts no more.
+        Dictionary<(string, string), DateOnly?> agreed = (settings.Agreed ?? []).Where(a => a.ShipWeekStart is not DateOnly w || w >= monday).ToDictionary(a => (a.PONUM, a.POLINE), a => a.ShipWeekStart);
+        int? Settled(OpenCargo o) => agreed.GetValueOrDefault((o.PONUM, o.POLINE)) is DateOnly w ? WeekOf(w, asOf) : null;
+        bool IsHeld(OpenCargo o) => agreed.TryGetValue((o.PONUM, o.POLINE), out DateOnly? w) && w == null;
+        sailings = Math.Max(sailings, open.Max(Settled) + 1 ?? 0);
+        bool IsStuck(OpenCargo o) => Settled(o) == null && !IsHeld(o) && asOf.DayNumber - o.Ready.DayNumber > settings.StuckDays;
+        bool IsFar(OpenCargo o) => Settled(o) == null && !IsHeld(o) && !IsStuck(o) && WeekOf(o.Ready, asOf) >= sailings;
         // Not past the last sailing that brings it in time; without days at sea, nobody knows which that is: when it is ready.
         int? InTime(OpenCargo o) => o.NeededBy is not DateOnly need ? null
             : o.SeaDays is double days ? WeekOf(need.AddDays(-(int)Math.Ceiling(days)), asOf) : Math.Max(WeekOf(o.Ready, asOf), 0);
@@ -161,13 +170,14 @@ public static class Consolidation
         foreach (string vendor in news.Select(g => g.Key).Union(open.Select(o => o.VendorCode)))
         {
             var lines = news[vendor].ToList();
-            List<OpenCargo> ordered = [.. open.Where(o => o.VendorCode == vendor && !IsStuck(o) && WeekOf(o.Ready, asOf) < sailings)];
+            List<OpenCargo> ordered = [.. open.Where(o => o.VendorCode == vendor && !IsHeld(o) && !IsStuck(o) && !IsFar(o))];
             List<CargoLine> cargo =
             [
                 .. lines.Select((l, i) => new CargoLine(
                     $"{i}", l.Quantity * l.Item.GrossKg, l.Quantity * l.Item.Litres, l.Quantity * l.Item.Value, l.Due + l.ReadyWeeks, l.ReadyWeeks)),
                 .. ordered.Select(o =>
                 {
+                    if (Settled(o) is int week) return new CargoLine($"{o.PONUM}|{o.POLINE}", o.Kg, o.Litres, o.Value, week, week, Ordered: true);
                     int ready = Math.Max(WeekOf(o.Ready, asOf), 0);
                     int inTime = InTime(o) ?? int.MaxValue;
                     return new CargoLine($"{o.PONUM}|{o.POLINE}", o.Kg, o.Litres, o.Value, Math.Max(Math.Min(ready + settings.MaxWait, inTime), ready), ready, Ordered: true);
@@ -186,12 +196,13 @@ public static class Consolidation
             }
             for (int i = 0; i < ordered.Count; i++)
             {
-                int ready = cargo[lines.Count + i].EarliestWeek, ship = plan?.LineWeeks[lines.Count + i] ?? ready;
+                int ready = Math.Max(WeekOf(ordered[i].Ready, asOf), 0), ship = plan?.LineWeeks[lines.Count + i] ?? cargo[lines.Count + i].EarliestWeek;
                 loads.Add(Row(ordered[i], ship == 0 ? Load : ship > ready ? Wait : NotReady, ship, Sailing(ship)));
             }
         }
         loads.AddRange(open.Where(IsStuck).Select(o => Row(o, Stuck, null, null)));
-        loads.AddRange(open.Where(o => !IsStuck(o) && WeekOf(o.Ready, asOf) >= sailings).Select(o => Row(o, NotReady, null, null)));
+        loads.AddRange(open.Where(IsHeld).Select(o => Row(o, Held, null, null)));
+        loads.AddRange(open.Where(IsFar).Select(o => Row(o, NotReady, null, null)));
         return new(
             [.. rows.OrderBy(r => r.VendorCode).ThenBy(r => r.OrderWeek).ThenBy(r => r.Warehouse).ThenBy(r => r.ITEMNUM).ThenBy(r => r.DueWeek)],
             [.. loads.OrderBy(r => r.VendorCode).ThenBy(r => r.ShipWeek ?? long.MaxValue).ThenBy(r => r.PONUM, StringComparer.Ordinal).ThenBy(r => r.POLINE, StringComparer.Ordinal)],
@@ -199,7 +210,9 @@ public static class Consolidation
                 .. from v in rows.Select(r => r.VendorCode).Union(loads.Select(l => l.VendorCode)).Order(StringComparer.Ordinal)
                    where lanes.ContainsKey(v)
                    let l = lanes[v]
-                   select new LaneRow(v, l.LclBase, l.LclPerTon, l.BoxPrice, l.BoxKg, l.BoxLitres, l.Domestic, asOf),
+                   select new LaneRow(
+                       v, l.LclBase, l.LclPerTon, l.BoxPrice, l.BoxKg, l.BoxLitres, l.Domestic, asOf,
+                       holding.StoragePerM3Week, holding.CapitalPerYear, holding.MaxEarlyWeeks, settings.MaxWait, sailings),
             ]);
 
         OpenCargoLine Row(OpenCargo o, string state, int? ship, ShipWeek? week) => new(

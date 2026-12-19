@@ -40,8 +40,10 @@ public sealed record OrderBook(DateOnly Day, long Version, DataFrame Frame, Held
 /// <summary>A flight the rule stops, as it stands, and who waits without it.</summary>
 public sealed record FlightCase(FlightRow Row, Waiting Waiting);
 
-/// <summary>A day's cargo for the sailings, the charges of its vendors, and the items' descriptions.</summary>
-public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, Lane> Lanes, IReadOnlyDictionary<string, string?> Names);
+/// <summary>A day's cargo for the sailings as planners decided it, the charges of its vendors, the items' descriptions, and what was settled of each line, by its id.</summary>
+/// <param name="DecidedItems">How many items to be ordered sail at another quantity than proposed, or not at all.</param>
+public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, LaneRow> Lanes, IReadOnlyDictionary<string, string?> Names,
+    IReadOnlyDictionary<string, LoadingAgreement> Agreed, int DecidedItems);
 
 /// <summary>What is wrong with an item, and why, in the planners' words.</summary>
 public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQty, IReadOnlyList<IssueCause> Causes);
@@ -56,7 +58,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -151,10 +153,33 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         using DataFrame? lanes = Published(Core.Fcl.Loading.Lanes, day), lines = Published(Consolidation.Name, day), open = Published(Consolidation.OpenName, day);
         if (lanes == null || lanes.IsEmpty) return null;
         List<LoadLine> cargo = Core.Fcl.Loading.Of(lines?.AsQueryable<ConsolidationLine>().ToList() ?? [], open?.AsQueryable<OpenCargoLine>().ToList() ?? [], day);
+        // Only what was decided on this version of the plan, as the buyers are told.
+        using DataFrame current = decisions.Decisions(day);
+        long? version = worklist.Version(day);
+        Dictionary<(string, string, string), long> decided = current.AsQueryable<LineDecision>().Where(d => d.TransportMode == "Vessel").ToList()
+            .Where(d => d.Snapshot == version).ToDictionary(d => (d.ITEMNUM, d.Warehouse, d.VendorCode), d => d.DecidedQty);
+        int changed = cargo.Where(l => l.PONUM == null && l.Planned == l.Ready).GroupBy(l => (l.ITEMNUM, l.Warehouse, l.VendorCode))
+            .Count(g => decided.TryGetValue(g.Key, out long quantity) && quantity != g.Sum(l => l.Quantity));
+        cargo = Core.Fcl.Loading.Decided(cargo, decided);
         string[] items = [.. cargo.Select(l => l.ITEMNUM).Distinct()];
         using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC");
-        return new(day, cargo, lanes.AsQueryable<LaneRow>().ToList().ToDictionary(l => l.VendorCode, l => l.ToLane()),
-            masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC));
+        return new(day, cargo, lanes.AsQueryable<LaneRow>().ToList().ToDictionary(l => l.VendorCode),
+            masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC),
+            loadings.Now().ToDictionary(a => $"{a.PONUM}|{a.POLINE}"), changed);
+    }
+
+    /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
+    public void Settle(DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week)
+    {
+        loadings.Settle(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!, week(l) is int w ? Core.Fcl.Loading.Monday(day, w) : (DateOnly?)null)), Environment.UserName);
+        Changed?.Invoke(day);
+    }
+
+    /// <summary>Leaves the PO lines to the plan again.</summary>
+    public void Release(DateOnly day, IEnumerable<LoadLine> lines)
+    {
+        loadings.Release(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!)), Environment.UserName);
+        Changed?.Invoke(day);
     }
 
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>

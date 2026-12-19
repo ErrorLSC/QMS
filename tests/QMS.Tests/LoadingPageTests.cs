@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
+using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
 using QMS.Core.Storage;
@@ -69,19 +70,59 @@ public sealed class LoadingPageTests : IDisposable
         Assert.Contains("A box is cheaper from 2.2 t", page.Markup);
 
         // Into the box of week 2: a shipment saved, but too late for what waits for it.
-        page.Find("select[aria-label='Week rod PO sails']").Change("2");
+        page.Find("select[aria-label='Week rod PO-1 sails']").Change("2");
         Assert.Equal(["Week of 07-28 1 box ¥135,000"], Sailings());
         Assert.Contains("−¥87,000 against the plan", page.Markup);
         Assert.Contains("too late for its demand", page.Markup);
 
         // The vendor has the overdue one after all.
-        page.FindAll("button").Single(b => b.TextContent == "Back to the plan").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Undo my moves").Click();
         page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0");
         Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 box ¥135,000"], Sailings());
         Assert.Contains("+¥40,000 against the plan", page.Markup);
         letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("- PO PO line 4: bit", letter);
         Assert.DoesNotContain("long ago", letter);
+    }
+
+    [Fact]
+    public void A_sailing_settled_is_kept_by_every_page_and_the_next_run_and_can_be_left_to_the_plan_again()
+    {
+        Publish();
+        IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>(), other = _page.Render<PlanLoading>();
+        page.WaitForElement(".sailing");
+        other.WaitForElement(".sailing");
+        AngleSharp.Dom.IElement Button(string text) => page.FindAll("button").Single(b => b.TextContent.StartsWith(text));
+        page.FindAll(".sailing")[1].Click();
+        page.Find("select[aria-label='Week bit PO-2 sails']").Change("1"); // planned for week 2
+        page.FindAll(".sailing")[1].Click();
+        Button("Settled with the vendor").Click();
+        page.WaitForAssertion(() => Assert.Contains("This sailing is settled", page.Markup));
+        other.WaitForAssertion(() => Assert.Equal(3, other.FindAll(".sailing").Count)); // it heard
+
+        LoadingAgreements settled = new(Path.Combine(_root, "overrides.db"));
+        LoadingAgreement agreed = Assert.Single(settled.Now());
+        Assert.Equal(("PO", "2", (DateOnly?)new DateOnly(2025, 7, 21)), (agreed.PONUM, agreed.POLINE, agreed.ShipWeekStart));
+        Button("Leave it to the plan again").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".sailing").Count));
+        Assert.Empty(settled.Now());
+    }
+
+    [Fact]
+    public void Planning_again_undoes_what_costs_more_but_not_what_the_planner_moved()
+    {
+        Publish();
+        IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
+        page.WaitForElement(".sailing");
+        void Again() => page.FindAll("button").Single(b => b.TextContent.StartsWith("Plan the sailings again")).Click();
+        Again();
+        page.WaitForAssertion(() => Assert.Contains("Nothing cheaper", page.Markup), TimeSpan.FromSeconds(20));
+        page.FindAll(".sailing")[1].Click();
+        page.Find("select[aria-label='Week bit PO-2 sails']").Change("0"); // a shipment the plan would save
+        page.FindAll(".sailing")[0].Click();
+        Again();
+        page.WaitForAssertion(() => Assert.Contains("Nothing cheaper", page.Markup), TimeSpan.FromSeconds(20));
+        Assert.Equal("0", page.Find("select[aria-label='Week bit PO-2 sails']").GetAttribute("value"));
     }
 
     [Fact]

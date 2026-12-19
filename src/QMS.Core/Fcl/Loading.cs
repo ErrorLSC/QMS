@@ -2,9 +2,14 @@ using QMS.Core.Demand;
 
 namespace QMS.Core.Fcl;
 
-/// <summary>A row of CONSOLIDATION_LANES: the sea charges a vendor's sailings were planned by (<see cref="Fcl.Lane"/>).</summary>
+/// <summary>
+/// A row of CONSOLIDATION_LANES: the sea charges a vendor's sailings were planned by (<see cref="Fcl.Lane"/>), and the rules:
+/// what holding costs (<see cref="Fcl.Holding"/>), the weeks ready goods may wait, and the weeks planned. The rules are null
+/// for the days kept before they were.
+/// </summary>
 public sealed record LaneRow(
-    string VendorCode, double LclBase, double LclPerTon, double BoxPrice, long BoxKg, long BoxLitres, double Domestic, DateOnly CalcDate)
+    string VendorCode, double LclBase, double LclPerTon, double BoxPrice, long BoxKg, long BoxLitres, double Domestic, DateOnly CalcDate,
+    double? StoragePerM3Week = null, double? CapitalPerYear = null, long? MaxEarlyWeeks = null, long? MaxWait = null, long? Sailings = null)
 {
     public Lane ToLane() => new(LclBase, LclPerTon, BoxPrice, BoxKg, BoxLitres, Domestic);
 }
@@ -18,7 +23,7 @@ public sealed record LaneRow(
 /// <param name="Planned">The week the plan has it sail; null where it counts on none (overdue too long, or ready past the plan).</param>
 /// <param name="State">Of a PO line, as in <see cref="OpenCargoLine"/>; of a new one, as in <see cref="ConsolidationLine"/>.</param>
 public sealed record LoadLine(
-    string Id, string VendorCode, string? PONUM, string? POLINE, string ITEMNUM, string Warehouse, double Quantity, double Kg, double Litres, DateOnly ReadyDate,
+    string Id, string VendorCode, string? PONUM, string? POLINE, string ITEMNUM, string Warehouse, double Quantity, double Kg, double Litres, double Value, DateOnly ReadyDate,
     int Ready, int? InTime, int? Planned, string State);
 
 /// <summary>What sails in a week, and what it costs.</summary>
@@ -44,16 +49,71 @@ public static class Loading
     public static List<LoadLine> Of(IEnumerable<ConsolidationLine> lines, IEnumerable<OpenCargoLine> open, DateOnly asOf) =>
     [
         .. open.Select(o => new LoadLine(
-            $"{o.PONUM}|{o.POLINE}", o.VendorCode, o.PONUM, o.POLINE, o.ITEMNUM, o.Warehouse, o.Quantity, o.Kg, o.Litres ?? 0, o.ReadyDate,
+            $"{o.PONUM}|{o.POLINE}", o.VendorCode, o.PONUM, o.POLINE, o.ITEMNUM, o.Warehouse, o.Quantity, o.Kg, o.Litres ?? 0, o.Value, o.ReadyDate,
             Math.Max(Consolidation.WeekOf(o.ReadyDate, asOf), 0), (int?)o.InTimeWeek, (int?)o.ShipWeek, o.State)),
         .. lines.Select(l =>
         {
             int ready = (int)(l.ShipWeek - l.OrderWeek);
             return new LoadLine(
-                $"new|{l.ITEMNUM}|{l.Warehouse}|{l.DueWeek}", l.VendorCode, null, null, l.ITEMNUM, l.Warehouse, l.OrderQty, l.Kg, l.Litres,
+                $"new|{l.ITEMNUM}|{l.Warehouse}|{l.DueWeek}", l.VendorCode, null, null, l.ITEMNUM, l.Warehouse, l.OrderQty, l.Kg, l.Litres, l.Value,
                 Monday(asOf, ready), ready, (int)l.DueWeek + ready, (int)l.ShipWeek, l.Plan);
         }),
     ];
+
+    /// <summary>
+    /// The cargo with what planners decided of the lines to be ordered now: each item's quantity decided, taken from its
+    /// lines in the order they are due and the rest put on the first; a line left with none is not cargo.
+    /// </summary>
+    public static List<LoadLine> Decided(IReadOnlyList<LoadLine> lines, IReadOnlyDictionary<(string Item, string Warehouse, string Vendor), long> decided)
+    {
+        Dictionary<string, double> quantities = [];
+        foreach (var item in lines.Where(l => l.PONUM == null && l.Planned == l.Ready).GroupBy(l => (l.ITEMNUM, l.Warehouse, l.VendorCode)))
+        {
+            if (!decided.TryGetValue(item.Key, out long quantity)) continue;
+            List<LoadLine> due = [.. item.OrderBy(l => l.InTime)];
+            double left = quantity; // a sequence: each line takes of what those before it left
+            foreach (LoadLine l in due) left -= quantities[l.Id] = Math.Min(l.Quantity, left);
+            quantities[due[0].Id] += left;
+        }
+        return
+        [
+            .. from l in lines
+               let q = quantities.GetValueOrDefault(l.Id, l.Quantity)
+               where q > 0
+               let share = q / l.Quantity
+               select share == 1 ? l : l with { Quantity = q, Kg = l.Kg * share, Litres = l.Litres * share, Value = l.Value * share },
+        ];
+    }
+
+    /// <summary>
+    /// Plans a vendor's sailings again for the cargo as it is now, as the consolidation plans them: the lines
+    /// <paramref name="keep"/> names stay in their week, those in no sailing stay out, the rest sail where freight and
+    /// holding are least.
+    /// </summary>
+    /// <param name="week">The week each line sails now; null: in none.</param>
+    /// <returns>The week of each line that sails, by its id; those they are in already where no plan found is cheaper.</returns>
+    public static Dictionary<string, int> Replan(IReadOnlyList<LoadLine> lines, Func<LoadLine, int?> week, Func<LoadLine, bool> keep, LaneRow lane)
+    {
+        if (lane is not { StoragePerM3Week: double storage, CapitalPerYear: double capital, MaxEarlyWeeks: long early, MaxWait: long wait, Sailings: long planned })
+            throw new InvalidOperationException("The plan was kept without the rules its sailings were planned by: run it again.");
+        List<LoadLine> sailing = [.. lines.Where(l => week(l) != null)];
+        if (sailing.Count == 0) return [];
+        int[] now = [.. sailing.Select(l => week(l)!.Value)];
+        int horizon = Math.Max((int)planned, now.Max() + 1);
+        List<CargoLine> cargo =
+        [
+            .. sailing.Select((l, i) =>
+            {
+                if (keep(l)) return new CargoLine(l.Id, l.Kg, l.Litres, l.Value, now[i], now[i], Ordered: true);
+                int last = l.PONUM == null ? l.InTime ?? l.Ready : Math.Max(Math.Min(l.Ready + (int)wait, l.InTime ?? int.MaxValue), l.Ready);
+                return new CargoLine(l.Id, l.Kg, l.Litres, l.Value, last, l.Ready, Ordered: l.PONUM != null);
+            }),
+        ];
+        Holding holding = new(storage, capital, (int)early);
+        LotPlan found = LotSizing.SolveByDue(cargo, horizon, lane.ToLane(), holding, seconds: 10), asIs = LotSizing.Plan(cargo, now, horizon, lane.ToLane(), holding, false);
+        int[] weeks = found.Cost < asIs.Cost ? found.LineWeeks : now;
+        return sailing.Select((l, i) => (l.Id, Week: weeks[i])).ToDictionary(x => x.Id, x => x.Week);
+    }
 
     /// <summary>The sailings of a lane's <paramref name="lines"/>, each in the week <paramref name="week"/> says (null: in none).</summary>
     public static List<Sailing> Sailings(IEnumerable<LoadLine> lines, Func<LoadLine, int?> week, Lane lane, DateOnly asOf) =>

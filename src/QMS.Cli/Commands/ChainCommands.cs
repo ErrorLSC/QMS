@@ -92,7 +92,7 @@ internal static class ChainCommands
             DateOnly day = parsed.GetValue(asOf);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             ConsolidationSettings settings = file.ConsolidationSettings(
-                parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety));
+                parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file) };
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
@@ -182,7 +182,7 @@ internal static class ChainCommands
     internal static List<Step> Chain(QmsConfig file)
     {
         List<Step> chain = [.. Steps];
-        if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings()));
+        if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings() with { Agreed = Stores.Agreed(file) }));
         return chain;
     }
 
