@@ -43,6 +43,9 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         plan.Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
             .Select(l => l.OrderQty);
 
+    /// <summary>The reasons decisions gave, the retired too.</summary>
+    internal List<Reason> Reasons() => decisions.Reasons(retired: true);
+
     /// <summary>The version of <paramref name="day"/>'s published plan; null where it has none.</summary>
     public long? Version(DateOnly day) => lake.SnapshotOf(MrpTable.Name, PlanLake.Tag(day));
 

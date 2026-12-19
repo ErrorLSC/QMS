@@ -5,7 +5,7 @@ using QMS.Core.Scenarios;
 namespace QMS.Core.Decisions;
 
 /// <summary>
-/// The planners' SQLite file (overrides.db): their decisions (<see cref="DecisionStore"/>) and their what-if scenarios
+/// The planners' SQLite file (overrides.db): their decisions (<see cref="DecisionStore"/>), what of them was sent to the buyers (<see cref="BuyerOrders"/>) and their what-if scenarios
 /// (<see cref="ScenarioStore"/>). The schema grows by migrations numbered by <c>PRAGMA user_version</c>, one for the whole
 /// file; the file is in WAL mode and writers wait for each other.
 /// </summary>
@@ -14,7 +14,8 @@ public sealed class OverridesFile
     /// <summary>The schema, one migration a version: never edit one that has shipped, add the next.</summary>
     public static readonly IReadOnlyList<string> Migrations = [DecisionStore.Schema, ScenarioStore.Schema, DecisionStore.ReasonSchema, CauseLabels.Schema, QMS.Core.Route.RoutePriorities.Schema,
         Scenarios.ScenarioStore.PublishSchema, Scenarios.ChangeRequests.Schema,
-        Scenarios.ProductionOverrides.Schema, Scenarios.ProductionOverrides.PrioritySchema];
+        Scenarios.ProductionOverrides.Schema, Scenarios.ProductionOverrides.PrioritySchema,
+        BuyerOrders.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

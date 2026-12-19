@@ -1,0 +1,187 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Storage;
+
+namespace QMS.Core.Decisions;
+
+/// <summary>
+/// A line for the buyers: order <paramref name="Quantity"/> (<see cref="BuyerOrders.New"/>), make the order sent before
+/// <paramref name="Quantity"/> instead of <paramref name="SentQty"/> (<see cref="BuyerOrders.Change"/>), or cancel it
+/// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already.
+/// </summary>
+public sealed record BuyerLine(
+    string Action, string VendorCode, string TransportMode, string ITEMNUM, string? ITEMDESC, string Warehouse, long Quantity, long SentQty, long RecommendedQty,
+    long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate, string? Reason, string? Note, string DecidedBy, DateTime DecidedAt, DateOnly PlanDate, long DecisionId);
+
+/// <summary>The lines of a day's plan that are not for the buyers, or not any more, counted.</summary>
+/// <param name="Undecided">No decision yet.</param>
+/// <param name="Stale">Decided on an earlier version of the plan: to be decided again.</param>
+/// <param name="Rejected">Decided at 0, and never sent.</param>
+/// <param name="Gone">Sent to the buyers, and no longer in the plan as published since: theirs to look at, no decision can be made on them.</param>
+public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone);
+
+/// <summary>What the buyers were last told of a line: the quantity.</summary>
+public sealed record SentLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Quantity);
+
+/// <summary>An export done: its number and the lines in the file.</summary>
+public sealed record BuyerExport(long Id, List<BuyerLine> Lines);
+
+/// <summary>
+/// The orders the planners decided on, for the buyers to place: a day's published lines whose current decision was made on
+/// the plan as it is now, at the quantity decided. Each export is recorded in the planners' file with the quantities it
+/// told, so that the next has only what is new or changed since: a line sent twice would be ordered twice.
+/// </summary>
+/// <remarks>
+/// Undecided lines and stale decisions (<see cref="Worklist.Stale"/>) are held back and counted. A line sent and then
+/// decided stale keeps what was sent until it is decided again. Lines are told apart by plan day: whether an order of an
+/// earlier plan was placed is for the ERP's open PO lines to say, which the next plan counts.
+/// </remarks>
+public sealed class BuyerOrders(Worklist worklist, string path)
+{
+    /// <summary>The tenth migration: the exports, and the lines each told the buyers; both append-only.</summary>
+    public const string Schema = """
+        CREATE TABLE order_export (
+            id INTEGER PRIMARY KEY,
+            plan_date TEXT NOT NULL CHECK (plan_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            file TEXT NOT NULL CHECK (file <> ''),
+            exported_by TEXT NOT NULL CHECK (exported_by <> ''),
+            exported_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE order_export_line (
+            export_id INTEGER NOT NULL REFERENCES order_export (id),
+            decision_id INTEGER NOT NULL REFERENCES line_decision (id),
+            action TEXT NOT NULL CHECK (action IN ('new', 'change', 'cancel')),
+            quantity INTEGER NOT NULL CHECK (quantity >= 0 AND (quantity = 0) = (action = 'cancel')),
+            PRIMARY KEY (export_id, decision_id)
+        ) STRICT;
+        CREATE INDEX order_export_day ON order_export (plan_date, id);
+        CREATE TRIGGER order_export_no_update BEFORE UPDATE ON order_export BEGIN SELECT RAISE(ABORT, 'order_export is append-only'); END;
+        CREATE TRIGGER order_export_no_delete BEFORE DELETE ON order_export BEGIN SELECT RAISE(ABORT, 'order_export is append-only'); END;
+        CREATE TRIGGER order_export_line_no_update BEFORE UPDATE ON order_export_line BEGIN SELECT RAISE(ABORT, 'order_export_line is append-only'); END;
+        CREATE TRIGGER order_export_line_no_delete BEFORE DELETE ON order_export_line BEGIN SELECT RAISE(ABORT, 'order_export_line is append-only'); END;
+        """;
+
+    /// <summary>What the buyers are to do with a line.</summary>
+    public const string New = "new", Change = "change", Cancel = "cancel", Sent = "sent";
+
+    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
+
+    /// <summary>The columns of a worklist line the export reads.</summary>
+    public sealed record Line(
+        string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ITEMDESC, long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate,
+        long? DecisionId, long? RecommendedQty, long? DecidedQty, string? ReasonCode, string? Note, string? DecidedBy, DateTime? DecidedAt, bool Stale);
+
+    private readonly OverridesFile _file = new(path);
+
+    /// <summary>The lines the buyers are to act on, by vendor, mode and item; those they have already too with <paramref name="all"/>.</summary>
+    /// <param name="sent">What the buyers were last told of each line of the day.</param>
+    public static IQueryable<BuyerLine> Of(IQueryable<Line> lines, IQueryable<SentLine> sent, IQueryable<Reason> reasons, DateOnly day, bool all = false) =>
+        from l in lines
+        where l.DecidedQty != null && !l.Stale
+        join s in sent on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into told
+        from s in told.DefaultIfEmpty()
+        join r in reasons on l.ReasonCode equals r.Code into given
+        from r in given.DefaultIfEmpty()
+        let before = s == null ? 0 : s.Quantity
+        let quantity = l.DecidedQty!.Value
+        where quantity != before || (all && quantity > 0)
+        orderby l.VendorCode, l.TransportMode, l.ITEMNUM, l.Warehouse
+        select new BuyerLine(
+            quantity == before ? Sent : before == 0 ? New : quantity == 0 ? Cancel : Change, l.VendorCode, l.TransportMode, l.ITEMNUM, l.ITEMDESC, l.Warehouse,
+            quantity, before, l.RecommendedQty!.Value, l.MOQ, l.NeedDate, l.ArrivalDate, r == null ? null : r.Label, l.Note, l.DecidedBy!, l.DecidedAt!.Value, day,
+            l.DecisionId!.Value);
+
+    /// <summary>The lines for the buyers now (see <see cref="Of"/>), and those held back; null where the day is not published.</summary>
+    public (List<BuyerLine> Lines, HeldBack Held)? Open(DateOnly day, bool all = false)
+    {
+        if (worklist.Of(day) is not DataFrame rows) return null;
+        using (rows)
+        {
+            IQueryable<Line> lines = rows.AsQueryable<Line>();
+            List<SentLine> sent = LastSent(day);
+            List<Line> listed = lines.ToList();
+            HashSet<(string, string, string, string)> planned = [.. listed.Select(l => (l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))];
+            HashSet<(string, string, string, string)> told = [.. sent.Where(s => s.Quantity > 0).Select(s => (s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode))];
+            HeldBack held = new(
+                listed.LongCount(l => l.DecisionId == null), listed.LongCount(l => l.Stale),
+                listed.LongCount(l => l.DecidedQty == 0 && !l.Stale && !told.Contains((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))),
+                [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))]);
+            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), day, all).ToList(), held);
+        }
+    }
+
+    /// <summary>
+    /// Exports the lines for the buyers: <paramref name="write"/> makes the file <paramref name="file"/> of them, and the
+    /// export is recorded, both or neither. Nothing is written or recorded where no line is new, changed or cancelled.
+    /// Null where the day is not published.
+    /// </summary>
+    /// <param name="all">The lines the buyers have already too, marked <see cref="Sent"/>.</param>
+    /// <exception cref="IOException">The file is there already: an earlier export is not overwritten.</exception>
+    public (BuyerExport? Export, HeldBack Held)? Export(DateOnly day, string file, Action<DataFrame, string> write, string by, bool all = false)
+    {
+        string target = Path.GetFullPath(file);
+        using SqliteConnection connection = _file.Open();
+        // Immediate: another export at the same time waits, then finds these lines sent.
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        if (Open(day, all) is not var (lines, held)) return null;
+        if (lines.All(l => l.Action == Sent)) return (null, held);
+        if (File.Exists(target)) throw new IOException($"{target} is there already: an earlier export is not overwritten, give another name.");
+
+        long id;
+        using (SqliteCommand export = connection.CreateCommand())
+        {
+            export.Transaction = transaction;
+            export.CommandText = "INSERT INTO order_export (plan_date, file, exported_by, exported_at) VALUES ($day, $file, $by, $at) RETURNING id";
+            export.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+            export.Parameters.AddWithValue("$file", target);
+            export.Parameters.AddWithValue("$by", by);
+            export.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
+            id = (long)export.ExecuteScalar()!;
+        }
+        foreach (BuyerLine line in lines.Where(l => l.Action != Sent))
+        {
+            using SqliteCommand insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = "INSERT INTO order_export_line (export_id, decision_id, action, quantity) VALUES ($export, $decision, $action, $quantity)";
+            insert.Parameters.AddWithValue("$export", id);
+            insert.Parameters.AddWithValue("$decision", line.DecisionId);
+            insert.Parameters.AddWithValue("$action", line.Action);
+            insert.Parameters.AddWithValue("$quantity", line.Quantity);
+            insert.ExecuteNonQuery();
+        }
+        try
+        {
+            using (DataFrame rows = DataFrame.From<BuyerLine>(lines)) write(rows, target);
+            transaction.Commit();
+        }
+        catch
+        {
+            File.Delete(target); // a file the record does not know would be sent again
+            throw;
+        }
+        return (new(id, lines), held);
+    }
+
+    /// <summary>What the buyers were last told of each line of the day's plan, by whatever version of it.</summary>
+    private List<SentLine> LastSent(DateOnly day)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, quantity FROM (
+                SELECT d.ITEMNUM, d.Warehouse, d.VendorCode, d.TransportMode, l.quantity,
+                       row_number() OVER (PARTITION BY d.ITEMNUM, d.Warehouse, d.VendorCode, d.TransportMode ORDER BY l.export_id DESC) AS newest
+                FROM order_export_line l JOIN order_export e ON e.id = l.export_id JOIN line_decision d ON d.id = l.decision_id
+                WHERE e.plan_date = $day)
+            WHERE newest = 1 ORDER BY ITEMNUM, Warehouse, VendorCode, TransportMode
+            """;
+        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+        using SqliteDataReader r = command.ExecuteReader();
+        List<SentLine> found = [];
+        while (r.Read()) found.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4)));
+        return found;
+    }
+}

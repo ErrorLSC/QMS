@@ -52,8 +52,7 @@ internal static class RequestCommands
     private static Command Export()
     {
         Argument<FileInfo> to = new("file") { Description = "where to write: .csv, .json or .xlsx", HelpName = "requests.xlsx" };
-        Option<string?> format = new("--format") { Description = "csv, json or xlsx; else by the file's extension", HelpName = "format" };
-        format.AcceptOnlyFromAmong("csv", "json", "xlsx");
+        Option<string?> format = FrameFile.Format();
         Option<bool> all = new("--all") { Description = "every request, not only the pending" };
         Option<string?> state = StateOption();
         Option<FileInfo?> config = Cli.Config();
@@ -65,19 +64,11 @@ internal static class RequestCommands
         {
             ChangeRequests requests = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config))));
             FileInfo file = parsed.GetRequiredValue(to);
-            string kind = parsed.GetValue(format) ?? file.Extension.TrimStart('.').ToLowerInvariant();
             Cli.Title("qms request export", file.FullName);
+            if (FrameFile.Kind(file, parsed.GetValue(format)) is not string kind) return 1;
             List<ChangeRequest> chosen = requests.List(state: parsed.GetValue(state) ?? (parsed.GetValue(all) ? null : ChangeRequests.Pending));
             using DataFrame rows = ChangeRequests.Frame(chosen);
-            switch (kind)
-            {
-                case "csv": rows.WriteCsv(file.FullName); break;
-                case "json": rows.WriteJson(file.FullName); break;
-                case "xlsx": rows.WriteExcel(file.FullName, sheetName: "change requests", autofit: true, freezeHeader: true); break;
-                default:
-                    AnsiConsole.MarkupLine($"[red]✖[/] {Markup.Escape(file.Name)}: give --format csv, json or xlsx, or a file of one of those extensions.");
-                    return 1;
-            }
+            FrameFile.Write(rows, file.FullName, kind, "change requests");
             AnsiConsole.MarkupLine($"[green]✔[/] {chosen.Count} change requests written as {kind} to {Markup.Escape(file.FullName)}.");
             return 0;
         });
