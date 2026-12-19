@@ -82,16 +82,16 @@ public sealed class SafetyStockTests : IDisposable
     }
 
     [Fact]
-    public void By_default_the_formula_is_scaled_by_what_the_backtest_found_short()
+    public void The_formula_is_scaled_by_the_settings_and_not_by_default()
     {
         double[] weeks = [5, 1, 8, 2, 4, 6, 3, 5, 7, 2];
         DemandClass kind = new("a", "1", "Steady Demand", 0, 0, 1, null, null, "Active", AsOf);
         ItemSafety scaled = Assert.Single(SafetyStock.Of(
             Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { kind }.AsPolarsQueryable(),
-            new[] { new ItemCost("a", 100) }.AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(), AsOf));
+            new[] { new ItemCost("a", 100) }.AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(), AsOf, new() { Scale = 1.2 }));
 
         double formula = Normal.Quantile(Service(1, 100, 20)) * Deviation(weeks.Select(w => Math.Min(w, 7.55))) * Math.Sqrt(3);
-        Assert.Equal(1.2, new SafetyParams().Scale);
+        Assert.Equal(1, new SafetyParams().Scale);
         Assert.Equal(Round(Round(formula) * 1.2), scaled.DynamicSafetyStock);
     }
 
@@ -112,6 +112,24 @@ public sealed class SafetyStockTests : IDisposable
 
         Assert.Equal(Safety("Steady Demand", weeks, lead: 20).DynamicSafetyStock, Of(new() { Scale = 1 }).DynamicSafetyStock);
         Assert.NotEqual(Of(new() { Scale = 1 }).DynamicSafetyStock, Of(AsPython.Safety).DynamicSafetyStock);
+    }
+
+    [Fact]
+    public void By_default_intermittent_stock_counts_the_weeks_without_demand()
+    {
+        // Five demands almost alike in 20 weeks: their sizes hardly vary, whether a week has one does.
+        double[] weeks = [4, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0];
+        DemandClass kind = new("a", "1", "Intermittent Demand", 0, 0, 1, null, null, "Active", AsOf);
+        IQueryable<ItemSafety> query = SafetyStock.Of(
+            Weekly(weeks).AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { kind }.AsPolarsQueryable(),
+            new[] { new ItemCost("a", 100) }.AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        ItemSafety found = Assert.Single(query.ToList());
+
+        // The cap, 0.95 of the way through the 20 weeks, is 4 + 0.05 × (5 - 4).
+        double expected = Round(Normal.Quantile(Service(1, 100, 20)) * Deviation(weeks.Select(w => Math.Min(w, 4.05))) * Math.Sqrt(3));
+        Assert.Equal((expected, expected), (found.DynamicSafetyStock, found.FinalSafetyStock));
+        Assert.True(found.DynamicSafetyStock > 10 * Safety("Intermittent Demand", weeks, lead: 20).DynamicSafetyStock);
     }
 
     [Fact]

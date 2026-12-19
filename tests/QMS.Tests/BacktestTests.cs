@@ -39,6 +39,17 @@ public sealed class BacktestTests
     }
 
     [Fact]
+    public void An_item_without_a_lead_time_is_measured_over_a_week_and_its_stock_is_not_judged()
+    {
+        DemandLine[] lines = [.. Enumerable.Range(0, 20).SelectMany(ago => new[] { "none", "null", "a" }.Select(i => new DemandLine(i, "1", Monday.AddDays(-7 * ago), 5 + ago % 3)))];
+
+        List<BacktestRow> rows = Measure(lines, [], [new("null", "1", null, 0), new("a", "1", 7, 0)], [Steady("a"), Steady("none"), Steady("null")]);
+
+        Assert.Equal([("a", 1L, true), ("none", 1L, false), ("null", 1L, false)], rows.Select(r => (r.ITEMNUM, r.LeadWeeks, r.ServiceLevel != null)));
+        Assert.Equal(1, Backtest.Summary(rows.AsPolarsQueryable()).Single(s => s.Group == "All").Stocked);
+    }
+
+    [Fact]
     public void Every_history_is_measured_against_the_demand_by_the_day_wanted_and_what_was_on_order_at_the_cut_is_known()
     {
         // 5 a week up to the cut, a lead time of two weeks (Monday 30 June to Sunday 13 July).

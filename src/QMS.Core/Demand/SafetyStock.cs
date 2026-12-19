@@ -27,17 +27,27 @@ public sealed record SafetyParams
 
     /// <summary>
     /// The safety stock of the formula times this: what the backtest found the formula short of the service level aimed
-    /// at (`qms backtest ... --safety`). 1 is the formula as it was, and Python's.
+    /// at (`qms backtest ... --compare safety`). 1, the default, is the formula as it is, and Python's: with intermittent
+    /// demand by the deviation of its weeks, it covers as often as it aims to at the cuts of 2025. It is not fitted: over
+    /// all cuts 0.7 to 0.8 is enough, but what the cuts of 2024 ask for falls short at those of 2025. (1.2 was fitted to
+    /// intermittent demand's own formula.)
     /// </summary>
-    public double Scale { get; init; } = 1.2;
+    public double Scale { get; init; } = 1;
 
     /// <summary>
     /// Methods in place of the demand types' own, by type (a type's method is that type's formula, below): trended demand
     /// by steady demand's, the deviation of the weeks, which goes with its forecast, the weighted mean (see
     /// <see cref="ForecastParams.MethodsByType"/>), and covered as often with as little stock as any other in the backtest
-    /// (`qms backtest ... --compare trended`). Empty for each type's own, as Python.
+    /// (`qms backtest ... --compare trended`); intermittent demand by it too, as its own formula takes the deviation of
+    /// the demands' sizes and leaves out whether a week has demand at all. The deviation of the weeks, those without demand
+    /// among them, holds both, and covers as often with less stock (`--compare safety`). Empty for each type's own, as
+    /// Python.
     /// </summary>
-    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string> { ["Trended Demand"] = "Steady Demand" };
+    public IReadOnlyDictionary<string, string> MethodsByType { get; init; } = new Dictionary<string, string>
+    {
+        ["Trended Demand"] = "Steady Demand",
+        ["Intermittent Demand"] = "Steady Demand",
+    };
 
     public double MinServiceLevel { get; init; } = 0.85;
     public double MaxServiceLevel { get; init; } = 0.95;
@@ -69,14 +79,14 @@ public static class SafetyStock
     /// <list type="bullet">
     /// <item>Single, New, Dormant and Inactive items, and any other type: none, the stock set by hand.</item>
     /// <item>Steady and Seasonal: Z times the deviation of the weeks, times the square root of the lead time.</item>
-    /// <item>Trended: Z times the deviation of the weeks from their trend line, times the square root of the lead time.</item>
-    /// <item>Intermittent: Z times the deviation of the demands, times the square root of the lead time over Croston's
+    /// <item>Trended, by its own formula (by default Steady's, <see cref="SafetyParams.MethodsByType"/>): Z times the deviation of the weeks from their trend line, times the square root of the lead time.</item>
+    /// <item>Intermittent, by its own formula (by default Steady's): Z times the deviation of the demands, times the square root of the lead time over Croston's
     /// smoothed interval; with fewer than two demands, or demands all alike, the deviation of the weeks instead.</item>
     /// <item>Burst: 0.8 times the highest forecast over the lead time.</item>
     /// </list>
     /// <para>
-    /// DynamicSafetyStock is rounded to cents; FinalSafetyStock is the larger of it and the stock set by hand, for
-    /// intermittent demand of it unrounded.
+    /// DynamicSafetyStock is rounded to cents; FinalSafetyStock is the larger of it and the stock set by hand, by the
+    /// intermittent formula of it unrounded.
     /// </para>
     /// <para>
     /// The Python version differed in four things. For Steady and Seasonal demand it took the deviation of the

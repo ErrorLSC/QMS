@@ -92,7 +92,8 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
 /// An item at a cut: how it was classified, its forecast, the naive forecast and its actual demand over its lead time
 /// (wanted in those weeks), of it <paramref name="Known"/> what was on order at the cut already, and whether the forecast
 /// and the safety stock covered that demand. <paramref name="ServiceLevel"/> is null where no safety stock is computed
-/// (Single, New, Dormant, Inactive).
+/// (Single, New, Dormant, Inactive), and for an item without a lead time: with no route to take it is not ordered, and
+/// has no safety stock to judge (its demand is measured over one week).
 /// </summary>
 public sealed record BacktestRow(
     DateOnly Cut, string ITEMNUM, string Warehouse, string DemandType, string ActivityLevel, long LeadWeeks, double Forecast, double Naive,
@@ -100,6 +101,9 @@ public sealed record BacktestRow(
 
 /// <summary>An order line as the backtest sets it at a cut: in the history (<paramref name="Came"/> false) or in what came after, <paramref name="Step"/> weeks after the cut's.</summary>
 internal sealed record CutLine(string ITEMNUM, string Warehouse, int Step, double LQORD, bool Came, bool Known);
+
+/// <summary>The weeks an item is measured over at a cut; <paramref name="Known"/> is false where it has no lead time, and they are one.</summary>
+internal sealed record CutLead(string ITEMNUM, string Warehouse, int Weeks, bool Known);
 
 /// <summary>
 /// Measures the forecast and the safety stock against what happened: at each cut, the chain runs on the orders up to it
@@ -166,7 +170,7 @@ public static class Backtest
             let days = w == null ? 0 : w.WLEAD ?? 0
             let weeks = (int)Math.Max(Math.Ceiling(days / 7.0), 1)
             where week.AddDays(7 * weeks) <= lastWeek
-            select new LeadWindow(c.ITEMNUM, c.Warehouse, weeks);
+            select new CutLead(c.ITEMNUM, c.Warehouse, weeks, w != null && w.WLEAD != null);
 
         IQueryable<Succession> successors = WeeklyDemand.Successors(data.Lines, data.Replacements, cut);
         // The history up to the cut on the run's day (the naive forecast's weeks), what came after by the day wanted.
@@ -210,7 +214,7 @@ public static class Backtest
         IQueryable<ForecastWeek> forecastWeeks = learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings);
         bool consume = p.ConsumeForecast;
         if (consume) forecastWeeks = ForecastConsumption.Of(data.Came, data.Lines, data.Replacements, forecastWeeks, cut, forecastSettings).Weeks;
-        IQueryable<LeadDemand> forecast = Mrp.OverLead(forecastWeeks, leads);
+        IQueryable<LeadDemand> forecast = Mrp.OverLead(forecastWeeks, leads.Select(l => new LeadWindow(l.ITEMNUM, l.Warehouse, l.Weeks)));
         IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, warehouseItems, cut, p.Safety, p.Forecast);
 
         return
@@ -242,7 +246,7 @@ public static class Backtest
                 (m == null ? 0 : m.Recent) / naiveWeeks * w.Weeks,
                 actual,
                 m == null ? 0 : m.Known,
-                s == null ? null : s.RecommendedServiceLevel,
+                s == null || !w.Known ? null : s.RecommendedServiceLevel,
                 stock,
                 actual <= within + stock);
     }

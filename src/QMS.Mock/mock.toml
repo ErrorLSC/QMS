@@ -21,7 +21,7 @@ other_density = 250
 max_air_kg = 200
 
 [safety]
-scale = 1.2
+scale = 1.0
 
 [mrp]
 use_moq = true

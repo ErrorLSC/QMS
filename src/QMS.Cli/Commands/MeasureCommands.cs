@@ -179,14 +179,16 @@ internal static class MeasureCommands
         const string steady = "Steady Demand", intermittent = "Intermittent Demand", mean = DemandForecast.WeightedMean;
         ForecastParams own = new() { MethodsByType = new Dictionary<string, string>() };
         SafetyParams formula = new() { Scale = 1 }; // measured from the formula as it is, whatever the default scale
+        SafetyParams sizes = formula with { MethodsByType = new Dictionary<string, string> { ["Trended Demand"] = steady } }; // intermittent stock by its own formula
         SafetyParams python = formula with { MethodsByType = new Dictionary<string, string>() }; // each type its own formula
         (string Name, string Note, BacktestSettings Settings)[] mixes =
         [
             ("Own", "each type's own (as Python)", new() { Forecast = own, Safety = python }),
             ("#20", "all active types the weighted mean", new() { MethodsByType = new[] { steady, intermittent, "Seasonal Demand", "Trended Demand", "Burst Demand" }.ToDictionary(t => t, _ => mean), Forecast = own, Safety = python }),
-            ("S", "steady and trended the weighted mean (trended stock by steady's formula), the rest their own (intermittent: Croston); the default", new() { Safety = formula }),
-            ("S+TSB", "as S, intermittent TSB (beta 0.1)", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Safety = formula }),
-            ("S+TSB.2", "as S+TSB, beta 0.2", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Forecast = new() { TsbBeta = 0.2 }, Safety = formula }),
+            ("S", "steady and trended the weighted mean (trended stock by steady's formula), the rest their own (intermittent: Croston, stock by the demands' sizes); the default before W", new() { Safety = sizes }),
+            ("W", "as S, intermittent stock by steady's formula too, the deviation of the weeks; the default", new() { Safety = formula }),
+            ("W+TSB", "as W, intermittent TSB (beta 0.1)", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Safety = formula }),
+            ("W+TSB.2", "as W+TSB, beta 0.2", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Forecast = new() { TsbBeta = 0.2 }, Safety = formula }),
         ];
         DateOnly split = cuts[cuts.Length / 2];
         List<(string Name, DataFrame Rows, Dictionary<string, double> Scales, DataFrame Scaled, double One, DataFrame ScaledOnce)> runs = [];
@@ -197,7 +199,7 @@ internal static class MeasureCommands
                 DataFrame mixRows = Cli.Spin($"{name}: {note}…", () => Backtest.Run(data, cuts, dataEnd, settings));
                 Dictionary<string, double> scales = Backtest.ScalesByType(mixRows.AsQueryable<BacktestRow>().Where(r => r.Cut < split));
                 double one = Backtest.ScaleFor(mixRows.AsQueryable<BacktestRow>().Where(r => r.Cut < split)) ?? 1;
-                if (name == "S") Cli.Note($"S, one scale fitted on all {cuts.Length} cuts: ×{Backtest.ScaleFor(mixRows.AsQueryable<BacktestRow>()):0.00} (the default's)");
+                if (name == "W") Cli.Note($"W, one scale fitted on all {cuts.Length} cuts: ×{Backtest.ScaleFor(mixRows.AsQueryable<BacktestRow>()):0.00} (the default: ×{new SafetyParams().Scale:0.00})");
                 runs.Add((name, mixRows, scales, Backtest.ScaledByType(mixRows.AsQueryable<BacktestRow>(), scales).ToDataFrame(),
                     one, Backtest.Scaled(mixRows.AsQueryable<BacktestRow>(), one).ToDataFrame()));
             }
@@ -271,6 +273,7 @@ internal static class MeasureCommands
                 + "their mean service level. [bold]F+S[/]: forecast and stock against that demand: what the cover costs."))
             .Header("[bold cyan] Forecast and safety stock: what the backtest says [/]").Border(BoxBorder.Rounded));
 
+        Cli.Note("By the routes' lead times, an early cut judges few items: those whose deliveries had begun. Judge the scales with --lead iwi too.");
         Table scales = Cli.Table("Scales fitted on the early cuts", ["Mix", "One for all", .. types.Select(t => t.Replace(" Demand", ""))]);
         foreach (var run in runs) scales.AddRow([run.Name, $"×{run.One:0.00}", .. types.Select(t => run.Scales.TryGetValue(t, out double k) ? $"×{k:0.00}" : "-")]);
         AnsiConsole.Write(scales);

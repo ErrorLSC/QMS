@@ -166,7 +166,7 @@ public sealed class QmsConfigTests
 
         Assert.Equal((1.1, 0), (own.Scale, own.MethodsByType.Count));
         Assert.Equal(new Dictionary<string, string> { ["Burst Demand"] = "Intermittent Demand" }, burst.MethodsByType);
-        Assert.Equal(1.2, burst.Scale);
+        Assert.Equal(1, burst.Scale);
         Assert.Contains("\"Trend\"", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety.methods_by_type]\n\"Trend\" = \"Steady Demand\"\n")).Message);
         Assert.Contains("0 < min ≤ max < 1", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nmin_service_level = 0.97\n")).Message);
         Assert.Contains("scale", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nscale = 0\n")).Message);
