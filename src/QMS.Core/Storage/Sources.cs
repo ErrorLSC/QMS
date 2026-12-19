@@ -137,6 +137,9 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     public IQueryable<Stock> Stock() => Table("STKOH_IWI_AVAIL", "ITEMNUM", "Warehouse", "AVAIL", "IONOD").AsQueryable<Stock>();
 
+    /// <summary>What is on hand of each item and what of it is available, not allocated (STKOH_IWI_AVAIL).</summary>
+    public IQueryable<OnHand> OnHand() => Table("STKOH_IWI_AVAIL", "ITEMNUM", "Warehouse", "QTYOH", "AVAIL").AsQueryable<OnHand>();
+
     public IQueryable<Delivery> Deliveries() => Table("PO_DELIVERY_HISTORY_RAW").AsQueryable<Delivery>();
 
     public IQueryable<OpenLine> OpenLines() => Table("PO_INTRANSIT_RAW").AsQueryable<OpenLine>();

@@ -1,0 +1,205 @@
+using Polars.CSharp.Linq;
+using QMS.Core.Eta;
+
+namespace QMS.Core.Demand;
+
+/// <summary>
+/// A peg: <paramref name="Quantity"/> of a demand (<paramref name="DemandKind"/> <paramref name="DemandRef"/>, needed on
+/// <paramref name="NeedDate"/>) met by a supply (<paramref name="SupplyKind"/> <paramref name="SupplyRef"/>, there on
+/// <paramref name="AvailableDate"/>, from <paramref name="VendorCode"/> where bought), <paramref name="DaysLate"/> after it
+/// was needed (0 in time). A demand without supply has an empty supply (short); a supply without demand an empty demand
+/// (excess). Empty texts, not nulls, in the key.
+/// </summary>
+public sealed record Peg(
+    string ITEMNUM, string Warehouse, string DemandKind, string DemandRef, DateOnly? NeedDate, string SupplyKind, string SupplyRef, string VendorCode,
+    DateOnly? AvailableDate, double Quantity, long? DaysLate);
+
+/// <summary>An item's on hand stock (STKOH_IWI_AVAIL): QTYOH, and AVAIL, on hand less what is allocated to open orders.</summary>
+public sealed record OnHand(string ITEMNUM, string Warehouse, double? QTYOH, double? AVAIL);
+
+/// <summary>
+/// Pegging: which supply meets which demand, item by item. Demand takes supply earliest first: by the day it is needed,
+/// on one day the past-due allocation, then the order lines, then the forecast; safety stock last of all, a buffer.
+/// Supply comes in the order it is there: on hand, the open PO lines by their ETA, the planned orders by arrival.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The demand: the known order lines (<see cref="ForecastConsumption"/>), each needed when wanted; what is allocated
+/// (QTYOH - AVAIL) beyond them, one block an item needed at the as-of: the open orders wanted by then and not shipped,
+/// which the data cannot tell apart (no ship status) and among them the orders sales place to hold stock; the net
+/// forecast, each week needed from its Monday (its reference); the safety stock. The supply is on hand in full (QTYOH): the allocation
+/// is a demand, so nothing counts twice. A replaced item's stock and PO lines are its replacement's, as MRP plans them.
+/// </para>
+/// <para>
+/// A known order line met late or not at all is a plan exception (<see cref="PlanExceptions.OrderLate"/>), its causes the
+/// PO lines and planned orders that come late (<see cref="PlanExceptions.SupplyLate"/>, a planned order's chained to its
+/// item's Late exception) or the lack of any (<see cref="PlanExceptions.NoSupply"/>).
+/// </para>
+/// <para>
+/// The matching is columnar, intervals on one axis: each item's demand, in its order, lies end to end from 0, each its
+/// quantity long (a cumulative sum over the item), and so does its supply. The ends of both cut the axis into segments,
+/// each within one demand and one supply (a forward as-of join on its end, by item); a segment past the last supply is
+/// short, past the last demand excess. The segments of one demand and one supply summed are their peg.
+/// </para>
+/// </remarks>
+public static class Pegging
+{
+    public const string Name = "PEGGING";
+
+    public static readonly string[] Key = ["ITEMNUM", "Warehouse", "DemandKind", "DemandRef", "SupplyKind", "SupplyRef"];
+
+    /// <summary>The kinds of demand.</summary>
+    public const string Allocated = "allocated", Order = "order", Forecast = "forecast", Safety = "safety";
+
+    /// <summary>The kinds of supply.</summary>
+    public const string OnHandSupply = "on_hand", PoLine = "po_line", Planned = "planned";
+
+    /// <summary>A demand or a supply: <paramref name="Tier"/> 1 for safety stock, which comes after all else; then by day and rank.</summary>
+    private sealed record Element(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, int Tier, int Rank, double Quantity, string Vendor);
+
+    /// <summary>An element as an interval of its item's axis, ending at <paramref name="End"/>.</summary>
+    private sealed record Interval(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, string Vendor, double End);
+
+    private sealed record Point(string ITEMNUM, string Warehouse, double End);
+
+    private sealed record Segment(string ITEMNUM, string Warehouse, double Start, double End);
+
+    private sealed record Wanted(string ITEMNUM, string Warehouse, double Start, double End, string Kind, string Ref, DateOnly? Date);
+
+    private sealed record Matched(
+        string ITEMNUM, string Warehouse, double Quantity, string DemandKind, string DemandRef, DateOnly? NeedDate, string SupplyKind, string SupplyRef,
+        string VendorCode, DateOnly? AvailableDate);
+
+    private sealed record KnownLine(string ITEMNUM, string Warehouse, string LORD, string LLINE, DateOnly Requested, double Quantity);
+
+    /// <summary>The pegs of the plan as of <paramref name="asOf"/>; see <see cref="Pegging"/>.</summary>
+    /// <param name="lines">The demand history, which says where a replaced item's stock went.</param>
+    /// <param name="planned">SmartMRP's orders that are bought (not its unsourced lines).</param>
+    public static IQueryable<Peg> Of(
+        NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
+    {
+        IQueryable<Succession> successors = WeeklyDemand.Successors(lines, replacements, asOf);
+        DateOnly week = WeeklyDemand.MondayOf(asOf);
+
+        IQueryable<KnownLine> orders =
+            from c in net.Consumptions.Select(c => new KnownLine(c.ITEMNUM, c.Warehouse, c.LORD, c.LLINE, c.Requested, c.Quantity)).AsPolarsQueryable()
+            group c.Quantity by new { c.ITEMNUM, c.Warehouse, c.LORD, c.LLINE, c.Requested } into g
+            select new KnownLine(g.Key.ITEMNUM, g.Key.Warehouse, g.Key.LORD, g.Key.LLINE, g.Key.Requested, g.Sum());
+        var known =
+            from o in orders
+            group o.Quantity by new { o.ITEMNUM, o.Warehouse } into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Quantity = g.Sum() };
+
+        var held =
+            from s in stock
+            join r in successors on new { s.ITEMNUM, s.Warehouse } equals new { ITEMNUM = r.ITEMNUM_PARENT, r.Warehouse } into taken
+            from r in taken.DefaultIfEmpty()
+            group s by new { ITEMNUM = r == null ? s.ITEMNUM : r.Successor, s.Warehouse } into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, OnHand = g.Sum(s => s.QTYOH ?? 0), Allocated = g.Sum(s => (s.QTYOH ?? 0) - (s.AVAIL ?? 0)) };
+
+        IQueryable<Element> demand =
+            orders.Select(o => new Element(o.ITEMNUM, o.Warehouse, Order, o.LORD + "|" + o.LLINE, o.Requested, 0, 1, o.Quantity, ""))
+            .Concat(
+                from h in held
+                join k in known on new { h.ITEMNUM, h.Warehouse } equals new { k.ITEMNUM, k.Warehouse } into ordered
+                from k in ordered.DefaultIfEmpty()
+                select new Element(h.ITEMNUM, h.Warehouse, Allocated, "", asOf, 0, 0, h.Allocated - (k == null ? 0 : k.Quantity), ""))
+            .Concat(
+                from w in net.Weeks
+                where w.Quantity > 0
+                select new Element(w.ITEMNUM, w.Warehouse, Forecast, "W" + w.Step.ToString("D2"), week.AddDays(7 * w.Step), 0, 2, w.Quantity!.Value, ""))
+            .Concat(
+                from f in safeties
+                where f.FinalSafetyStock > 0
+                select new Element(f.ITEMNUM, f.Warehouse, Safety, "", asOf, 1, 3, f.FinalSafetyStock, ""));
+
+        IQueryable<Element> supply =
+            held.Select(h => new Element(h.ITEMNUM, h.Warehouse, OnHandSupply, "", asOf, 0, 0, h.OnHand, ""))
+            .Concat(
+                from e in etas
+                join r in successors on new { e.ITEMNUM, e.Warehouse } equals new { ITEMNUM = r.ITEMNUM_PARENT, r.Warehouse } into taken
+                from r in taken.DefaultIfEmpty()
+                select new Element(
+                    r == null ? e.ITEMNUM : r.Successor, e.Warehouse, PoLine, e.PONUM + "|" + e.POLINE, e.ETA_Date < asOf ? asOf : e.ETA_Date, 0, 1, e.InTransitQty,
+                    e.VendorCode))
+            .Concat(
+                from o in planned
+                select new Element(o.ITEMNUM, o.Warehouse, Planned, o.VendorCode + "|" + o.TransportMode, o.ArrivalDate, 0, 2, o.OrderQty, o.VendorCode));
+
+        IQueryable<Interval> needed = Intervals(demand), there = Intervals(supply);
+
+        IQueryable<Segment> segments =
+            from p in needed.Select(i => new Point(i.ITEMNUM, i.Warehouse, i.End)).Union(there.Select(i => new Point(i.ITEMNUM, i.Warehouse, i.End)))
+            let start = ((double?)p.End).Shift(1).Over(new { p.ITEMNUM, p.Warehouse }, p.End)
+            select new Segment(p.ITEMNUM, p.Warehouse, start ?? 0, p.End);
+
+        IQueryable<Wanted> wanted = segments.JoinAsOf(
+            needed, s => s.End, i => i.End, s => new { s.ITEMNUM, s.Warehouse }, i => new { i.ITEMNUM, i.Warehouse },
+            (s, i) => new Wanted(s.ITEMNUM, s.Warehouse, s.Start, s.End, i == null ? "" : i.Kind, i == null ? "" : i.Ref, i == null ? null : i.Date),
+            strategy: Polars.CSharp.AsofStrategy.Forward);
+        IQueryable<Matched> matched = wanted.JoinAsOf(
+            there, w => w.End, i => i.End, w => new { w.ITEMNUM, w.Warehouse }, i => new { i.ITEMNUM, i.Warehouse },
+            (w, i) => new Matched(
+                w.ITEMNUM, w.Warehouse, w.End - w.Start, w.Kind, w.Ref, w.Date, i == null ? "" : i.Kind, i == null ? "" : i.Ref, i == null ? "" : i.Vendor,
+                i == null ? null : i.Date),
+            strategy: Polars.CSharp.AsofStrategy.Forward);
+
+        return
+            from m in matched
+            group m.Quantity by new { m.ITEMNUM, m.Warehouse, m.DemandKind, m.DemandRef, m.NeedDate, m.SupplyKind, m.SupplyRef, m.VendorCode, m.AvailableDate } into g
+            let quantity = Math.Round(g.Sum() * 1e6) / 1e6 // to the millionth, as the ends
+            where quantity > 0
+            orderby g.Key.ITEMNUM, g.Key.Warehouse, g.Key.NeedDate, g.Key.DemandKind, g.Key.DemandRef, g.Key.AvailableDate, g.Key.SupplyRef
+            select new Peg(
+                g.Key.ITEMNUM, g.Key.Warehouse, g.Key.DemandKind, g.Key.DemandRef, g.Key.NeedDate, g.Key.SupplyKind, g.Key.SupplyRef, g.Key.VendorCode,
+                g.Key.AvailableDate, quantity,
+                g.Key.NeedDate == null || g.Key.AvailableDate == null ? null
+                    : (long?)Math.Max(0, g.Key.AvailableDate.Value.DayNumber - g.Key.NeedDate.Value.DayNumber));
+    }
+
+    /// <summary>
+    /// Each element's interval on its item's axis, in its order: safety stock last, then by day, rank and reference. Ends
+    /// to the millionth, so that demand and supply that end together cut no sliver between them.
+    /// </summary>
+    private static IQueryable<Interval> Intervals(IQueryable<Element> elements) =>
+        from e in elements
+        where e.Quantity > 1e-9
+        let end = e.Quantity.CumSum().Over(new { e.ITEMNUM, e.Warehouse }, new { e.Tier, e.Date, e.Rank, e.Ref })
+        select new Interval(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref, e.Date, e.Vendor, Math.Round(end * 1e6) / 1e6);
+
+    /// <summary>
+    /// The known order lines met late or not at all (<see cref="PlanExceptions.OrderLate"/>, one an order line, needed
+    /// when wanted, short what comes late or never), each with its causes: a PO line or planned order late
+    /// (<see cref="PlanExceptions.SupplyLate"/>, a planned order's chained to its item's Late exception, where it has one),
+    /// or no supply (<see cref="PlanExceptions.NoSupply"/>, chained to its item's Unsourced exception, where it has one).
+    /// No supply is an exception only for an order wanted within its item's lead time (<paramref name="leads"/>, days; all
+    /// where it has none): MRP orders what is needed now, and one wanted later is bought in time by a later order.
+    /// </summary>
+    public static (List<PlanException> Symptoms, List<ExceptionCause> Causes) Exceptions(
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null)
+    {
+        bool InLead(Peg p) =>
+            asOf is not DateOnly day || leads == null || leads.GetValueOrDefault((p.ITEMNUM, p.Warehouse)) is not long days || p.NeedDate!.Value <= day.AddDays((int)days);
+        List<Peg> late = [.. pegs.Where(p => p.DemandKind == Order && (p.SupplyKind == "" ? InLead(p) : p.DaysLate > 0))];
+        static string Id(Peg p) => p.ITEMNUM + "|" + p.Warehouse + "|" + PlanExceptions.OrderLate + "|" + p.DemandRef;
+        string? Parent(Peg p, string symptom) => exceptionIds.Contains(p.ITEMNUM + "|" + p.Warehouse + "|" + symptom) ? p.ITEMNUM + "|" + p.Warehouse + "|" + symptom : null;
+
+        List<PlanException> symptoms =
+        [
+            .. late.GroupBy(Id).Select(g => new PlanException(
+                g.Key, g.First().ITEMNUM, g.First().Warehouse, g.First().NeedDate!.Value, Math.Round(g.Sum(p => p.Quantity), 6), PlanExceptions.OrderLate)),
+        ];
+        List<ExceptionCause> causes =
+        [
+            .. late.Select(p => p.SupplyKind == ""
+                ? new ExceptionCause(Id(p), PlanExceptions.NoSupply, p.NeedDate!.Value, p.ITEMNUM, p.Warehouse, "", "", Parent(p, PlanExceptions.Unsourced),
+                    FormattableString.Invariant($"{p.Quantity:0.##} with no supply in the plan"))
+                : new ExceptionCause(Id(p), PlanExceptions.SupplyLate, p.AvailableDate!.Value, p.ITEMNUM, p.VendorCode,
+                    p.SupplyKind == PoLine ? PlanExceptions.PoLine : PlanExceptions.PlannedOrder, p.SupplyRef,
+                    p.SupplyKind == Planned ? Parent(p, PlanExceptions.Late) : null,
+                    FormattableString.Invariant($"{p.Quantity:0.##} there {p.AvailableDate:yyyy-MM-dd}, {p.DaysLate} days after it is wanted"))),
+        ];
+        return (symptoms, causes);
+    }
+}

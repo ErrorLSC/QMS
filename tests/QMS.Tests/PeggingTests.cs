@@ -1,0 +1,92 @@
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Eta;
+
+namespace QMS.Tests;
+
+public sealed class PeggingTests
+{
+    private static readonly DateOnly AsOf = new(2025, 7, 18); // a Friday: forecast week 1 begins Monday 21 July
+
+    private static EtaRow Eta(string po, double quantity, DateOnly eta, string item = "a") =>
+        new(item, "1", po, "10", "v1", "Vessel", quantity, eta, "", null, null, null, 1, "Y", "N");
+
+    private static SmartOrder Planned(double quantity, DateOnly arrival, string item = "a") =>
+        new(item, "1", "v2", "Courier", "Main", (long)quantity, 7, arrival, null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, null, null, AsOf);
+
+    private static List<Peg> Peg(
+        Consumption[] orders, ForecastWeek[] forecast, ItemSafety[] safeties, OnHand[] stock, EtaRow[] etas, SmartOrder[] planned)
+    {
+        IQueryable<Peg> query = Pegging.Of(
+            new NetForecast(forecast.AsPolarsQueryable(), orders, new HashSet<(string, string)>()), safeties.AsPolarsQueryable(), stock.AsPolarsQueryable(),
+            etas.AsPolarsQueryable(), planned.AsPolarsQueryable(), new DemandLine[] { new("a", "1", AsOf.AddDays(-30), 1) }.AsPolarsQueryable(),
+            Array.Empty<Replacement>().AsPolarsQueryable(), AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        // In the order of need, then of supply: the table's rows as written.
+        return [.. query.ToList().OrderBy(p => p.NeedDate == null ? 1 : 0).ThenBy(p => p.DemandKind == Pegging.Safety ? 1 : 0).ThenBy(p => p.NeedDate)
+            .ThenBy(p => p.AvailableDate == null ? 1 : 0).ThenBy(p => p.AvailableDate)];
+    }
+
+    private static string Show(Peg p) => FormattableString.Invariant(
+        $"{(p.DemandKind == "" ? "-" : p.DemandKind)}{(p.DemandRef == "" ? "" : " " + p.DemandRef)} <- {(p.SupplyKind == "" ? "-" : p.SupplyKind)}{(p.SupplyRef == "" ? "" : " " + p.SupplyRef)} {p.Quantity}{(p.DaysLate > 0 ? $" late {p.DaysLate}" : "")}");
+
+    [Fact]
+    public void Demand_takes_supply_earliest_first_orders_before_forecast_on_a_day_and_safety_stock_last()
+    {
+        // On hand 10, of it 7 allocated: 4 to the known order wanted Wednesday 23 July, 3 to orders past due.
+        List<Peg> pegs = Peg(
+            [new("a", "1", "o", "1", new(2025, 7, 23), 1, 1, 4)],
+            [new("a", "1", "Steady Demand", 1, 6), new("a", "1", "Steady Demand", 2, 0)],
+            [new("a", "1", 0.85, 8, 8, AsOf)],
+            [new("a", "1", 10, 3)],
+            [Eta("PO1", 10, new(2025, 7, 28))],
+            [Planned(20, new(2025, 8, 15))]);
+
+        Assert.Equal(pegs.Count, pegs.Select(p => (p.DemandKind, p.DemandRef, p.SupplyKind, p.SupplyRef)).Distinct().Count()); // the table's key
+        Assert.Equal(
+        [
+            "allocated <- on_hand 3", // needed at the as-of
+            "forecast W01 <- on_hand 6", // week 1, from Monday 21 July
+            "order o|1 <- on_hand 1", "order o|1 <- po_line PO1|10 3 late 5",
+            "safety <- po_line PO1|10 7 late 10", "safety <- planned v2|Courier 1 late 28",
+            "- <- planned v2|Courier 19", // excess
+        ], pegs.Select(Show));
+
+        var (symptoms, causes) = Pegging.Exceptions(pegs, new HashSet<string>());
+        PlanException late = Assert.Single(symptoms);
+        Assert.Equal(("a|1|OrderLate|o|1", 3.0, new DateOnly(2025, 7, 23)), (late.ExceptionId, late.ShortQty, late.NeedDate));
+        ExceptionCause cause = Assert.Single(causes);
+        Assert.Equal((PlanExceptions.SupplyLate, PlanExceptions.PoLine, "PO1|10", "v1"), (cause.CauseCode, cause.ObjectKind, cause.ObjectRef, cause.CauseLocation));
+    }
+
+    [Fact]
+    public void An_order_without_supply_is_short_and_its_cause_chains_to_the_items_unsourced_exception()
+    {
+        List<Peg> pegs = Peg([new("a", "1", "o", "2", new(2025, 7, 30), 2, null, 5)], [], [], [new("a", "1", 2, 2)], [], []);
+
+        Assert.Equal(["order o|2 <- on_hand 2", "order o|2 <- - 3"], pegs.Select(Show));
+        var (symptoms, causes) = Pegging.Exceptions(pegs, new HashSet<string> { "a|1|Unsourced" });
+        Assert.Equal(3.0, Assert.Single(symptoms).ShortQty);
+        ExceptionCause cause = Assert.Single(causes);
+        Assert.Equal((PlanExceptions.NoSupply, "a|1|Unsourced"), (cause.CauseCode, cause.ParentExceptionId));
+
+        // Wanted 12 days after the as-of: within a lead time of 14 days it is short, beyond one of 7 a later order buys it.
+        Dictionary<(string, string), long?> leads14 = new() { [("a", "1")] = 14 }, leads7 = new() { [("a", "1")] = 7 };
+        Assert.Single(Pegging.Exceptions(pegs, new HashSet<string>(), leads14, AsOf).Symptoms);
+        Assert.Empty(Pegging.Exceptions(pegs, new HashSet<string>(), leads7, AsOf).Symptoms);
+    }
+
+    [Fact]
+    public void A_planned_order_late_chains_to_the_items_late_exception_and_an_overdue_eta_counts_from_the_as_of()
+    {
+        List<Peg> pegs = Peg(
+            [new("a", "1", "o", "3", new(2025, 7, 21), 1, 1, 6)], [], [], [],
+            [Eta("PO2", 2, new(2025, 7, 1))], [Planned(4, new(2025, 7, 25))]);
+
+        Assert.Equal(["order o|3 <- po_line PO2|10 2", "order o|3 <- planned v2|Courier 4 late 4"], pegs.Select(Show));
+        Assert.Equal(AsOf, pegs[0].AvailableDate);
+        var (_, causes) = Pegging.Exceptions(pegs, new HashSet<string> { "a|1|Late" });
+        ExceptionCause cause = Assert.Single(causes);
+        Assert.Equal((PlanExceptions.PlannedOrder, "v2|Courier", "a|1|Late"), (cause.ObjectKind, cause.ObjectRef, cause.ParentExceptionId));
+    }
+}

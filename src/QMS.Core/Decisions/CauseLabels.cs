@@ -39,6 +39,10 @@ public sealed class CauseLabels
             "Expedite, take another route, or bridge from stock elsewhere."),
         [PlanExceptions.OrderAboveForecast] = ("Order above the forecast: a known order asks more than the forecast of its weeks",
             "It is replenished all the same; check whether the forecast is too low or the order a one-off (a project, a stock-up)."),
+        [PlanExceptions.SupplyLate] = ("Supply late: the PO line or planned order pegged to the customer's order comes after the day wanted",
+            "Expedite it, bring the order's stock from elsewhere, or agree a later day with the customer."),
+        [PlanExceptions.NoSupply] = ("No supply: nothing on hand, on order or planned is left for the customer's order",
+            "Order it (see why the plan does not), or agree a later day with the customer."),
     };
 
     private readonly OverridesFile _file;

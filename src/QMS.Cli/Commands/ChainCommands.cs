@@ -35,10 +35,11 @@ internal static class ChainCommands
         }),
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
-        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES).", (db, asOf, config) =>
+        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES); which supply meets which demand (PEGGING).", (db, asOf, config) =>
         {
             MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules);
-            return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes")];
+            return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes"),
+                Replaced(Pegging.Name, run.Pegs, "pegs")];
         }),
         new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
             Inventory(db, asOf, config)),

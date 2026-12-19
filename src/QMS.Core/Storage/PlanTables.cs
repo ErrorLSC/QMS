@@ -25,6 +25,7 @@ public static class PlanTables
         new(MrpTable.Name, MrpTable.Key),
         new(PlanExceptions.Name, PlanExceptions.Key),
         new(PlanExceptions.Causes, PlanExceptions.CauseKey),
+        new(Pegging.Name, Pegging.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),

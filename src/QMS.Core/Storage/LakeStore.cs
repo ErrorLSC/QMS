@@ -32,6 +32,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
         [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
+        [Pegging.Name] = () => DataFrame.From<Peg>([]),
         [Consolidation.Name] = () => DataFrame.From<ConsolidationLine>([]),
         [PlanCalendar.Name] = () => DataFrame.From<CalendarDay>([]),
         [InventoryPlan.Name] = () => DataFrame.From<InventoryMove>([]),
