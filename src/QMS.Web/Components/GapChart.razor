@@ -1,0 +1,69 @@
+@* What is missed each week, late and not at all, stacked; a week chosen asks for it alone. *@
+<figure class="gaps">
+    <figcaption>
+        <b>Not promised in time, pieces a week</b>
+        <span class="key"><i class="late-fill"></i>Comes late</span>
+        <span class="key"><i class="short-fill"></i>Nothing planned for it</span>
+    </figcaption>
+    <div class="plot" style="--rows: @Ticks.Count">
+        <div class="ticks" aria-hidden="true">
+            @foreach (double t in Ticks)
+            {
+                <span style="bottom: @Percent(t)">@t.ToString("#,0.#")</span>
+            }
+        </div>
+        <div class="columns">
+            @foreach (double t in Ticks)
+            {
+                <hr style="bottom: @Percent(t)" />
+            }
+            @for (int i = 0; i < Weeks.Count; i++)
+            {
+                GapWeek w = Weeks[i];
+                bool chosen = Chosen == w.WeekStart;
+                <button type="button" class="@(Chosen != null && !chosen ? "faded" : null)" aria-pressed="@(chosen ? "true" : "false")" aria-label="@Say(w)" @onclick="() => OnChoose.InvokeAsync(chosen ? null : w.WeekStart)">
+                    @if (w.Short > 0)
+                    {
+                        <i class="short-fill" style="height: @Percent(w.Short)"></i>
+                    }
+                    @if (w.Late > 0)
+                    {
+                        <i class="late-fill" style="height: @Percent(w.Late)"></i>
+                    }
+                    <span class="tip @(i > Weeks.Count / 2 ? "left" : null)">
+                        <b>Week of @w.WeekStart.ToString("yyyy-MM-dd")</b>
+                        <span>@w.Late.ToString("N1") late</span><span>@w.Short.ToString("N1") with nothing planned</span><span>@w.Rtf.ToString("N0") of @w.Demand.ToString("N0") promised</span>
+                    </span>
+                    @if (i % 4 == 0)
+                    {
+                        <span class="week">@w.WeekStart.ToString("MM-dd")</span>
+                    }
+                </button>
+            }
+        </div>
+    </div>
+</figure>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<GapWeek> Weeks { get; set; } = [];
+    [Parameter] public DateOnly? Chosen { get; set; }
+    [Parameter] public EventCallback<DateOnly?> OnChoose { get; set; }
+
+    private double _top = 1;
+
+    private List<double> Ticks { get; set; } = [];
+
+    /// <summary>Ticks at a round step (1, 2 or 5 of a power of ten), up to five of them.</summary>
+    protected override void OnParametersSet()
+    {
+        double most = Math.Max(Weeks.Select(w => w.Late + w.Short).DefaultIfEmpty().Max(), 0.1), power = Math.Pow(10, Math.Floor(Math.Log10(most / 4)));
+        double step = new[] { 1.0, 2, 5, 10 }.Select(m => m * power).First(s => most / s <= 4.0001);
+        int count = (int)Math.Ceiling(most / step - 1e-9);
+        _top = count * step;
+        Ticks = [.. Enumerable.Range(0, count + 1).Select(i => i * step)];
+    }
+
+    private string Percent(double value) => FormattableString.Invariant($"{value / _top * 100:0.##}%");
+
+    private static string Say(GapWeek w) => FormattableString.Invariant($"Week of {w.WeekStart:yyyy-MM-dd}: {w.Late:0.0} late, {w.Short:0.0} with nothing planned");
+}

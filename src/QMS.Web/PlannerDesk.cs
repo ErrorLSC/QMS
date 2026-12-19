@@ -182,6 +182,15 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         Changed?.Invoke(day);
     }
 
+    /// <summary>The day's return to forecast; null where its plan kept none.</summary>
+    public PromiseBook? Promises(DateOnly day)
+    {
+        using DataFrame? weeks = Published(ReturnToForecast.Name, day);
+        if (weeks == null) return null;
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC"), named = masters.Unique(["ITEMNUM"]);
+        return new(day, PromiseBook.Of(weeks, named).ToDataFrame());
+    }
+
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>
     public ItemStory Story(DateOnly day, string item, string warehouse)
     {

@@ -138,7 +138,7 @@
     private Task Save() => Ready && !Busy
         ? OnDecide.InvokeAsync(new(Row.Key(Day), _quantity, _quantity == Row.OrderQty || string.IsNullOrEmpty(_reason) ? null : _reason, _note)) : Task.CompletedTask;
 
-    private static string Symptom(string symptom) => symptom switch
+    internal static string Symptom(string symptom) => symptom switch
     {
         PlanExceptions.Unsourced => "Cannot be bought", PlanExceptions.Late => "Comes after it is needed", PlanExceptions.OverConsumed => "Orders above the forecast",
         PlanExceptions.OrderLate => "A customer waits", PlanExceptions.Unallocated => "Orders without stock allocated",
