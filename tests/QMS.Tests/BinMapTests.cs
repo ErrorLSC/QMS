@@ -53,7 +53,7 @@ public sealed class BinMapTests : IDisposable
             ("ILM", DataFrame.From<Location>([new("5", "A1", 1, 1, 0.5), new("5", "B1", 6, 13, 2.4), new("5", "D1", 3, 3, 1), new("5", "D2", 3, 3, 1)])),
             ("STKOH", DataFrame.From<Held>([new("5", "A1", "a", "SEAL", 5, 500_000), new("5", "D2", "c", "BOLT", 2, 20), new("5", "D1", "b", "NUT", 0, 0), new("5", "ELSEWHERE", "a", "SEAL", 9, 9), new("6", "A1", "a", "SEAL", 9, 9)])),
             ("IWI", DataFrame.From<Home>([new("a", "5", "A1"), new("b", "5", "B1"), new("c", "5", "ELSEWHERE"), new("a", "6", "B1")])),
-            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, null), new("b", "NUT", null, null, null), new("c", "BOLT", null, null, null)])),
+            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, "P"), new("b", "NUT", null, null, "Q"), new("c", "BOLT", null, null, null)])),
             ("DEMANDHISTORY_RAW", DataFrame.From<Line>(lines)),
         ];
     }
@@ -65,9 +65,9 @@ public sealed class BinMapTests : IDisposable
         Assert.Equal(["5"], BinMap.Warehouses(raw));
         BinMap map = BinMap.Of(raw, "5", Friday);
         Assert.Equal(["A1", "B1", "D1", "D2"], map.Bins.Select(b => b.WLOC));
-        Assert.Equal([new BinStock("A1", "a", "SEAL", 5, 500_000), new BinStock("D2", "c", "BOLT", 2, 20)], map.Stock);
+        Assert.Equal([new BinStock("A1", "a", "SEAL", 5, 500_000, "P"), new BinStock("D2", "c", "BOLT", 2, 20)], map.Stock);
         // 15 picks: a makes 7 and b 6, the first 80 in 100; c the rest.
-        Assert.Equal([new PickedItem("a", "SEAL", "A1", 7, "A", 0), new PickedItem("b", "NUT", "B1", 6, "A", 0), new PickedItem("c", "BOLT", null, 2, "B", null)], map.Items);
+        Assert.Equal([new PickedItem("a", "SEAL", "A1", 7, "A", 0, "P"), new PickedItem("b", "NUT", "B1", 6, "A", 0, "Q"), new PickedItem("c", "BOLT", null, 2, "B", null)], map.Items);
         Assert.Equal([new ItemPair("a", "b", 6, 13)], map.Pairs);
     }
 
@@ -119,6 +119,11 @@ public sealed class BinMapTests : IDisposable
         shown.FindAll("button").Single(b => b.TextContent == "Picks").Click();
         shown.WaitForAssertion(() => Assert.Contains("Picked often, stored above 1.7 m", shown.Markup));
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
+        shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
+        shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
+        Assert.Equal(["P 1 1 500,000 7", "Q 0 0 0 6"], shown.FindAll("aside tbody tr").Select(r => string.Join(" ", r.Children.Select(c => c.TextContent.Trim()))));
+        shown.FindAll("aside button.item")[0].Click();
+        shown.WaitForAssertion(() => Assert.Equal("P: 1 place", shown.Find("[role=status]").TextContent));
         shown.FindAll("button").Single(b => b.TextContent == "Ordered together").Click();
         shown.WaitForAssertion(() => Assert.Contains("1 groups ordered together", shown.Markup));
         shown.FindAll("button.item").First(b => b.TextContent.StartsWith("a, b")).Click();

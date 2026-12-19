@@ -11,13 +11,13 @@ public sealed record Bin(string Warehouse, string WLOC, double X, double Y, doub
 /// <summary>An item's home bin (IWI.WLOC), where it is picked from.</summary>
 public sealed record HomeBin(string ITEMNUM, string WLOC, double X, double Y, double Z);
 
-/// <summary>What lies in a bin (STKOH).</summary>
-public sealed record BinStock(string LOCATION, string ITEMNUM, string? ITEMDESC, double QTYOH, double STOCKVAL);
+/// <summary>What lies in a bin (STKOH), and the item's business line (IIM.CXPPLC).</summary>
+public sealed record BinStock(string LOCATION, string ITEMNUM, string? ITEMDESC, double QTYOH, double STOCKVAL, string? Line = null);
 
 /// <summary>An item picked: its home bin (IWI.WLOC; null where it has none on the map), the order lines it was picked for, and its class by them.</summary>
 /// <param name="Class">A: the items that make up the first 80 in 100 of the picks; B: to 95; C: the rest.</param>
 /// <param name="Group">The items it is ordered with (<see cref="Communities"/>), the largest group 0; null: in none.</param>
-public sealed record PickedItem(string ITEMNUM, string? IDESC, string? WLOC, long Picks, string Class, int? Group);
+public sealed record PickedItem(string ITEMNUM, string? IDESC, string? WLOC, long Picks, string Class, int? Group, string? Line = null);
 
 /// <summary>Two items on the same orders, how often, and the metres between their home bins on the floor (null: one has none).</summary>
 public sealed record ItemPair(string A, string B, long Orders, double? Metres);
@@ -44,7 +44,7 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
 
     public sealed record Together(string A, string B, long Orders);
 
-    public sealed record Picks(string ITEMNUM, string? IDESC, string? WLOC, long Count);
+    public sealed record Picks(string ITEMNUM, string? IDESC, string? WLOC, long Count, string? Line);
 
     /// <summary>The warehouses with bins of known places.</summary>
     public static List<string> Warehouses(ITableStore store)
@@ -62,8 +62,10 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
             from s in source.Table("STKOH", "Warehouse", "LOCATION", "ITEMNUM", "ITEMDESC", "QTYOH", "STOCKVAL").AsQueryable<Located>()
             where s.Warehouse == warehouse && s.QTYOH > 0
             join b in places on s.LOCATION equals b.WLOC
+            join n in source.Descriptions() on s.ITEMNUM equals n.ITEMNUM into named
+            from n in named.DefaultIfEmpty()
             orderby s.LOCATION, s.ITEMNUM
-            select new BinStock(s.LOCATION, s.ITEMNUM, s.ITEMDESC, s.QTYOH ?? 0, s.STOCKVAL ?? 0)).ToList();
+            select new BinStock(s.LOCATION, s.ITEMNUM, s.ITEMDESC, s.QTYOH ?? 0, s.STOCKVAL ?? 0, n == null ? null : n.CXPPLC)).ToList();
 
         IQueryable<OrderLine> lines = source.Orders().Where(l => l.Warehouse == warehouse && l.LQORD > 0 && l.Ordered <= day);
         IQueryable<HomeBin> home =
@@ -84,7 +86,7 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
         foreach (Picks p in picks)
         {
-            items.Add(new(p.ITEMNUM, p.IDESC, p.WLOC, p.Count, before < 0.8 * all ? "A" : before < 0.95 * all ? "B" : "C", groups.TryGetValue(p.ITEMNUM, out int g) ? g : null));
+            items.Add(new(p.ITEMNUM, p.IDESC, p.WLOC, p.Count, before < 0.8 * all ? "A" : before < 0.95 * all ? "B" : "C", groups.TryGetValue(p.ITEMNUM, out int g) ? g : null, p.Line));
             before += p.Count;
         }
         return new(day, warehouse, bins, stock, items,
@@ -106,7 +108,7 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
         join n in names on p.ITEMNUM equals n.ITEMNUM into named
         from n in named.DefaultIfEmpty()
         orderby p.Count descending, p.ITEMNUM
-        select new Picks(p.ITEMNUM, n == null ? null : n.IDESC, h == null ? null : h.WLOC, p.Count);
+        select new Picks(p.ITEMNUM, n == null ? null : n.IDESC, h == null ? null : h.WLOC, p.Count, n == null ? null : n.CXPPLC);
 
     /// <summary>The items on the same order, both ways round, on <see cref="PairOrders"/> orders or more.</summary>
     public static IQueryable<Together> Pairings(IQueryable<OnOrder> lines) =>

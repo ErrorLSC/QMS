@@ -7,12 +7,12 @@ export function create(canvas, places, page) {
   const xs = places.map(p => p[0]), ys = places.map(p => p[1]);
   const box = { x0: Math.min(...xs) - 1, x1: Math.max(...xs) + 1, y0: Math.min(...ys) - 1, y1: Math.max(...ys) + 1 };
   const middle = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
-  let yaw = -0.6, pitch = 0.65, zoom = 1, levels = places.map(() => 0), labels = [], on = new Set(), lines = [], colours = [], drawn = [], hover = -1, frame = 0, wide = 1, high = 1;
+  let yaw = -0.6, pitch = 0.65, zoom = 1, levels = places.map(() => 0), labels = [], on = new Set(), lines = [], own = false, colours = [], drawn = [], hover = -1, frame = 0, wide = 1, high = 1;
 
   const theme = () => {
     // A canvas knows no light-dark(): the browser works each colour out on an element first.
     const probe = canvas.parentElement.appendChild(document.createElement("i")), v = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-    colours = [0, 1, 2, 3, 4, 5].map(i => v("--bin-" + i)).concat(v("--bin-on"), v("--line"), v("--soft"), v("--ink"));
+    colours = [0, 1, 2, 3, 4, 5].map(i => v("--bin-" + i)).concat(v("--bin-on"), v("--line"), v("--soft"), v("--ink"), v("--line-1"), v("--line-2"), v("--line-3"), v("--line-4"));
     probe.remove();
   };
   // To the screen's axes: right, up, and away.
@@ -49,7 +49,7 @@ export function create(canvas, places, page) {
       g.globalAlpha = on.size && !lit ? 0.15 : 1;
       faces.forEach((f, side) => {
         path(f);
-        g.fillStyle = lit ? colours[6] : colours[levels[i]]; g.fill();
+        g.fillStyle = lit && !own ? colours[6] : colours[levels[i]]; g.fill();
         if (side < 2) { g.fillStyle = side ? "rgb(0 0 0 / .12)" : "rgb(0 0 0 / .26)"; g.fill(); }
       });
       if (i === hover) { g.globalAlpha = 1; g.strokeStyle = colours[9]; g.lineWidth = 2; faces.forEach(f => { path(f); g.stroke(); }); }
@@ -97,7 +97,8 @@ export function create(canvas, places, page) {
   theme(); sized.observe(canvas);
 
   return {
-    paint(l, texts, lit, links) { [levels, labels, on, lines] = [l, texts, new Set(lit), links]; redraw(); },
+    // Of what is lit, each in the one colour that says so, or in its own.
+    paint(l, texts, lit, links, keep) { [levels, labels, on, lines, own] = [l, texts, new Set(lit), links, keep]; redraw(); },
     view(y, p) { [yaw, pitch, zoom] = [y, p, 1]; redraw(); },
     dispose() { stop.abort(); sized.disconnect(); cancelAnimationFrame(frame); },
   };

@@ -7,6 +7,7 @@
   --late: light-dark(#2a78d6, #3987e5); --short: light-dark(#eb6834, #d95926);
   --bin-0: light-dark(#d9dcd7, #3b4240); --bin-1: light-dark(#84b9f3, #1757ac); --bin-2: light-dark(#519ced, #2370cd); --bin-3: light-dark(#257de0, #519ced);
   --bin-4: light-dark(#1b64be, #84b9f3); --bin-5: light-dark(#0f4a96, #cce3fd); --bin-on: light-dark(#eb6834, #f47230);
+  --line-1: light-dark(#257de0, #338ced); --line-2: light-dark(#f47230, #e76624); --line-3: light-dark(#00b894, #00a888); --line-4: light-dark(#6f7773, #8d9793);
   font: 14px/1.45 system-ui, "Noto Sans", sans-serif;
 }
 * { box-sizing: border-box; }
@@ -85,3 +86,4 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .scene canvas { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); touch-action: none; cursor: grab; }
 .scale { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 4px; }
 .bin-tip { position: absolute; padding: 6px 10px; white-space: nowrap; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); pointer-events: none; } .bin-tip[hidden] { display: none; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }

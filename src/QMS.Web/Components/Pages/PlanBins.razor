@@ -50,9 +50,9 @@ else
             <canvas @ref="_canvas" tabindex="0" role="img" aria-label="The bins in three dimensions, coloured by what is chosen above. The lists beside say the same in words. Arrow keys turn it."></canvas>
             <div class="bin-tip" hidden></div>
             <div class="scale">
-                @for (int i = 0; i < Scale.Length; i++)
+                @foreach (var (colour, means) in Scale)
                 {
-                    <span class="key"><i style="background: var(--bin-@i)"></i>@Scale[i]</span>
+                    <span class="key"><i style="background: var(--@colour)"></i>@means</span>
                 }
             </div>
             <p class="quiet">Drag to turn, scroll to come closer, click a place to see what it holds. Heights are drawn double.</p>
@@ -132,6 +132,30 @@ else
                     <ItemPicks Items="_map.Items.Take(15).ToList()" OnChoose="Item" />
                 </section>
             }
+            else if (_view == Lines)
+            {
+                <header><div><h2>@_lineRows.Count business lines</h2><p>of the items in stock or picked in @BinMap.PickMonths months</p></div></header>
+                <section>
+                    <table class="pegs">
+                        <thead><tr><th>Line</th><th class="num">Items</th><th class="num">Places</th><th class="num">Yen</th><th class="num">Picks</th></tr></thead>
+                        <tbody>
+                            @foreach (LineRow l in _lineRows)
+                            {
+                                <tr class="@(_line == l.Name ? "current" : null)">
+                                    <td><button type="button" class="item" @onclick="() => Line(l)"><b><i class="dot" style="background: var(--line-@(Slot(l.Name) + 1))"></i>@Called(l.Name)</b></button></td>
+                                    <td class="num">@l.Items.ToString("N0")</td><td class="num">@l.Places.Count.ToString("N0")</td><td class="num">@l.Value.ToString("N0")</td><td class="num">@l.Picks.ToString("N0")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    <p class="quiet">Items and places: with stock now.</p>
+                </section>
+                <section>
+                    <h3>Places the lines share</h3>
+                    <p>@Shared().Count.ToString("N0") of the @_stockAt.Count.ToString("N0") places in use hold goods of more than one line; each is coloured by the line worth most there.</p>
+                    <button type="button" class="small" @onclick="Mixed">Show them</button>
+                </section>
+            }
             else
             {
                 <header><div><h2>@_groups.Count groups ordered together</h2><p>items on @BinMap.PairOrders orders or more together in @BinMap.PairMonths months</p></div></header>
@@ -174,12 +198,15 @@ else
 
     private sealed record ItemGroup(int Id, string Name, IReadOnlyList<PickedItem> Items, double Spread);
 
-    private const string Stock = "stock", Picks = "picks", Together = "together";
+    /// <summary>A business line: what it has in stock, where, and its picks. The name is empty where the item has none.</summary>
+    private sealed record LineRow(string Name, int Items, IReadOnlyList<int> Places, double Value, long Picks);
+
+    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together";
 
     /// <summary>Metres: above this nobody picks without a step or a truck; from this on two bins are far apart.</summary>
     private const double Reach = 1.7, Far = 5;
 
-    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Together, "Ordered together")];
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together")];
 
     private BinMap? _map;
     private List<string> _warehouses = [];
@@ -190,6 +217,8 @@ else
     private ILookup<int, PickedItem> _homeAt = Array.Empty<PickedItem>().ToLookup(_ => 0);
     private Dictionary<string, PickedItem> _items = [];
     private List<ItemGroup> _groups = [];
+    private List<LineRow> _lineRows = [];
+    private string? _line;
     private string _view = Stock;
     private string? _text, _asked, _none;
     private int? _place, _group;
@@ -201,8 +230,24 @@ else
     private IJSObjectReference? _module, _scene;
     private DotNetObjectReference<PlanBins>? _me;
 
-    private string[] Scale => _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
-        : _view == Picks ? ["none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"] : ["in no group", "in a group"];
+    private IEnumerable<(string Colour, string Means)> Scale
+    {
+        get
+        {
+            if (_view == Lines)
+                return [("bin-0", "nothing in stock"), .. _lineRows.Take(Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))), .. _lineRows.Count > Told ? [($"line-{Told + 1}", "other lines")] : Array.Empty<(string, string)>()];
+            string[] steps = _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
+                : _view == Picks ? ["none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"] : ["in no group", "in a group"];
+            return steps.Select((s, i) => ($"bin-{i}", s));
+        }
+    }
+
+    /// <summary>The lines told apart by colour, those worth most in stock: more than three cannot be by everyone.</summary>
+    private const int Told = 3;
+
+    private int Slot(string line) => Math.Min(_lineRows.FindIndex(l => l.Name == line), Told);
+
+    private static string Called(string line) => line.Length == 0 ? "no line" : line;
 
     private static int Level(double value, params double[] steps) => value <= 0 ? 0 : 1 + steps.Count(s => value > s);
 
@@ -224,6 +269,15 @@ else
         _stockAt = map.Stock.ToLookup(s => _at[s.LOCATION]);
         _homeAt = map.Items.Where(i => i.WLOC != null).ToLookup(i => _at[i.WLOC!]);
         _items = map.Items.ToDictionary(i => i.ITEMNUM);
+        _lineRows =
+        [
+            .. from name in map.Stock.Select(s => s.Line ?? "").Union(map.Items.Select(i => i.Line ?? ""))
+               let stock = map.Stock.Where(s => (s.Line ?? "") == name).ToList()
+               let value = stock.Sum(s => s.STOCKVAL)
+               orderby value descending, name
+               select new LineRow(name, stock.Select(s => s.ITEMNUM).Distinct().Count(), [.. stock.Select(s => _at[s.LOCATION]).Distinct()], value,
+                   map.Items.Where(i => (i.Line ?? "") == name).Sum(i => i.Picks)),
+        ];
         _groups =
         [
             .. from i in map.Items
@@ -252,20 +306,27 @@ else
             _module ??= await Script.InvokeAsync<IJSObjectReference>("import", "./" + Assets["bins.js"]);
             _me ??= DotNetObjectReference.Create(this);
             _scene ??= await _module.InvokeAsync<IJSObjectReference>("create", _canvas, _places.Select(p => new[] { p.X, p.Y, p.Z }), _me);
-            await _scene.InvokeVoidAsync("paint", Enumerable.Range(0, _places.Count).Select(Colour), Enumerable.Range(0, _places.Count).Select(Label), _lit, _lines);
+            await _scene.InvokeVoidAsync("paint", Enumerable.Range(0, _places.Count).Select(Colour), Enumerable.Range(0, _places.Count).Select(Label), _lit, _lines, _view == Lines);
         }
         catch (JSDisconnectedException) { } // the browser is gone, and the scene with it
     }
 
     private int Colour(int p) =>
         _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
+        : _view == Lines ? (Here(p) is [string most, ..] ? 10 + Slot(_line != null && _lit.Contains(p) ? _line : most) : 0)
         : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
+
+    /// <summary>The lines with stock in a place, the one worth most first.</summary>
+    private List<string> Here(int p) => [.. _stockAt[p].GroupBy(s => s.Line ?? "").OrderByDescending(g => g.Sum(s => s.STOCKVAL)).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key)];
+
+    private List<int> Shared() => [.. _stockAt.Where(p => p.Select(s => s.Line ?? "").Distinct().Count() > 1).Select(p => p.Key)];
 
     private string Label(int p)
     {
         string bins = _places[p].Bins.Count == 1 ? _places[p].Bins[0] : $"{_places[p].Bins[0]} and {_places[p].Bins.Count - 1} more";
         return bins + ": " + (_view == Stock ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items, {Yen(_stockAt[p].Sum(s => s.STOCKVAL))}" : "empty")
             : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
+            : _view == Lines ? string.Join(", ", Here(p).Select(l => $"{Called(l)} {Yen(_stockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty"))
             : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
     }
 
@@ -273,7 +334,7 @@ else
 
     private void Clear()
     {
-        (_place, _group, _asked, _text) = (null, null, null, null);
+        (_place, _group, _asked, _text, _line) = (null, null, null, null, null);
         Light([]);
     }
 
@@ -283,7 +344,7 @@ else
     public void Choose(int place)
     {
         if (place < 0 || place >= _places.Count) return;
-        (_place, _group, _asked) = (place, null, null);
+        (_place, _group, _asked, _line) = (place, null, null, null);
         Light([place]);
         StateHasChanged();
     }
@@ -307,6 +368,20 @@ else
         _asked = $"{pair.A} in {_items[pair.A].WLOC}, {pair.B} in {_items[pair.B].WLOC}: {pair.Metres:0.0} m apart";
     }
 
+    private void Line(LineRow line)
+    {
+        (_place, _line) = (null, line.Name);
+        Light(line.Places);
+        _asked = $"{Called(line.Name)}: {line.Places.Count} place{(line.Places.Count == 1 ? "" : "s")}";
+    }
+
+    private void Mixed()
+    {
+        (_place, _line) = (null, null);
+        Light(Shared());
+        _asked = $"{_lit.Count} places of more than one line";
+    }
+
     private void Group(ItemGroup group)
     {
         (_place, _group) = (null, group.Id);
@@ -318,7 +393,7 @@ else
     {
         string wanted = text?.Trim() ?? "";
         if (wanted.Length == 0) { Clear(); return; }
-        (_text, _place, _group) = (wanted, null, null);
+        (_text, _place, _group, _line) = (wanted, null, null, null);
         bool Has(string? s) => s?.Contains(wanted, StringComparison.OrdinalIgnoreCase) == true;
         Light(_map!.Stock.Where(s => Has(s.ITEMNUM) || Has(s.ITEMDESC)).Select(s => _at[s.LOCATION])
             .Concat(_map.Items.Where(i => i.WLOC != null && (Has(i.ITEMNUM) || Has(i.IDESC))).Select(i => _at[i.WLOC!]))
