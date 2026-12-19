@@ -152,6 +152,28 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void The_demand_page_shows_what_surges_and_is_one_of_the_BI_pages()
+    {
+        using BunitContext page = new();
+        AddDesk(page.Services);
+        page.Services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationManager());
+        page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");
+        IRenderedComponent<Web.Components.Layout.MainLayout> shown = page.Render<Web.Components.Layout.MainLayout>(p => p.Add(l => l.Body, b => { b.OpenComponent<PlanDemand>(0); b.CloseComponent(); }));
+        shown.WaitForElement(".item", TimeSpan.FromSeconds(20));
+        Assert.Equal(["Demand", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal("BI", shown.Find(".top nav a.active").TextContent);
+        Assert.Empty(shown.FindAll(".doubt"));
+        Assert.Equal(53, shown.FindAll(".columns .col").Count);
+
+        shown.Find(".item").Click();
+        shown.WaitForElement(".detail .pegs", TimeSpan.FromSeconds(20)); // its orders, and the year of weeks
+        DemandAlert first = Rows<DemandAlert>(DemandAlerts.Name).Where(a => a.Kind == DemandAlerts.Surge).MaxBy(a => a.ChangeValue)!;
+        Assert.Equal(first.ITEMNUM, shown.Find(".detail h2").TextContent);
+        page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("loading");
+        Assert.Equal(["BI"], page.Render<Web.Components.Layout.MainLayout>().FindAll(".top nav a:not(.active)").Select(a => a.TextContent).TakeLast(1));
+    }
+
+    [Fact]
     public void An_internal_customers_orders_are_no_demand_and_a_consignment_customers_are()
     {
         using Sources source = Read();

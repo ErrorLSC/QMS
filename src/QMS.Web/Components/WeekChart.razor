@@ -1,0 +1,73 @@
+@* One measure week by week, the recent weeks darker. Below 0 (more brought back than ordered) is drawn as nothing and said. *@
+<figure class="gaps">
+    <figcaption>
+        <b>@Title</b>
+        <span class="key"><i style="background: var(--bin-1)"></i>The year before</span>
+        <span class="key"><i style="background: var(--bin-4)"></i>@Recent</span>
+    </figcaption>
+    <div class="plot wide">
+        <div class="ticks" aria-hidden="true">
+            @foreach (double t in _ticks)
+            {
+                <span style="bottom: @Percent(t)">@Short(t)</span>
+            }
+        </div>
+        <div class="columns" role="img" aria-label="@Title, by week; the table below has the figures">
+            @foreach (double t in _ticks)
+            {
+                <hr style="bottom: @Percent(t)" />
+            }
+            @for (int i = 0; i < Weeks.Count; i++)
+            {
+                WeekValue w = Weeks[i];
+                <div class="col">
+                    @if (w.Value > 0)
+                    {
+                        <i style="height: @Percent(w.Value); background: var(--bin-@(w.Recent ? 4 : 1))"></i>
+                    }
+                    <span class="tip @(i > Weeks.Count / 2 ? "left" : null)"><b>Week of @w.WeekStart.ToString("yyyy-MM-dd")</b><span>@w.Value.ToString("N0") @Unit</span></span>
+                    @if (i % Every == 0)
+                    {
+                        <span class="week">@w.WeekStart.ToString("MM-dd")</span>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</figure>
+<details class="figures">
+    <summary>The figures</summary>
+    <table><thead><tr><th>Week of</th><th class="num">@Unit</th></tr></thead><tbody>
+        @foreach (WeekValue w in Weeks.Reverse())
+        {
+            <tr><td>@w.WeekStart.ToString("yyyy-MM-dd")</td><td class="num">@w.Value.ToString("N0")</td></tr>
+        }
+    </tbody></table>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<WeekValue> Weeks { get; set; } = [];
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Unit { get; set; } = "";
+    [Parameter] public string Recent { get; set; } = "The last four weeks";
+
+    /// <summary>The weeks from one date written to the next.</summary>
+    [Parameter] public int Every { get; set; } = 4;
+
+    private double _top = 1;
+    private List<double> _ticks = [];
+
+    /// <summary>Ticks at a round step (1, 2 or 5 of a power of ten), up to five of them.</summary>
+    protected override void OnParametersSet()
+    {
+        double most = Math.Max(Weeks.Select(w => w.Value).DefaultIfEmpty().Max(), 1), power = Math.Pow(10, Math.Floor(Math.Log10(most / 4)));
+        double step = Math.Max(new[] { 1.0, 2, 5, 10 }.Select(m => m * power).First(s => most / s <= 4.0001), 1);
+        int count = (int)Math.Ceiling(most / step - 1e-9);
+        _top = count * step;
+        _ticks = [.. Enumerable.Range(0, count + 1).Select(i => i * step)];
+    }
+
+    private string Percent(double value) => FormattableString.Invariant($"{value / _top * 100:0.##}%");
+
+    private static string Short(double value) => value >= 1e6 ? $"{value / 1e6:0.#} M" : value >= 1e4 ? $"{value / 1e3:0.#} k" : value.ToString("N0");
+}

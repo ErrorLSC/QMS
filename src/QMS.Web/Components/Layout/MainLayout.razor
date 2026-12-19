@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject IConfiguration Settings
+@inject NavigationManager Navigation
 
 <header class="top">
     <strong>QMS</strong>
@@ -7,7 +8,33 @@
     {
         <span class="environment">@environment</span>
     }
-    <nav><NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="flights">Flights</NavLink><NavLink href="loading">Loading</NavLink><NavLink href="rtf">RTF</NavLink><NavLink href="warehouse">Warehouse</NavLink><NavLink href="network">Network</NavLink></nav>
+    <nav aria-label="Main">
+        <NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="flights">Flights</NavLink><NavLink href="loading">Loading</NavLink>
+        <a href="@Views[0].Href" class="@(Analysis ? "active" : null)">BI</a>
+    </nav>
     <span class="who">@Environment.UserName</span>
 </header>
-<main>@Body</main>
+@if (Analysis)
+{
+    <div class="bi">
+        <nav class="side" aria-label="BI">
+            @foreach (var (href, name) in Views)
+            {
+                <NavLink href="@href">@name</NavLink>
+            }
+        </nav>
+        <main>@Body</main>
+    </div>
+}
+else
+{
+    <main>@Body</main>
+}
+
+@code {
+    /// <summary>The pages to look at rather than to decide on, together under one tab.</summary>
+    private static readonly (string Href, string Name)[] Views = [("demand", "Demand"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")];
+
+    /// <summary>Whether the page shown is one of them: the layout is drawn again with each page.</summary>
+    private bool Analysis => Views.Any(v => v.Href == Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0]);
+}

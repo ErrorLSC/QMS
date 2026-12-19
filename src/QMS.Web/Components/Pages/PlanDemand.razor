@@ -1,0 +1,219 @@
+@page "/demand"
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Demand · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_days is { Count: 0 })
+{
+    <p class="quiet">No plan is published yet: qms run, then qms lake publish.</p>
+}
+else if (!_read)
+{
+    <p class="quiet">Reading the orders…</p>
+}
+else
+{
+    <section class="head">
+        <h1>Demand</h1>
+        <label>Plan of
+            <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"demand?plan={e.Value}"))">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">What customers ordered, by the day they ordered it: changes show here before the forecast knows.</p>
+    </section>
+    @if (_book == null)
+    {
+        <p class="quiet">This plan was kept before the demand alerts were: run it again.</p>
+    }
+    else
+    {
+        @foreach (DemandAlert doubt in _book.Doubts)
+        {
+            <p class="notice bad doubt" role="alert">@Doubt(doubt)</p>
+        }
+        <section class="filters">
+            <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
+                <option value="">All warehouses</option>
+                @foreach (string w in _warehouses)
+                {
+                    <option value="@w">Warehouse @w</option>
+                }
+            </select>
+            <select aria-label="Business line" value="@_line" @onchange="e => { _line = e.Value?.ToString(); Apply(); }">
+                <option value="">All business lines</option>
+                @foreach (string l in _lines)
+                {
+                    <option value="@l">@l</option>
+                }
+            </select>
+            <div class="states" role="group" aria-label="Measure">
+                @foreach (var (measure, name) in Measures)
+                {
+                    <button type="button" class="@(_measure == measure ? "on" : "")" aria-pressed="@(_measure == measure ? "true" : "false")" @onclick="() => { _measure = measure; Apply(); }">@name</button>
+                }
+            </div>
+        </section>
+        <WeekChart Weeks="_trend" Title="@($"Ordered a week, {Unit}; this week to date")" Unit="@Unit" />
+        <section class="filters">
+            <div class="states" role="group" aria-label="Alerts">
+                <button type="button" class="@(_kind == DemandAlerts.Surge ? "on" : "")" aria-pressed="@(_kind == DemandAlerts.Surge ? "true" : "false")" @onclick="() => Show(DemandAlerts.Surge)">▲ Surges @_surges</button>
+                <button type="button" class="@(_kind == DemandAlerts.Drop ? "on" : "")" aria-pressed="@(_kind == DemandAlerts.Drop ? "true" : "false")" @onclick="() => Show(DemandAlerts.Drop)">▼ Drops @_drops</button>
+            </div>
+            <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
+            <select aria-label="Worth" value="@_worth.ToString(CultureInfo.InvariantCulture)" @onchange="e => { _worth = double.Parse(e.Value!.ToString()!, CultureInfo.InvariantCulture); Apply(); }">
+                <option value="100000">Worth ¥100,000 or more</option>
+                <option value="1000000">Worth ¥1 M or more</option>
+                <option value="0">Of any worth</option>
+            </select>
+            <span class="quiet">The last four weeks @(_kind == DemandAlerts.Surge ? "above" : "below") any four of the year before, and @(_kind == DemandAlerts.Surge ? "twice" : "half") the usual.</span>
+        </section>
+        <div class="split @(_open == null ? "" : "opened")">
+            <div class="grid">
+                @if (_shown.Count == 0)
+                {
+                    <p class="quiet empty">@(_kind == DemandAlerts.Surge ? "Nothing surges here." : "Nothing drops here.")</p>
+                }
+                else
+                {
+                    <QuickGrid Items="_shown.AsQueryable()" ItemKey="a => (a.ITEMNUM, a.Warehouse)" RowClass="RowClass">
+                        <TemplateColumn Title="Item"><button type="button" class="item" @onclick="() => Open(context)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button></TemplateColumn>
+                        <PropertyColumn Property="a => a.Warehouse" Title="Wh" Sortable="true" />
+                        <PropertyColumn Property="a => a.Recent" Title="Last 4 weeks" Format="N0" Align="Align.Right" Sortable="true" />
+                        <PropertyColumn Property="a => a.Usual" Title="Usual" Format="N1" Align="Align.Right" Sortable="true" />
+                        <TemplateColumn Title="Change, yen" SortBy="_byValue" Align="Align.Right">@context.ChangeValue.ToString("+#,0;−#,0")</TemplateColumn>
+                        <TemplateColumn Title="Mostly by">@(context.TopShare >= 0.5 ? context.TopCustomer : "several")</TemplateColumn>
+                        <TemplateColumn Title="So"><span class="@(_kind == DemandAlerts.Surge ? "late" : null)">@DemandBook.Consequence(context)</span></TemplateColumn>
+                    </QuickGrid>
+                }
+            </div>
+            @if (_open != null)
+            {
+                <aside class="detail" aria-label="@_open.ITEMNUM">
+                    <header>
+                        <div><h2>@_open.ITEMNUM</h2><p>@_open.ITEMDESC, warehouse @_open.Warehouse</p></div>
+                        <button type="button" class="plain" aria-label="Close" @onclick="() => _open = null">✕</button>
+                    </header>
+                    @if (DemandBook.Consequence(_open) is string so)
+                    {
+                        <p class="why">@(char.ToUpperInvariant(so[0]) + so[1..]).</p>
+                    }
+                    <dl>
+                        <div><dt>Last four weeks</dt><dd>@_open.Recent.ToString("N0")</dd></div>
+                        <div><dt>Usual</dt><dd>@_open.Usual.ToString("N1")</dd></div>
+                        <div><dt>Year's most</dt><dd>@_open.Most.ToString("N0")</dd></div>
+                        <div><dt>Year's least</dt><dd>@_open.Least.ToString("N0")</dd></div>
+                        <div><dt>Available</dt><dd>@_open.Available?.ToString("N0")</dd></div>
+                        <div><dt>On order</dt><dd>@_open.OnOrder?.ToString("N0")</dd></div>
+                        <div><dt>Lasts, at this pace</dt><dd>@(_open.CoverDays is double days ? days > 999 ? "years" : $"{days:N0} days" : "nothing sells")</dd></div>
+                        <div><dt>A new order takes</dt><dd>@(_open.LeadDays is long lead ? $"{lead} days" : "no route")</dd></div>
+                    </dl>
+                    @if (_item != null)
+                    {
+                        <WeekChart Weeks="_item.Weeks" Title="Pieces ordered a week" Unit="pieces" Every="13" />
+                        <section>
+                            <h3>Orders of the last four weeks</h3>
+                            @if (_item.Orders.Count == 0)
+                            {
+                                <p class="quiet">None.</p>
+                            }
+                            else
+                            {
+                                <table class="pegs">
+                                    <thead><tr><th>Ordered</th><th>Wanted</th><th>Order</th><th>Customer</th><th class="num">Pieces</th></tr></thead>
+                                    <tbody>
+                                        @foreach (AskedLine o in _item.Orders.Take(30))
+                                        {
+                                            <tr><td>@o.Ordered.ToString("MM-dd")</td><td>@o.Requested.ToString("MM-dd")</td><td>@o.LORD</td><td>@o.Customer</td><td class="num">@o.LQORD.ToString("N0")</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                                @if (_item.Orders.Count > 30)
+                                {
+                                    <p class="quiet">The 30 largest of @_item.Orders.Count.</p>
+                                }
+                            }
+                        </section>
+                    }
+                </aside>
+            }
+        </div>
+    }
+}
+
+@code {
+    private static readonly (string Measure, string Name)[] Measures = [(DemandBook.ByValue, "Yen"), (DemandBook.ByPieces, "Pieces"), (DemandBook.ByLines, "Order lines")];
+
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private List<DateOnly>? _days;
+    private DateOnly _day;
+    private DemandBook? _book;
+    private bool _read;
+    private string? _failure, _warehouse, _line, _text;
+    private string _measure = DemandBook.ByValue, _kind = DemandAlerts.Surge;
+    private double _worth = 100_000;
+    private List<string> _warehouses = [], _lines = [];
+    private IReadOnlyList<WeekValue> _trend = [];
+    private List<DemandAlert> _shown = [];
+    private int _surges, _drops;
+    private DemandAlert? _open;
+    private ItemDemand? _item;
+
+    private readonly GridSort<DemandAlert> _byValue = GridSort<DemandAlert>.ByDescending(a => Math.Abs(a.ChangeValue));
+
+    private string Unit => _measure switch { DemandBook.ByLines => "order lines", DemandBook.ByPieces => "pieces", _ => "yen" };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
+        {
+            _failure = $"No plan of {Plan} is published.";
+            return;
+        }
+        if (_read && day == _day) return;
+        (_book, _day, _failure, _open) = (await Task.Run(() => Desk.Demand(day)), day, null, null);
+        if (_book != null)
+        {
+            _warehouses = [.. _book.Weeks.Select(w => w.Warehouse).Distinct().Order(StringComparer.Ordinal)];
+            _lines = [.. _book.Weeks.Select(w => w.Line).Where(l => l.Length > 0).Distinct().Order(StringComparer.Ordinal)];
+            Apply();
+        }
+        _read = true;
+    }
+
+    private void Apply()
+    {
+        _trend = _book!.Trend(_measure, _warehouse, _line);
+        (_surges, _drops) = (_book.Of(DemandAlerts.Surge, _warehouse, _line, _text, _worth).Count(), _book.Of(DemandAlerts.Drop, _warehouse, _line, _text, _worth).Count());
+        _shown = [.. _book.Of(_kind, _warehouse, _line, _text, _worth)];
+    }
+
+    private void Show(string kind) { (_kind, _open) = (kind, null); Apply(); }
+
+    private async Task Open(DemandAlert alert)
+    {
+        (_open, _item) = (alert, null);
+        ItemDemand item = await Task.Run(() => Desk.ItemDemand(_day, alert.ITEMNUM, alert.Warehouse));
+        if (_open == alert) _item = item;
+    }
+
+    private string? RowClass(DemandAlert a) => _open is DemandAlert o && (o.ITEMNUM, o.Warehouse) == (a.ITEMNUM, a.Warehouse) ? "current" : null;
+
+    private static string Doubt(DemandAlert a) => a.Kind == DemandAlerts.HistoryLost
+        ? $"Order history is missing: {a.Recent:N0} order lines in the weeks where the plan before counted {a.Usual:N0}. Check the import before trusting this plan."
+        : a.Kind == DemandAlerts.LinesMissing
+        ? $"Order lines are missing: the orders number {a.Usual:N0} lines and {a.Recent:N0} are here. Check the import before trusting this plan."
+        : $"{(a.Warehouse == "" ? "All warehouses" : $"Warehouse {a.Warehouse}")}: {a.Recent:N0} order lines in the last two weeks, where {a.Usual:N0} are usual. Unless these were holidays, the import may have lost orders: check it before trusting this plan.";
+}

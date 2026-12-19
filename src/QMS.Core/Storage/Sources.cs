@@ -71,10 +71,19 @@ public sealed class Sources(ITableStore store) : IDisposable
             where l.SBSWKT != "ASX" || l.LQORD >= 0
             join c in insiders on l.HCUST equals c.CustomerCode into ours
             from c in ours.DefaultIfEmpty()
-            select new SentLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD, l.LORD, l.LLINE, c != null);
+            select new SentLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD, l.LORD, l.LLINE, c != null, l.HCUST);
     }
 
-    private sealed record SentLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD, string LORD, string LLINE, bool Transfer);
+    private sealed record SentLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD, string LORD, string LLINE, bool Transfer, string? HCUST);
+
+    private sealed record NumberedRow(string LORD, string LLINE, DateOnly LODTE);
+
+    /// <summary>Every order line there is, demand or not, once however often it was changed: to see which numbers an order lacks.</summary>
+    public IQueryable<NumberedLine> Numbered() =>
+        Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "LODTE").AsQueryable<NumberedRow>().GroupBy(l => new { l.LORD, l.LLINE }).Select(g => new NumberedLine(g.Key.LORD, g.Key.LLINE, g.Min(l => l.LODTE)));
+
+    /// <summary>The customers' order lines (<see cref="CustomerOrders"/>) with who ordered each.</summary>
+    public IQueryable<AskedLine> Asked() => Sent().Where(l => !l.Transfer).Select(l => new AskedLine(l.ITEMNUM, l.Warehouse, l.Ordered, l.Requested, l.LQORD, l.LORD, l.HCUST));
 
     /// <summary>The order lines (<see cref="Orders"/>) that are demand: not the internal customers' (<see cref="Customer"/>), whose need is planned, not forecast.</summary>
     public IQueryable<OrderLine> CustomerOrders() =>

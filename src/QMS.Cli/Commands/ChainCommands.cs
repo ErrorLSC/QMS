@@ -45,6 +45,11 @@ internal static class ChainCommands
         }),
         new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
             Inventory(db, asOf, config)),
+        new("alerts", "What was ordered week by week (DEMAND_PULSE); the items ordered far more or far less than in any four weeks of the year before, and whether order history is missing (DEMAND_ALERTS).", (db, asOf, config) =>
+        {
+            var (pulse, alerts) = DemandAlerts.Update(db, asOf, config.CargoRules);
+            return [Replaced(DemandAlerts.Pulse, pulse, "weeks by warehouse and line"), Replaced(DemandAlerts.Name, alerts, "surges, drops, gaps in the data")];
+        }),
     ];
 
     /// <summary>The names of the chain's steps, in the order they run.</summary>

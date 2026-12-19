@@ -37,6 +37,8 @@ public static class PlanTables
         new(ProposedOrders.Name, ProposedOrders.Key),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),
+        new(DemandAlerts.Pulse, DemandAlerts.PulseKey),
+        new(DemandAlerts.Name, DemandAlerts.Key),
     ];
 
     /// <summary>The logs the chain appends to, which the lake keeps whole, not by day.</summary>

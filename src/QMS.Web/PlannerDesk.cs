@@ -327,6 +327,26 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return outcome;
     }
 
+    /// <summary>The day's demand and its alerts; null where its plan kept none.</summary>
+    public DemandBook? Demand(DateOnly day)
+    {
+        using DataFrame? weeks = Published(DemandAlerts.Pulse, day), alerts = Published(DemandAlerts.Name, day);
+        // In the order written: what is wrong with the history, then the most money first.
+        return weeks == null || alerts == null ? null : new(day, weeks.AsQueryable<DemandPulse>().ToList(),
+            [.. alerts.AsQueryable<DemandAlert>().ToList().OrderBy(a => a.ITEMNUM != "").ThenByDescending(a => Math.Abs(a.ChangeValue)).ThenBy(a => a.ITEMNUM, StringComparer.Ordinal).ThenBy(a => a.Warehouse, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>An item's year of weeks, seven days each back from <paramref name="day"/>, and its orders of the last four, the largest first; from the orders as last imported.</summary>
+    public ItemDemand ItemDemand(DateOnly day, string item, string warehouse)
+    {
+        using Sources source = new(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() });
+        DateOnly since = day.AddDays(-7 * 56);
+        List<AskedLine> lines = DemandAlerts.Lines(source, day).Where(l => l.ITEMNUM == item && l.Warehouse == warehouse && l.Ordered > since).ToList();
+        ILookup<int, double> weeks = lines.ToLookup(l => (day.DayNumber - l.Ordered.DayNumber) / 7, l => l.LQORD);
+        return new([.. Enumerable.Range(0, 56).Reverse().Select(w => new WeekValue(day.AddDays(-7 * w - 6), weeks[w].Sum(), w < 4))],
+            [.. lines.Where(l => l.Ordered > day.AddDays(-DemandAlerts.Days)).OrderByDescending(l => l.LQORD).ThenByDescending(l => l.Ordered)]);
+    }
+
     private DataFrame? Published(string table, DateOnly day) =>
         lake.SnapshotOf(table, PlanLake.Tag(day)) == null ? null : lake.ReadDay(table, day, PlanLake.Tag(day));
 }
