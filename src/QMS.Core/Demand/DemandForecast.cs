@@ -124,10 +124,14 @@ public static class DemandForecast
     /// <para>The Python version failed on Trended and Seasonal demand, which it never classified, and wrote no row.</para>
     /// </remarks>
     public static IQueryable<ItemForecast> Of(
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandKind> kinds, DateOnly asOf, ForecastParams? settings = null)
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandKind> kinds, DateOnly asOf, ForecastParams? settings = null) =>
+        Rows(Weeks(lines, replacements, kinds, asOf, settings), asOf);
+
+    /// <summary>The rows of ITEM_FORECAST for a forecast week by week.</summary>
+    public static IQueryable<ItemForecast> Rows(IQueryable<ForecastWeek> weeks, DateOnly asOf)
     {
         var values =
-            from w in Weeks(lines, replacements, kinds, asOf, settings)
+            from w in weeks
             // Rounded as numpy rounds: halves of a cent to even.
             let rounded = w.Quantity == null ? null : (double?)(Math.Round(w.Quantity.Value * 100) / 100)
             // As Python writes a float: 40.0, 30.17.

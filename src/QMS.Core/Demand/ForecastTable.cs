@@ -24,9 +24,8 @@ public static class ForecastTable
         store.Step(() =>
         {
             using Sources source = new(store);
-            IQueryable<DemandKind> kinds = source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>();
             using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "Forecast_monthly", "ForecastDate", "ForecastModel", "ForecastSeriesJSON");
-            using DataFrame computed = DemandForecast.Of(source.Lines(), source.Replacements(), kinds, asOf, settings).ToDataFrame();
+            using DataFrame computed = DemandForecast.Rows(PlannedForecast.Weeks(source, asOf, settings), asOf).ToDataFrame();
 
             IQueryable<ItemForecast> table = stored.AsQueryable<ItemForecast>(), forecasts = computed.AsQueryable<ItemForecast>();
 

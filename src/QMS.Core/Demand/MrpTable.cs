@@ -48,10 +48,7 @@ public static class MrpTable
             IQueryable<Replacement> replacements = source.Replacements();
             IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
             // The forecast less what the known orders consumed, and the orders the stock's allocation does not hold.
-            NetForecast net = ForecastConsumption.Of(
-                source.CustomerOrders(), lines, replacements,
-                DemandForecast.Weeks(lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings),
-                asOf, forecastSettings, source.OnHand());
+            NetForecast net = PlannedForecast.Net(source, asOf, forecastSettings);
             MrpData data = new(
                 lines, replacements, kinds, net.Planned, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
                 source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
