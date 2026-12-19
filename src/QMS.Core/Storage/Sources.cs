@@ -46,6 +46,22 @@ public sealed class Sources(ITableStore store) : IDisposable
         where !activeOnly || v.IS_ACTIVE == "Y"
         select new VendorLeadTime(v.VendorCode, v.TransportMode, v.TransportLeadTimeDays);
 
+    /// <summary>The routes the master data have switched off: VENDOR_MASTER's rows of a vendor and mode not active (IS_ACTIVE other than Y).</summary>
+    public IQueryable<VendorMode> Inactive() =>
+        from v in Table("VENDOR_MASTER", "VendorCode", "TransportMode", "TransportLeadTimeDays", "IS_ACTIVE").AsQueryable<VendorRow>()
+        where v.IS_ACTIVE != "Y" // C#'s !=: a null is not active, as Vendors(activeOnly) reads it
+        select new VendorMode(v.VendorCode, v.TransportMode);
+
+    /// <summary>
+    /// The transport days that come before the measured ones (the store's <see cref="ITableStore.Overrides"/>, a
+    /// scenario's): none in production.
+    /// </summary>
+    public IQueryable<VendorLeadTime> TransportOverrides() =>
+        Keep(DataFrame.From<VendorLeadTime>([.. store.Overrides
+            .Where(o => o.Table == "VENDOR_MASTER" && o.Column == "TransportLeadTimeDays")
+            .Select(o => new VendorLeadTime(o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture)))]))
+        .AsQueryable<VendorLeadTime>();
+
     /// <summary>Each vendor's code under its group's global code, once (VENDOR_MASTER).</summary>
     public IQueryable<VendorGlobalCode> VendorCodes() => Table("VENDOR_MASTER", "VendorCode", "GlobalCode").AsQueryable<VendorGlobalCode>().Distinct();
 
@@ -91,11 +107,14 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     public IQueryable<OpenLine> OpenLines() => Table("PO_INTRANSIT_RAW").AsQueryable<OpenLine>();
 
-    /// <summary>The routes' master data: preferences, weights, transport and prepare stats, the active vendors' lead times, the warehouse items.</summary>
+    /// <summary>
+    /// The routes' master data: preferences, weights, transport and prepare stats, the active vendors' lead times, the
+    /// warehouse items, the routes switched off, and the transport days that come before the measured.
+    /// </summary>
     public RouteMasters Routes() =>
         new(
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
-            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems());
+            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides());
 
     /// <summary>
     /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in

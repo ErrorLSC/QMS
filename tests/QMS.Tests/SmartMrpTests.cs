@@ -17,12 +17,12 @@ public sealed class SmartMrpTests
     /// One Steady item, 5 a week forecast; from its main vendor by sea (10 days to prepare, 40 on the way: 8 weeks) or by
     /// courier (13 days), 2 kg a piece.
     /// </summary>
-    private static string[] Plan(
-        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null,
-        CargoRules? cargo = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks)
+    private static MrpData Data(
+        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, CargoRules? cargo = null,
+        VendorMode[]? off = null, VendorLeadTime[]? overrides = null)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
-        MrpData data = new(
+        return new(
             Array.Empty<DemandLine>().AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(),
             new[] { new DemandClass("a", "1", "Steady Demand", 20, 0, 0.3, null, null, "Active", AsOf) }.AsPolarsQueryable(),
             Enumerable.Range(1, 12).Select(step => new ForecastWeek("a", "1", "Steady Demand", step, 5)).AsPolarsQueryable(),
@@ -35,11 +35,66 @@ public sealed class SmartMrpTests
                 Array.Empty<TransportPreference>().AsPolarsQueryable(), new[] { new ItemWeight("a", "main", 2) }.AsPolarsQueryable(), transport.AsPolarsQueryable(),
                 Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
                 new[] { new PrepareStats("a", "main", "1", 10, 1, 10, 10, 12, 10, 4, AsOf) }.AsPolarsQueryable(),
-                new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable()),
+                new[] { new WarehouseItem("a", "1", 20, 0) }.AsPolarsQueryable(),
+                off?.AsPolarsQueryable(), overrides?.AsPolarsQueryable()),
             goods == null ? null : new[] { goods }.AsPolarsQueryable(), cargo ?? LotSizingTests.Rules);
+    }
+
+    private static string Show(SmartOrder o) => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}");
+
+    /// <summary>
+    /// One Steady item, 5 a week forecast; from its main vendor by sea (10 days to prepare, 40 on the way: 8 weeks) or by
+    /// courier (13 days), 2 kg a piece.
+    /// </summary>
+    private static string[] Plan(
+        double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null,
+        CargoRules? cargo = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks, VendorMode[]? off = null, VendorLeadTime[]? overrides = null)
+    {
+        MrpData data = Data(available, safety, bySea, etas, onOrder, goods, cargo, off, overrides);
         IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings, horizonWeeks);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
-        return [.. query.ToList().Select(o => FormattableString.Invariant($"{o.Plan} {o.TransportMode} {o.OrderQty} {o.ArrivalDate:yyyy-MM-dd} {o.InTime} {o.Freight}"))];
+        return [.. query.ToList().Select(Show)];
+    }
+
+    /// <summary>The plan's exceptions, a symptom a line and its causes after it.</summary>
+    private static string[] Exceptions(double available, double safety, bool bySea = true, VendorMode[]? off = null)
+    {
+        MrpData data = Data(available, safety, bySea, off: off);
+        var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
+        List<ExceptionCause> why = causes.ToList();
+        return [.. symptoms.ToList().OrderBy(e => e.ExceptionId).SelectMany(e => new[] { FormattableString.Invariant($"{e.ExceptionId} {e.NeedDate:yyyy-MM-dd} {e.ShortQty}") }
+            .Concat(why.Where(c => c.ExceptionId == e.ExceptionId).OrderBy(c => c.ObjectRef).Select(c => $"  {c.CauseCode} {c.CauseLocation} {c.ObjectKind} {c.ObjectRef}")))];
+    }
+
+    [Fact]
+    public void An_item_whose_routes_are_all_switched_off_is_not_ordered_but_said_to_be_unbuyable()
+    {
+        // Without a sea route, by courier 5; the courier switched off: no route, its main vendor none either.
+        Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false));
+        VendorMode[] courierOff = [new("main", "Courier")];
+        // What it would order, by IWI's 20 days: 3 weeks of 5 and 20 of safety stock less 25.
+        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], Plan(25, 20, bySea: false, off: courierOff));
+        Assert.Equal(["a|1|Unsourced 2025-07-28 10", "  NO_ACTIVE_SOURCE main master_cell VENDOR_MASTER[main, Courier].IS_ACTIVE"],
+            Exceptions(25, 20, bySea: false, off: courierOff));
+    }
+
+    [Fact]
+    public void A_route_switched_off_is_never_taken_and_what_comes_late_says_why()
+    {
+        // The courier off, nothing flies: all 30 by sea, after the week needed.
+        Assert.Equal(["Sea Vessel 30 2025-09-06 N 700"], Plan(30, 20, off: [new("main", "Courier")]));
+        Assert.Equal(["a|1|Late 2025-08-04 30", "  LATE_BY_LEADTIME main route main|Vessel"], Exceptions(30, 20, off: [new("main", "Courier")]));
+        // Switched on, the bridge flies 20 in time; the sea's 10 still come late.
+        Assert.Equal(["a|1|Late 2025-08-04 10", "  LATE_BY_LEADTIME main route main|Vessel"], Exceptions(30, 20));
+    }
+
+    [Fact]
+    public void An_override_comes_before_the_measured_transport_and_moves_the_lead_time()
+    {
+        // The sea's 40 days measured: 20 short before it comes, 10 fly. Overridden by 20 (10 to prepare, 20 on the way, 5
+        // weeks in place of 8): the sea comes in time, 5 weeks of 5 less 20, nothing flies.
+        Assert.Equal(["Bridge Courier 10 2025-07-31 Y 10100", "Sea Vessel 10 2025-09-06 N 300"], Plan(20, 0));
+        Assert.Equal(["Sea Vessel 5 2025-08-17 Y 200"], Plan(20, 0, overrides: [new("main", "Vessel", 20)]));
     }
 
     [Fact]

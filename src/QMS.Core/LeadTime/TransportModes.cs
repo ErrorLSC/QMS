@@ -13,6 +13,9 @@ public sealed record Delivery(
 /// <summary>A vendor's lead time by a transport mode, in days, as set by hand, from VENDOR_MASTER.</summary>
 public sealed record VendorLeadTime(string VendorCode, string TransportMode, long TransportLeadTimeDays);
 
+/// <summary>A vendor by a transport mode: a route of VENDOR_MASTER.</summary>
+public sealed record VendorMode(string VendorCode, string TransportMode);
+
 /// <summary>A row of VENDOR_TRANSPORT_STATS: the transport time of a vendor's shipments to a warehouse by a mode.</summary>
 public sealed record TransportStats(
     string VendorCode, string TransportMode, string Warehouse, double? MeanTransportLeadTime, double? TransportLeadTimeStd,

@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using QMS.Core.Changes;
+using QMS.Core.Scenarios;
 
 namespace QMS.Core.Storage;
 
@@ -31,4 +32,10 @@ public interface ITableStore
 
     /// <summary>Puts <paramref name="rows"/> in place of the table's, counting nothing: for a merge computed before.</summary>
     void Overwrite(string table, DataFrame rows);
+
+    /// <summary>
+    /// The cells a run takes before what it measures and what the master data say (the first of the three tiers: manual,
+    /// measured, static): a scenario's (<see cref="Overlays.Overriding"/>). None in production: the master data are the ERP's.
+    /// </summary>
+    IReadOnlyList<ScenarioOverlay> Overrides => [];
 }

@@ -23,6 +23,8 @@ public static class PlanTables
         .. LeadTimeTables.Keys.Select(k => new PlanTable(k.Key, k.Value)),
         new(EtaTable.Name, EtaTable.Key),
         new(MrpTable.Name, MrpTable.Key),
+        new(PlanExceptions.Name, PlanExceptions.Key),
+        new(PlanExceptions.Causes, PlanExceptions.CauseKey),
         new(Consolidation.Name, ConsolidationTable.Key),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),

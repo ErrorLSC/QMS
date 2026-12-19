@@ -16,6 +16,7 @@ string Overrides() => Path.Combine(builder.Environment.ContentRootPath, builder.
 builder.Services.AddSingleton(services => new DecisionStore(Overrides()));
 // Their what-if scenarios, in the same file.
 builder.Services.AddSingleton(services => new ScenarioStore(Overrides()));
+builder.Services.AddSingleton(services => new CauseLabels(Overrides()));
 builder.Services.AddSingleton<Worklist>();
 // Arrow streams are not compressed in themselves (JavaScript's Arrow reads no compressed buffers): HTTP compresses them.
 builder.Services.AddResponseCompression(options =>
@@ -31,6 +32,8 @@ app.MapGet("/api/worklist", Decisions.Worklist);
 app.MapGet("/api/decisions", Decisions.List);
 app.MapPost("/api/decisions", Decisions.Post);
 app.MapGet("/api/reasons", Decisions.Reasons);
+// The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words here.
+app.MapGet("/api/causes", (CauseLabels labels) => Results.Ok(labels.All()));
 app.MapGet("/api/scenarios", Scenarios.List);
 app.MapPost("/api/scenarios", Scenarios.Create);
 app.MapGet("/api/scenarios/{id:long}", Scenarios.Get);

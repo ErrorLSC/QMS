@@ -8,10 +8,13 @@ namespace QMS.Core.Route;
 /// <summary>An item's main vendor and net weight, from IIM.</summary>
 public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG);
 
-/// <summary>What the routes of an item are found in.</summary>
+/// <summary>
+/// What the routes of an item are found in; <paramref name="Inactive"/>, the routes the master data switched off (none
+/// where null), and <paramref name="Overrides"/>, the transport days that come before the measured (none where null).
+/// </summary>
 public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
-    IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems);
+    IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<VendorLeadTime>? Overrides = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -19,10 +22,13 @@ public sealed record ItemPlace(string ITEMNUM, string Warehouse);
 /// <summary>
 /// A route an item can come to a warehouse by: its days, and its freight per shipment, <paramref name="BaseCharge"/> plus
 /// <paramref name="CostPerKg"/> times <paramref name="Weight"/> (a piece's, in kilograms) and the quantity; null where not known.
+/// <paramref name="TransportSource"/> says which tier the transport days came from (<see cref="Routes.Overridden"/>,
+/// <see cref="Routes.FromStats"/>, <see cref="Routes.FromMaster"/>); a route not <paramref name="Active"/> is switched off
+/// in the master data, kept to say why an item has no route (never ranked).
 /// </summary>
 public sealed record RouteCandidate(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long PrepareDays, string PrepareSource, long TransportDays, long LeadDays,
-    double? BaseCharge, double? CostPerKg, double? Weight, bool Main);
+    double? BaseCharge, double? CostPerKg, double? Weight, bool Main, string TransportSource = Routes.FromStats, bool Active = true);
 
 /// <summary>A route, whether it is by sea, and whether it is the best of its kind (by sea, or otherwise) for its item.</summary>
 public sealed record RankedRoute(RouteCandidate Route, bool Sea, bool Best);
@@ -32,7 +38,7 @@ public static class Routes
     /// <summary>A vendor an item came from this share of the time, or more, is a candidate.</summary>
     public const double MinConfidence = 0.1;
 
-    public const string FromStats = "Stats", FromOtherWarehouse = "OtherWarehouse", FromLeadTime = "WLEAD";
+    public const string FromStats = "Stats", FromOtherWarehouse = "OtherWarehouse", FromLeadTime = "WLEAD", FromMaster = "VendorMaster", Overridden = "Override";
 
     /// <summary>
     /// Each route of <paramref name="candidates"/> ranked against the others of its item and kind: by sea, the cheapest a
@@ -44,6 +50,7 @@ public static class Routes
         string first = preferred ?? "";
         return
             from c in candidates
+            where c.Active
             let sea = c.TransportMode == TransportModes.Vessel
             let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
             let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
@@ -85,6 +92,9 @@ public static class Routes
                 join m in data.Vendors on v.VendorCode equals m.VendorCode
                 select new { v.ITEMNUM, v.Warehouse, v.VendorCode, m.TransportMode });
 
+        IQueryable<VendorLeadTime> overrides = data.Overrides ?? Array.Empty<VendorLeadTime>().AsPolarsQueryable();
+        IQueryable<VendorMode> inactive = data.Inactive ?? Array.Empty<VendorMode>().AsPolarsQueryable();
+
         var otherWarehouses =
             from p in data.Prepare
             group p.Q60PrepDays by new { p.ITEMNUM, p.VendorCode } into g
@@ -104,17 +114,24 @@ public static class Routes
             from q in elsewhere.DefaultIfEmpty()
             join w in data.WarehouseItems on new { r.ITEMNUM, r.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
             from w in items.DefaultIfEmpty()
+            join o in overrides on new { r.VendorCode, r.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
+            from o in overridden.DefaultIfEmpty()
+            join x in inactive on new { r.VendorCode, r.TransportMode } equals new { x.VendorCode, x.TransportMode } into off
+            from x in off.DefaultIfEmpty()
             let measured = s == null ? null : s.Q60TransportLeadTime
-            let transport = measured != null ? (long?)Math.Ceiling(measured.Value) : m != null ? (long?)m.TransportLeadTimeDays : null
+            // The three tiers: overridden, else measured, else set by hand.
+            let based = measured != null ? (long?)Math.Ceiling(measured.Value) : m != null ? (long?)m.TransportLeadTimeDays : null
+            let transport = o != null ? (long?)o.TransportLeadTimeDays : based
             where transport != null
             let here = p == null ? null : p.Q60PrepDays
             let there = q == null ? null : q.Days
+            // What the lead time leaves after the transport, by the transport before any override: an override moves the total.
             let prepare = here != null ? (long)Math.Ceiling(here.Value)
                 : there != null ? (long)Math.Ceiling(there.Value)
-                : Math.Max((w == null ? 0 : w.WLEAD ?? 0) - transport!.Value, 0)
+                : Math.Max((w == null ? 0 : w.WLEAD ?? 0) - (based ?? transport!.Value), 0)
             select new RouteCandidate(
                 r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, prepare, here != null ? FromStats : there != null ? FromOtherWarehouse : FromLeadTime,
                 transport!.Value, prepare + transport!.Value, s == null ? null : s.BaseCharge, s == null ? null : s.CostPerKg, i == null ? null : i.NETWEIGHT_KG,
-                i != null && i.IVEND == r.VendorCode);
+                i != null && i.IVEND == r.VendorCode, o != null ? Overridden : measured != null ? FromStats : FromMaster, x == null);
     }
 }

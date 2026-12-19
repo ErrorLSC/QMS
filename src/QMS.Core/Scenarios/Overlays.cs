@@ -57,6 +57,16 @@ public static class Overlays
         new(VendorMaster, ["VendorCode", "TransportMode"], ["TransportLeadTimeDays", "IS_ACTIVE"]),
     ];
 
+    /// <summary>
+    /// The cells that come before what the chain measures, not only before what the master data say: a vendor's transport
+    /// days by a mode win over the days its shipments took (<see cref="Storage.ITableStore.Overrides"/>). The other cells
+    /// have no measured tier and are laid over the master data.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays")];
+
+    /// <summary>Whether the overlay is one of <see cref="Overriding"/>.</summary>
+    public static bool Overrides(ScenarioOverlay o) => Overriding.Contains((o.Table, o.Column));
+
     /// <summary>The values IS_ACTIVE takes.</summary>
     public static readonly IReadOnlyList<string> Active = ["Y", "N"];
 
@@ -153,7 +163,7 @@ public static class Overlays
     {
         using PolarsSchema schema = rows.Schema;
         DataFrame current = rows.Clone();
-        foreach (var column in overlays.Where(o => o.Table == table.Name && rows.Columns.Contains(o.Column)).GroupBy(o => o.Column))
+        foreach (var column in overlays.Where(o => o.Table == table.Name && rows.Columns.Contains(o.Column) && !Overrides(o)).GroupBy(o => o.Column))
         {
             using DataFrame cells = Cells(column.Select(o => o with { Value = o.Value.Trim() }), table, schema[column.Key]);
             using DataFrame values = cells.Drop(Row);
@@ -174,10 +184,13 @@ public sealed class ScenarioWarehouse(ITableStore warehouse, IReadOnlyList<Scena
 {
     public IReadOnlyList<ScenarioOverlay> Overlays { get; } = overlays;
 
+    /// <summary>The overlays that come before what is measured (<see cref="Scenarios.Overlays.Overriding"/>); the master data keep their value for them.</summary>
+    public IReadOnlyList<ScenarioOverlay> Overrides { get; } = [.. overlays.Where(Scenarios.Overlays.Overrides)];
+
     public DataFrame Read(string table, params string[] columns)
     {
         if (Scenarios.Overlays.Of(table) is not OverlayTable kept) return warehouse.Read(table, columns);
-        string[] set = [.. Overlays.Where(o => o.Table == table).Select(o => o.Column).Distinct().Where(c => columns.Length == 0 || columns.Contains(c))];
+        string[] set = [.. Overlays.Where(o => o.Table == table && !Scenarios.Overlays.Overrides(o)).Select(o => o.Column).Distinct().Where(c => columns.Length == 0 || columns.Contains(c))];
         if (set.Length == 0) return warehouse.Read(table, columns);
         // The key is read too, to find the cells by: a read that did not ask for it does not get it.
         string[] read = columns.Length == 0 ? [] : [.. columns.Union(kept.Key)];

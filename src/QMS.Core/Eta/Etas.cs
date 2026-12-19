@@ -20,10 +20,11 @@ public sealed record EtaRow(
     string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex,
     string? IsFinalBatch, string ETA_Overdue);
 
-/// <summary>What the ETAs are computed from.</summary>
+/// <summary>What the ETAs are computed from; <paramref name="Overrides"/>, the transport days that come before the measured (none where null).</summary>
 public sealed record EtaData(
     IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
-    IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries);
+    IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries,
+    IQueryable<VendorLeadTime>? Overrides = null);
 
 public static partial class Etas
 {
@@ -98,6 +99,7 @@ public static partial class Etas
 
         // The item tables count couriers as air (see TransportModes.AsFlown); Python looked couriers up as such, and found none.
         IQueryable<ModeDays> usual = Usual.AsPolarsQueryable();
+        IQueryable<VendorLeadTime> overrides = data.Overrides ?? Array.Empty<VendorLeadTime>().AsPolarsQueryable();
 
         var flown =
             from l in data.Lines
@@ -118,6 +120,8 @@ public static partial class Etas
             from t in shipped.DefaultIfEmpty()
             join v in data.Vendors on new { l.VendorCode, l.TransportMode } equals new { v.VendorCode, v.TransportMode } into set
             from v in set.DefaultIfEmpty()
+            join o in overrides on new { l.VendorCode, l.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
+            from o in overridden.DefaultIfEmpty()
             join u in usual on l.TransportMode equals u.Mode into typical
             from u in typical.DefaultIfEmpty()
             let comment = (l.Comment ?? "").Trim().ToUpper()
@@ -147,8 +151,8 @@ public static partial class Etas
                 // The days to the first shipment: measured, else what the total lead time leaves the transport.
                 Prepare = (int)Math.Ceiling((s == null ? null : s.Q60PrepDays) ?? Math.Max((smartLead ?? (w == null ? null : (double?)w.WLEAD) ?? 0)
                     - (measured != null ? (int)Math.Ceiling(measured.Value) : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays), 0)),
-                // A batch's transport: measured, else set by hand, else the mode's usual days.
-                TransportDays = measured != null ? (int)Math.Ceiling(measured.Value) : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays,
+                // A batch's transport: overridden, else measured, else set by hand, else the mode's usual days.
+                TransportDays = o != null ? (int)o.TransportLeadTimeDays : measured != null ? (int)Math.Ceiling(measured.Value) : v != null ? (int)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays,
                 Case = Confirmation().IsMatch(comment) ? 1
                     : l.InTransitQty > 0 ? 2
                     : l.RemainingQty > 0 && l.RemainingQty < l.OrderedQty ? 3
@@ -178,10 +182,12 @@ public static partial class Etas
             from t in shipped.DefaultIfEmpty()
             join v in data.Vendors on new { a.VendorCode, TransportMode = a.Mode } equals new { v.VendorCode, v.TransportMode } into set
             from v in set.DefaultIfEmpty()
+            join o in overrides on new { a.VendorCode, TransportMode = a.Mode } equals new { o.VendorCode, o.TransportMode } into overridden
+            from o in overridden.DefaultIfEmpty()
             join u in usual on a.Mode equals u.Mode into typical
             from u in typical.DefaultIfEmpty()
             let measured = t == null ? null : t.Q60TransportLeadTime
-            let days = measured ?? (v != null ? (double)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays)
+            let days = o != null ? (double)o.TransportLeadTimeDays : measured ?? (v != null ? (double)v.TransportLeadTimeDays : u != null ? u.Days : UnknownDays)
             select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)Math.Ceiling(days)),
                 Shipped, measured == null ? "Y" : "N", null, null, 0, null);
 

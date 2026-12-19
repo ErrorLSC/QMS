@@ -30,6 +30,8 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     private static readonly IReadOnlyDictionary<string, Func<DataFrame>> Added = new Dictionary<string, Func<DataFrame>>
     {
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
+        [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
+        [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
         [Consolidation.Name] = () => DataFrame.From<ConsolidationLine>([]),
         [PlanCalendar.Name] = () => DataFrame.From<CalendarDay>([]),
         [InventoryPlan.Name] = () => DataFrame.From<InventoryMove>([]),
@@ -100,6 +102,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     }
 
     public void Overwrite(string table, DataFrame rows) => Write(table, rows);
+
+    /// <summary>The warehouse's overrides: a scenario's cells that come before what is measured.</summary>
+    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides => warehouse.Overrides;
 
     private void Write(string table, DataFrame rows)
     {

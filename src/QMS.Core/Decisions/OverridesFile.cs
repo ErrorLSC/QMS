@@ -12,7 +12,7 @@ namespace QMS.Core.Decisions;
 public sealed class OverridesFile
 {
     /// <summary>The schema, one migration a version: never edit one that has shipped, add the next.</summary>
-    public static readonly IReadOnlyList<string> Migrations = [DecisionStore.Schema, ScenarioStore.Schema, DecisionStore.ReasonSchema];
+    public static readonly IReadOnlyList<string> Migrations = [DecisionStore.Schema, ScenarioStore.Schema, DecisionStore.ReasonSchema, CauseLabels.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;
