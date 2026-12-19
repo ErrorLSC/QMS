@@ -34,6 +34,9 @@ public sealed class ScenarioStore
 {
     public const string Draft = "draft", Computed = "computed", Discarded = "discarded";
 
+    /// <summary>The state of a scenario whose run was published (<see cref="Published"/>): kept as it was, as a record.</summary>
+    public const string PublishedState = "published";
+
     private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     /// <summary>The scenarios' part of the file's schema: its second migration. Never edit it: add the next.</summary>
@@ -131,7 +134,10 @@ public sealed class ScenarioStore
     {
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT id, name, note, state, created_by, created_at, changed_at FROM scenario {where} ORDER BY id DESC";
+        command.CommandText = $"""
+            SELECT id, name, note, CASE WHEN p.scenario_id IS NULL THEN state ELSE '{PublishedState}' END, created_by, created_at, changed_at
+            FROM scenario LEFT JOIN scenario_publish p ON p.scenario_id = scenario.id {where} ORDER BY id DESC
+            """;
         parameters(command.Parameters);
         using SqliteDataReader r = command.ExecuteReader();
         List<Scenario> found = [];
@@ -252,12 +258,69 @@ public sealed class ScenarioStore
         command.ExecuteNonQuery();
     }
 
-    /// <summary>The scenario, which is there and not discarded.</summary>
+    /// <summary>The scenario, which is there, neither discarded nor published.</summary>
     private Scenario Open(long scenario)
     {
         Scenario found = Find(scenario.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"There is no scenario {scenario}.");
         if (found.State == Discarded) throw new InvalidOperationException($"Scenario {found.Name} is discarded: it is kept as it was.");
+        if (found.State == PublishedState) throw new InvalidOperationException($"Scenario {found.Name} is published: it is kept as it was (a new scenario changes it).");
         return found;
+    }
+
+    /// <summary>
+    /// The scenarios' publishing, the file's sixth migration: a scenario published is a record (who, when, its day), its
+    /// cells then frozen. Never edit it: add the next.
+    /// </summary>
+    public const string PublishSchema = """
+        CREATE TABLE scenario_publish (
+            scenario_id INTEGER PRIMARY KEY REFERENCES scenario (id),
+            base_day TEXT NOT NULL CHECK (base_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            tables_moved INTEGER NOT NULL CHECK (tables_moved >= 0),
+            published_by TEXT NOT NULL CHECK (published_by <> ''),
+            published_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TRIGGER scenario_publish_kept BEFORE UPDATE ON scenario_publish BEGIN SELECT RAISE(ABORT, 'a publish is a record: it never changes'); END;
+        CREATE TRIGGER scenario_publish_never_undone BEFORE DELETE ON scenario_publish BEGIN SELECT RAISE(ABORT, 'a publish is a record: it is never undone'); END;
+        CREATE TRIGGER scenario_overlay_frozen_insert BEFORE INSERT ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = NEW.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_update BEFORE UPDATE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_delete BEFORE DELETE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        """;
+
+    /// <summary>
+    /// Records a scenario's run published (<see cref="ScenarioLake.Publish"/>): the scenario is published from then on, its
+    /// cells frozen. Only a computed scenario, its run the one recorded, is published.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The scenario is not computed (a draft, discarded or published), or has no run.</exception>
+    public void Published(long scenario, ScenarioRun run, int tablesMoved, string publishedBy)
+    {
+        if (string.IsNullOrWhiteSpace(publishedBy)) throw new ArgumentException("A scenario is published by someone.", nameof(publishedBy));
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO scenario_publish (scenario_id, base_day, tables_moved, published_by, published_at) VALUES ($id, $day, $moved, $by, $at)
+            """;
+        command.Parameters.AddWithValue("$id", scenario);
+        command.Parameters.AddWithValue("$day", run.BaseDay.ToString(DateFormat, CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$moved", tablesMoved);
+        command.Parameters.AddWithValue("$by", publishedBy);
+        command.Parameters.AddWithValue("$at", Now());
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>A computed scenario with a run, ready to publish; refused otherwise, saying why.</summary>
+    public (Scenario Scenario, ScenarioRun Run) Publishable(long scenario)
+    {
+        Scenario found = Open(scenario);
+        if (found.State != Computed)
+            throw new InvalidOperationException($"Scenario {found.Name} is a draft: its cells changed since it ran, or its run did not finish (qms scenario run {found.Id}).");
+        ScenarioRun run = LastRun(scenario) ?? throw new InvalidOperationException($"Scenario {found.Name} has not run (qms scenario run {found.Id}).");
+        return (found, run);
     }
 
     /// <summary>

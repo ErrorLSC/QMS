@@ -44,6 +44,32 @@ public static class ScenarioLake
     public static List<string> Moved(PlanLake lake, ScenarioRun run) =>
         [.. run.MainSnapshots.Where(t => lake.SnapshotOf(t.Key, PlanLake.Main) != t.Value).Select(t => t.Key)];
 
+    /// <summary>
+    /// Publishes a scenario's run as the official plan of its day: main moves forward to the scenario's branch on every
+    /// table, the day is tagged, and the draft is put on what is now published, so that the next run starts from it.
+    /// </summary>
+    /// <returns>The tables whose published plan moved.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// What is published moved since the scenario ran (run it again on the new plan), or a draft waits unpublished (publish
+    /// or discard it first): either would be overwritten unseen.
+    /// </exception>
+    public static List<string> Publish(PlanLake lake, Scenario scenario, ScenarioRun run)
+    {
+        List<string> moved = Moved(lake, run);
+        if (moved.Count > 0)
+            throw new InvalidOperationException(
+                $"What is published moved since {scenario.Name} ran ({string.Join(", ", moved.Select(t => t.ToLowerInvariant()))}): run it again (qms scenario run {scenario.Id}), then publish.");
+        string[] tables = [.. Tables.Where(lake.Has)];
+        string[] waiting = [.. tables.Where(t => lake.SnapshotOf(t, PlanLake.Draft) is long d && d != lake.SnapshotOf(t, PlanLake.Main))];
+        if (waiting.Length > 0)
+            throw new InvalidOperationException(
+                $"A draft waits unpublished ({string.Join(", ", waiting.Select(t => t.ToLowerInvariant()))}): publish or discard it first (qms lake publish | discard).");
+        List<string> published = [.. tables.Where(t => lake.Publish(t, run.BaseDay, scenario.Branch))];
+        foreach (string table in tables.Where(t => lake.SnapshotOf(t, PlanLake.Draft) != null))
+            lake.Reset(table, PlanLake.Draft, lake.SnapshotOf(table, PlanLake.Main));
+        return published;
+    }
+
     /// <summary>Drops the scenario's branch from every table.</summary>
     /// <returns>The tables it was dropped from.</returns>
     public static int Drop(PlanLake lake, Scenario scenario) => Tables.Count(t => lake.Drop(t, scenario.Branch));

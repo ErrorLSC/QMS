@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(5, DecisionStore.Version);
+        Assert.Equal(6, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -291,6 +291,71 @@ public sealed class ScenarioTests : IDisposable
         using (DataFrame orders = DataFrame.From<Order>([new("a", "1", "v", "Vessel", 12)]))
             lake.Write(MrpTable.Name, orders, July18);
         Assert.Equal([MrpTable.Name], ScenarioLake.Moved(lake, run));
+    }
+
+    [Fact]
+    public void A_computed_scenario_is_published_main_moving_to_its_branch_and_is_then_kept_as_a_record()
+    {
+        PlanLake lake = Planned();
+        ScenarioStore scenarios = new(File);
+        Scenario s = scenarios.Create("published", null, "planner");
+        Assert.Contains("is a draft", Assert.Throws<InvalidOperationException>(() => scenarios.Publishable(s.Id)).Message);
+
+        s = scenarios.Running(s.Id);
+        var (store, run) = ScenarioLake.Begin(lake, s, [], "planner");
+        using (DataFrame incoming = DataFrame.From<Kind>([new("a", "1", "Lumpy", 12), new("c", "1", "Steady", 1)]))
+        using (store.Update(DemandTypeTable.Name, incoming, Rules, new(2025, 7, 11, 8, 0, 0), "scenario", DemandTypeTable.Log)) { }
+        scenarios.Ran(s.Id, s.ChangedAt, run);
+        var (ready, kept) = scenarios.Publishable(s.Id);
+
+        // A draft waits unpublished: nothing moves.
+        var before = Refs(lake);
+        Assert.Contains("A draft waits", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
+        Assert.Equal(before, Refs(lake));
+        foreach (string table in ScenarioLake.Tables) lake.Discard(table);
+
+        long? branch = lake.SnapshotOf(DemandTypeTable.Name, s.Branch);
+        List<string> moved = ScenarioLake.Publish(lake, ready, kept);
+        Assert.Equal([DemandTypeTable.Log, DemandTypeTable.Name], moved.Order());
+        Assert.Equal((branch, branch, branch),
+            (lake.SnapshotOf(DemandTypeTable.Name, PlanLake.Main), lake.SnapshotOf(DemandTypeTable.Name, PlanLake.Draft), lake.SnapshotOf(DemandTypeTable.Name, PlanLake.Tag(July11))));
+        Assert.Equal(["a Lumpy", "b Lumpy", "c Steady"], Kinds(new LakeStore(lake, new RawTables(), July11)));
+
+        scenarios.Published(s.Id, kept, moved.Count, "planner");
+        Assert.Equal(ScenarioStore.PublishedState, scenarios.Find(s.Name)!.State);
+        Assert.Contains("is published", Assert.Throws<InvalidOperationException>(() => scenarios.Running(s.Id)).Message);
+        Assert.Contains("is published", Assert.Throws<InvalidOperationException>(() => scenarios.Discard(s.Id)).Message);
+        Assert.Contains("is published", Assert.Throws<InvalidOperationException>(() => scenarios.Publishable(s.Id)).Message);
+        // Its cells are frozen in the file itself, and the publish is never undone.
+        using SqliteConnection connection = new($"Data Source={File}");
+        connection.Open();
+        foreach (string sql in new[]
+        {
+            $"INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, column_name, value, set_by, set_at) VALUES ({s.Id}, 'IWI', 'a', '1', 'MOQ', '5', 'x', 'now')",
+            $"DELETE FROM scenario_publish WHERE scenario_id = {s.Id}",
+        })
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
+        }
+    }
+
+    [Fact]
+    public void A_scenario_is_not_published_over_a_plan_published_after_it_ran()
+    {
+        PlanLake lake = Planned();
+        foreach (string table in ScenarioLake.Tables) lake.Discard(table);
+        ScenarioStore scenarios = new(File);
+        Scenario s = scenarios.Running(scenarios.Create("overtaken", null, "planner").Id);
+        var (_, run) = ScenarioLake.Begin(lake, s, [], "planner");
+        scenarios.Ran(s.Id, s.ChangedAt, run);
+        using (DataFrame orders = DataFrame.From<Order>([new("a", "1", "v", "Vessel", 12)]))
+            lake.Write(MrpTable.Name, orders, July18);
+        lake.Publish(MrpTable.Name, July18);
+
+        var (ready, kept) = scenarios.Publishable(s.Id);
+        Assert.Contains("run it again", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
     }
 
     // ---------------------------------------------------------------- on the real warehouse

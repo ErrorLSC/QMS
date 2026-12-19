@@ -15,7 +15,7 @@ internal static class ScenarioCommands
 {
     public static Command Scenario() => new("scenario", "What-if scenarios: master-data cells (IWI, IIM weight, VENDOR_MASTER) changed for a run of their own, compared with the published plan.")
     {
-        Create(), Set(), Unset(), Import(), Show(), List(), Run(), Diff(), Discard(),
+        Create(), Set(), Unset(), Import(), Show(), List(), Run(), Diff(), Publish(), Discard(),
     };
 
     private static Argument<string> Which() => new("scenario") { Description = "the scenario's id or name" };
@@ -170,6 +170,7 @@ internal static class ScenarioCommands
     {
         ScenarioStore.Computed => "[green]computed[/]",
         ScenarioStore.Discarded => "[grey]discarded[/]",
+        ScenarioStore.PublishedState => "[blue]published[/]",
         _ => "[yellow]draft[/]",
     };
 
@@ -279,6 +280,22 @@ internal static class ScenarioCommands
         return ScenarioKpis.Compare(
             ScenarioKpis.Of(lake, day, PlanLake.Main, warehouse, warehouse),
             ScenarioKpis.Of(lake, day, scenario.Branch, laid, warehouse));
+    }
+
+    private static Command Publish()
+    {
+        Argument<string> which = Which();
+        return On("publish", "Publishes the scenario's run as the official plan of its day: what is published moves to it, the day is tagged; the scenario is kept as a record.",
+            [which], [], (parsed, _, lake, store) =>
+            {
+                var (scenario, run) = store.Publishable(Find(store, parsed.GetRequiredValue(which)).Id);
+                List<string> moved = ScenarioLake.Publish(lake, scenario, run);
+                store.Published(scenario.Id, run, moved.Count, Environment.UserName);
+                AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {run.BaseDay:yyyy-MM-dd} (tag {PlanLake.Tag(run.BaseDay)}): "
+                    + $"{moved.Count} tables moved{(moved.Count == 0 ? "" : ": " + string.Join(", ", moved.Select(t => t.ToLowerInvariant())))}.");
+                Cli.Note("Decisions taken on the plan of that day before are stale now (the worklist shows them so). The draft starts from the new plan.");
+                return 0;
+            });
     }
 
     private static Command Discard()

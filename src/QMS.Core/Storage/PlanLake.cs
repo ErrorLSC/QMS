@@ -92,16 +92,17 @@ public sealed class PlanLake(string root, bool review = false)
     }
 
     /// <summary>
-    /// Publishes the draft: <c>main</c> moves forward to it, and <paramref name="asOf"/> is tagged. False where the
-    /// draft holds nothing new (main is there already, or there is no draft).
+    /// Publishes the draft (or another <paramref name="branch"/>, a scenario's): <c>main</c> moves forward to it, and
+    /// <paramref name="asOf"/> is tagged. False where the branch holds nothing new (main is there already, or there is none).
     /// </summary>
-    public bool Publish(string table, DateOnly asOf)
+    public bool Publish(string table, DateOnly asOf, string branch = Draft)
     {
-        long? draft = SnapshotOf(table, Draft), main = SnapshotOf(table, Main);
+        if (branch == Main) throw new ArgumentException("main is what is published: a branch is published to it.", nameof(branch));
+        long? draft = SnapshotOf(table, branch), main = SnapshotOf(table, Main);
         if (draft == null || draft == main) return false;
         string location = Location(table);
         if (main == null) Iceberg.ReplaceBranch(location, Main, draft, orCreate: true);
-        else Iceberg.FastForward(location, Main, Draft);
+        else Iceberg.FastForward(location, Main, branch);
         Iceberg.ReplaceTag(location, Tag(asOf), orCreate: true);
         return true;
     }
