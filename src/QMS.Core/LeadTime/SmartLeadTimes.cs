@@ -23,7 +23,8 @@ public static class SmartLeadTimes
     /// Each measure is the sum of the prepare time's and the transport time's, a missing one counting 0; the deviation is
     /// the square root of the product of theirs; the sample count the lesser of the two that exist. The source says what
     /// there was: SMART (both measured, level 0), SEMI_SMART_STATIC (prepare time measured, transport time set by hand,
-    /// 1), MISSING_TRANSPORT (prepare time only, 2), FALLBACK_WLEAD (no prepare time, 3).
+    /// 1), MISSING_TRANSPORT (prepare time only, 2), NO_PREPARE (no prepare time, 3; FALLBACK_WLEAD before, though no
+    /// WLEAD was used). The prepare time is the item's here, else elsewhere, else its vendor's here (<see cref="RouteLeadTimes.Prepare"/>).
     /// </para>
     /// <para>Python read the tables as they were, older rows included; <see cref="LeadTimeTables"/> passes this run's rows.</para>
     /// </remarks>
@@ -32,6 +33,8 @@ public static class SmartLeadTimes
         IQueryable<VendorLeadTime> vendors, DateOnly asOf, IQueryable<TransportOverride>? overrides = null)
     {
         IQueryable<TransportOverride> manual = overrides ?? Array.Empty<TransportOverride>().AsPolarsQueryable();
+        // The prepare time by its tiers (RouteLeadTimes.Prepare): the item's here, elsewhere, else its vendor's here.
+        IQueryable<ItemPrepare> tiers = RouteLeadTimes.Prepare(preferences.Select(f => new ItemSupply(f.ITEMNUM, f.VendorCode, f.Warehouse)).Distinct(), prepare);
         var joined =
             from f in preferences
             join p in prepare on new { f.ITEMNUM, f.Warehouse, f.VendorCode } equals new { p.ITEMNUM, p.Warehouse, p.VendorCode } into prepared
@@ -42,10 +45,13 @@ public static class SmartLeadTimes
             from v in set.DefaultIfEmpty()
             join o in manual on new { f.VendorCode, f.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
             from o in overridden.DefaultIfEmpty()
+            join k in tiers on new { f.ITEMNUM, f.VendorCode, f.Warehouse } equals new { k.ITEMNUM, k.VendorCode, k.Warehouse }
             // A manual override is kept to: it stands for every measure of the transport.
             let overriding = o == null ? null : (double?)o.TransportLeadTimeDays
             let setDays = v == null ? null : (double?)v.TransportLeadTimeDays
-            let q60Prep = p == null ? null : p.Q60PrepDays
+            let q60Prep = k.Days
+            // Without the item's own prepare stats here, its tier's days stand for each of their measures.
+            let pooled = p == null ? k.Days : null
             let q60Measured = t == null ? null : t.Q60TransportLeadTime
             select new
             {
@@ -54,12 +60,13 @@ public static class SmartLeadTimes
                 f.VendorCode,
                 f.TransportMode,
                 Prep = p,
+                Pooled = pooled,
                 Q60Prep = q60Prep,
                 Mean = overriding ?? (t == null ? null : t.MeanTransportLeadTime) ?? setDays,
                 Usual = overriding ?? (t == null ? null : t.ModeTransportLeadTime) ?? setDays,
                 Q60 = overriding ?? q60Measured ?? setDays,
                 Q90 = overriding ?? (t == null ? null : t.Q90TransportLeadTime) ?? setDays,
-                Described = "prepare " + (q60Prep != null ? RouteLeadTimes.Measured : RouteLeadTimes.None) + ", transport "
+                Described = "prepare " + k.Source + ", transport "
                     + (o != null ? RouteLeadTimes.Overridden + " (" + o.Why + ")" : q60Measured != null ? RouteLeadTimes.Measured : setDays != null ? RouteLeadTimes.FromMaster : RouteLeadTimes.None),
                 Smoothed = t == null ? null : t.SmoothedTransportLeadTime,
                 Deviation = t == null ? null : t.TransportLeadTimeStd,
@@ -77,16 +84,16 @@ public static class SmartLeadTimes
                 j.Warehouse,
                 j.VendorCode,
                 j.TransportMode,
-                ((j.Prep == null ? null : j.Prep.MeanPrepDays) ?? 0) + (j.Mean ?? 0),
-                ((j.Prep == null ? null : j.Prep.ModePrepDays) ?? 0) + (j.Usual ?? 0),
+                ((j.Prep == null ? j.Pooled : j.Prep.MeanPrepDays) ?? 0) + (j.Mean ?? 0),
+                ((j.Prep == null ? j.Pooled : j.Prep.ModePrepDays) ?? 0) + (j.Usual ?? 0),
                 (j.Q60Prep ?? 0) + (j.Q60 ?? 0),
-                ((j.Prep == null ? null : j.Prep.Q90PrepDays) ?? 0) + (j.Q90 ?? 0),
-                ((j.Prep == null ? null : j.Prep.ExpSmoothPrepDays) ?? 0) + (j.Smoothed ?? 0),
+                ((j.Prep == null ? j.Pooled : j.Prep.Q90PrepDays) ?? 0) + (j.Q90 ?? 0),
+                ((j.Prep == null ? j.Pooled : j.Prep.ExpSmoothPrepDays) ?? 0) + (j.Smoothed ?? 0),
                 Math.Sqrt(((j.Prep == null ? null : j.Prep.PrepStd) ?? 0) * (j.Deviation ?? 0)),
                 j.Q60Prep,
                 j.Q60,
                 batches == null ? j.Shipments : j.Shipments == null ? batches : Math.Min(batches.Value, j.Shipments.Value),
-                j.Level == 0 ? "SMART" : j.Level == 1 ? "SEMI_SMART_STATIC" : j.Level == 2 ? "MISSING_TRANSPORT" : "FALLBACK_WLEAD",
+                j.Level == 0 ? "SMART" : j.Level == 1 ? "SEMI_SMART_STATIC" : j.Level == 2 ? "MISSING_TRANSPORT" : "NO_PREPARE",
                 j.Level,
                 j.TransportMode.ToUpper() == "AIR" ? "Y" : null,
                 asOf,

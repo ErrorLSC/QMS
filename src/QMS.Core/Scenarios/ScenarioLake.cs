@@ -24,6 +24,10 @@ public static class ScenarioLake
     /// <exception cref="InvalidOperationException">No plan is published yet: a scenario is planned against one.</exception>
     public static (LakeStore Store, ScenarioRun Run) Begin(PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy)
     {
+        string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
+        if (stale.Length > 0)
+            throw new InvalidOperationException(
+                $"{scenario.Name} sets cells planning no longer reads ({string.Join(", ", stale)}): unset them (qms scenario unset) before it runs.");
         DateOnly day = BaseDay(lake)
             ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
         Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));

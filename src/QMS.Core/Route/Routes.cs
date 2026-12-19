@@ -42,11 +42,11 @@ public static class Routes
     /// <summary>A vendor an item came from this share of the time, or more, is a candidate.</summary>
     public const double MinConfidence = 0.1;
 
-    public const string FromStats = RouteLeadTimes.Measured, FromOtherWarehouse = RouteLeadTimes.OtherWarehouse, FromLeadTime = "WLEAD",
+    public const string FromStats = RouteLeadTimes.Measured, FromOtherWarehouse = RouteLeadTimes.OtherWarehouse, FromVendor = RouteLeadTimes.VendorStats,
         FromMaster = RouteLeadTimes.FromMaster, Overridden = RouteLeadTimes.Overridden;
 
     /// <summary>Why a route may not be taken: switched off in the master data (VENDOR_MASTER.IS_ACTIVE), or by air for goods that never fly.</summary>
-    public const string SwitchedOff = "SwitchedOff", NeverFlies = "NeverFlies";
+    public const string SwitchedOff = "SwitchedOff", NeverFlies = "NeverFlies", NoLeadTime = "NoLeadTime";
 
     /// <summary>Whether a mode flies: air and courier.</summary>
     public static bool Flies(string mode) => mode == TransportModes.Air || mode == TransportModes.Courier;
@@ -75,10 +75,9 @@ public static class Routes
     /// at least) and its main vendor, by every mode the vendor ships to the warehouse or is set up for.
     /// </summary>
     /// <remarks>
-    /// A route takes its prepare days and its transport days, the 60th percentiles rounded up. Prepare days are the
-    /// item's from that vendor to that warehouse, else to another (the most), else what IWI's lead time leaves after the
-    /// transport. Transport days are the vendor's shipments' to the warehouse by the mode, else those set by hand; a route
-    /// with neither is none. Python's RouteSelector listed such candidates without choosing; it gave a route without a
+    /// A route takes its prepare days and its transport days by their tiers (<see cref="RouteLeadTimes"/>), rounded up.
+    /// A route with no transport days is none; one with no prepare days is <see cref="NoLeadTime"/> (not taken, said why).
+    /// IWI's lead time is not a route's and is not read. Python's RouteSelector listed such candidates without choosing; it gave a route without a
     /// time 999 days and one without a cost 99999, and took IWI's whole lead time as the prepare time.
     /// </remarks>
     public static IQueryable<RouteCandidate> Candidates(IQueryable<ItemPlace> places, RouteMasters data)
@@ -106,13 +105,9 @@ public static class Routes
         IQueryable<VendorMode> inactive = data.Inactive ?? Array.Empty<VendorMode>().AsPolarsQueryable();
         IQueryable<ItemKey> neverFly = data.NeverFly ?? Array.Empty<ItemKey>().AsPolarsQueryable();
 
-        var otherWarehouses =
-            from p in data.Prepare
-            group p.Q60PrepDays by new { p.ITEMNUM, p.VendorCode } into g
-            select new { g.Key.ITEMNUM, g.Key.VendorCode, Days = g.Max() };
-
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
             routes.Select(r => new VendorLane(r.VendorCode, r.TransportMode, r.Warehouse)).Distinct(), data.Transport, data.Vendors, data.Overrides);
+        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(routes.Select(r => new ItemSupply(r.ITEMNUM, r.VendorCode, r.Warehouse)).Distinct(), data.Prepare);
 
         return
             from r in routes
@@ -121,31 +116,22 @@ public static class Routes
             from i in described.DefaultIfEmpty()
             join s in data.Transport on new { r.VendorCode, r.TransportMode, r.Warehouse } equals new { s.VendorCode, s.TransportMode, s.Warehouse } into shipped
             from s in shipped.DefaultIfEmpty()
-            join p in data.Prepare on new { r.ITEMNUM, r.VendorCode, r.Warehouse } equals new { p.ITEMNUM, p.VendorCode, p.Warehouse } into prepared
-            from p in prepared.DefaultIfEmpty()
-            join q in otherWarehouses on new { r.ITEMNUM, r.VendorCode } equals new { q.ITEMNUM, q.VendorCode } into elsewhere
-            from q in elsewhere.DefaultIfEmpty()
-            join w in data.WarehouseItems on new { r.ITEMNUM, r.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
-            from w in items.DefaultIfEmpty()
+            join p in prepares on new { r.ITEMNUM, r.VendorCode, r.Warehouse } equals new { p.ITEMNUM, p.VendorCode, p.Warehouse }
             join x in inactive on new { r.VendorCode, r.TransportMode } equals new { x.VendorCode, x.TransportMode } into off
             from x in off.DefaultIfEmpty()
             join n in neverFly on r.ITEMNUM equals n.ITEMNUM into barred
             from n in barred.DefaultIfEmpty()
-            // The three tiers (RouteLeadTimes.Transport), whole days begun.
-            let based = t.BaseDays == null ? null : (long?)Math.Ceiling(t.BaseDays!.Value)
+            // The tiers (RouteLeadTimes), whole days begun.
             let transport = t.Days == null ? null : (long?)Math.Ceiling(t.Days!.Value)
             where transport != null
-            let here = p == null ? null : p.Q60PrepDays
-            let there = q == null ? null : q.Days
-            // What the lead time leaves after the transport, by the transport before any override: an override moves the total.
-            let prepare = here != null ? (long)Math.Ceiling(here.Value)
-                : there != null ? (long)Math.Ceiling(there.Value)
-                : Math.Max((w == null ? 0 : w.WLEAD ?? 0) - (based ?? transport!.Value), 0)
+            let prepare = p.Days == null ? 0 : (long)Math.Ceiling(p.Days!.Value)
             select new RouteCandidate(
-                r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, prepare, here != null ? FromStats : there != null ? FromOtherWarehouse : FromLeadTime,
+                r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, prepare, p.Source,
                 transport!.Value, prepare + transport!.Value, s == null ? null : s.BaseCharge, s == null ? null : s.CostPerKg, i == null ? null : i.NETWEIGHT_KG,
                 i != null && i.IVEND == r.VendorCode, t.Source,
-                x != null ? SwitchedOff : n != null && (r.TransportMode == TransportModes.Air || r.TransportMode == TransportModes.Courier) ? NeverFlies : null,
+                x != null ? SwitchedOff
+                    : n != null && (r.TransportMode == TransportModes.Air || r.TransportMode == TransportModes.Courier) ? NeverFlies
+                    : p.Days == null ? NoLeadTime : null,
                 t.Why);
     }
 }

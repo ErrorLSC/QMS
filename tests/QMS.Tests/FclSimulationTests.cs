@@ -180,6 +180,8 @@ public sealed class FclSimulationTests
         Assert.Equal(pooled.Freight, consolidated.Freight);
     }
 
+    private static PrepareStats Prepared(string item, string vendor, double days, DateOnly at) => new(item, vendor, "1", days, 0, days, days, days, days, 5, at);
+
     [Fact]
     public void Items_ship_on_the_hub_lane_by_its_route_where_it_has_one_natively()
     {
@@ -193,7 +195,12 @@ public sealed class FclSimulationTests
         RouteMasters masters = new(
             new[] { new TransportPreference("block", "1", "hub", "Vessel", 1, 5, 0.5, asOf, asOf) }.AsPolarsQueryable(),
             new[] { new ItemWeight("block", "factory", 4), new ItemWeight("bar", "factory", 40), new ItemWeight("filter", "hub", 1) }.AsPolarsQueryable(),
-            transport.AsPolarsQueryable(), Array.Empty<VendorLeadTime>().AsPolarsQueryable(), Array.Empty<PrepareStats>().AsPolarsQueryable(),
+            transport.AsPolarsQueryable(), Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
+            // Each item's prepare time from each vendor: a lead time is a route's.
+            new PrepareStats[]
+            {
+                Prepared("block", "hub", 10, asOf), Prepared("block", "factory", 20, asOf), Prepared("bar", "factory", 5, asOf), Prepared("filter", "hub", 10, asOf),
+            }.AsPolarsQueryable(),
             new[] { new WarehouseItem("block", "1", 40, 0), new WarehouseItem("bar", "1", 25, 0), new WarehouseItem("filter", "1", 40, 0) }.AsPolarsQueryable());
         IQueryable<ItemGoods> goods = new ItemGoods[]
         {

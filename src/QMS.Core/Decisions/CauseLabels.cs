@@ -33,6 +33,8 @@ public sealed class CauseLabels
             "Maintain a route by sea or land for the item."),
         [PlanExceptions.NoRoute] = ("No route: no vendor and mode is known for the item at the warehouse",
             "Maintain a vendor and route for the item in the system of record."),
+        [PlanExceptions.NoLeadTime] = ("No lead time: the route has no prepare time measured, for the item or its vendor",
+            "Maintain the route's lead time, or order once by hand so that one is measured."),
         [PlanExceptions.LateByLeadTime] = ("Late by lead time: ordered now, it arrives after the week it is needed",
             "Expedite, take another route, or bridge from stock elsewhere."),
     };

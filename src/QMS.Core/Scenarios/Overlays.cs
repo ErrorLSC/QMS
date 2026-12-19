@@ -52,7 +52,8 @@ public static class Overlays
 
     public static readonly IReadOnlyList<OverlayTable> Tables =
     [
-        new(ItemWarehouse, ["ITEMNUM", "Warehouse"], ["WSAFE", "MOQ", "WLOTS", "WLEAD"]),
+        // Not WLEAD: IWI's lead time is no route's, and planning no longer reads it (a lead time is a route's).
+        new(ItemWarehouse, ["ITEMNUM", "Warehouse"], ["WSAFE", "MOQ", "WLOTS"]),
         new(ItemMaster, ["ITEMNUM"], ["NETWEIGHT_KG"]),
         new(VendorMaster, ["VendorCode", "TransportMode"], ["TransportLeadTimeDays", "IS_ACTIVE"]),
     ];

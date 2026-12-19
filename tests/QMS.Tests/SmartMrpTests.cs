@@ -72,9 +72,9 @@ public sealed class SmartMrpTests
         // Without a sea route, by courier 5; the courier switched off: no route, its main vendor none either.
         Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false));
         VendorMode[] courierOff = [new("main", "Courier")];
-        // What it would order, by IWI's 20 days: 3 weeks of 5 and 20 of safety stock less 25.
-        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], Plan(25, 20, bySea: false, off: courierOff));
-        Assert.Equal(["a|1|Unsourced 2025-07-28 10", "  NO_ACTIVE_SOURCE main master_cell VENDOR_MASTER[main, Courier].IS_ACTIVE"],
+        // Not ordered; what it would need over the planning horizon, 26 weeks of 5 and 20 of safety stock less 25.
+        Assert.Equal(["Unsourced Default 125 2025-07-18 Y "], Plan(25, 20, bySea: false, off: courierOff));
+        Assert.Equal(["a|1|Unsourced 2025-07-28 125", "  NO_ACTIVE_SOURCE main master_cell VENDOR_MASTER[main, Courier].IS_ACTIVE"],
             Exceptions(25, 20, bySea: false, off: courierOff));
     }
 
@@ -83,8 +83,8 @@ public sealed class SmartMrpTests
     {
         ItemGoods bar = new("a", "HEAVY", "A13", "LONG BAR", 2, 1000);
         Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false, goods: new("a", "HEAVY", "C21", "BLOCK", 2, 1000)));
-        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], Plan(25, 20, bySea: false, goods: bar));
-        Assert.Equal(["a|1|Unsourced 2025-07-28 10", "  ROUTE_NOT_ALLOWED main constraint cargo never flies: main|Courier"],
+        Assert.Equal(["Unsourced Default 125 2025-07-18 Y "], Plan(25, 20, bySea: false, goods: bar));
+        Assert.Equal(["a|1|Unsourced 2025-07-28 125", "  ROUTE_NOT_ALLOWED main constraint cargo never flies: main|Courier"],
             Exceptions(25, 20, bySea: false, goods: bar));
     }
 
@@ -93,7 +93,7 @@ public sealed class SmartMrpTests
     {
         MrpData data = Data(25, 20, bySea: false);
         data = data with { Routes = data.Routes with { Transport = Array.Empty<TransportStats>().AsPolarsQueryable() } };
-        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], SmartMrp.Of(data, AsOf).ToList().Select(Show));
+        Assert.Equal(["Unsourced Default 125 2025-07-18 Y "], SmartMrp.Of(data, AsOf).ToList().Select(Show));
         var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
         Assert.Equal("a|1|Unsourced", Assert.Single(symptoms.ToList()).ExceptionId);
         Assert.Equal(PlanExceptions.NoRoute, Assert.Single(causes.ToList()).CauseCode);

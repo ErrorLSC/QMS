@@ -34,7 +34,8 @@ public sealed class EtaTests : IDisposable
 
         EtaRow row = Assert.Single(Etas.Of(data, AsOf).ToList());
 
-        Assert.Equal(confirmed ? Etas.Confirmed : Etas.StaticLead, row.ETA_Flag);
+        // No smart lead time, no prepare time known: by the transport alone (IWI's lead time is not a route's).
+        Assert.Equal(confirmed ? Etas.Confirmed : Etas.TransportOnly, row.ETA_Flag);
     }
 
     [Fact]
@@ -104,7 +105,11 @@ public sealed class EtaTests : IDisposable
         // each interval between batches.
         int later = 0;
         List<string> differing = [];
-        foreach (EtaRow e in expected.Where(e => !batched.Concat([misspelt]).Any(b => (b.PONUM, b.POLINE) == (e.PONUM, e.POLINE))))
+        // Python's lines by IWI's lead time are by their route's now (or the transport alone): each is still there, and none other is.
+        List<EtaRow> byIwi = [.. expected.Where(e => e.ETA_Flag == "StaticWLEAD")];
+        Assert.All(byIwi, e => Assert.Contains(byKey[(e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE)].ETA_Flag, new[] { Etas.StaticLead, Etas.TransportOnly }));
+        Assert.Equal(byIwi.Count, computed.Count(c => c.ETA_Flag is Etas.StaticLead or Etas.TransportOnly));
+        foreach (EtaRow e in expected.Where(e => e.ETA_Flag != "StaticWLEAD" && !batched.Concat([misspelt]).Any(b => (b.PONUM, b.POLINE) == (e.PONUM, e.POLINE))))
         {
             if (!byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE), out EtaRow? c)) { differing.Add($"{e}\n  gone"); continue; }
             int days = c.ETA_Date.DayNumber - e.ETA_Date.DayNumber;

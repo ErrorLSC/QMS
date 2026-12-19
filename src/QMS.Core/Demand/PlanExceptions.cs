@@ -41,10 +41,11 @@ public static class PlanExceptions
     public const string Unsourced = "Unsourced", Late = "Late";
 
     /// <summary>The causes, the engine's codes (their labels are the planners' to word, in their file).</summary>
-    public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", LateByLeadTime = "LATE_BY_LEADTIME";
+    public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", NoLeadTime = "NO_LEAD_TIME",
+        LateByLeadTime = "LATE_BY_LEADTIME";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, LateByLeadTime];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route
@@ -92,10 +93,15 @@ public static class PlanExceptions
         IQueryable<ExceptionCause> causes =
             (from c in excluded
              let off = c.Excluded == Routes.SwitchedOff
-             select new ExceptionCause(c.ITEMNUM + "|" + c.Warehouse + "|" + Unsourced, off ? NoActiveSource : RouteNotAllowed, asOf, c.ITEMNUM, c.VendorCode,
-                 off ? MasterCell : Constraint,
-                 off ? ActiveCell(c.VendorCode, c.TransportMode) : "cargo never flies: " + c.VendorCode + "|" + c.TransportMode, null,
-                 off ? "switched off in the master data: maintain another vendor or route" : "the goods never fly: maintain a route by sea or land"))
+             let barred = c.Excluded == Routes.NeverFlies
+             select new ExceptionCause(c.ITEMNUM + "|" + c.Warehouse + "|" + Unsourced, off ? NoActiveSource : barred ? RouteNotAllowed : NoLeadTime, asOf,
+                 c.ITEMNUM, c.VendorCode,
+                 off ? MasterCell : barred ? Constraint : RouteObject,
+                 off ? ActiveCell(c.VendorCode, c.TransportMode) : barred ? "cargo never flies: " + c.VendorCode + "|" + c.TransportMode : c.VendorCode + "|" + c.TransportMode,
+                 null,
+                 off ? "switched off in the master data: maintain another vendor or route"
+                     : barred ? "the goods never fly: maintain a route by sea or land"
+                     : "no prepare time measured for the item, elsewhere, or for the vendor at the warehouse: maintain the route's lead time"))
             .Concat(
                 from o in routeless
                 select new ExceptionCause(o.ITEMNUM + "|" + o.Warehouse + "|" + Unsourced, NoRoute, asOf, o.ITEMNUM, o.Warehouse, RouteObject, "", null,

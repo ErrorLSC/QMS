@@ -1,3 +1,4 @@
+using Polars.CSharp;
 using Polars.CSharp.Linq;
 
 namespace QMS.Core.LeadTime;
@@ -18,6 +19,12 @@ public sealed record VendorLane(string VendorCode, string TransportMode, string 
 /// <remarks>No property but the columns: the LINQ provider reads a record's properties as its columns.</remarks>
 public sealed record LaneTransport(string VendorCode, string TransportMode, string Warehouse, double? Days, double? BaseDays, string Source, string? Why);
 
+/// <summary>An item from a vendor to a warehouse: what a prepare time is found for.</summary>
+public sealed record ItemSupply(string ITEMNUM, string VendorCode, string Warehouse);
+
+/// <summary>An item's prepare days from a vendor to a warehouse by the tiers (<see cref="RouteLeadTimes.Prepare"/>), and which; none where none is.</summary>
+public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Warehouse, double? Days, string Source);
+
 /// <summary>
 /// A route's lead time is its prepare time and its transport time, each found by tiers and each saying where it came
 /// from: one definition for SmartMRP's routes, the smart lead times and the ETAs.
@@ -25,13 +32,46 @@ public sealed record LaneTransport(string VendorCode, string TransportMode, stri
 /// <remarks>
 /// Transport, by lane (vendor, mode, warehouse): a manual override (a scenario's), else the 60th percentile of the
 /// lane's shipments, else VENDOR_MASTER's days set by hand. Prepare, by item, vendor and warehouse: the 60th percentile of
-/// the item's from that vendor to that warehouse, else to another (the most).
+/// the item's from that vendor to that warehouse, else to another (the most), else the median of the vendor's items' to
+/// that warehouse. Where neither tier has days, the route has no lead time: it is not planned by a guess, but said to
+/// have none. IWI's lead time (WLEAD) is not a route's and is not used.
 /// </remarks>
 public static class RouteLeadTimes
 {
     public const string Overridden = "Override", Measured = "Stats", FromMaster = "VendorMaster", None = "None";
 
-    public const string OtherWarehouse = "OtherWarehouse";
+    public const string OtherWarehouse = "OtherWarehouse", VendorStats = "VendorStats";
+
+    /// <summary>
+    /// The prepare days of each of <paramref name="supplies"/>: the item's from the vendor to the warehouse, else to
+    /// another (the most), else the median of the vendor's items' to the warehouse (60th percentiles all); none where none is.
+    /// </summary>
+    public static IQueryable<ItemPrepare> Prepare(IQueryable<ItemSupply> supplies, IQueryable<PrepareStats> stats)
+    {
+        var elsewhere =
+            from p in stats
+            where p.Q60PrepDays != null
+            group p.Q60PrepDays!.Value by new { p.ITEMNUM, p.VendorCode } into g
+            select new { g.Key.ITEMNUM, g.Key.VendorCode, Days = g.Max() };
+        var pooled =
+            from p in stats
+            where p.Q60PrepDays != null
+            group p.Q60PrepDays!.Value by new { p.VendorCode, p.Warehouse } into g
+            select new { g.Key.VendorCode, g.Key.Warehouse, Days = g.Quantile(0.5, QuantileMethod.Linear) };
+        return
+            from k in supplies
+            join h in stats on new { k.ITEMNUM, k.VendorCode, k.Warehouse } equals new { h.ITEMNUM, h.VendorCode, h.Warehouse } into here
+            from h in here.DefaultIfEmpty()
+            join e in elsewhere on new { k.ITEMNUM, k.VendorCode } equals new { e.ITEMNUM, e.VendorCode } into there
+            from e in there.DefaultIfEmpty()
+            join v in pooled on new { k.VendorCode, k.Warehouse } equals new { v.VendorCode, v.Warehouse } into vendor
+            from v in vendor.DefaultIfEmpty()
+            let own = h == null ? null : h.Q60PrepDays
+            let other = e == null ? null : (double?)e.Days
+            let pool = v == null ? null : v.Days
+            select new ItemPrepare(k.ITEMNUM, k.VendorCode, k.Warehouse, own ?? other ?? pool,
+                own != null ? Measured : other != null ? OtherWarehouse : pool != null ? VendorStats : None);
+    }
 
     /// <summary>"transport Stats", "transport Override (scenario 'x': note)".</summary>
     public static string Describe(string what, string source, string? why) => what + " " + source + (why == null ? "" : " (" + why + ")");

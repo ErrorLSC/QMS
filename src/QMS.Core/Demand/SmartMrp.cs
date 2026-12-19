@@ -13,7 +13,7 @@ namespace QMS.Core.Demand;
 /// item's MRP figures (the forecast over the planning lead time, the net requirement), the same in each of its lines.
 /// </summary>
 /// <param name="NeedDate">The Monday of the week the stock is projected below the safety stock; null if it is not.</param>
-/// <param name="Freight">Yen, by the route's fitted charges; null where none are, or the route is IWI's lead time alone.</param>
+/// <param name="Freight">Yen, by the route's fitted charges; null where none are.</param>
 public sealed record SmartOrder(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string Plan, long OrderQty, long LeadDays, DateOnly ArrivalDate,
     DateOnly? NeedDate, string InTime, double? Freight, string? OrderReason, string DemandType, string ActivityLevel, long AvailableStock, long OnOrder,
@@ -44,7 +44,7 @@ public static class SmartMrp
     public static RouteMasters Masters(MrpData data) =>
         data.Goods == null || data.Cargo == null ? data.Routes : data.Routes with { NeverFly = Cargo.NeverFly(data.Goods, data.Cargo) };
 
-    /// <summary>The mode of an item without a route: ordered by IWI's lead time from its main vendor.</summary>
+    /// <summary>The mode of an item without a route (<see cref="Unsourced"/>): it is not ordered.</summary>
     public const string Default = "Default";
 
     private sealed record Offset(int Week);
@@ -56,8 +56,9 @@ public static class SmartMrp
     /// <para>
     /// The routes of an item are <see cref="Routes.Candidates"/>: the best by sea (the cheapest a piece, those of unknown
     /// freight after, then the quicker) and the best other (the quicker, then the cheaper); on a tie, the main vendor,
-    /// then by name. An item is planned by its sea route's lead time if it has one, else by its other route's, else by
-    /// IWI's (<see cref="Default"/>, from its main vendor). How much to order is MRP's (<see cref="Mrp"/>): the forecast
+    /// then by name. An item is planned by its sea route's lead time if it has one, else by its other route's; with
+    /// neither it is <see cref="Unsourced"/>, sized over the planning horizon and not ordered. IWI's lead time is no
+    /// route's and is not read. How much to order is MRP's (<see cref="Mrp"/>): the forecast
     /// over that lead time and the safety stock, less the stock available and on order, the MOQ at least, and its reason.
     /// </para>
     /// <para>
@@ -95,11 +96,10 @@ public static class SmartMrp
             from s in bySea.DefaultIfEmpty()
             join f in others on new { c.ITEMNUM, c.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into byOther
             from f in byOther.DefaultIfEmpty()
-            join o in data.Orderings on new { c.ITEMNUM, c.Warehouse } equals new { o.ITEMNUM, o.Warehouse } into ordered
-            from o in ordered.DefaultIfEmpty()
             join d in data.Descriptions on c.ITEMNUM equals d.ITEMNUM into described
             from d in described.DefaultIfEmpty()
-            let days = s != null ? s.LeadDays : f != null ? f.LeadDays : o == null ? 0 : o.WLEAD ?? 0
+            // No route to take: not ordered, but what it would need over the planning horizon is said, and why.
+            let days = s != null ? s.LeadDays : f != null ? f.LeadDays : 7 * horizonWeeks
             select new
             {
                 c.ITEMNUM,
@@ -116,10 +116,10 @@ public static class SmartMrp
                 SeaSource = s == null ? null : "prepare " + s.PrepareSource + ", transport " + s.TransportSource + (s.TransportWhy == null ? "" : " (" + s.TransportWhy + ")"),
                 OtherVendor = f != null ? f.VendorCode : d == null ? null : d.IVEND,
                 OtherMode = f != null ? f.TransportMode : Default,
-                OtherLead = f != null ? f.LeadDays : o == null ? 0 : o.WLEAD ?? 0,
+                OtherLead = f != null ? f.LeadDays : 0,
                 OtherFreight = f == null || f.CostPerKg == null || f.Weight == null ? null : (double?)(f.CostPerKg!.Value * f.Weight!.Value),
                 OtherBase = f == null ? null : f.BaseCharge,
-                OtherSource = f == null ? "lead WLEAD (no route)" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")"),
+                OtherSource = f == null ? "no route" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")"),
                 // No route to take: not ordered (from the main vendor by IWI's lead time, as before), but said why.
                 Unsourced = s == null && f == null,
             };

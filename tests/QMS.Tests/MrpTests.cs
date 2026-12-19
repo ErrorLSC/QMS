@@ -26,9 +26,13 @@ public sealed class MrpTests
             cases.Select(c => new WarehouseOrdering(c.Item, "1", c.Lead, 0, c.Moq, c.Lots)).AsPolarsQueryable(),
             (stock ?? [.. cases.Select(c => new Stock(c.Item, "1", c.Available, c.OnOrder))]).AsPolarsQueryable(),
             Array.Empty<EtaRow>().AsPolarsQueryable(),
+            // Each item's one route: by truck from v, its lead time all to prepare (none without one: it cannot be bought).
             new RouteMasters(
-                Array.Empty<TransportPreference>().AsPolarsQueryable(), Array.Empty<ItemWeight>().AsPolarsQueryable(), Array.Empty<TransportStats>().AsPolarsQueryable(),
-                Array.Empty<VendorLeadTime>().AsPolarsQueryable(), Array.Empty<PrepareStats>().AsPolarsQueryable(), Array.Empty<WarehouseItem>().AsPolarsQueryable()));
+                Array.Empty<TransportPreference>().AsPolarsQueryable(), cases.Select(c => new ItemWeight(c.Item, "v", 1)).AsPolarsQueryable(),
+                new[] { new TransportStats("v", "Truck", "1", 0, 0, 0, 0, 0, 0, 5, null, null, AsOf) }.AsPolarsQueryable(),
+                Array.Empty<VendorLeadTime>().AsPolarsQueryable(),
+                cases.Where(c => c.Lead != null).Select(c => new PrepareStats(c.Item, "v", "1", c.Lead, 0, c.Lead, c.Lead, c.Lead, c.Lead, 5, AsOf)).AsPolarsQueryable(),
+                Array.Empty<WarehouseItem>().AsPolarsQueryable()));
         return [.. SmartMrp.Of(data, AsOf, settings).ToList()];
     }
 
@@ -39,12 +43,11 @@ public sealed class MrpTests
         SmartOrder order = Assert.Single(Orders([new()]));
 
         Assert.Equal((10.003, 7.003, 8L, "Replenish", 14L, 1L), (Math.Round(order.Forecast_within_LT, 9), Math.Round(order.NetRequirement, 9), order.OrderQty, order.OrderReason, order.LeadDays, order.MOQ));
-        // Without a route it is not ordered but kept as unbuyable, its quantity what MRP found.
-        Assert.Equal((4L, 2L, SmartMrp.Unsourced, SmartMrp.Default, "v", AsOf), (order.AvailableStock, order.OnOrder, order.Plan, order.TransportMode, order.VendorCode, order.CalcDate));
+        Assert.Equal((4L, 2L, SmartMrp.Main, "Truck", "v", AsOf), (order.AvailableStock, order.OnOrder, order.Plan, order.TransportMode, order.VendorCode, order.CalcDate));
     }
 
     [Theory]
-    [InlineData(null, 5.001)] // no lead time: one week
+    [InlineData(null, 130.246)] // no lead time, no route: what it would need over the planning horizon (26 weeks, the 12th's again after)
     [InlineData(7, 5.001)] // one week
     [InlineData(8, 10.003)] // a second begun: two
     [InlineData(105, 60.078 + 3 * 5.012)] // 15 weeks, beyond the forecast's 12: its last again

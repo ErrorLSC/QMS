@@ -24,11 +24,11 @@ public sealed record EtaRow(
 public sealed record EtaData(
     IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
     IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries,
-    IQueryable<TransportOverride>? Overrides = null);
+    IQueryable<TransportOverride>? Overrides = null, IQueryable<PrepareStats>? Prepare = null);
 
 public static partial class Etas
 {
-    public const string Confirmed = "ConfirmedDate", Shipped = "TransportEstimatedDate", Single = "SimulatedSingle", StaticLead = "StaticWLEAD",
+    public const string Confirmed = "ConfirmedDate", Shipped = "TransportEstimatedDate", Single = "SimulatedSingle", StaticLead = "RouteLeadTime", TransportOnly = "TransportOnly",
         Tail = "TailBatchSimulated", Batch = "BatchSimulated", TailSelfBoot = "TailBatchSimulated_FB_SelfBoot", TailDefault = "TailBatchSimulated_FB_Default";
 
     /// <summary>The days a shipment by a fast mode (air, courier) takes at most: one out longer is at sea.</summary>
@@ -74,7 +74,8 @@ public static partial class Etas
     /// Without a behavior, one batch after the interval of the line's other shipments, or after 7 days.</item>
     /// <item>Likely split (none received, the item batch-prone): the batches of the profile, the first when prepared
     /// (BatchSimulated), in whole pieces.</item>
-    /// <item>Else single: the PO date and the smart lead time's 60th percentile, else IWI's lead time (StaticWLEAD).</item>
+    /// <item>Else single: the PO date and the smart lead time's 60th percentile, else its route's lead time by the tiers
+    /// (RouteLeadTime: <see cref="RouteLeadTimes"/>), else its transport alone where no prepare time is known (TransportOnly). IWI's lead time is not used.</item>
     /// </list>
     /// <para>
     /// Days are whole, rounded up: better late than early. A week is the ISO week, as 2025-29W; an ETA is overdue in a week before
@@ -100,6 +101,7 @@ public static partial class Etas
         // The item tables count couriers as air (see TransportModes.AsFlown); Python looked couriers up as such, and found none.
         IQueryable<ModeDays> usual = Usual.AsPolarsQueryable();
         // Each lane's transport days by the three tiers (RouteLeadTimes.Transport): the lines' own modes, and the sea's for a fast line shipped long ago.
+        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(data.Lines.Select(l => new ItemSupply(l.ITEMNUM, l.VendorCode, l.Warehouse)).Distinct(), data.Prepare ?? Array.Empty<PrepareStats>().AsPolarsQueryable());
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
             data.Lines.Select(l => new VendorLane(l.VendorCode, l.TransportMode, l.Warehouse))
                 .Union(data.Lines.Select(l => new VendorLane(l.VendorCode, TransportModes.Vessel, l.Warehouse))),
@@ -114,8 +116,7 @@ public static partial class Etas
             let l = f.Line
             join s in data.Smart on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into smart
             from s in smart.DefaultIfEmpty()
-            join w in data.WarehouseItems on new { f.Line.ITEMNUM, f.Line.Warehouse } equals new { w.ITEMNUM, w.Warehouse } into items
-            from w in items.DefaultIfEmpty()
+            join k in prepares on new { f.Line.ITEMNUM, f.Line.VendorCode, f.Line.Warehouse } equals new { k.ITEMNUM, k.VendorCode, k.Warehouse }
             join b in data.Profiles on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { b.ITEMNUM, b.Warehouse, b.VendorCode, b.TransportMode } into profiled
             from b in profiled.DefaultIfEmpty()
             join h in data.Behaviors on new { f.Line.ITEMNUM, f.Line.Warehouse, f.Line.VendorCode, TransportMode = f.Mode } equals new { h.ITEMNUM, h.Warehouse, h.VendorCode, h.TransportMode } into behaved
@@ -143,16 +144,16 @@ public static partial class Etas
                 l.POEntryDate,
                 l.InvoiceDate,
                 l.Comment,
-                Lead = smartLead ?? (w == null ? null : (double?)w.WLEAD),
+                // The smart lead time, else the route's by the tiers, else the transport alone.
+                Lead = smartLead ?? (double?)((k.Days ?? 0) + (taken != null ? Math.Ceiling(taken.Value) : u != null ? u.Days : UnknownDays)),
                 FallbackTotal = smartLead == null ? "Y" : "N",
+                NoPrepare = smartLead == null && k.Days == null,
                 Count = b == null ? null : (long?)b.PredictedBatchCount,
                 Interval = b == null ? null : (double?)b.PredictedBatchIntervalDays,
                 TailRate = b == null ? null : (double?)b.PredictedTailQtyRate,
                 MaxBatch = h == null ? null : (double?)h.MaxSingleBatchQty,
-                // The days to the first shipment: measured, else what the total lead time leaves the transport.
-                // What the total leaves the transport, by the transport below any override.
-                Prepare = (int)Math.Ceiling((s == null ? null : s.Q60PrepDays) ?? Math.Max((smartLead ?? (w == null ? null : (double?)w.WLEAD) ?? 0)
-                    - (based != null ? (int)Math.Ceiling(based.Value) : u != null ? u.Days : UnknownDays), 0)),
+                // The days to the first shipment: the smart lead time's prepare, else the route's by the tiers; none known, none.
+                Prepare = (int)Math.Ceiling((s == null ? null : s.Q60PrepDays) ?? k.Days ?? 0),
                 // A batch's transport: overridden, else measured, else set by hand (RouteLeadTimes.Transport), else the mode's usual days.
                 TransportDays = taken != null ? (int)Math.Ceiling(taken.Value) : u != null ? u.Days : UnknownDays,
                 Case = Confirmation().IsMatch(comment) ? 1
@@ -193,7 +194,7 @@ public static partial class Etas
             from p in prepared
             where p.Case == 5 && p.Lead != null
             select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.POEntryDate.AddDays((int)Math.Ceiling(p.Lead!.Value)),
-                p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null);
+                p.NoPrepare ? TransportOnly : p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null);
 
         // The last invoice of each line (its number before a dash), delivered or vendor's date.
         var invoiced =
@@ -314,7 +315,7 @@ public static partial class Etas
                 r.Fallback_TransportUsed, r.Fallback_TotalLeadUsed, r.ETA_Flag == Confirmed && overdue ? r.Comment + Overdue : r.Comment,
                 r.BatchIndex, r.IsFinalBatch, overdue ? "True" : "False",
                 // Where the days came from: the vendor's date, IWI's lead time, else the lane's transport (and the smart lead time's prepare).
-                r.ETA_Flag == Confirmed ? "vendor's date" : r.ETA_Flag == StaticLead ? "lead WLEAD"
+                r.ETA_Flag == Confirmed ? "vendor's date" : r.ETA_Flag == TransportOnly ? "no prepare time known: transport only"
                     : t == null ? "transport mode's usual days" : "transport " + t.Source + (t.Why == null ? "" : " (" + t.Why + ")"));
     }
 }
