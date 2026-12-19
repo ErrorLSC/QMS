@@ -99,6 +99,15 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
+    public void The_return_to_forecast_counts_planned_orders_unless_told_not_to()
+    {
+        Assert.True(QmsConfig.Parse("").RtfParams.Planned);
+        Assert.True(QmsConfig.Parse(Sample).RtfParams.Planned);
+        Assert.False(QmsConfig.Parse("[rtf]\nplanned = false\n").RtfParams.Planned);
+        Assert.Contains("rtf.firm", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[rtf]\nfirm = true\n")).Message);
+    }
+
+    [Fact]
     public void A_typo_is_an_error_not_a_default()
     {
         var unknownKey = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nbox_prize = 1\n"));

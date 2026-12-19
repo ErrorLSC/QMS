@@ -46,6 +46,9 @@ public static class PlanExceptions
     /// <summary>The symptom of pegging: a known order line met after it is wanted, or not at all (<see cref="Pegging"/>).</summary>
     public const string OrderLate = "OrderLate";
 
+    /// <summary>The symptom of the return to forecast: forecast within the lead time met late or not at all (<see cref="ReturnToForecast"/>).</summary>
+    public const string ForecastNotReturned = "ForecastNotReturned";
+
     /// <summary>The symptom of a data gap: known orders the stock's allocation does not hold (<see cref="ForecastConsumption"/>).</summary>
     public const string Unallocated = "Unallocated";
 

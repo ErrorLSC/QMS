@@ -148,6 +148,15 @@ public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? R
     }
 }
 
+/// <summary>
+/// [rtf]: what the return to forecast counts as committed: with <c>planned</c> (the default), the orders MRP plans now
+/// and those a later run places in time; without, only stock on hand and the open PO lines. mrp takes it.
+/// </summary>
+public sealed record RtfConfig(bool? Planned)
+{
+    public RtfParams ToParams() => new(Planned ?? new RtfParams().Planned);
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -164,7 +173,8 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// error, so that a typo is not quietly ignored.
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
-    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null)
+    ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
+    RtfConfig? Rtf = null)
 {
     /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
     public string? OverridesPath =>
@@ -181,6 +191,9 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
 
     /// <summary>MRP's settings of the file; without [mrp], the code's defaults.</summary>
     public MrpParams MrpParams => Mrp?.ToParams() ?? new();
+
+    /// <summary>The return to forecast's settings of the file; without [rtf], the code's defaults.</summary>
+    public RtfParams RtfParams => Rtf?.ToParams() ?? new();
 
     /// <summary>The forecast's settings of the file; without [forecast], the code's defaults.</summary>
     public ForecastParams ForecastParams => Forecast?.ToParams() ?? new();
@@ -211,7 +224,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "lake", "calendar", "overrides");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "rtf", "lake", "calendar", "overrides");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -258,6 +271,12 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"));
             mrp.ToParams(); // checked as the file is read
         }
+        RtfConfig? rtf = null;
+        if (Table(root, "rtf") is TomlTable rt)
+        {
+            Known(rt, "rtf.", "planned");
+            rtf = new(Flag(rt, "planned"));
+        }
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
@@ -281,7 +300,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

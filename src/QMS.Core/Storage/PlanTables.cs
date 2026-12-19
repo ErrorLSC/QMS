@@ -26,6 +26,7 @@ public static class PlanTables
         new(PlanExceptions.Name, PlanExceptions.Key),
         new(PlanExceptions.Causes, PlanExceptions.CauseKey),
         new(Pegging.Name, Pegging.Key),
+        new(ReturnToForecast.Name, ReturnToForecast.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),

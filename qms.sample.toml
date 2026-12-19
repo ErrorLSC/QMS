@@ -118,3 +118,9 @@ round_up_pieces = true
 # What falls short before the sea comes flies (the bridge) up to this share of the safety stock: 1 the whole safety stock,
 # 0 only to keep the stock from running out. The safety stock still decides when and how much is ordered.
 bridge_to = 1.0
+
+[rtf]
+# The return to forecast (RETURN_TO_FORECAST, written by mrp): what supply commits to each forecast week. true counts
+# the orders MRP plans now and those a later run places in time (needed beyond the lead time); false only the supply
+# there or bought: stock on hand and the open PO lines.
+planned = true
