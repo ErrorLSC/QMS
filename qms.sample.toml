@@ -76,6 +76,7 @@ min_service_level = 0.85
 max_service_level = 0.95
 # Warehouses that supply others (SUPPLY_LANE): the share of its source's lead time a warehouse waits, on average, for goods
 # the source has run out of; its safety stock covers it beside the lane's own lead time.
+# Where that takes clearly less, the one warehouse supplied covers the whole chain and the source only its own customers.
 source_wait = 0.1
 
 # The formula each demand type takes in place of its own; it replaces the default whole (an empty table leaves each type

@@ -47,10 +47,12 @@ public static class SafetyTable
             using Sources source = new(store);
             using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
             IQueryable<DemandClass> classes = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
-            using DataFrame computed = source.Network.Count == 0
+            using DataFrame? echelons = source.Network.Count == 0 ? null
+                : DemandClassification.Of(source.EchelonLines(), source.Replacements(), source.ItemMasters(), asOf).ToDataFrame();
+            using DataFrame computed = echelons == null
                 ? SafetyStock.Of(source.Lines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame()
                 : NetworkSafety.Of(
-                    source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings);
+                    source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, echelons.AsQueryable<DemandClass>(), source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings);
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 

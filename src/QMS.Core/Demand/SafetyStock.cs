@@ -51,7 +51,7 @@ public sealed record SafetyParams
 
     /// <summary>
     /// The share of its source's lead time a warehouse supplied by another waits for goods its source has run out of, beside
-    /// the lane's own (<see cref="Network.NetworkSafety"/>). Not fitted: in a simulation of the test environment's two
+    /// the lane's own, where the safety stock is pooled there (<see cref="Network.NetworkSafety"/>). Not fitted: in a simulation of the test environment's two
     /// warehouses, orders waited 0.3 weeks on average at a source with a lead time of 5.6 (parts), 0.5 at one of 7.2 (long
     /// goods). The safety stock counts weeks begun, so it goes by steps: a lane of 3 days stays a week, one of 6 becomes two.
     /// </summary>
