@@ -40,7 +40,7 @@ public sealed record DemandBook(DateOnly Day, IReadOnlyList<DemandPulse> Weeks, 
     {
         DemandAlerts.Surge when a.Available < 0 => "orders wait already",
         DemandAlerts.Surge when a.CoverDays is double days && a.LeadDays is long lead && days < lead => $"runs out in {days:N0} days, a new order takes {lead}",
-        DemandAlerts.Drop when a.OnOrder > 0 && a.Available >= a.Recent => $"{a.OnOrder:N0} still on order",
+        DemandAlerts.Drop when a.OnOrder > 0 && a.Available + a.OnOrder > a.Recent => $"{a.OnOrder:N0} still on order",
         DemandAlerts.Drop when a.Available > 0 => a.CoverDays is double days ? days > 730 ? "stock for years" : $"stock for {days / 30:N0} months" : $"{a.Available:N0} in stock, none sell",
         _ => null,
     };

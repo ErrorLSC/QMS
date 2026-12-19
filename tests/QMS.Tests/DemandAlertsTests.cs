@@ -51,6 +51,8 @@ public sealed class DemandAlertsTests
         Assert.Equal((DemandAlerts.Drop, 0, 40, -4_000, "c1"), (a.Kind, a.Recent, a.Usual, a.ChangeValue, a.TopCustomer));
         Assert.Null(a.CoverDays);
         Assert.Equal("500 still on order", DemandBook.Consequence(a));
+        Assert.Equal("576 still on order", DemandBook.Consequence(a with { Recent = 3, Available = -11, OnOrder = 576 })); // a few wait, and far too many come
+        Assert.Equal("30 in stock, none sell", DemandBook.Consequence(a with { OnOrder = 0 }));
     }
 
     [Fact]
