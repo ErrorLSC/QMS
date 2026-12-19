@@ -12,12 +12,12 @@ namespace QMS.Core.Decisions;
 /// A line for the buyers: order <paramref name="Quantity"/> (<see cref="BuyerOrders.New"/>), make the order sent before
 /// <paramref name="Quantity"/> instead of <paramref name="SentQty"/> (<see cref="BuyerOrders.Change"/>), or cancel it
 /// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already. A line of the
-/// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why.
+/// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why; a flight of goods that as a rule never fly says who approved it.
 /// </summary>
 public sealed record BuyerLine(
     string Action, string VendorCode, string TransportMode, string ITEMNUM, string? ITEMDESC, string Warehouse, long Quantity, long SentQty, long RecommendedQty,
     long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate, string? Reason, string? Note, string DecidedBy, DateTime DecidedAt, DateOnly PlanDate, long DecisionId,
-    string Source, DateOnly? SuggestedSailing, string? Why);
+    string Source, DateOnly? SuggestedSailing, string? Why, string? ApprovedBy);
 
 /// <summary>The lines of a day's plan that are not for the buyers, or not any more, counted.</summary>
 /// <param name="Undecided">No decision yet.</param>
@@ -29,6 +29,9 @@ public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOn
 
 /// <summary>A sailing planned at <paramref name="PlannedKg"/> that weighs <paramref name="DecidedKg"/> as decided, less than the <paramref name="BoxFromKg"/> its boxes pay from.</summary>
 public sealed record LightSailing(string VendorCode, DateOnly ShipWeekStart, double PlannedKg, double DecidedKg, double BoxFromKg);
+
+/// <summary>Who approved the flight a decision ordered.</summary>
+public sealed record ApprovedFlight(long DecisionId, string By);
 
 /// <summary>What the buyers were last told of a line: the quantity.</summary>
 public sealed record SentLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Quantity);
@@ -86,13 +89,15 @@ public sealed class BuyerOrders(Worklist worklist, string path)
 
     /// <summary>The lines the buyers are to act on, by vendor, mode and item; those they have already too with <paramref name="all"/>.</summary>
     /// <param name="sent">What the buyers were last told of each line of the day.</param>
-    public static IQueryable<BuyerLine> Of(IQueryable<Line> lines, IQueryable<SentLine> sent, IQueryable<Reason> reasons, DateOnly day, bool all = false) =>
+    public static IQueryable<BuyerLine> Of(IQueryable<Line> lines, IQueryable<SentLine> sent, IQueryable<Reason> reasons, IQueryable<ApprovedFlight> approved, DateOnly day, bool all = false) =>
         from l in lines
         where l.DecidedQty != null && !l.Stale
         join s in sent on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into told
         from s in told.DefaultIfEmpty()
         join r in reasons on l.ReasonCode equals r.Code into given
         from r in given.DefaultIfEmpty()
+        join a in approved on l.DecisionId equals (long?)a.DecisionId into signed
+        from a in signed.DefaultIfEmpty()
         let before = s == null ? 0 : s.Quantity
         let quantity = l.DecidedQty!.Value
         where quantity != before || (all && quantity > 0)
@@ -100,12 +105,12 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         select new BuyerLine(
             quantity == before ? Sent : before == 0 ? New : quantity == 0 ? Cancel : Change, l.VendorCode, l.TransportMode, l.ITEMNUM, l.ITEMDESC, l.Warehouse,
             quantity, before, l.RecommendedQty!.Value, l.MOQ, l.NeedDate, l.ArrivalDate, r == null ? null : r.Label, l.Note, l.DecidedBy!, l.DecidedAt!.Value, day,
-            l.DecisionId!.Value, l.Source, l.ShipWeekStart, l.Why);
+            l.DecisionId!.Value, l.Source, l.ShipWeekStart, l.Why, a == null ? null : a.By);
 
     /// <summary>The lines for the buyers now (see <see cref="Of"/>), and those held back; null where the day is not published.</summary>
     public (List<BuyerLine> Lines, HeldBack Held)? Open(DateOnly day, bool all = false)
     {
-        if (worklist.Of(day) is not DataFrame rows) return null;
+        if (worklist.ForBuyers(day) is not DataFrame rows) return null;
         using (rows)
         {
             IQueryable<Line> lines = rows.AsQueryable<Line>();
@@ -117,7 +122,7 @@ public sealed class BuyerOrders(Worklist worklist, string path)
                 listed.LongCount(l => l.DecisionId == null), listed.LongCount(l => l.Stale),
                 listed.LongCount(l => l.DecidedQty == 0 && !l.Stale && !told.Contains((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))),
                 [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))], Light(listed));
-            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), day, all).ToList(), held);
+            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), Approved(day).AsPolarsQueryable(), day, all).ToList(), held);
         }
     }
 
@@ -185,6 +190,19 @@ public sealed class BuyerOrders(Worklist worklist, string path)
             throw;
         }
         return (new(id, lines), held);
+    }
+
+    /// <summary>Who approved each flight ordered of the day's plan.</summary>
+    private List<ApprovedFlight> Approved(DateOnly day)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT decision_id, approver_name, approver_title, answered_on FROM flight_answer WHERE plan_date = $day AND state = 'approved'";
+        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+        using SqliteDataReader r = command.ExecuteReader();
+        List<ApprovedFlight> found = [];
+        while (r.Read()) found.Add(new(r.GetInt64(0), $"{r.GetString(1)}, {r.GetString(2)}, {r.GetString(3)}"));
+        return found;
     }
 
     /// <summary>What the buyers were last told of each line of the day's plan, by whatever version of it.</summary>

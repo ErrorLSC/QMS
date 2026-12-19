@@ -37,6 +37,9 @@ public sealed record OrderBook(DateOnly Day, long Version, DataFrame Frame, Held
     public void Dispose() => Frame.Dispose();
 }
 
+/// <summary>A flight the rule stops, as it stands, and who waits without it.</summary>
+public sealed record FlightCase(FlightRow Row, Waiting Waiting);
+
 /// <summary>What is wrong with an item, and why, in the planners' words.</summary>
 public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQty, IReadOnlyList<IssueCause> Causes);
 
@@ -50,7 +53,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals)
 {
     private sealed record Line(
         string ITEMNUM, string? ITEMDESC, string Warehouse, string VendorCode, string TransportMode, string Source, string Plan, long OrderQty, long? DueQty,
@@ -99,6 +102,39 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         if (text?.Trim().ToUpperInvariant() is { Length: > 0 } wanted)
             rows = rows.Where(r => r.ITEMNUM.ToUpper().Contains(wanted) || (r.ITEMDESC ?? "").ToUpper().Contains(wanted));
         return rows;
+    }
+
+    /// <summary>Who may approve a flight.</summary>
+    public List<Approver> Approvers() => approvals.Approvers();
+
+    /// <summary>The day's flights that need an approval, those not asked for first, the most pieces it is sooner for before; null where it is not published.</summary>
+    public (long Version, List<FlightCase> Cases)? Flights(DateOnly day)
+    {
+        if (worklist.Version(day) is not long version || approvals.Of(day) is not List<FlightRow> rows) return null;
+        if (rows.Count == 0) return (version, []);
+        using DataFrame? pegs = Published(Pegging.Name, day);
+        string[] items = [.. rows.Select(r => r.Flight.ITEMNUM).Distinct()];
+        ILookup<(string, string), Peg> byItem = (pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => items.Contains(p.ITEMNUM) && p.DemandKind != "").ToList()).ToLookup(p => (p.ITEMNUM, p.Warehouse));
+        return (version,
+        [
+            .. rows.Select(r => new FlightCase(r, Waiting.Of(byItem[(r.Flight.ITEMNUM, r.Flight.Warehouse)], r.Flight.ArrivalDate, r.Flight.OrderQty)))
+                .OrderBy(c => c.Row.State == FlightApprovals.Open ? 0 : c.Row.State == FlightApprovals.Asked ? 1 : 2).ThenByDescending(c => c.Waiting.Helped),
+        ]);
+    }
+
+    /// <summary>How many of the day's flights would help someone who waits, and nobody has asked for yet.</summary>
+    public int FlightsOpen(DateOnly day) => Flights(day)?.Cases.Count(c => c.Row.State == FlightApprovals.Open && c.Waiting.Helped > 0) ?? 0;
+
+    /// <summary>Records an approver asked, or their answer; what is wrong with it, else null.</summary>
+    public string? Answer(AnswerRequest answer, long seen) => Told(answer.Line.PlanDate, approvals.Record(answer, seen, Environment.UserName).Message);
+
+    /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
+    public string? Drop(PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(line, reason, note, seen, Environment.UserName).Message);
+
+    private string? Told(DateOnly day, string? refusal)
+    {
+        if (refusal == null) Changed?.Invoke(day);
+        return refusal;
     }
 
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>

@@ -28,6 +28,7 @@ public static class PlanTables
         new(Netting.Name, Netting.Key),
         new(Pegging.Name, Pegging.Key),
         new(ReturnToForecast.Name, ReturnToForecast.Key),
+        new(Flights.Name, Flights.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
         new(Consolidation.OpenName, ConsolidationTable.OpenKey),
         new(ProposedOrders.Name, ProposedOrders.Key),

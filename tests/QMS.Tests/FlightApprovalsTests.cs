@@ -1,0 +1,181 @@
+using Bunit;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Decisions;
+using QMS.Core.Demand;
+using QMS.Core.Fcl;
+using QMS.Core.Storage;
+using QMS.Web;
+using QMS.Web.Components.Pages;
+
+namespace QMS.Tests;
+
+public sealed class FlightApprovalsTests : IDisposable
+{
+    private static readonly DateOnly Friday = new(2025, 7, 18), Today = DateOnly.FromDateTime(DateTime.Today);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"qms-flights-{Guid.NewGuid():N}");
+    private readonly BunitContext _page = new();
+    private string Planners => Path.Combine(_root, "overrides.db");
+    private PlanLake Lake => new(Path.Combine(_root, "lake"));
+    private FlightApprovals Approvals => _page.Services.GetRequiredService<FlightApprovals>();
+    private BuyerOrders Buyers => _page.Services.GetRequiredService<BuyerOrders>();
+
+    public FlightApprovalsTests()
+    {
+        Directory.CreateDirectory(_root);
+        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
+        _page.JSInterop.Mode = JSRuntimeMode.Loose;
+        Publish();
+    }
+
+    public void Dispose()
+    {
+        _page.Dispose();
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    /// <summary>The goods of 5 pieces cost 50,000 and fly for 20,000: 70,000 to approve.</summary>
+    private void Publish(long quantity = 5)
+    {
+        SmartOrder order = new("other", "1", "v", "Vessel", "Sea", 9, 60, Friday.AddDays(60), null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, "SEAL", "P", Friday);
+        using DataFrame orders = DataFrame.From<SmartOrder>([order]);
+        using DataFrame proposed = ProposedOrders.FromMrp(new[] { order }.AsPolarsQueryable(), Array.Empty<ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
+        using DataFrame flights = DataFrame.From<BlockedFlight>([new(
+            "rod", "1", "v", "Air", "Bridge", quantity, 11, Friday.AddDays(11), Friday, "N", 20_000, "Single Demand", "Dormant", -5, 7, 0, 0, 1, "TAPERED ROD", "P", Friday, 3, 12, 10_000)]);
+        using DataFrame pegs = DataFrame.From<Peg>(
+        [
+            new("rod", "1", Pegging.Order, "77|2", new(2025, 7, 21), Pegging.PoLine, "PO1|1", "v", new(2025, 10, 5), 4, 76), new("rod", "1", Pegging.Safety, "", Friday, "", "", "", null, 1, null),
+        ]);
+        Lake.Write(MrpTable.Name, orders, Friday);
+        Lake.Write(ProposedOrders.Name, proposed, Friday);
+        Lake.Write(Flights.Name, flights, Friday);
+        Lake.Write(Pegging.Name, pegs, Friday);
+    }
+
+    private static readonly PlanLineKey Rod = new(Friday, "rod", "1", "v", "Air");
+
+    private (FlightAnswer? Answer, DecisionRefusal? Refusal, string? Message) Record(string state, long quantity = 5, long approver = 1, DateOnly? on = null, string? note = "ok") =>
+        Approvals.Record(new(Rod, state, quantity, approver, on ?? Today, note), null, "planner");
+
+    private FlightRow Row() => Assert.Single(Approvals.Of(Friday)!);
+
+    [Fact]
+    public void There_is_one_approver_to_start_with_and_others_are_added_changed_and_retired()
+    {
+        Approver first = Assert.Single(Approvals.Approvers());
+        Assert.Equal(("LSC", "lsc@example.com", "Sales Manager", (long)int.MaxValue), (first.Name, first.Email, first.Title, first.AmountLimit));
+
+        Approvals.Save("b@example.com", "Bee", "Line Manager", 50_000);
+        Assert.Equal(60_000, Approvals.Save("B@Example.com", "Bee", "Line Manager", 60_000).AmountLimit); // the same person
+        Assert.Equal(["Bee", "LSC"], Approvals.Approvers().Select(a => a.Name));
+        Assert.True(Approvals.Retire("b@example.com"));
+        Assert.False(Approvals.Retire("b@example.com"));
+        Assert.Equal(["LSC"], Approvals.Approvers().Select(a => a.Name));
+        Assert.Throws<ArgumentException>(() => Approvals.Retire("nobody@example.com"));
+        Assert.Throws<ArgumentException>(() => Approvals.Save("no address", "x", "y", 1));
+        Assert.Throws<ArgumentException>(() => Approvals.Save("c@example.com", "x", "y", -1));
+    }
+
+    [Fact]
+    public void Only_an_approval_orders_a_flight_and_the_buyers_are_told_whose()
+    {
+        // Not through an ordinary decision, whoever makes it.
+        Worklist list = _page.Services.GetRequiredService<Worklist>();
+        Assert.Equal(DecisionRefusal.NoSuchLine, list.Decide(new(Rod, 5, null, null), null, "planner").Refusal);
+        Assert.Equal(DecisionRefusal.NoSuchLine, list.DecideAll(Friday, [new(Rod, 5, null, null)], null, "planner").Refusal);
+
+        Assert.Null(Record(FlightApprovals.Asked, note: null).Refusal);
+        Assert.Equal((FlightApprovals.Asked, (long?)null), (Row().State, Row().DecidedQty));
+        Assert.Empty(Buyers.Open(Friday)!.Value.Lines);
+
+        FlightAnswer approved = Record(FlightApprovals.Approved, quantity: 3, note: "Re: Approval to fly").Answer!;
+        Assert.Equal(50_000, approved.Amount); // 3 pieces and the freight
+        Assert.Equal((FlightApprovals.Approved, 3L), (Row().State, Row().DecidedQty!.Value));
+        var (lines, held) = Buyers.Open(Friday)!.Value;
+        BuyerLine line = Assert.Single(lines);
+        Assert.Equal(("new", "rod", "Air", 3L, Worklist.Flight, $"LSC, Sales Manager, {Today:yyyy-MM-dd}"), (line.Action, line.ITEMNUM, line.TransportMode, line.Quantity, line.Source, line.ApprovedBy));
+        Assert.Equal(1, held.Undecided); // the other line; a flight nobody approved is not the buyers' to wait for
+
+        Assert.Contains("approved already", Record(FlightApprovals.Asked).Message);
+
+        // Taken back after the buyers have it: they cancel.
+        Buyers.Export(Friday, Path.Combine(_root, "1.csv"), (rows, path) => rows.WriteCsv(path), "planner");
+        Record(FlightApprovals.Declined, note: "too long after all");
+        Assert.Equal(FlightApprovals.Declined, Row().State);
+        Assert.Equal((BuyerOrders.Cancel, 0L), (Buyers.Open(Friday)!.Value.Lines.Single().Action, Buyers.Open(Friday)!.Value.Lines.Single().Quantity));
+    }
+
+    [Fact]
+    public void Nobody_approves_above_their_limit_nor_once_retired_nor_tomorrow()
+    {
+        Approver small = Approvals.Save("small@example.com", "Small", "Team Lead", 69_999);
+        Assert.Contains("may approve up to 69,999 yen, and this is 70,000", Record(FlightApprovals.Approved, approver: small.Id).Message);
+        Assert.Null(Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal); // 60,000
+        Approvals.Retire("small@example.com");
+        Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal);
+        Assert.Equal("Small", Row().Answer!.ApproverName); // what they approved stays
+        Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, on: Today.AddDays(1)).Refusal);
+        Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, quantity: 0).Refusal);
+
+        // The file holds the limit itself, and keeps what was answered.
+        using SqliteConnection connection = new OverridesFile(Planners).Open();
+        Assert.Contains("CHECK", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection,
+            "INSERT INTO flight_answer SELECT NULL, plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, 70000, approver_id, approver_name, approver_email, approver_title, approver_limit, answered_on, note, decision_id, recorded_by, recorded_at FROM flight_answer")).Message);
+        Assert.Contains("append-only", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection, "DELETE FROM flight_answer")).Message);
+    }
+
+    [Fact]
+    public void A_plan_published_again_asks_again_and_a_flight_can_be_left_to_the_sea()
+    {
+        Record(FlightApprovals.Approved);
+        Publish(quantity: 6);
+        Assert.Equal((FlightApprovals.Open, true), (Row().State, Row().Earlier));
+        Assert.Empty(Buyers.Open(Friday)!.Value.Lines);
+        Assert.Null(Approvals.Drop(Rod, ReasonCodes.Budget, null, null, "planner").Refusal);
+        Assert.Equal(FlightApprovals.Dropped, Row().State);
+        Assert.Equal(DecisionRefusal.Invalid, Approvals.Drop(Rod, "no_such", null, null, "planner").Refusal);
+        Assert.Null(Record(FlightApprovals.Asked).Refusal); // thought better of: asked after all
+        Assert.Equal(FlightApprovals.Asked, Row().State);
+    }
+
+    [Fact]
+    public void The_letter_does_not_promise_what_the_flight_does_not_bring_nor_a_cost_not_known()
+    {
+        static Peg Late(double quantity, DateOnly there) => new("rod", "1", Pegging.Allocated, "", Friday, Pegging.PoLine, "PO|1", "v", there, quantity, 10);
+        BlockedFlight flight = new(
+            "rod", "1", "v", "Air", "Bridge", 15, 98, new(2025, 10, 24), Friday, "N", null, "Single Demand", "Dormant", -5, 7, 0, 0, 1, "TAPERED ROD", "P", Friday, 0, 2.4, 5_000);
+        Waiting some = Waiting.Of([Late(200, new(2025, 9, 20)), Late(15, new(2025, 12, 16))], flight.ArrivalDate, 15), none = Waiting.Of([Late(200, new(2025, 9, 20))], flight.ArrivalDate, 15);
+        Assert.Equal((215, 15, 0), (some.Pieces, some.Helped, none.Helped));
+        string letter = FlightLetter.Body(flight, 15, some, "LSC", "planner");
+        Assert.Contains("here about 2025-10-24, sooner for 15 of the pieces that wait.", letter);
+        Assert.Contains("Amount: at least 75,000 yen, the goods 75,000 at standard cost and the air freight not known to us, to be added.", letter);
+        Assert.Contains("no sooner than what is on its way", FlightLetter.Body(flight, 15, none, "LSC", "planner"));
+    }
+
+    [Fact]
+    public void The_page_writes_the_letter_and_records_the_answer()
+    {
+        IRenderedComponent<PlanFlights> page = _page.Render<PlanFlights>();
+        page.WaitForElement(".item").Click();
+        string letter = page.WaitForElement("textarea").GetAttribute("value")!;
+        Assert.Contains("Dear LSC,", letter);
+        Assert.Contains("Without it 4 pieces wait until 2025-10-05:\n- customer order 77-2: 4, wanted 2025-07-21, there 2025-10-05 (76 days late)\nFlown, the 5 are here about 2025-07-29.", letter);
+        Assert.Contains("12.0 kg a piece, 60 kg together", letter);
+        Assert.Contains("Amount: 70,000 yen, the goods 50,000 at standard cost and the air freight about 20,000.", letter);
+        Assert.StartsWith("mailto:lsc%40example.com?subject=Approval%20to%20fly%205%20x%20rod", page.Find("a.button").GetAttribute("href"));
+        Assert.Contains("order 3 fewer by sea", page.Markup);
+
+        AngleSharp.Dom.IElement Button(string text) => page.FindAll("button").Single(b => b.TextContent.StartsWith(text));
+        Button("I have asked").Click();
+        page.WaitForAssertion(() => Assert.Contains("Asked LSC", page.Find("tbody").TextContent));
+        Assert.True(Button("Approved:").HasAttribute("disabled")); // not without what they wrote
+        page.Find("input[type=text]").Input("Re: yes, go ahead");
+        Button("Approved:").Click();
+        page.WaitForAssertion(() => Assert.Contains("5 approved by LSC", page.Find("tbody").TextContent));
+        Assert.Equal("Re: yes, go ahead", Row().Answer!.Note);
+    }
+}

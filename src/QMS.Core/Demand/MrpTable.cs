@@ -8,10 +8,10 @@ using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
 
-/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast and the orders proposed.</summary>
+/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast, the orders proposed and the flights its rule stops.</summary>
 public sealed record MrpRun(
     TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
-    TableReplacement Proposed);
+    TableReplacement Proposed, TableReplacement Flights);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -91,7 +91,9 @@ public static class MrpTable
             using DataFrame proposals = QMS.Core.Fcl.ProposedOrders.FromMrp(
                 orders.AsQueryable<SmartOrder>(), Array.Empty<QMS.Core.Fcl.ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
             TableReplacement proposed = store.Replace(QMS.Core.Fcl.ProposedOrders.Name, proposals, new(QMS.Core.Fcl.ProposedOrders.Key));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed);
+            using DataFrame stopped = QMS.Core.Fcl.Flights.Of(data, orders.AsQueryable<SmartOrder>(), asOf, settings, horizon);
+            TableReplacement flights = store.Replace(QMS.Core.Fcl.Flights.Name, stopped, new(QMS.Core.Fcl.Flights.Key));
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights);
         });
         return replaced!;
     }

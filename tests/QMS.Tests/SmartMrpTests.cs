@@ -208,4 +208,29 @@ public sealed class SmartMrpTests
         EtaRow eta = new("a", "1", "p", "1", "main", "Vessel", 20, new(2025, 7, 30), Etas.Shipped, "N", null, null, 0, null, "False");
         Assert.Equal(["Bridge Courier 20 2025-07-31 N 20100", "Sea Vessel 10 2025-09-06 N 300"], Plan(10, 20, etas: [eta], onOrder: 20));
     }
+
+    [Fact]
+    public void What_the_rule_stops_from_flying_is_kept_with_what_it_would_save_by_sea()
+    {
+        // Short before the sea comes: a bar waits for the ship, though a courier could bring some.
+        MrpData data = Data(5, 10, goods: new("a", "HEAVY", "A13", "LONG BAR", 2, 1_000));
+        using DataFrame ruled = SmartMrp.Of(data, AsOf).ToDataFrame();
+        Assert.Equal(["Vessel"], ruled.AsQueryable<SmartOrder>().ToList().Select(o => o.TransportMode));
+        using DataFrame free = SmartMrp.Of(data with { Cargo = data.Cargo! with { NeverFlyWord = null } }, AsOf).ToDataFrame();
+        List<SmartOrder> asFree = free.AsQueryable<SmartOrder>().ToList();
+        SmartOrder flown = asFree.Single(o => o.TransportMode == "Courier");
+
+        using DataFrame stopped = Flights.Of(data, ruled.AsQueryable<SmartOrder>(), AsOf, null, ForecastParams.DefaultHorizonWeeks);
+        BlockedFlight flight = Assert.Single(stopped.AsQueryable<BlockedFlight>().ToList());
+        Assert.Equal((flown.OrderQty, flown.ArrivalDate, flown.Freight), (flight.OrderQty, flight.ArrivalDate, flight.Freight));
+        Assert.Equal(ruled.AsQueryable<SmartOrder>().ToList().Sum(o => o.OrderQty) - asFree.Where(o => o.TransportMode == "Vessel").Sum(o => o.OrderQty), flight.SeaQtyLess);
+        Assert.True(flight.SeaQtyLess > 0);
+        Assert.Equal((long)Math.Ceiling(flight.OrderQty * 1_000 + flight.Freight!.Value), flight.Amount(flight.OrderQty));
+        Assert.Equal((long)Math.Ceiling(1_000 + flight.Freight!.Value), flight.Amount(1)); // the freight of fewer is not known to be less
+
+        string plan = Flights.Stopped(free.AsQueryable<SmartOrder>(), ruled.AsQueryable<SmartOrder>(), Cargo.Of(data.Goods!, data.Cargo!)).Explain();
+        Assert.True(plan.StartsWith("[Query Plan - 100% Native Pushdown]"), plan);
+        using DataFrame none = Flights.Of(data with { Goods = null }, ruled.AsQueryable<SmartOrder>(), AsOf, null, 26);
+        Assert.True(none.IsEmpty);
+    }
 }

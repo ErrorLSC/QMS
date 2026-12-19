@@ -31,6 +31,10 @@ else
             {
                 <span>@_book.Replaced sea lines of MRP are replaced by the box's.</span>
             }
+            @if (_flights > 0)
+            {
+                <a href="flights?plan=@_book.Day.ToString("yyyy-MM-dd")">@_flights flights would help and need an approval</a>
+            }
         </p>
     </section>
 
@@ -166,7 +170,7 @@ else
     private OrderBook? _book, _before;
     private List<OrderRow> _all = [];
     private IQueryable<OrderRow>? _shown;
-    private int _count;
+    private int _count, _flights;
     private readonly HashSet<PlanLineKey> _chosen = [];
     private OrderRow? _open;
     private string? _state = OrderState.Open, _source, _vendor, _mode, _text, _rejectFor, _said, _refused, _failure;
@@ -199,10 +203,11 @@ else
 
     private async Task Read(DateOnly day)
     {
-        OrderBook? book = await Task.Run(() => Desk.Open(day));
+        (OrderBook? book, int flights) = await Task.Run(() => (Desk.Open(day), Desk.FlightsOpen(day)));
         if (_gone) { book?.Dispose(); return; }
         if (book == null) { _failure = $"No plan of {day:yyyy-MM-dd} is published."; return; }
         _failure = null;
+        _flights = flights;
         // The grid may still be reading the frame it shows: only the one before that goes.
         _before?.Dispose();
         (_before, _book) = (_book, book);

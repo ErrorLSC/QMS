@@ -62,15 +62,45 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     private DataFrame Lines(DateOnly day, bool replaced = false)
     {
         using DataFrame plan = lake.ReadDay(Table(day), day, PlanLake.Tag(day));
-        using DataFrame shape = DataFrame.From<ProposedOrder>([]);
-        using PolarsSchema schema = shape.Schema;
-        using DataFrame whole = plan.WithColumns(
-        [
-            .. shape.Columns.Except(plan.Columns).Select(c => (IntoExprColumn)(c == nameof(ProposedOrder.Source) ? Lit(ProposedOrders.Mrp) : LitNull().Cast(schema[c])).Alias(c)),
-        ]);
+        using DataFrame whole = Whole(plan, ProposedOrders.Mrp);
         Expr live = Col(nameof(ProposedOrder.ReplacedBy)).IsNull();
         return whole.Filter(replaced ? !live : live);
     }
+
+    /// <summary><paramref name="plan"/> with every column of <see cref="ProposedOrder"/>: those it lacks empty, its source <paramref name="source"/> where it says none.</summary>
+    private static DataFrame Whole(DataFrame plan, string source)
+    {
+        using DataFrame shape = DataFrame.From<ProposedOrder>([]);
+        using PolarsSchema schema = shape.Schema;
+        return plan.WithColumns(
+        [
+            .. shape.Columns.Except(plan.Columns).Select(c => (IntoExprColumn)(c == nameof(ProposedOrder.Source) ? Lit(source) : LitNull().Cast(schema[c])).Alias(c)),
+        ]);
+    }
+
+    /// <summary>The day's published flights that only an approval can order (<see cref="Fcl.Flights"/>); null where the day has none kept.</summary>
+    public DataFrame? Flights(DateOnly day) =>
+        lake.SnapshotOf(Fcl.Flights.Name, PlanLake.Tag(day)) == null ? null : lake.ReadDay(Fcl.Flights.Name, day, PlanLake.Tag(day));
+
+    /// <summary>
+    /// What the buyers may have to act on: the lines (<see cref="Of"/>) and, of the blocked flights, those decided, which an
+    /// approval did (<see cref="FlightApprovals"/>), their source <see cref="Flight"/>.
+    /// </summary>
+    internal DataFrame? ForBuyers(DateOnly day)
+    {
+        if (Of(day) is not DataFrame lines) return null;
+        using DataFrame? flights = Flights(day);
+        if (flights == null || flights.IsEmpty) return lines;
+        using (lines)
+        using (DataFrame whole = Whole(flights, Flight))
+        using (DataFrame decided = Decided(whole, day, Version(day)!.Value))
+        using (DataFrame ordered = decided.Filter(Col("DecisionId").IsNotNull()))
+        using (DataFrame alike = ordered.Select([.. lines.Columns.Select(c => (IntoExprColumn)Col(c))]))
+            return DataFrame.Concat([lines, alike]);
+    }
+
+    /// <summary>The source of a line that is an approved flight.</summary>
+    public const string Flight = "Flight";
 
     /// <summary>SmartMRP's lines by sea that the consolidation replaced, each saying by what: not to be decided on. Null where the day is not published.</summary>
     public DataFrame? Replaced(DateOnly day) => Version(day) == null ? null : Lines(day, replaced: true);
@@ -83,6 +113,12 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     {
         if (Version(day) is not long version) return null;
         using DataFrame plan = Lines(day);
+        return Decided(plan, day, version);
+    }
+
+    /// <summary>The lines of <paramref name="plan"/> with their current decisions.</summary>
+    private DataFrame Decided(DataFrame plan, DateOnly day, long version)
+    {
         using DataFrame current = decisions.Decisions(day);
         using DataFrame decided = current.Drop("PlanDate");
         using DataFrame joined = plan.Join(decided, MrpTable.Key, JoinType.Left, maintainOrder: JoinMaintainOrder.Left);

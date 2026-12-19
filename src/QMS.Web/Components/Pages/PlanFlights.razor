@@ -1,0 +1,147 @@
+@page "/flights"
+@implements IDisposable
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Flights to approve · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_rows == null)
+{
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the plan…")</p>
+}
+else
+{
+    <section class="head">
+        <h1>Flights to approve</h1>
+        <label>Plan of
+            <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"flights?plan={e.Value}"))">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">These goods do not fly as a rule. An exception is ordered only once someone entitled to has approved it.</p>
+    </section>
+    @if (_refused != null)
+    {
+        <p class="notice bad" role="alert">@_refused</p>
+    }
+    @if (_rows.Count == 0)
+    {
+        <p class="quiet">The rule stops no flight in this plan.</p>
+    }
+    else
+    {
+        <div class="split @(_open == null ? "" : "opened")">
+            <div class="grid">
+                <table>
+                    <thead><tr><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">Amount, yen</th><th>Here by air</th><th>Waiting</th><th class="num">Sooner for</th><th>Approval</th></tr></thead>
+                    <tbody>
+                        @foreach (FlightCase c in _rows)
+                        {
+                            BlockedFlight f = c.Row.Flight;
+                            <tr @key="Key(c)" class="@(_open != null && Key(c) == Key(_open) ? "current" : null)">
+                                <td><button type="button" class="item" @onclick="() => _open = c"><b>@f.ITEMNUM</b><span>@f.ITEMDESC</span></button></td>
+                                <td>@f.Warehouse</td>
+                                <td>@f.VendorCode, @f.TransportMode</td>
+                                <td class="num"><b>@f.OrderQty.ToString("N0")</b></td>
+                                <td class="num">@((f.UnitKg * f.OrderQty).ToString("N0"))</td>
+                                <td class="num">@(f.Freight == null ? "≥ " : "")@f.Amount(f.OrderQty).ToString("N0")</td>
+                                <td>@f.ArrivalDate.ToString("MM-dd")</td>
+                                <td>@if (c.Waiting.Pegs.Count == 0) { <span class="quiet">safety stock only</span> } else { <span>@c.Waiting.Pieces.ToString("0.#"), until @(c.Waiting.Until?.ToString("MM-dd") ?? "more is ordered")</span> }</td>
+                                <td class="num">@if (c.Waiting.Helped > 0) { <b>@c.Waiting.Helped.ToString("0.#")</b> } else { <span class="quiet">no one</span> }</td>
+                                <td><span class="state @Style(c.Row.State)">@Name(c.Row)</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_open != null)
+            {
+                <FlightDetail @key="_open" Case="_open" Approvers="_approvers" Reasons="_reasons" Busy="_busy" OnAnswer="Answer" OnDrop="Drop" OnClose="() => _open = null" Day="_day" />
+            }
+        </div>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private List<DateOnly>? _days;
+    private DateOnly _day;
+    private long _version;
+    private List<FlightCase>? _rows;
+    private List<Approver> _approvers = [];
+    private List<Reason> _reasons = [];
+    private FlightCase? _open;
+    private string? _failure, _refused;
+    private bool _busy, _gone;
+
+    private PlanLineKey Key(FlightCase c) => new(_day, c.Row.Flight.ITEMNUM, c.Row.Flight.Warehouse, c.Row.Flight.VendorCode, c.Row.Flight.TransportMode);
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"{Plan} is no day: yyyy-MM-dd."; return; }
+        if (_rows != null && day == _day) return;
+        (_approvers, _reasons, _open, _day) = (await Task.Run(Desk.Approvers), await Task.Run(Desk.Reasons), null, day);
+        await Read();
+    }
+
+    private async Task Read()
+    {
+        if (await Task.Run(() => Desk.Flights(_day)) is not var (version, cases)) { _failure = $"No plan of {_day:yyyy-MM-dd} is published."; return; }
+        if (_gone) return;
+        (_failure, _version, _rows) = (null, version, cases);
+        if (_open != null) _open = cases.FirstOrDefault(c => Key(c) == Key(_open));
+    }
+
+    private Task Answer(AnswerRequest answer) => Do(() => Desk.Answer(answer, _version));
+
+    private Task Drop((string Reason, string? Note) why) { PlanLineKey line = Key(_open!); return Do(() => Desk.Drop(line, why.Reason, why.Note, _version)); }
+
+    private async Task Do(Func<string?> work)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            _refused = await Task.Run(work);
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
+    {
+        if (_gone || _busy || _rows == null || day != _day) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    private static string Name(FlightRow row) => row.State switch
+    {
+        FlightApprovals.Asked => $"Asked {row.Answer!.ApproverName}, {row.Answer.On:MM-dd}", FlightApprovals.Approved => $"{row.Answer!.Quantity:N0} approved by {row.Answer.ApproverName}",
+        FlightApprovals.Declined => $"Declined by {row.Answer!.ApproverName}", FlightApprovals.Dropped => "Not asked for", _ => row.Earlier ? "Ask again" : "Not asked yet",
+    };
+
+    private static string Style(string state) => state switch
+    {
+        FlightApprovals.Approved => OrderState.Approved, FlightApprovals.Asked => OrderState.Changed, FlightApprovals.Declined or FlightApprovals.Dropped => OrderState.Rejected, _ => "",
+    };
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}

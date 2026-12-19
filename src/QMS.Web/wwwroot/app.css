@@ -20,6 +20,7 @@ input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: v
 .quiet { color: var(--soft); }
 .top { display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 46px; background: var(--sheet); border-bottom: 1px solid var(--line); }
 .top a { color: inherit; text-decoration: none; padding: 13px 2px; } .top a.active { box-shadow: inset 0 -2px var(--act); }
+.top nav { display: flex; gap: 20px; }
 .top .who { margin-left: auto; color: var(--soft); }
 main { padding: 18px 20px 40px; display: grid; gap: 12px; }
 main > * { min-width: 0; }
@@ -52,9 +53,13 @@ button.item b { color: var(--act); } button.item span { color: var(--soft); font
 .detail > * { min-width: 0; }
 .detail header { display: flex; justify-content: space-between; align-items: start; } .detail header p { color: var(--soft); }
 .why { background: var(--warn-bg); color: var(--warn); padding: 8px 10px; border-radius: 5px; }
-.decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .decide input[type=number] { width: 96px; } .decide .wide { flex: 1 1 100%; display: grid; gap: 2px; }
+.decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .decide input[type=number] { width: 96px; } .decide .wide { flex: 1 1 100%; display: grid; gap: 2px; } .decide .wide :is(select, input) { width: 100%; min-width: 0; }
 dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; } dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted var(--line); } dt { color: var(--soft); } dd { margin: 0; text-align: right; }
 .issue { border-left: 3px solid var(--bad); padding-left: 10px; display: grid; gap: 4px; } .issue em { color: var(--soft); font-style: normal; }
 .pegs th, .pegs td { padding: 3px 6px 3px 0; white-space: normal; font-size: 13px; } .pegs .short { color: var(--bad); } .pegs .behind { color: var(--warn); }
 #blazor-error-ui { display: none; }
 @media (max-width: 1000px) { .split.opened { grid-template-columns: minmax(0, 1fr); } .split.opened .detail { order: -1; position: static; max-height: none; } }
+main a { color: var(--act); }
+a.button { display: inline-block; text-decoration: none; background: var(--act); color: var(--on-act); font-weight: 600; border-radius: 5px; padding: 6px 12px; }
+.letter { display: grid; gap: 6px; } textarea { font: inherit; line-height: 1.4; color: inherit; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; width: 100%; resize: vertical; }
+.head .quiet > * { margin-left: 6px; }

@@ -30,6 +30,7 @@ public sealed class Web
         services.AddSingleton(_ => new CauseLabels(overrides));
         services.AddSingleton<Worklist>();
         services.AddSingleton(s => new BuyerOrders(s.GetRequiredService<Worklist>(), overrides));
+        services.AddSingleton<FlightApprovals>();
         services.AddSingleton<PlannerDesk>();
     }
 }
