@@ -17,7 +17,7 @@ internal static class LakeCommands
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
     private static Command On(
         string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work,
-        bool empty = false)
+        bool empty = false, Action<QmsConfig, PlanLake>? after = null)
     {
         Option<FileInfo?> config = Cli.Config();
         Command command = new(name, description);
@@ -41,7 +41,9 @@ internal static class LakeCommands
                 AnsiConsole.MarkupLine("[yellow]The lake has no plans yet: mrp and consolidate write them.[/]");
                 return 0;
             }
-            return work(parsed, lake, tables);
+            int done = work(parsed, lake, tables);
+            if (done == 0) after?.Invoke(file, lake);
+            return done;
         });
         return command;
     }
@@ -67,7 +69,15 @@ internal static class LakeCommands
                 AnsiConsole.Write(shown);
                 AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done is LakeImport.Imported or LakeImport.Seeded)} tables written; every cell compared with the source.");
                 return 0;
-            }, empty: true);
+            }, empty: true, after: (file, lake) =>
+            {
+                // What the ERP holds now settles the published scenarios' change requests.
+                if (file.OverridesPath is not string path || !File.Exists(path)) return;
+                var (applied, superseded) = new QMS.Core.Scenarios.ChangeRequests(path).Reconcile(new LakeWarehouse(lake), Environment.UserName);
+                if (applied + superseded > 0)
+                    AnsiConsole.MarkupLine($"[green]✔[/] Change requests: {applied} applied in the ERP, {superseded} superseded by another value (qms request list --all).");
+                Stores.WarnPending(file);
+            });
     }
 
     private static Command Migrate() => On("migrate", "Brings a lake an earlier QMS wrote to this one's tables, in place where Iceberg allows; again, it does nothing.", [], [],

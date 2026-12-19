@@ -289,11 +289,26 @@ internal static class ScenarioCommands
             [which], [], (parsed, _, lake, store) =>
             {
                 var (scenario, run) = store.Publishable(Find(store, parsed.GetRequiredValue(which)).Id);
+                List<ScenarioOverlay> cells = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
                 List<string> moved = ScenarioLake.Publish(lake, scenario, run);
                 store.Published(scenario.Id, run, moved.Count, Environment.UserName);
                 AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {run.BaseDay:yyyy-MM-dd} (tag {PlanLake.Tag(run.BaseDay)}): "
-                    + $"{moved.Count} tables moved{(moved.Count == 0 ? "" : ": " + string.Join(", ", moved.Select(t => t.ToLowerInvariant())))}.");
+                    + $"{moved.Count} tables moved.");
                 Cli.Note("Decisions taken on the plan of that day before are stale now (the worklist shows them so). The draft starts from the new plan.");
+
+                // Its master-data cells go to the ERP as change requests: the plans to come read the ERP's values only.
+                List<ChangeRequest> requests = new ChangeRequests(store.Path).Raise(scenario.Id, cells, new LakeWarehouse(lake), Environment.UserName);
+                if (requests.Count > 0)
+                {
+                    Table shown = Cli.Table($"Change requests for the ERP ({requests.Count(r => r.State == ChangeRequests.Pending)} pending)", "Id", "Cell", "ERP now", "Requested", "State");
+                    shown.Columns[1].LeftAligned();
+                    foreach (ChangeRequest r in requests)
+                        shown.AddRow($"{r.Id}", Markup.Escape(r.Cell.Cell), Markup.Escape(r.Before ?? "-"), Markup.Escape(r.Requested), r.State == ChangeRequests.Pending ? "[yellow]pending[/]" : "[green]held already[/]");
+                    AnsiConsole.Write(shown);
+                    Cli.Note("Until the ERP holds them, later runs plan without them and say so: qms request export for the mass update; qms lake import settles them.");
+                }
+                foreach (ScenarioOverlay o in cells.Where(o => !ChangeRequests.Requested(o)))
+                    AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(o.Cell)} competes with the measured transport: it becomes a production override (not built yet), not a change request.[/]");
                 return 0;
             });
     }

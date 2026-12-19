@@ -35,4 +35,16 @@ internal static class Stores
 
     /// <summary>For reading only: the lake's tables as last kept.</summary>
     public static LakeStore Reading(QmsConfig config) => Open(config, DateOnly.MaxValue);
+
+    /// <summary>
+    /// Warns of the change requests published scenarios left that the ERP has not taken yet: the plan runs on the ERP's
+    /// master data only, so those cells are not in it. Nothing without a planners' file.
+    /// </summary>
+    public static void WarnPending(QmsConfig config)
+    {
+        if (config.OverridesPath is not string path || !File.Exists(path)) return;
+        foreach (var (scenario, count) in new QMS.Core.Scenarios.ChangeRequests(path).PendingByScenario())
+            Spectre.Console.AnsiConsole.MarkupLine(
+                $"[yellow]Scenario {Spectre.Console.Markup.Escape(scenario)}: {count} master-data {(count == 1 ? "change" : "changes")} not yet in the ERP: this plan does not have {(count == 1 ? "it" : "them")} (qms request list).[/]");
+    }
 }

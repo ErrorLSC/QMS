@@ -153,6 +153,7 @@ internal static class ChainCommands
             LakeStore store = Stores.Open(file, day);
             Show(RunSteps(steps, store, file));
             Finish(store);
+            Stores.WarnPending(file);
             return 0;
         });
         return command;

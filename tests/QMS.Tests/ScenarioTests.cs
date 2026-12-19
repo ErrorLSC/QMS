@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(6, DecisionStore.Version);
+        Assert.Equal(7, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -357,6 +357,77 @@ public sealed class ScenarioTests : IDisposable
         var (ready, kept) = scenarios.Publishable(s.Id);
         Assert.Contains("run it again", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
     }
+
+    /// <summary>A scenario published in the file (its run as of the 11th), its cells set against <see cref="Master"/>.</summary>
+    private long PublishedWith(params ScenarioOverlay[] cells)
+    {
+        ScenarioStore scenarios = new(File);
+        Scenario s = scenarios.Create($"published {Guid.NewGuid():N}", null, "planner");
+        using (RawTables master = Master()) scenarios.Set(s.Id, cells, master, "planner");
+        scenarios.Published(s.Id, new(July11, new Dictionary<string, long?>(), "planner", DateTime.UtcNow), 0, "planner");
+        return s.Id;
+    }
+
+    [Fact]
+    public void A_published_scenarios_master_data_cells_become_change_requests_with_the_erps_value_and_its_transport_days_do_not()
+    {
+        long id = PublishedWith(
+            Iwi("a", "1", "MOQ", "6"), Iwi("b", "1", "WSAFE", "20"), new("IIM", "a", null, null, null, "NETWEIGHT_KG", "1.5"),
+            new("VENDOR_MASTER", null, null, "v", "Vessel", "TransportLeadTimeDays", "40"), new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "N"));
+        ChangeRequests requests = new(File);
+        using RawTables master = Master();
+
+        List<ChangeRequest> raised = requests.Raise(id, [.. new ScenarioStore(File).Overlays(id).Select(o => o.Overlay)], master, "planner");
+
+        // The weight is the ERP's already: raised applied. b's safety stock is not set in the ERP. The transport days are no request.
+        Assert.Equal(["IWI[a, 1].MOQ 5 -> 6 pending", "IWI[b, 1].WSAFE  -> 20 pending", "VENDOR_MASTER[v, Air].IS_ACTIVE Y -> N pending", "IIM[a].NETWEIGHT_KG 1.5 -> 1.5 applied"],
+            raised.Select(r => $"{r.Cell.Cell} {r.Before} -> {r.Requested} {r.State}"));
+        Assert.Equal([("published", 3)], requests.PendingByScenario().Select(p => (p.Scenario[..9], p.Count)));
+        using DataFrame frame = ChangeRequests.Frame(raised);
+        Assert.Equal(["Id", "Scenario", "Table", "ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "Column", "Before", "Requested", "State", "RaisedAt", "ResolvedAt", "Found", "Note"],
+            frame.Columns);
+    }
+
+    [Fact]
+    public void An_import_settles_the_requests_the_erp_took_or_overrode_and_a_planner_withdraws_one_saying_why()
+    {
+        long id = PublishedWith(Iwi("a", "1", "MOQ", "6"), Iwi("a", "2", "MOQ", "8"), Iwi("b", "1", "WLOTS", "3"));
+        ChangeRequests requests = new(File);
+        using (RawTables master = Master()) requests.Raise(id, [.. new ScenarioStore(File).Overlays(id).Select(o => o.Overlay)], master, "planner");
+
+        // The ERP took a's MOQ in warehouse 1, set 4 in warehouse 2; b's lot size it left as it was.
+        using RawTables after = new(
+            ("IWI", DataFrame.From<WarehouseOrdering>([new("a", "1", 30, 2, 6, 1), new("b", "1", 20, null, 1, 1), new("a", "2", 40, 0, 4, 1)])));
+        Assert.Equal((1, 1), requests.Reconcile(after, "import"));
+        Assert.Equal((0, 0), requests.Reconcile(after, "import"));
+        Assert.Equal(["IWI[a, 1].MOQ applied ", "IWI[a, 2].MOQ superseded 4", "IWI[b, 1].WLOTS pending "],
+            requests.List(id).Select(r => $"{r.Cell.Cell} {r.State} {r.Found}"));
+
+        long pending = requests.List(id, ChangeRequests.Pending).Single().Id;
+        Assert.Throws<ArgumentException>(() => requests.Withdraw(pending, "planner", " "));
+        requests.Withdraw(pending, "planner", "the vendor keeps its lots");
+        Assert.Throws<InvalidOperationException>(() => requests.Withdraw(pending, "planner", "again"));
+        Assert.Empty(requests.PendingByScenario());
+
+        // A request is a record: resolved, it is kept as it was, and never deleted.
+        using SqliteConnection connection = new($"Data Source={File}");
+        connection.Open();
+        foreach (string sql in new[] { $"UPDATE change_request SET state = 'pending', resolved_at = NULL WHERE id = {pending}", "DELETE FROM change_request" })
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
+        }
+    }
+
+    [Theory]
+    [InlineData("6", "6.0", true)]
+    [InlineData("1.5", "1.50", true)]
+    [InlineData(" Y", "Y", true)]
+    [InlineData("N", "Y", false)]
+    [InlineData(null, null, true)]
+    [InlineData(null, "0", false)]
+    public void Values_are_the_same_as_numbers_where_both_are(string? a, string? b, bool same) => Assert.Equal(same, ChangeRequests.Same(a, b));
 
     // ---------------------------------------------------------------- on the real warehouse
 
