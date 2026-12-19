@@ -43,7 +43,7 @@ public sealed record CargoConfig(
 /// [safety]: the safety stock's scale, its service levels, and the formula each demand type takes
 /// ([safety.methods_by_type], which replaces the default whole: an empty one leaves each type its own).
 /// </summary>
-public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double? MaxServiceLevel, IReadOnlyDictionary<string, string>? MethodsByType)
+public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double? MaxServiceLevel, IReadOnlyDictionary<string, string>? MethodsByType, double? SourceWait = null)
 {
     public SafetyParams ToParams()
     {
@@ -53,8 +53,10 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
             Scale = Scale ?? d.Scale,
             MinServiceLevel = MinServiceLevel ?? d.MinServiceLevel,
             MaxServiceLevel = MaxServiceLevel ?? d.MaxServiceLevel,
+            SourceWait = SourceWait ?? d.SourceWait,
             MethodsByType = MethodsByType ?? d.MethodsByType,
         };
+        if (!(p.SourceWait is >= 0 and <= 1)) throw new InvalidDataException($"safety.source_wait is a share of the source's lead time, 0 to 1, not {p.SourceWait}.");
         if (p.Scale <= 0) throw new InvalidDataException($"safety.scale must be above 0, not {p.Scale}.");
         if (!(p.MinServiceLevel > 0 && p.MinServiceLevel <= p.MaxServiceLevel && p.MaxServiceLevel < 1))
             throw new InvalidDataException($"The service levels must satisfy 0 < min ≤ max < 1, not {p.MinServiceLevel} and {p.MaxServiceLevel}.");
@@ -274,10 +276,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         SafetyConfig? safety = null;
         if (Table(root, "safety") is TomlTable f)
         {
-            Known(f, "safety.", "scale", "min_service_level", "max_service_level", "methods_by_type");
+            Known(f, "safety.", "scale", "min_service_level", "max_service_level", "source_wait", "methods_by_type");
             IReadOnlyDictionary<string, string>? methods = null;
             if (Table(f, "methods_by_type") is TomlTable m) methods = Methods(m, "safety");
-            safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods);
+            safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods, Number(f, "source_wait"));
             safety.ToParams(); // checked as the file is read
         }
         ForecastConfig? forecast = null;

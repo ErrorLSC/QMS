@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Network;
 using QMS.Core.Route;
 using QMS.Core.Storage;
 
@@ -32,7 +33,8 @@ public static class SafetyTable
     /// <summary>
     /// Computes the safety stock as of <paramref name="asOf"/> by the classification in ITEM_DEMAND_TYPE and merges it
     /// into the table, in one transaction. A row that comes out the same keeps its SafetyCalcDate, and an item without
-    /// orders its row. Each item covers the lead time of the route it is planned by (<see cref="PlannedItems"/>).
+    /// orders its row. Each item covers the lead time of the route it is planned by (<see cref="PlannedItems"/>); where
+    /// warehouses supply one another, see <see cref="NetworkSafety"/>.
     /// </summary>
     /// <returns>The rows inserted and those updated.</returns>
     /// <param name="cargo">Which goods may never fly: their routes by air are none, as SmartMRP plans them.</param>
@@ -44,9 +46,11 @@ public static class SafetyTable
         {
             using Sources source = new(store);
             using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
-            using DataFrame computed = SafetyStock.Of(
-                source.EchelonLines(), source.Replacements(), source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>(), source.Costs(),
-                PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame();
+            IQueryable<DemandClass> classes = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
+            using DataFrame computed = source.Network.Count == 0
+                ? SafetyStock.Of(source.Lines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame()
+                : NetworkSafety.Of(
+                    source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings);
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 

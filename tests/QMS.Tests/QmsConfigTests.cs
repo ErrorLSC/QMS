@@ -170,6 +170,8 @@ public sealed class QmsConfigTests
         Assert.Contains("\"Trend\"", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety.methods_by_type]\n\"Trend\" = \"Steady Demand\"\n")).Message);
         Assert.Contains("0 < min ≤ max < 1", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nmin_service_level = 0.97\n")).Message);
         Assert.Contains("scale", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nscale = 0\n")).Message);
+        Assert.Equal(0.25, QmsConfig.Parse("[safety]\nsource_wait = 0.25\n").SafetyParams.SourceWait);
+        Assert.Contains("source_wait", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[safety]\nsource_wait = 1.5\n")).Message);
     }
 
     [Fact]
