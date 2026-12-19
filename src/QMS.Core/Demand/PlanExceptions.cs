@@ -65,14 +65,13 @@ public static class PlanExceptions
         Constraint = "constraint", Exception = "exception", OrderLineObject = "order_line",
         PlannedOrder = "planned_order";
 
-    /// <summary>The cell of VENDOR_MASTER that switches a route off.</summary>
-    private static string ActiveCell(string vendor, string mode) => "VENDOR_MASTER[" + vendor + ", " + mode + "].IS_ACTIVE";
-
     /// <summary>
     /// The symptoms and causes of SmartMRP's plan (<paramref name="orders"/>, its <see cref="SmartMrp.Unsourced"/> lines
     /// with them): an item that cannot be bought, a cause each of its routes not to be taken (<see cref="NoActiveSource"/>
     /// switched off, <see cref="RouteNotAllowed"/> not allowed for the goods), or <see cref="NoRoute"/> where it has none;
     /// and one whose order arrives after the week it is needed (<see cref="LateByLeadTime"/>, a cause a line late, by its route).
+    /// <paramref name="orders"/> should be the plan made (a frame's rows): it is read in five branches, and a query in its
+    /// place, wholly native, is planned and computed again in each.
     /// </summary>
     public static (IQueryable<PlanException> Symptoms, IQueryable<ExceptionCause> Causes) Of(IQueryable<SmartOrder> orders, MrpData data, DateOnly asOf)
     {
@@ -105,10 +104,13 @@ public static class PlanExceptions
             (from c in excluded
              let off = c.Excluded == Routes.SwitchedOff
              let barred = c.Excluded == Routes.NeverFlies
+             let route = c.VendorCode + "|" + c.TransportMode
+             // The cell of VENDOR_MASTER that switches the route off, spelled in the query: a helper method would run row by row.
+             let cell = "VENDOR_MASTER[" + c.VendorCode + ", " + c.TransportMode + "].IS_ACTIVE"
              select new ExceptionCause(c.ITEMNUM + "|" + c.Warehouse + "|" + Unsourced, off ? NoActiveSource : barred ? RouteNotAllowed : NoLeadTime, asOf,
                  c.ITEMNUM, c.VendorCode,
                  off ? MasterCell : barred ? Constraint : RouteObject,
-                 off ? ActiveCell(c.VendorCode, c.TransportMode) : barred ? "cargo never flies: " + c.VendorCode + "|" + c.TransportMode : c.VendorCode + "|" + c.TransportMode,
+                 off ? cell : barred ? "cargo never flies: " + route : route,
                  null,
                  off ? "switched off in the master data: maintain another vendor or route"
                      : barred ? "the goods never fly: maintain a route by sea or land"

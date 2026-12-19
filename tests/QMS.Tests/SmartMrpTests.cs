@@ -1,3 +1,4 @@
+using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
@@ -60,7 +61,10 @@ public sealed class SmartMrpTests
     private static string[] Exceptions(double available, double safety, bool bySea = true, VendorMode[]? off = null, ItemGoods? goods = null)
     {
         MrpData data = Data(available, safety, bySea, goods: goods, off: off);
-        var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
+        // As MrpTable does: the plan made once, then its exceptions; a query in its place would be planned again in every branch.
+        using DataFrame planned = SmartMrp.Of(data, AsOf).ToDataFrame();
+        var (symptoms, causes) = PlanExceptions.Of(planned.AsQueryable<SmartOrder>(), data, AsOf);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", causes.Explain()); // no row-by-row callback, the master cell's name included
         List<ExceptionCause> why = causes.ToList();
         return [.. symptoms.ToList().OrderBy(e => e.ExceptionId).SelectMany(e => new[] { FormattableString.Invariant($"{e.ExceptionId} {e.NeedDate:yyyy-MM-dd} {e.ShortQty}") }
             .Concat(why.Where(c => c.ExceptionId == e.ExceptionId).OrderBy(c => c.ObjectRef).Select(c => $"  {c.CauseCode} {c.CauseLocation} {c.ObjectKind} {c.ObjectRef}")))];
@@ -94,7 +98,9 @@ public sealed class SmartMrpTests
         MrpData data = Data(25, 20, bySea: false);
         data = data with { Routes = data.Routes with { Transport = Array.Empty<TransportStats>().AsPolarsQueryable() } };
         Assert.Equal(["Unsourced Default 125 2025-07-18 Y "], SmartMrp.Of(data, AsOf).ToList().Select(Show));
-        var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
+        // As MrpTable does: the plan made once, then its exceptions; a query in its place would be planned again in every branch.
+        using DataFrame planned = SmartMrp.Of(data, AsOf).ToDataFrame();
+        var (symptoms, causes) = PlanExceptions.Of(planned.AsQueryable<SmartOrder>(), data, AsOf);
         Assert.Equal("a|1|Unsourced", Assert.Single(symptoms.ToList()).ExceptionId);
         Assert.Equal(PlanExceptions.NoRoute, Assert.Single(causes.ToList()).CauseCode);
     }
