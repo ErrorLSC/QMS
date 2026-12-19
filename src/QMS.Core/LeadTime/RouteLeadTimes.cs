@@ -34,7 +34,7 @@ public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Wareh
 /// lane's shipments, else VENDOR_MASTER's days set by hand. Prepare, by item, vendor and warehouse: the 60th percentile of
 /// the item's from that vendor to that warehouse, else to another (the most), else the median of the vendor's items' to
 /// that warehouse. Where neither tier has days, the route has no lead time: it is not planned by a guess, but said to
-/// have none. IWI's lead time (WLEAD) is not a route's and is not used.
+/// have none. The prepare percentiles count the lines still waiting (<see cref="OpenWaits"/>). IWI's lead time (WLEAD) is not a route's and is not used.
 /// </remarks>
 public static class RouteLeadTimes
 {

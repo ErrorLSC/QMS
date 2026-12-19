@@ -47,7 +47,7 @@ public static class LeadTimeTables
 
     /// <summary>
     /// Analyses the deliveries up to <paramref name="asOf"/> and puts the results in place of the tables' rows, all in one
-    /// transaction: the transport stats, their mode correction by no earlier stats (on the warehouse's deliveries it comes
+    /// transaction (the open PO lines count in the prepare times, as waiting at least so long: <see cref="OpenWaits"/>): the transport stats, their mode correction by no earlier stats (on the warehouse's deliveries it comes
     /// out the same with Python's), with the freight charges fitted to the routes by the invoices up to the day; the prepare stats; the transport
     /// preferences and the delivery behavior by these transport stats; the batch profiles from this behavior; and the smart
     /// lead times from the three and the vendors' lead times. Every row is dated <paramref name="asOf"/>.
@@ -62,7 +62,7 @@ public static class LeadTimeTables
 
             using DataFrame shipped = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf).ToDataFrame();
             IQueryable<TransportStats> stats = shipped.AsQueryable<TransportStats>();
-            using DataFrame prepared = PrepareLeadTimes.Of(delivered, asOf).ToDataFrame();
+            using DataFrame prepared = PrepareLeadTimes.Of(delivered, source.OpenLines(), asOf).ToDataFrame();
             using DataFrame preferred = TransportPreferences.Of(delivered, stats, asOf).ToDataFrame();
             using DataFrame behaved = DeliveryBehaviors.Of(delivered, stats, asOf).ToDataFrame();
             using DataFrame profiles = DeliveryBehaviors.Profiles(behaved.AsQueryable<DeliveryBehavior>(), asOf).ToDataFrame();
@@ -94,7 +94,7 @@ public static class LeadTimeTables
         IQueryable<TransportStats> stats = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf);
         IQueryable<TransportStats> transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf);
         return new RouteMasters(
-            TransportPreferences.Of(delivered, stats, asOf), source.Weights(), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, asOf),
+            TransportPreferences.Of(delivered, stats, asOf), source.Weights(), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, source.OpenLines(), asOf),
             source.WarehouseItems(), source.Inactive(), source.TransportOverrides(), Priorities: source.Priorities());
     }
 

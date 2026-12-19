@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Eta;
 
 namespace QMS.Core.LeadTime;
 
@@ -23,7 +24,27 @@ public static class PrepareLeadTimes
     /// least of those equally frequent. The smoothed time runs through the batches by invoice date, PO and line, the latest
     /// weighing <see cref="Smoothing"/>.
     /// </remarks>
-    public static IQueryable<PrepareStats> Of(IQueryable<Delivery> deliveries, DateOnly asOf)
+    public static IQueryable<PrepareStats> Of(IQueryable<Delivery> deliveries, DateOnly asOf) => Delivered(deliveries, asOf).OrderBy(s => s.ITEMNUM).ThenBy(s => s.VendorCode).ThenBy(s => s.Warehouse);
+
+    /// <summary>
+    /// The same with the percentiles of <see cref="OpenWaits"/>, which count the lines still waiting too and lean on the
+    /// vendor's others: what the planning takes. The other figures, and the count, are those of the deliveries.
+    /// </summary>
+    public static IQueryable<PrepareStats> Of(IQueryable<Delivery> deliveries, IQueryable<OpenLine> open, DateOnly asOf)
+    {
+        IQueryable<PrepareStats> delivered = Delivered(deliveries, asOf);
+        IQueryable<WaitQuantiles> waits = OpenWaits.Quantiles(OpenWaits.Of(deliveries, open, asOf), delivered.Select(s => new ItemSupply(s.ITEMNUM, s.VendorCode, s.Warehouse)));
+        return
+            from s in delivered
+            join w in waits on new { s.ITEMNUM, s.Warehouse, s.VendorCode } equals new { w.ITEMNUM, w.Warehouse, w.VendorCode } into found
+            from w in found.DefaultIfEmpty()
+            orderby s.ITEMNUM, s.VendorCode, s.Warehouse
+            select new PrepareStats(
+                s.ITEMNUM, s.VendorCode, s.Warehouse, s.MeanPrepDays, s.PrepStd, s.ModePrepDays, w == null ? s.Q60PrepDays : w.Q60, w == null ? s.Q90PrepDays : w.Q90,
+                s.ExpSmoothPrepDays, s.SampleCount, s.LastUpdated);
+    }
+
+    private static IQueryable<PrepareStats> Delivered(IQueryable<Delivery> deliveries, DateOnly asOf)
     {
         var batches =
             from d in deliveries
@@ -75,7 +96,6 @@ public static class PrepareLeadTimes
         return
             from s in sums
             join u in usual on new { s.ITEMNUM, s.Warehouse, s.VendorCode } equals new { u.ITEMNUM, u.Warehouse, u.VendorCode }
-            orderby s.ITEMNUM, s.VendorCode, s.Warehouse
             select new PrepareStats(s.ITEMNUM, s.VendorCode, s.Warehouse, s.Mean, s.Deviation, u.Time, s.Q60, s.Q90, s.Smoothed, s.Count, asOf);
     }
 }
