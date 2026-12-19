@@ -114,6 +114,25 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
                 $"{table} has no column {string.Join(", ", extra)}: the lake was written by an earlier QMS (qms lake migrate brings it up to date).");
     }
 
+    /// <summary>The route priorities the planners keep (their file), which a run ranks routes by after those fed in.</summary>
+    public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];
+
+    /// <summary>
+    /// The route priorities of the run: those fed in from outside (the lake's <see cref="QMS.Core.Route.RoutePriorities.Table"/>,
+    /// imported as the warehouse's tables are) and the planners' (<see cref="Planners"/>).
+    /// </summary>
+    public IReadOnlyList<QMS.Core.Route.RoutePriority> Priorities => [.. External(), .. Planners];
+
+    private IEnumerable<QMS.Core.Route.RoutePriority> External()
+    {
+        if (!Lake.Has(QMS.Core.Route.RoutePriorities.Table)) yield break;
+        using DataFrame rows = warehouse.Read(QMS.Core.Route.RoutePriorities.Table, "ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "Priority");
+        for (int i = 0; i < rows.Height; i++)
+            if (rows.GetValue<long?>(i, "Priority") is long priority)
+                yield return new(rows.GetValue<string?>(i, "ITEMNUM"), rows.GetValue<string?>(i, "Warehouse"), rows.GetValue<string?>(i, "VendorCode"),
+                    rows.GetValue<string?>(i, "TransportMode"), priority, QMS.Core.Route.RoutePriorities.External, "fed in");
+    }
+
     /// <summary>The warehouse's overrides: a scenario's cells that come before what is measured.</summary>
     public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides => warehouse.Overrides;
 

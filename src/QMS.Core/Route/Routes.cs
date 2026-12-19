@@ -17,7 +17,7 @@ public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT
 public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
     IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null,
-    IQueryable<ItemKey>? NeverFly = null);
+    IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -32,7 +32,8 @@ public sealed record ItemPlace(string ITEMNUM, string Warehouse);
 /// </summary>
 public sealed record RouteCandidate(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long PrepareDays, string PrepareSource, long TransportDays, long LeadDays,
-    double? BaseCharge, double? CostPerKg, double? Weight, bool Main, string TransportSource = Routes.FromStats, string? Excluded = null, string? TransportWhy = null);
+    double? BaseCharge, double? CostPerKg, double? Weight, bool Main, string TransportSource = Routes.FromStats, string? Excluded = null, string? TransportWhy = null,
+    long? Priority = null, string? PrioritySource = null);
 
 /// <summary>A route, whether it is by sea, and whether it is the best of its kind (by sea, or otherwise) for its item.</summary>
 public sealed record RankedRoute(RouteCandidate Route, bool Sea, bool Best);
@@ -65,7 +66,8 @@ public static class Routes
             let sea = c.TransportMode == TransportModes.Vessel
             let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
             let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
-            let order = (c.VendorCode == first ? "0" : "1") + (sea ? cost + "|" + c.LeadDays.ToString("D5") : c.LeadDays.ToString("D5") + "|" + cost)
+            // A preferred vendor first (a hub), then the routes' priority (1 first; none after), then the rules.
+            let order = (c.VendorCode == first ? "0" : "1") + (c.Priority == null ? "1000000000" : "0" + c.Priority!.Value.ToString("D9")) + (sea ? cost + "|" + c.LeadDays.ToString("D5") : c.LeadDays.ToString("D5") + "|" + cost)
                 + "|" + (c.Main ? "0" : "1") + "|" + c.VendorCode + "|" + c.TransportMode
             select new RankedRoute(c, sea, order.Rank(RankMethod.Ordinal).Over(new { c.ITEMNUM, c.Warehouse, Sea = sea }) == 1);
     }
@@ -107,6 +109,9 @@ public static class Routes
 
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
             routes.Select(r => new VendorLane(r.VendorCode, r.TransportMode, r.Warehouse)).Distinct(), data.Transport, data.Vendors, data.Overrides);
+        IQueryable<RouteRank> ranks = RoutePriorities.Resolve(
+            routes.Select(r => new VendorRoute(r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode)).Distinct(),
+            data.Priorities ?? Array.Empty<RoutePriority>().AsPolarsQueryable());
         IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(routes.Select(r => new ItemSupply(r.ITEMNUM, r.VendorCode, r.Warehouse)).Distinct(), data.Prepare);
 
         return
@@ -121,6 +126,8 @@ public static class Routes
             from x in off.DefaultIfEmpty()
             join n in neverFly on r.ITEMNUM equals n.ITEMNUM into barred
             from n in barred.DefaultIfEmpty()
+            join k in ranks on new { r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode } equals new { k.ITEMNUM, k.Warehouse, k.VendorCode, k.TransportMode } into ranked
+            from k in ranked.DefaultIfEmpty()
             // The tiers (RouteLeadTimes), whole days begun.
             let transport = t.Days == null ? null : (long?)Math.Ceiling(t.Days!.Value)
             where transport != null
@@ -132,6 +139,8 @@ public static class Routes
                 x != null ? SwitchedOff
                     : n != null && (r.TransportMode == TransportModes.Air || r.TransportMode == TransportModes.Courier) ? NeverFlies
                     : p.Days == null ? NoLeadTime : null,
-                t.Why);
+                t.Why,
+                k == null ? null : (long?)k.Priority,
+                k == null ? null : k.Source + (k.Why == null ? "" : " (" + k.Why + ")"));
     }
 }

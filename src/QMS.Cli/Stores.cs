@@ -19,8 +19,12 @@ internal static class Stores
             throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
-        return new LakeStore(lake, new LakeWarehouse(lake), asOf);
+        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config) };
     }
+
+    /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>
+    public static IReadOnlyList<QMS.Core.Route.RoutePriority> Planners(QmsConfig config) =>
+        config.OverridesPath is string path ? new QMS.Core.Route.RoutePriorities(path).All() : [];
 
     /// <summary>The planners' file of the settings' [overrides] path: their decisions and scenarios.</summary>
     /// <exception cref="NoStoreException">The settings have no [overrides] path.</exception>

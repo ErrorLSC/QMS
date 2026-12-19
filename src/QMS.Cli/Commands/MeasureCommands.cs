@@ -374,7 +374,7 @@ internal static class MeasureCommands
     {
         Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
-        Option<bool> scaleSafety = new("--scale-safety") { Description = "safety stock for each policy's planning lead time (× √ of its weeks over IWI's)" };
+        Option<bool> scaleSafety = new("--scale-safety") { Description = "safety stock for each policy's planning lead time (× √ of its weeks over the planned route's)" };
         Option<FileInfo?> config = Cli.Config();
         Command command = new("simulate", "Plays the weeks again with each shipping policy (quickest, sea, sea first) against the demand that came.")
         {
@@ -394,7 +394,7 @@ internal static class MeasureCommands
                     safety: file.SafetyParams, forecastSettings: file.ForecastParams));
             AnsiConsole.MarkupLine($"[bold]{outcomes[0].Items:N0}[/] items with a sea route and another; [bold]{outcomes[0].Weeks}[/] weeks measured after {warmup} of warm-up.");
             Cli.Note("Forecast: forecast at some cut; on demand: never, ordered as customers order. Lead times and freight are today's tables'; "
-                + "orders arrive at the 60th percentile. " + (scaled ? "Safety stock for each policy's planning lead time." : "Safety stock for IWI's lead time."));
+                + "orders arrive at the 60th percentile. " + (scaled ? "Safety stock for each policy's planning lead time." : "Safety stock for the planned route's lead time."));
             Table table = Cli.Table(null, "Items", "Policy", "Fill", "Short", "On hand", "Sea", "Other", "Sea kg", "Freight/kg", "Base", "Unknown");
             table.Columns[1].LeftAligned();
             foreach (var group in outcomes.GroupBy(o => o.Group))

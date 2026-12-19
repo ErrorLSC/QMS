@@ -132,13 +132,15 @@ public static class SmartMrp
                 SeaLead = s == null ? 0 : s.LeadDays,
                 SeaFreight = s == null || s.CostPerKg == null || s.Weight == null ? null : (double?)(s.CostPerKg!.Value * s.Weight!.Value),
                 SeaBase = s == null ? null : s.BaseCharge,
-                SeaSource = s == null ? null : "prepare " + s.PrepareSource + ", transport " + s.TransportSource + (s.TransportWhy == null ? "" : " (" + s.TransportWhy + ")"),
+                SeaSource = s == null ? null : "prepare " + s.PrepareSource + ", transport " + s.TransportSource + (s.TransportWhy == null ? "" : " (" + s.TransportWhy + ")")
+                    + (s.Priority == null ? "" : ", priority " + s.Priority!.Value.ToString() + " " + s.PrioritySource),
                 OtherVendor = f != null ? f.VendorCode : d == null ? null : d.IVEND,
                 OtherMode = f != null ? f.TransportMode : Default,
                 OtherLead = f != null ? f.LeadDays : 0,
                 OtherFreight = f == null || f.CostPerKg == null || f.Weight == null ? null : (double?)(f.CostPerKg!.Value * f.Weight!.Value),
                 OtherBase = f == null ? null : f.BaseCharge,
-                OtherSource = f == null ? "no route" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")"),
+                OtherSource = f == null ? "no route" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")")
+                    + (f.Priority == null ? "" : ", priority " + f.Priority!.Value.ToString() + " " + f.PrioritySource),
                 // No route to take: not ordered (from the main vendor by IWI's lead time, as before), but said why.
                 Unsourced = s == null && f == null,
             };

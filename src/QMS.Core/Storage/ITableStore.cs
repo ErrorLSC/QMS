@@ -38,4 +38,7 @@ public interface ITableStore
     /// measured, static): a scenario's (<see cref="Overlays.Overriding"/>). None in production: the master data are the ERP's.
     /// </summary>
     IReadOnlyList<ScenarioOverlay> Overrides => [];
+
+    /// <summary>The route priorities a run ranks routes by (<see cref="Route.RoutePriorities"/>): fed in and kept by the planners; none by default.</summary>
+    IReadOnlyList<Route.RoutePriority> Priorities => [];
 }

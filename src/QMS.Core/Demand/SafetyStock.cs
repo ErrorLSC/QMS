@@ -145,7 +145,8 @@ public static class SafetyStock
                         || own == "Intermittent Demand" || own == "Burst Demand" ? own
                     : null,
                 ServiceKey = (int)Math.Round(service * ServiceSteps),
-                LeadWeeks = Math.Max(1, Math.Ceiling((lead == null || lead == 0 ? 7 : lead.Value) / 7)),
+                // No lead time (no route to take): no lead time to cover, no dynamic safety stock; a lead of 0 days is a week begun.
+                LeadWeeks = lead == null ? 0 : Math.Max(1, Math.Ceiling((lead == 0 ? 7 : lead.Value) / 7)),
                 Manual = (double)(w == null ? 0 : w.WSAFE ?? 0),
                 Weeks = s == null ? 0 : s.Weeks,
                 Deviation = s == null ? 0 : s.Deviation ?? 0,

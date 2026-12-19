@@ -63,6 +63,9 @@ public sealed class Sources(ITableStore store) : IDisposable
                 o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override"))]))
         .AsQueryable<TransportOverride>();
 
+    /// <summary>The route priorities of the store (<see cref="ITableStore.Priorities"/>).</summary>
+    public IQueryable<RoutePriority> Priorities() => Keep(DataFrame.From<RoutePriority>([.. store.Priorities])).AsQueryable<RoutePriority>();
+
     /// <summary>Each vendor's code under its group's global code, once (VENDOR_MASTER).</summary>
     public IQueryable<VendorGlobalCode> VendorCodes() => Table("VENDOR_MASTER", "VendorCode", "GlobalCode").AsQueryable<VendorGlobalCode>().Distinct();
 
@@ -115,7 +118,7 @@ public sealed class Sources(ITableStore store) : IDisposable
     public RouteMasters Routes() =>
         new(
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
-            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides());
+            Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities());
 
     /// <summary>
     /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in

@@ -9,7 +9,7 @@ namespace QMS.Core.Route;
 /// An item at a warehouse with a route by sea and one by another mode: the best sea route (the cheapest, then the
 /// quicker) and the quickest other one, their days and freight per shipment (base plus per kilogram times the piece's
 /// <paramref name="Weight"/> and the quantity, null where not known), the least it is ordered in, and the lead time its
-/// safety stock is computed for (IWI's, 7 days if none).
+/// safety stock is computed for (the route it is planned by: its sea route's, as SmartMRP plans an item with one).
 /// </summary>
 public sealed record SimItem(
     string ITEMNUM, string Warehouse, long SeaLead, double? SeaBase, double? SeaPerKg, string FastMode, long FastLead, double? FastBase, double? FastPerKg,
@@ -81,7 +81,7 @@ public static class RouteSimulation
             orderby s.ITEMNUM, s.Warehouse
             select new SimItem(
                 s.ITEMNUM, s.Warehouse, s.LeadDays, s.BaseCharge, s.CostPerKg, f.TransportMode, f.LeadDays, f.BaseCharge, f.CostPerKg, s.Weight,
-                o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value, o == null || (o.WLEAD ?? 0) < 1 ? 7 : o.WLEAD!.Value);
+                o == null || (o.MOQ ?? 0) < 1 ? 1 : o.MOQ!.Value, s.LeadDays);
     }
 
     /// <summary>
@@ -213,7 +213,7 @@ public static class RouteSimulation
     }
 
     /// <summary>
-    /// The plan with the safety stock for the policy's planning lead time in place of IWI's, as the square root of their
+    /// The plan with the safety stock for the policy's planning lead time in place of the planned route's, as the square root of their
     /// weeks: the safety stock covers the deviation over the lead time.
     /// </summary>
     private static WeekPlan Scaled(SimItem item, WeekPlan plan, ShipPolicy policy) =>

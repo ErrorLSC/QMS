@@ -22,7 +22,9 @@ public static class ScenarioLake
     /// </summary>
     /// <returns>The store, and the run's base to record once it is done (<see cref="ScenarioStore.Ran"/>).</returns>
     /// <exception cref="InvalidOperationException">No plan is published yet: a scenario is planned against one.</exception>
-    public static (LakeStore Store, ScenarioRun Run) Begin(PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy)
+    /// <param name="planners">The route priorities the planners keep, which the run ranks routes by as the published one did.</param>
+    public static (LakeStore Store, ScenarioRun Run) Begin(
+        PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy, IReadOnlyList<Route.RoutePriority>? planners = null)
     {
         string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
         if (stale.Length > 0)
@@ -32,7 +34,7 @@ public static class ScenarioLake
             ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
         Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
         foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
-        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch);
+        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) { Planners = planners ?? [] };
         return (store, new ScenarioRun(day, snapshots, runBy, DateTime.UtcNow));
     }
 

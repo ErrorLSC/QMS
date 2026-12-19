@@ -179,6 +179,24 @@ public sealed class ScenarioTests : IDisposable
     }
 
     [Fact]
+    public void The_planners_keep_route_priorities_and_one_fed_in_hides_theirs()
+    {
+        RoutePriorities kept = new(File);
+        kept.Set(null, null, "v", null, 2, "the hub's own", "planner");
+        kept.Set(null, null, "v", null, 1, null, "planner"); // again: the new one
+        kept.Set("a", "1", null, "Vessel", 3, null, "planner");
+        Assert.Throws<ArgumentException>(() => kept.Set(null, null, null, null, 1, null, "planner"));
+        Assert.Throws<ArgumentException>(() => kept.Set("a", null, null, null, 0, null, "planner"));
+
+        List<RoutePriority> all = kept.All();
+        Assert.Equal(["v 1 planner", "a 3 planner"], all.Select(p => $"{p.VendorCode ?? p.ITEMNUM} {p.Priority} {p.Why}"));
+        RoutePriority fedIn = new(null, null, "v", null, 4, RoutePriorities.External);
+        Assert.Equal(1, Assert.Single(RoutePriorities.Shadowed([fedIn, .. all])).Priority);
+        Assert.True(kept.Unset("a", "1", null, "Vessel"));
+        Assert.False(kept.Unset("a", "1", null, "Vessel"));
+    }
+
+    [Fact]
     public void A_file_of_decisions_alone_gains_the_scenarios_and_keeps_its_decisions()
     {
         using (SqliteConnection connection = new($"Data Source={File}"))
@@ -197,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(4, DecisionStore.Version);
+        Assert.Equal(5, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake

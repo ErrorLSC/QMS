@@ -95,7 +95,7 @@ public static class LeadTimeTables
         IQueryable<TransportStats> transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf);
         return new RouteMasters(
             TransportPreferences.Of(delivered, stats, asOf), source.Weights(), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, asOf),
-            source.WarehouseItems(), source.Inactive(), source.TransportOverrides());
+            source.WarehouseItems(), source.Inactive(), source.TransportOverrides(), Priorities: source.Priorities());
     }
 
     /// <summary>
