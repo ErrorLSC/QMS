@@ -141,22 +141,31 @@ public sealed class BinMapTests : IDisposable
         // b comes as proposed, more than its bin holds; a is wanted more than there is.
         Plan(MrpTable.Name, new SmartOrder("b", "5", "v", "Courier", "Main", 1000, 7, new(2025, 7, 25), null, "Y", null, null, "", "", 0, 0, 0, 0, 0, 1, null, null, Friday));
         Plan(InventoryPlan.Name, new InventoryMove("a", "5", new(2025, 7, 21), new(2025, 7, 27), InventoryPlan.Demand, -9));
+        Plan(Pegging.Name, new Peg("a", "5", Pegging.Forecast, "W01", new(2025, 7, 21), "", "", "", null, 9, null));
+        using (DataFrame came = DataFrame.From<QMS.Core.LeadTime.Delivery>([new("po", "1", "v", "5", "a", Friday, Friday, null, null, "Air", 2)])) lake.Seed("PO_DELIVERY_HISTORY_RAW", came, byDay: false);
         Plan(QMS.Core.Fcl.Cargo.Name, new QMS.Core.Fcl.ItemVolume("a", 1, 1, "IIM", Friday), new QMS.Core.Fcl.ItemVolume("b", 10, 10, "IIM", Friday));
         using (DataFrame calendar = PlanCalendar.Of(Friday, 2)) lake.Write(PlanCalendar.Name, calendar, Friday);
 
         IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
         shown.WaitForElement("canvas");
-        shown.FindAll("button").Single(b => b.TextContent == "Weeks ahead").Click();
+        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
         shown.WaitForAssertion(() => Assert.Contains("Now, 2025-07-18", shown.Find("output").TextContent));
         Assert.Contains("B1", shown.Find("aside").TextContent); // too full later
-        shown.Find("input[type=range]").Input("2");
+        shown.Find("input[type=range]").Input("18");
         shown.WaitForAssertion(() => Assert.Equal("End of 2025-07-27", shown.Find("output").TextContent));
         Assert.Contains("Coming in: 1 items", shown.Markup);
+        Assert.Contains("Going out: 1 items", shown.Markup);
         Assert.Contains("Run out then: 1 items", shown.Markup);
         Assert.Contains("1,000", shown.FindAll("aside table")[0].TextContent);
         shown.Find("input[type=checkbox]").Change(false);
         shown.WaitForAssertion(() => Assert.Contains("None: what comes has room", shown.Markup));
         Assert.Contains("Coming in: 0 items", shown.Markup);
+        shown.Find("input[type=range]").Input("3");
+        shown.WaitForAssertion(() => Assert.Contains("No ledger of the stock is kept", shown.Markup));
+        shown.Find(".weeks select").Change("moves");
+        Assert.Contains("nothing moves", shown.Find(".scale").TextContent);
+        shown.FindAll(".bar")[18].Click();
+        shown.WaitForAssertion(() => Assert.Equal("End of 2025-07-27", shown.Find("output").TextContent));
         shown.FindAll("button").Single(b => b.TextContent == "Play").Click();
         shown.WaitForAssertion(() => Assert.Contains("End of 2025-07-31", shown.Find("output").TextContent), TimeSpan.FromSeconds(5));
     }
@@ -189,8 +198,8 @@ public sealed class BinMapTests : IDisposable
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
         shown.FindAll("button").Single(b => b.TextContent == "How full").Click();
         shown.WaitForAssertion(() => Assert.Contains("run it again to see how full", shown.Markup)); // this plan kept no volumes
-        shown.FindAll("button").Single(b => b.TextContent == "Weeks ahead").Click();
-        shown.WaitForAssertion(() => Assert.Contains("kept without an inventory plan", shown.Markup));
+        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
+        shown.WaitForAssertion(() => Assert.Contains("kept without an inventory plan or its pegs", shown.Markup));
         shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
         shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
         Assert.Equal(["P 1 1 500,000 7", "Q 0 0 0 6"], shown.FindAll("aside tbody tr").Select(r => string.Join(" ", r.Children.Select(c => c.TextContent.Trim()))));

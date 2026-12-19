@@ -197,22 +197,27 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>
-    /// The warehouse of <paramref name="map"/> over its day's inventory plan, with the orders proposed as the planners decided
-    /// them where <paramref name="ordered"/>; null where the day was published without an inventory plan or its calendar.
+    /// The warehouse of <paramref name="map"/> week by week, the quarter gone by and its day's inventory plan, with the orders
+    /// proposed as the planners decided them where <paramref name="proposed"/>; null where the day was published without an
+    /// inventory plan, its calendar or its pegs.
     /// </summary>
-    public StockAhead? Ahead(BinMap map, bool ordered)
+    public StockWeeks? Weeks(BinMap map, bool proposed)
     {
-        using DataFrame? plan = Published(InventoryPlan.Name, map.Day), calendar = Published(PlanCalendar.Name, map.Day);
-        if (plan == null || calendar == null || calendar.IsEmpty) return null;
-        using DataFrame? lines = ordered ? worklist.Of(map.Day) : null;
+        using DataFrame? plan = Published(InventoryPlan.Name, map.Day), calendar = Published(PlanCalendar.Name, map.Day), pegs = Published(Pegging.Name, map.Day);
+        if (plan == null || pegs == null || calendar == null || calendar.IsEmpty) return null;
+        using DataFrame? lines = proposed ? worklist.Of(map.Day) : null;
         // A decision on an earlier version of the plan does not count, as for the sailings.
         using DataFrame orders = lines == null ? DataFrame.From<ProposedArrival>([]) : (
             from l in lines.AsQueryable<Line>()
             select new ProposedArrival(l.ITEMNUM, l.Warehouse, l.ArrivalDate, l.DecidedQty == null || l.Stale ? l.OrderQty : l.DecidedQty.Value)).ToDataFrame();
         using Sources source = new(new LakeStore(lake, new LakeWarehouse(lake), map.Day) { Inactive = inactive.Now() });
         IQueryable<CalendarDay> days = calendar.AsQueryable<CalendarDay>();
-        return StockAhead.Of(map, StockAhead.BucketsOf(days).ToList(),
-            StockAhead.Balance(plan.AsQueryable<InventoryMove>(), orders.AsQueryable<ProposedArrival>(), days, source.OnHand(), map.Warehouse, map.Day).ToList());
+        IQueryable<Peg> pegged = pegs.AsQueryable<Peg>();
+        using DataFrame gone = StockWeeks.CalendarBack(map.Day, days.Select(d => d.WeekStart).First().DayOfWeek);
+        IQueryable<CalendarDay> past = gone.AsQueryable<CalendarDay>();
+        return StockWeeks.Of(map, StockWeeks.Opening(source.OnHand(), map.Warehouse).ToList(),
+            StockWeeks.BucketsOf(past).ToList(), StockWeeks.Back(source.Deliveries(), source.Orders(), pegged, past, map.Warehouse, map.Day).ToList(),
+            StockWeeks.BucketsOf(days).ToList(), StockWeeks.Ahead(plan.AsQueryable<InventoryMove>(), pegged, orders.AsQueryable<ProposedArrival>(), days, map.Warehouse, map.Day).ToList());
     }
 
     /// <summary>The bins with their kind and size, guessed or measured, and how full they are, as a CSV.</summary>

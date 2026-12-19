@@ -1,0 +1,62 @@
+@* What moves each week, in litres: in above the line, out below it. A week chosen is slid to; the slider beneath does the same from the keyboard. *@
+<figure class="week-bars" style="--weeks: @Weeks.Count; --now: @Now">
+    <figcaption>
+        <b>In and out a week</b>
+        @foreach (var (kind, i) in Kinds.Select((k, i) => (k, i)))
+        {
+            <span class="key"><i style="background: var(--flow-@(i + 1))"></i>@kind</span>
+        }
+    </figcaption>
+    <div class="bars" aria-hidden="true">
+        <span class="tick" style="top: 0">@Cubic(_in)</span>
+        <span class="tick" style="bottom: 0">@Cubic(_out)</span>
+        <div class="gone" title="Estimated: no ledger is kept"><span>before, estimated</span></div>
+        <hr style="top: @Percent(_in)" />
+        @for (int s = 0; s < Weeks.Count; s++)
+        {
+            int step = s;
+            double[] w = Weeks[s];
+            <div class="bar @(s == Step ? "here" : null)" @onclick="() => OnChoose.InvokeAsync(step)">
+                <div class="in" style="height: @Percent(_in)">
+                    @if (w[0] > 0) { <i style="height: @Of(w[0], _in); background: var(--flow-1)"></i> }
+                    @if (w[1] > 0) { <i style="height: @Of(w[1], _in); background: var(--flow-2)"></i> }
+                </div>
+                <div class="out" style="height: @Percent(_out)">
+                    @if (w[2] > 0) { <i style="height: @Of(w[2], _out); background: var(--flow-3)"></i> }
+                    @if (w[3] > 0) { <i style="height: @Of(w[3], _out); background: var(--flow-4)"></i> }
+                </div>
+                <span class="tip @(s > Weeks.Count / 2 ? "left" : null)">
+                    <b>@Name(step)</b>
+                    @for (int k = 0; k < 4; k++)
+                    {
+                        if (w[k] > 0) { <span><i class="dot" style="background: var(--flow-@(k + 1))"></i>@Kinds[k]: @Cubic(w[k])</span> }
+                    }
+                </span>
+            </div>
+        }
+    </div>
+</figure>
+
+@code {
+    /// <summary>What moves: received or on order, proposed, for customers' orders, for the forecast.</summary>
+    public static readonly string[] Kinds = ["In: received, on order", "In: proposed", "Out: orders", "Out: forecast"];
+
+    /// <summary>By step, the litres of each kind.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<double[]> Weeks { get; set; } = [];
+    [Parameter] public int Now { get; set; }
+    [Parameter] public int Step { get; set; }
+    [Parameter, EditorRequired] public Func<int, string> Name { get; set; } = null!;
+    [Parameter] public EventCallback<int> OnChoose { get; set; }
+
+    private double _in, _out;
+
+    protected override void OnParametersSet() =>
+        (_in, _out) = (Math.Max(Weeks.Select(w => w[0] + w[1]).DefaultIfEmpty().Max(), 1), Math.Max(Weeks.Select(w => w[2] + w[3]).DefaultIfEmpty().Max(), 1));
+
+    /// <summary>Of the whole height: both sides are to one scale.</summary>
+    private string Percent(double litres) => Of(litres, _in + _out);
+
+    private static string Of(double part, double whole) => (part / whole * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
+
+    private static string Cubic(double litres) => litres >= 1000 ? $"{litres / 1000:N1} m³" : $"{litres:N0} l";
+}

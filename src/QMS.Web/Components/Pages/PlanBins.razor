@@ -47,12 +47,23 @@ else
     </section>
     <div class="split opened">
         <div class="scene">
-            @if (_view == Ahead && _ahead != null)
+            @if (_view == Ahead && _weeks != null)
             {
-                <div class="weeks">
+                @if (_map.Litres != null)
+                {
+                    <WeekBars Weeks="_flowLitres" Now="_weeks.Now" Step="_step" Name="When" OnChoose="Slide" />
+                }
+                <div class="weeks" style="--weeks: @_weeks.Buckets.Count">
+                    <input type="range" min="0" max="@(_weeks.Buckets.Count - 1)" value="@_step" aria-label="Week" aria-valuetext="@When(_step)" @oninput="e => Slide((string)e.Value!)" />
                     <button type="button" class="small" @onclick="Play">@(_playing == null ? "Play" : "Pause")</button>
-                    <input type="range" min="0" max="@_ahead.Buckets.Count" value="@_step" aria-label="Week of the plan" aria-valuetext="@When(_step)" @oninput="e => Slide((string)e.Value!)" />
+                    <button type="button" class="small" disabled="@(_step == _weeks.Now)" @onclick="() => Slide(_weeks.Now)">Now</button>
                     <output>@When(_step)</output>
+                    <label>Colour by
+                        <select value="@(_moved ? "moves" : "full")" @onchange='e => (_moved, _paint) = ((string)e.Value! == "moves", true)'>
+                            <option value="full">how full</option>
+                            <option value="moves">what moves that week</option>
+                        </select>
+                    </label>
                 </div>
             }
             <canvas @ref="_canvas" tabindex="0" role="img" aria-label="The bins in three dimensions, coloured by what is chosen above. The lists beside say the same in words. Arrow keys turn it."></canvas>
@@ -76,23 +87,23 @@ else
                 {
                     <p>@KindOf(s1.Kind), @s1.Width.ToString("0.##") × @s1.Depth.ToString("0.##") × @s1.Height.ToString("0.##") m@(s1.Share > 1 ? $" between {s1.Share} bins, {Cubic(s1.Litres)} each" : $", {Cubic(s1.Litres)}")@(s1.Measured ? ", measured" : " by a guess")@(_map.Litres != null ? $"; about {Percent(Full(at))} full" : "").</p>
                 }
-                @if (_view == Ahead && _ahead != null)
+                @if (_view == Ahead && _weeks != null)
                 {
                     <section>
                         <h3>@When(_step)</h3>
                         @if (!_lotsAt[at].Any())
                         {
-                            <p class="quiet">Nothing is here now, and nothing is to come.</p>
+                            <p class="quiet">Nothing is here in all these weeks.</p>
                         }
                         else
                         {
-                            <p>@(_places[at].Bins.Count > 1 ? "The fullest bin here is " : "")@Percent(_aheadFull[_step][at]) full.</p>
+                            <p>@(_places[at].Bins.Count > 1 ? "The fullest bin here is " : "")@Percent(_fullAt[_step][at]) full.</p>
                             <table class="pegs">
-                                <thead><tr><th>Bin</th><th>Item</th><th class="num">Now</th><th class="num">Then</th><th>Runs out</th></tr></thead>
+                                <thead><tr><th>Bin</th><th>Item</th><th class="num">Now</th><th class="num">@(_step < _weeks.Now ? "Then, about" : "Then")</th><th>Runs out</th></tr></thead>
                                 <tbody>
-                                    @foreach (BinLot l in _lotsAt[at].OrderBy(l => l.Pieces[_step] == l.Pieces[0]).ThenBy(l => l.WLOC, StringComparer.Ordinal).ThenByDescending(l => l.Pieces[_step]))
+                                    @foreach (BinLot l in _lotsAt[at].OrderBy(l => l.Pieces[_step] == l.Pieces[_weeks.Now]).ThenBy(l => l.WLOC, StringComparer.Ordinal).ThenByDescending(l => l.Pieces[_step]))
                                     {
-                                        <tr><td>@l.WLOC</td><td><b>@l.ITEMNUM</b><span class="sub">@NameOf(l.ITEMNUM)</span></td><td class="num">@l.Pieces[0].ToString("N0")</td><td class="num">@l.Pieces[_step].ToString("N0")</td><td>@(_outOf.TryGetValue(l.ITEMNUM, out RunsOut? o) ? Start(o.Step) : "")</td></tr>
+                                        <tr><td>@l.WLOC</td><td><b>@l.ITEMNUM</b><span class="sub">@NameOf(l.ITEMNUM)</span></td><td class="num">@l.Pieces[_weeks.Now].ToString("N0")</td><td class="num">@l.Pieces[_step].ToString("N0")</td><td>@(_outOf.TryGetValue(l.ITEMNUM, out RunsOut? o) ? Start(o.Step) : "")</td></tr>
                                     }
                                 </tbody>
                             </table>
@@ -180,56 +191,48 @@ else
             }
             else if (_view == Ahead)
             {
-                <header><div><h2>@(_ahead == null ? "The weeks ahead" : When(_step))</h2><p>the stock by the inventory plan of @_map.Day.ToString("yyyy-MM-dd")</p></div></header>
-                @if (_ahead == null)
+                <header><div><h2>@(_weeks == null ? "Week by week" : When(_step))</h2><p>@(_weeks != null && _step < _weeks.Now ? "estimated back from today's stock" : $"the stock by the inventory plan of {_map.Day:yyyy-MM-dd}")</p></div></header>
+                @if (_weeks == null)
                 {
-                    <p class="@(_noPlan ? "notice" : "quiet")">@(_noPlan ? "This plan was kept without an inventory plan: run it again to see the weeks ahead." : "Going through the plan…")</p>
+                    <p class="@(_noPlan ? "notice" : "quiet")">@(_noPlan ? "This plan was kept without an inventory plan or its pegs: run it again to see the weeks." : "Going through the weeks…")</p>
                 }
                 else
                 {
-                    <label><input type="checkbox" checked="@_ordered" @onchange="e => Order((bool)e.Value!)" /> With the orders proposed, as decided so far</label>
+                    <label><input type="checkbox" checked="@_proposed" @onchange="e => Propose((bool)e.Value!)" /> With the orders proposed, as decided so far</label>
                     @if (_map.Litres == null)
                     {
                         <p class="notice">This plan was kept before the items' volumes were: run it again to see how full the bins get.</p>
                     }
                     else
                     {
-                        <p>@Cubic(_aheadLitres[_step]) of goods in the bins@(_step == 0 ? "" : $", {Cubic(_aheadLitres[0])} now").</p>
+                        <p>@Cubic(_litresAt[_step]) of goods in the bins@(_step == _weeks.Now ? "" : $", {Cubic(_litresAt[_weeks.Now])} now").</p>
                     }
-                    @if (_step > 0)
+                    <section>
+                        <h3>@(_step <= _weeks.Now ? "Came in" : "Coming in"): @_flowsAt[_step].Count(f => f.Received + f.Proposed > 0) items</h3>
+                        @Table(_flowsAt[_step].Where(f => f.Received + f.Proposed > 0).ToList(), _step <= _weeks.Now ? "Received" : "On order", _step <= _weeks.Now ? null : "Proposed", 0, f => (f.Received, f.Proposed))
+                    </section>
+                    <section>
+                        <h3>@(_step <= _weeks.Now ? "Went out" : "Going out"): @_flowsAt[_step].Count(f => f.Orders + f.Forecast >= 0.5) items</h3>
+                        @Table(_flowsAt[_step].Where(f => f.Orders + f.Forecast >= 0.5).ToList(), "Orders", _step <= _weeks.Now ? null : "Forecast", 2, f => (f.Orders, f.Forecast))
+                    </section>
+                    @if (_step < _weeks.Now)
                     {
-                        List<StockChange> here = _changesAt[_step].ToList();
+                        <p class="quiet">No ledger of the stock is kept: this is today's stock, less what was received since and with what was ordered since, each item in today's bin. For @_weeks.Unexplained.Count.ToString("N0") items it does not add up, even back at the first week: more came in than that explains. Kits received, counts and moves by hand are not in it.</p>
+                    }
+                    else if (_step > _weeks.Now)
+                    {
                         <section>
-                            <h3>Coming in: @here.Count(c => c.Due + c.Ordered > 0) items</h3>
-                            @if (here.Any(c => c.Due + c.Ordered > 0))
-                            {
-                                <table class="pegs">
-                                    <thead><tr><th>Item</th><th class="num">On order</th><th class="num">Proposed</th><th>Bin</th></tr></thead>
-                                    <tbody>
-                                        @foreach (StockChange c in here.Where(c => c.Due + c.Ordered > 0).OrderByDescending(c => (_map.Litres?.GetValueOrDefault(c.ITEMNUM) ?? 0) * (c.Due + c.Ordered)).ThenBy(c => c.ITEMNUM, StringComparer.Ordinal).Take(_whole ? int.MaxValue : 10))
-                                        {
-                                            <tr><td><b>@c.ITEMNUM</b><span class="sub">@NameOf(c.ITEMNUM)</span></td><td class="num">@(c.Due > 0 ? c.Due.ToString("N0") : "")</td><td class="num">@(c.Ordered > 0 ? c.Ordered.ToString("N0") : "")</td><td>@BinOf(_homeBin.GetValueOrDefault(c.ITEMNUM))</td></tr>
-                                        }
-                                    </tbody>
-                                </table>
-                                @if (!_whole && here.Count(c => c.Due + c.Ordered > 0) > 10)
-                                {
-                                    <button type="button" class="plain" @onclick="() => _whole = true">All</button>
-                                }
-                            }
-                        </section>
-                        <section>
-                            <h3>Run out then: @_ahead.Out.Count(o => o.Step == _step) items</h3>
-                            @if (_step == 1)
+                            <h3>Run out then: @_weeks.Out.Count(o => o.Step == _step) items</h3>
+                            @if (_step == _weeks.Now + 1)
                             {
                                 <p class="quiet">Customers wait for most of these already: more is allocated than there is.</p>
                             }
-                            @if (_ahead.Out.Any(o => o.Step == _step))
+                            @if (_weeks.Out.Any(o => o.Step == _step))
                             {
                                 <table class="pegs">
                                     <thead><tr><th>Item</th><th>Bin</th><th class="num">Short, at most</th></tr></thead>
                                     <tbody>
-                                        @foreach (RunsOut o in _ahead.Out.Where(o => o.Step == _step).Take(12))
+                                        @foreach (RunsOut o in _weeks.Out.Where(o => o.Step == _step).Take(12))
                                         {
                                             <tr><td><b>@o.ITEMNUM</b><span class="sub">@NameOf(o.ITEMNUM)</span></td><td>@BinOf(o.WLOC)</td><td class="num">@o.Short.ToString("N0")</td></tr>
                                         }
@@ -240,7 +243,7 @@ else
                     }
                     <section>
                         <h3>Bins that get too full</h3>
-                        @if (_ahead.Overflows.Count == 0)
+                        @if (_weeks.Overflows.Count == 0)
                         {
                             <p class="quiet">None: what comes has room.</p>
                         }
@@ -249,7 +252,7 @@ else
                             <table class="pegs">
                                 <thead><tr><th>Bin</th><th>From</th><th class="num">Now</th><th class="num">At most</th></tr></thead>
                                 <tbody>
-                                    @foreach (Overflow o in _ahead.Overflows)
+                                    @foreach (Overflow o in _weeks.Overflows)
                                     {
                                         <tr><td>@BinOf(o.WLOC)</td><td><button type="button" class="item" @onclick="() => Slide(o.Step)">@Start(o.Step)</button></td><td class="num">@Percent(_used3.GetValueOrDefault(o.WLOC) / _map.Sizes![o.WLOC].Litres)</td><td class="num">@Percent(o.Full)</td></tr>
                                     }
@@ -258,14 +261,14 @@ else
                             <p class="quiet">By estimated sizes. A bin 100% full now may hold less than that: its goods were taken to just fit.</p>
                         }
                     </section>
-                    @if (_ahead.NoBin.Count > 0)
+                    @if (_weeks.NoBin.Count > 0)
                     {
                         <section>
                             <h3>To come, with no bin on the map</h3>
-                            <p>@_ahead.NoBin.Count.ToString("N0") items, @_ahead.NoBin.Count(n => n.Placeless).ToString("N0") of them with no home bin at all: “Without a place” says where these may go. They are in no bin here.</p>
+                            <p>@_weeks.NoBin.Count.ToString("N0") items, @_weeks.NoBin.Count(n => n.Placeless).ToString("N0") of them with no home bin at all: “Without a place” says where these may go. They are in no bin here.</p>
                         </section>
                     }
-                    <p class="quiet">Each step is the end of a week, cut where a month ends. What is allocated leaves first; what is wanted and not there waits for the next goods. Goods come to their home bin.</p>
+                    <p class="quiet">Each step is the end of a week, cut where a month ends. Orders leave when they are wanted, what else is allocated at once; what is wanted and not there waits for the next goods. Goods come to their home bin.</p>
                 }
             }
             else if (_view == Picks)
@@ -476,7 +479,7 @@ else
     /// <summary>Metres: from this on two bins are far apart.</summary>
     private const double Far = 5;
 
-    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Room, "How full"), (Ahead, "Weeks ahead"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move"), (Places, "Without a place")];
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Room, "How full"), (Ahead, "Week by week"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move"), (Places, "Without a place")];
 
     private BinMap? _map;
     private List<string> _warehouses = [];
@@ -508,18 +511,19 @@ else
     private List<int> _lit = [];
     private List<int[]> _lines = [];
 
-    private StockAhead? _ahead;
+    private StockWeeks? _weeks;
     private int _step;
-    private bool _ordered = true, _noPlan;
+    private bool _proposed = true, _noPlan, _moved;
     private CancellationTokenSource? _playing;
     private ILookup<int, BinLot> _lotsAt = Array.Empty<BinLot>().ToLookup(_ => 0);
-    private ILookup<int, StockChange> _changesAt = Array.Empty<StockChange>().ToLookup(_ => 0);
+    private ILookup<int, StockFlow> _flowsAt = Array.Empty<StockFlow>().ToLookup(_ => 0);
     private Dictionary<string, RunsOut> _outOf = [];
-    private Dictionary<string, string?> _homeBin = [];
 
-    /// <summary>By step: how full each place is, its fullest bin counting, and the litres in all of them.</summary>
-    private double[][] _aheadFull = [];
-    private double[] _aheadLitres = [];
+    /// <summary>By step: how full each place is, its fullest bin counting; the litres in all of them; the litres that move, by kind; and by place.</summary>
+    private double[][] _fullAt = [];
+    private double[] _litresAt = [];
+    private double[][] _flowLitres = [];
+    private Dictionary<int, double[]>[] _movedAt = [];
 
     private ElementReference _canvas;
     private IJSObjectReference? _module, _scene;
@@ -532,6 +536,7 @@ else
             if (_view == Lines)
                 return [("bin-0", "nothing in stock"), .. _lineRows.Take(Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))), .. _lineRows.Count > Told ? [($"line-{Told + 1}", "other lines")] : Array.Empty<(string, string)>()];
             if (_view == Room) return new[] { "nothing", "to 10%", "to 25%", "to 50%", "to 80%", "fuller" }.Select((s, i) => ($"bin-{i}", s));
+            if (_view == Ahead && _moved) return [("bin-0", "nothing moves"), .. WeekBars.Kinds.Select((k, i) => ($"flow-{i + 1}", k))];
             if (_view == Ahead) return [.. new[] { "nothing", "to 10%", "to 25%", "to 50%", "to 80%", "fuller" }.Select((s, i) => ($"bin-{i}", s)), ("line-2", "more than it holds")];
             if (_view == Places) return [("bin-0", "in use"), ("bin-2", "free")];
             if (_view == Moves) return [("bin-3", "light goods above the first level"), ("bin-0", "the rest")];
@@ -608,7 +613,7 @@ else
         await Drop();
         if (_gone) return;
         Stop();
-        (_map, _plan, _lightUp, _ahead, _noPlan, _step) = (map, null, [], null, false, 0);
+        (_map, _plan, _lightUp, _weeks, _noPlan, _step) = (map, null, [], null, false, 0);
         Clear();
         if (_view == Ahead) await Project();
         if (_view is Moves or Places) await Replan();
@@ -632,7 +637,8 @@ else
         _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
         : _view == Lines ? (Here(p) is [string most, ..] ? 10 + Slot(_line != null && _lit.Contains(p) ? _line : most) : 0)
         : _view == Room ? (_stockAt[p].Any() ? Level(Math.Max(Full(p), 1e-9), 0.1, 0.25, 0.5, 0.8) : 0)
-        : _view == Ahead ? (_ahead == null || !_lotsAt[p].Any(l => l.Pieces[_step] > 1e-9) ? 0 : _aheadFull[_step][p] > 1 + 1e-6 ? 11 : Level(Math.Max(_aheadFull[_step][p], 1e-9), 0.1, 0.25, 0.5, 0.8))
+        : _view == Ahead && _moved ? (_weeks != null && _movedAt[_step].TryGetValue(p, out double[]? m) ? 14 + Array.IndexOf(m, m.Max()) : 0)
+        : _view == Ahead ? (_weeks == null || !_lotsAt[p].Any(l => l.Pieces[_step] > 1e-9) ? 0 : _fullAt[_step][p] > 1 + 1e-6 ? 11 : Level(Math.Max(_fullAt[_step][p], 1e-9), 0.1, 0.25, 0.5, 0.8))
         : _view == Places ? (_stockAt[p].Any() || _homeAt[p].Any() ? 0 : 2)
         : _view == Moves ? (_lightUp.Contains(p) ? 3 : 0)
         : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
@@ -656,7 +662,8 @@ else
             : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
             : _view == Lines ? string.Join(", ", Here(p).Select(l => $"{Called(l)} {Yen(_stockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty"))
             : _view == Room ? (_stockAt[p].Any() ? $"{Percent(Full(p))} of {Cubic(_places[p].Bins.Sum(b => _map!.Sizes?.GetValueOrDefault(b)?.Litres ?? 0))}" : "empty")
-            : _view == Ahead ? (_ahead == null ? "" : !_lotsAt[p].Any(l => l.Pieces[_step] > 1e-9) ? "empty" : $"{(_places[p].Bins.Count > 1 ? "the fullest " : "")}{Percent(_aheadFull[_step][p])} full, {Percent(_aheadFull[0][p])} now")
+            : _view == Ahead && _moved ? (_weeks != null && _movedAt[_step].TryGetValue(p, out double[]? m) ? string.Join("; ", WeekBars.Kinds.Zip(m).Where(k => k.Second > 0).Select(k => $"{k.First} {(k.Second < 1 ? "under 1 l" : Cubic(k.Second))}")) : "nothing moves")
+            : _view == Ahead ? (_weeks == null ? "" : !_lotsAt[p].Any(l => l.Pieces[_step] > 1e-9) ? "empty" : $"{(_places[p].Bins.Count > 1 ? "the fullest " : "")}{Percent(_fullAt[_step][p])} full, {Percent(_fullAt[_weeks.Now][p])} now")
             : _view is Moves or Places ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items" : "empty")
             : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
     }
@@ -666,36 +673,62 @@ else
         Stop();
         _view = view;
         Clear();
-        if (view == Ahead && _ahead == null) await Project();
+        if (view == Ahead && _weeks == null) await Project();
         if (view is Moves or Places && _plan == null) await Replan();
     }
 
-    /// <summary>Works out the weeks ahead; the step shown stays.</summary>
+    /// <summary>Works out the weeks; the step shown stays, now at first.</summary>
     private async Task Project()
     {
-        (BinMap map, bool ordered) = (_map!, _ordered);
-        StockAhead? ahead = await Task.Run(() => Desk.Ahead(map, ordered));
-        if (_gone || map != _map || ordered != _ordered) return; // asked anew meanwhile
-        if (ahead == null) { (_ahead, _noPlan) = (null, true); return; }
-        Dictionary<DateOnly, int> step = ahead.Buckets.Select((b, i) => (b.Start, i + 1)).ToDictionary(b => b.Start, b => b.Item2);
-        _lotsAt = ahead.Lots.Where(l => l.WLOC != null).ToLookup(l => _at[l.WLOC!]);
-        _changesAt = ahead.Changes.ToLookup(c => step[c.BucketStart]);
-        _outOf = ahead.Out.ToDictionary(o => o.ITEMNUM);
-        // Where what comes goes: the lot that grows, the home bin or where it lies.
-        _homeBin = ahead.Changes.Select(c => c.ITEMNUM).Distinct().ToDictionary(i => i, i => map.HomeOf?.GetValueOrDefault(i) ?? map.Stock.Where(s => s.ITEMNUM == i).OrderByDescending(s => s.QTYOH).FirstOrDefault()?.LOCATION);
-        double Litres(BinLot l, int s) => l.Pieces[s] * (map.Litres?.GetValueOrDefault(l.ITEMNUM) ?? 0);
-        _aheadLitres = [.. Enumerable.Range(0, ahead.Buckets.Count + 1).Select(s => _lotsAt.Sum(p => p.Sum(l => Litres(l, s))))];
-        _aheadFull = [.. Enumerable.Range(0, ahead.Buckets.Count + 1).Select(s => Enumerable.Range(0, _places.Count)
-            .Select(p => _lotsAt[p].GroupBy(l => l.WLOC!).Select(b => map.Sizes?.GetValueOrDefault(b.Key) is BinSize size ? b.Sum(l => Litres(l, s)) / size.Litres : 0).DefaultIfEmpty().Max()).ToArray())];
-        (_ahead, _noPlan, _step, _paint) = (ahead, false, Math.Min(_step, ahead.Buckets.Count), true);
+        (BinMap map, bool proposed, bool first) = (_map!, _proposed, _weeks == null);
+        StockWeeks? weeks = await Task.Run(() => Desk.Weeks(map, proposed));
+        if (_gone || map != _map || proposed != _proposed) return; // asked anew meanwhile
+        if (weeks == null) { (_weeks, _noPlan) = (null, true); return; }
+        _lotsAt = weeks.Lots.Where(l => l.WLOC != null).ToLookup(l => _at[l.WLOC!]);
+        _flowsAt = weeks.Flows.ToLookup(f => f.Step);
+        _outOf = weeks.Out.ToDictionary(o => o.ITEMNUM);
+        double Of(string item) => map.Litres?.GetValueOrDefault(item) ?? 0;
+        double[] Litres(IEnumerable<StockFlow> flows) => flows.Aggregate(new double[4], (sum, f) =>
+        {
+            double each = Of(f.ITEMNUM);
+            return [sum[0] + f.Received * each, sum[1] + f.Proposed * each, sum[2] + f.Orders * each, sum[3] + f.Forecast * each];
+        });
+        int[] steps = [.. Enumerable.Range(0, weeks.Buckets.Count)];
+        _litresAt = [.. steps.Select(s => _lotsAt.Sum(p => p.Sum(l => l.Pieces[s] * Of(l.ITEMNUM))))];
+        _fullAt = [.. steps.Select(s => Enumerable.Range(0, _places.Count)
+            .Select(p => _lotsAt[p].GroupBy(l => l.WLOC!).Select(b => map.Sizes?.GetValueOrDefault(b.Key) is BinSize size ? b.Sum(l => l.Pieces[s] * Of(l.ITEMNUM)) / size.Litres : 0).DefaultIfEmpty().Max()).ToArray())];
+        // Only what moves through a bin on the map, so that the weeks' sums explain the litres in the bins.
+        _flowLitres = [.. steps.Select(s => Litres(_flowsAt[s].Where(f => f.WLOC != null)))];
+        _movedAt = [.. steps.Select(s => _flowsAt[s].Where(f => f.WLOC != null).GroupBy(f => _at[f.WLOC!]).Select(g => (g.Key, Litres: Litres(g))).Where(g => g.Litres.Max() > 0).ToDictionary(g => g.Key, g => g.Litres))];
+        (_weeks, _noPlan, _step, _paint) = (weeks, false, first ? weeks.Now : _step, true);
     }
 
-    private Task Order(bool ordered)
+    private Task Propose(bool proposed)
     {
         Stop();
-        _ordered = ordered;
+        _proposed = proposed;
         return Project();
     }
+
+    /// <summary>Items and their pieces of two kinds, told by the kinds' colours, the largest by volume first.</summary>
+    private RenderFragment Table(List<StockFlow> flows, string one, string? other, int colour, Func<StockFlow, (double One, double Other)> pieces) => flows.Count == 0 ? @<text></text> :
+        @<text>
+            <table class="pegs">
+                <thead><tr><th>Item</th><th class="num"><i class="dot" style="background: var(--flow-@(colour + 1))"></i>@one</th>@if (other != null) { <th class="num"><i class="dot" style="background: var(--flow-@(colour + 2))"></i>@other</th> }<th>Bin</th></tr></thead>
+                <tbody>
+                    @foreach (var (f, p) in flows.Select(f => (f, p: pieces(f))).OrderByDescending(f => (_map!.Litres?.GetValueOrDefault(f.f.ITEMNUM) ?? 0) * (f.p.One + f.p.Other)).ThenBy(f => f.f.ITEMNUM, StringComparer.Ordinal).Take(_whole ? int.MaxValue : 8))
+                    {
+                        <tr><td><b>@f.ITEMNUM</b><span class="sub">@NameOf(f.ITEMNUM)</span></td><td class="num">@Pieces(p.One)</td>@if (other != null) { <td class="num">@Pieces(p.Other)</td> }<td>@BinOf(f.WLOC)</td></tr>
+                    }
+                </tbody>
+            </table>
+            @if (!_whole && flows.Count > 8)
+            {
+                <button type="button" class="plain" @onclick="() => _whole = true">All</button>
+            }
+        </text>;
+
+    private static string Pieces(double pieces) => pieces <= 0 ? "" : pieces < 10 ? pieces.ToString("0.#") : pieces.ToString("N0");
 
     private void Slide(string step)
     {
@@ -705,7 +738,7 @@ else
     private void Slide(int step)
     {
         Stop();
-        (_step, _paint) = (Math.Clamp(step, 0, _ahead?.Buckets.Count ?? 0), true);
+        (_step, _paint) = (Math.Clamp(step, 0, (_weeks?.Buckets.Count ?? 1) - 1), true);
     }
 
     /// <summary>Goes through the weeks, one after another, from the first again where it is at the last.</summary>
@@ -713,11 +746,11 @@ else
     {
         if (_playing != null) { Stop(); return; }
         CancellationTokenSource mine = _playing = new();
-        if (_step == _ahead!.Buckets.Count) (_step, _paint) = (0, true);
+        if (_step == _weeks!.Buckets.Count - 1) (_step, _paint) = (0, true);
         using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(700));
         try
         {
-            while (_ahead != null && _step < _ahead.Buckets.Count && await timer.WaitForNextTickAsync(mine.Token))
+            while (_weeks != null && _step < _weeks.Buckets.Count - 1 && await timer.WaitForNextTickAsync(mine.Token))
             {
                 (_step, _paint) = (_step + 1, true);
                 await InvokeAsync(StateHasChanged);
@@ -733,9 +766,9 @@ else
         _playing = null;
     }
 
-    private string When(int step) => step == 0 ? $"Now, {_map!.Day:yyyy-MM-dd}" : $"End of {_ahead!.Buckets[step - 1].End:yyyy-MM-dd}";
+    private string When(int step) => step == _weeks!.Now ? $"Now, {_map!.Day:yyyy-MM-dd}" : $"End of {_weeks.Buckets[step].End:yyyy-MM-dd}";
 
-    private string Start(int step) => step == 0 ? "now" : _ahead!.Buckets[step - 1].First.ToString("yyyy-MM-dd");
+    private string Start(int step) => _weeks!.Buckets[step].First.ToString("yyyy-MM-dd");
 
     private string? NameOf(string item) => _names.GetValueOrDefault(item);
 

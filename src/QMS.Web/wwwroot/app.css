@@ -8,6 +8,7 @@
   --bin-0: light-dark(#d9dcd7, #3b4240); --bin-1: light-dark(#84b9f3, #1757ac); --bin-2: light-dark(#519ced, #2370cd); --bin-3: light-dark(#257de0, #519ced);
   --bin-4: light-dark(#1b64be, #84b9f3); --bin-5: light-dark(#0f4a96, #cce3fd); --bin-on: light-dark(#eb6834, #f47230);
   --line-1: light-dark(#257de0, #338ced); --line-2: light-dark(#f47230, #e76624); --line-3: light-dark(#00b894, #00a888); --line-4: light-dark(#6f7773, #8d9793);
+  --flow-1: light-dark(#1b64be, #3987e5); --flow-2: light-dark(#00a88f, #00b090); --flow-3: light-dark(#d95926, #c74a18); --flow-4: light-dark(#e0a100, #c49400);
   font: 14px/1.45 system-ui, "Noto Sans", sans-serif;
 }
 * { box-sizing: border-box; }
@@ -84,8 +85,16 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .turns { margin-left: auto; display: flex; gap: 6px; }
 .scene { position: sticky; top: 12px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px 12px; }
 .scene canvas { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); touch-action: none; cursor: grab; }
-/* The plan's weeks to slide along. */
-.weeks { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; } .weeks input { flex: 1; min-width: 0; padding: 0; accent-color: var(--act); } .weeks output { min-width: 150px; font-weight: 600; font-variant-numeric: tabular-nums; } .weeks button { min-width: 62px; }
+/* The weeks: what moves in each, and the slider under them, its thumb beneath the week's bar (16 px of thumb). */
+.weeks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; } .weeks input { flex: none; width: calc(100% * (var(--weeks) - 1) / var(--weeks) + 16px); margin: 0 calc(50% / var(--weeks) - 8px); min-height: 22px; padding: 0; border: 0; background: none; accent-color: var(--act); } .weeks output { font-weight: 600; font-variant-numeric: tabular-nums; } .weeks button { min-width: 56px; } .weeks label { margin-left: auto; }
+.pegs th:has(.dot) { white-space: nowrap; } .scene:has(.week-bars) canvas { height: max(380px, calc(100vh - 430px)); }
+.week-bars { margin: 0; } .week-bars figcaption { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 4px; }
+.bars { position: relative; display: flex; height: 104px; } .bars hr { position: absolute; left: 0; right: 0; margin: 0; border: 0; border-top: 1px solid var(--soft); }
+.bars .tick { position: absolute; left: 4px; color: var(--soft); font-size: 12px; pointer-events: none; z-index: 1; }
+.bars .gone { position: absolute; inset: 0 auto 0 0; width: calc(100% * (var(--now) + 1) / var(--weeks)); background: color-mix(in srgb, var(--soft) 9%, transparent); border-right: 1px dashed var(--soft); } .bars .gone span { position: absolute; right: 6px; top: 0; color: var(--soft); font-size: 12px; }
+.bar { position: relative; flex: 1; cursor: pointer; } .bar:hover { background: color-mix(in srgb, var(--act) 8%, transparent); } .bar.here { background: color-mix(in srgb, var(--act) 18%, transparent); }
+.bar > div { display: flex; flex-direction: column; align-items: center; } .bar > .in { flex-direction: column-reverse; } .bar > div > i { flex: none; width: 70%; max-width: 24px; min-height: 1px; box-sizing: border-box; background-clip: padding-box !important; } .bar > .in > i + i { border-bottom: 2px solid transparent; } .bar > .out > i + i { border-top: 2px solid transparent; }
+.bar:hover .tip { display: grid; top: 100%; }
 .scale { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 4px; }
 .bin-tip { position: absolute; padding: 6px 10px; white-space: nowrap; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); pointer-events: none; } .bin-tip[hidden] { display: none; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }

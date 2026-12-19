@@ -12,7 +12,7 @@ export function create(canvas, places, page) {
   const theme = () => {
     // A canvas knows no light-dark(): the browser works each colour out on an element first.
     const probe = canvas.parentElement.appendChild(document.createElement("i")), v = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-    colours = [0, 1, 2, 3, 4, 5].map(i => v("--bin-" + i)).concat(v("--bin-on"), v("--line"), v("--soft"), v("--ink"), v("--line-1"), v("--line-2"), v("--line-3"), v("--line-4"));
+    colours = [0, 1, 2, 3, 4, 5].map(i => v("--bin-" + i)).concat(v("--bin-on"), v("--line"), v("--soft"), v("--ink"), v("--line-1"), v("--line-2"), v("--line-3"), v("--line-4"), v("--flow-1"), v("--flow-2"), v("--flow-3"), v("--flow-4"));
     probe.remove();
   };
   // To the screen's axes: right, up, and away.
