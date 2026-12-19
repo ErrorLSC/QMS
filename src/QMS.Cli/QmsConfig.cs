@@ -69,16 +69,19 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
 /// [forecast]: the planning horizon (<c>horizon_weeks</c>: the weeks forecast, MRP's projection and the inventory
 /// plan) and the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default
 /// whole: an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp,
-/// consolidate, inventory. <c>demand_date</c>: the day an order line's demand counts on, "ordered" (LODTE, the default)
-/// or "requested" (LRDTE); the classification, the forecast and the safety stock are all made of that history.
+/// consolidate, inventory. <c>demand_date</c>: the day an order line's demand counts on, "requested" (LRDTE, the default)
+/// or "ordered" (LODTE); the classification, the forecast and the safety stock are all made of that history. The
+/// <c>consumption_</c> keys: how the known orders consume the forecast (<see cref="ForecastConsumption"/>).
 /// </summary>
-public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null, string? DemandDate = null)
+public sealed record ForecastConfig(
+    IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null, string? DemandDate = null, int? ConsumeBackwardWeeks = null,
+    int? ConsumeForwardWeeks = null, double? ConsumeOutlierShare = null)
 {
-    /// <summary>The day an order line's demand counts on; without demand_date, the day ordered.</summary>
+    /// <summary>The day an order line's demand counts on; without demand_date, the day wanted.</summary>
     public DemandDate ToDemandDate() => DemandDate switch
     {
-        null or "ordered" => QMS.Core.Demand.DemandDate.Ordered,
-        "requested" => QMS.Core.Demand.DemandDate.Requested,
+        "ordered" => QMS.Core.Demand.DemandDate.Ordered,
+        null or "requested" => QMS.Core.Demand.DemandDate.Requested,
         _ => throw new InvalidDataException($"forecast.demand_date is \"{DemandDate}\": \"ordered\" (LODTE) or \"requested\" (LRDTE)."),
     };
 
@@ -86,7 +89,16 @@ public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? Methods
     {
         ForecastParams d = new();
         if (HorizonWeeks is < 1) throw new InvalidDataException($"forecast.horizon_weeks is {HorizonWeeks}: the planning horizon is a week at least.");
-        ForecastParams p = d with { MethodsByType = MethodsByType ?? d.MethodsByType, HorizonWeeks = HorizonWeeks ?? d.HorizonWeeks };
+        if (ConsumeBackwardWeeks is < 0 || ConsumeForwardWeeks is < 0)
+            throw new InvalidDataException("forecast.consumption_backward_weeks and consumption_forward_weeks are zero weeks or more.");
+        if (ConsumeOutlierShare is <= 0)
+            throw new InvalidDataException($"forecast.consumption_outlier_share is {ConsumeOutlierShare}: a share above 0 (1 the whole week's forecast), or leave it out.");
+        ForecastParams p = d with
+        {
+            MethodsByType = MethodsByType ?? d.MethodsByType, HorizonWeeks = HorizonWeeks ?? d.HorizonWeeks,
+            ConsumeBackwardWeeks = ConsumeBackwardWeeks ?? d.ConsumeBackwardWeeks, ConsumeForwardWeeks = ConsumeForwardWeeks ?? d.ConsumeForwardWeeks,
+            ConsumeOutlierShare = ConsumeOutlierShare ?? d.ConsumeOutlierShare,
+        };
         string[] types = [.. p.MethodsByType.Keys.Where(n => !DemandForecast.Types.Contains(n))];
         string[] methods = [.. p.MethodsByType.Values.Where(n => !DemandForecast.Methods.Contains(n)).Distinct()];
         if (types.Length > 0 || methods.Length > 0)
@@ -173,8 +185,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     /// <summary>The forecast's settings of the file; without [forecast], the code's defaults.</summary>
     public ForecastParams ForecastParams => Forecast?.ToParams() ?? new();
 
-    /// <summary>The day an order line's demand counts on ([forecast] demand_date); the day ordered by default.</summary>
-    public DemandDate DemandDate => Forecast?.ToDemandDate() ?? QMS.Core.Demand.DemandDate.Ordered;
+    /// <summary>The day an order line's demand counts on ([forecast] demand_date); the day wanted by default.</summary>
+    public DemandDate DemandDate => Forecast?.ToDemandDate() ?? QMS.Core.Demand.DemandDate.Requested;
 
     /// <summary>The safety stock's settings of the file; without [safety], the code's defaults.</summary>
     public SafetyParams SafetyParams => Safety?.ToParams() ?? new();
@@ -232,8 +244,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         ForecastConfig? forecast = null;
         if (Table(root, "forecast") is TomlTable fc)
         {
-            Known(fc, "forecast.", "methods_by_type", "horizon_weeks", "demand_date");
-            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null, Whole(fc, "horizon_weeks"), Text(fc, "demand_date"));
+            Known(fc, "forecast.", "methods_by_type", "horizon_weeks", "demand_date", "consumption_backward_weeks", "consumption_forward_weeks", "consumption_outlier_share");
+            forecast = new(
+                Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null, Whole(fc, "horizon_weeks"), Text(fc, "demand_date"),
+                Whole(fc, "consumption_backward_weeks"), Whole(fc, "consumption_forward_weeks"), Number(fc, "consumption_outlier_share"));
             forecast.ToParams(); // checked as the file is read
             forecast.ToDemandDate();
         }

@@ -37,6 +37,8 @@ public sealed class CauseLabels
             "Maintain the route's lead time, or order once by hand so that one is measured."),
         [PlanExceptions.LateByLeadTime] = ("Late by lead time: ordered now, it arrives after the week it is needed",
             "Expedite, take another route, or bridge from stock elsewhere."),
+        [PlanExceptions.OrderAboveForecast] = ("Order above the forecast: a known order asks more than the forecast of its weeks",
+            "It is replenished all the same; check whether the forecast is too low or the order a one-off (a project, a stock-up)."),
     };
 
     private readonly OverridesFile _file;

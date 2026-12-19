@@ -50,15 +50,20 @@ public sealed class Sources(ITableStore store) : IDisposable
         let line = new { l.LORD, l.LLINE }
         where l.IS_CHANGED == l.IS_CHANGED.Max().Over(line) && (l.CHANGE_DATE == null || l.CHANGE_DATE == l.CHANGE_DATE.Max().Over(line))
         where l.SBSWKT != "ASX" || l.LQORD >= 0 // C#'s !=: a null work type is not ASX
-        select new OrderLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD);
+        select new OrderLine(l.ITEMNUM, l.Warehouse, l.LODTE, l.LRDTE == null || l.LRDTE < l.LODTE ? l.LODTE : l.LRDTE.Value, l.LQORD, l.LORD, l.LLINE);
 
     /// <summary>The order lines as demand (<see cref="Orders"/>), each on the day the store's <see cref="ITableStore.DemandDate"/> counts it.</summary>
     public IQueryable<DemandLine> Lines() => Lines(store.DemandDate);
 
-    /// <summary>The order lines as demand (<see cref="Orders"/>), each on the day ordered or the day wanted.</summary>
+    /// <summary>
+    /// The order lines as demand (<see cref="Orders"/>), each on the day ordered or the day wanted. By the day wanted, a line
+    /// wanted later than ordered leaves a line of 0 on the day ordered as well: the item was asked for from then, and one
+    /// whose orders are all wanted after the as-of is classified (a New Item) and planned, its orders waiting in its stock.
+    /// </summary>
     public IQueryable<DemandLine> Lines(DemandDate basis) =>
         basis == DemandDate.Requested
             ? Orders().Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Requested, o.LQORD))
+                .Concat(Orders().Where(o => o.Requested > o.Ordered).Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Ordered, 0)))
             : Orders().Select(o => new DemandLine(o.ITEMNUM, o.Warehouse, o.Ordered, o.LQORD));
 
     /// <summary>The items replaced by others (DPS).</summary>

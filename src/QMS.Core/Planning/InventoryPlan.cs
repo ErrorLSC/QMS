@@ -146,9 +146,13 @@ public static class InventoryPlan
         {
             using Sources source = new(store);
             using DataFrame calendar = PlanCalendar.Of(asOf, p.HorizonWeeks, calendarSettings);
-            IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
-                source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>(),
-                asOf, p);
+            IQueryable<DemandLine> lines = source.Lines();
+            IQueryable<Replacement> replacements = source.Replacements();
+            // As MRP plans it: the forecast less what the known orders consumed (see ForecastConsumption).
+            IQueryable<ForecastWeek> forecast = ForecastConsumption.Of(
+                source.Orders(), lines, replacements,
+                DemandForecast.Weeks(lines, replacements, source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>(), asOf, p),
+                asOf, p).Weeks;
             IQueryable<EtaRow> etas = source.Table(EtaTable.Name).AsQueryable<EtaRow>();
             using DataFrame moves = Of(etas, forecast, calendar.AsQueryable<CalendarDay>(), asOf).ToDataFrame();
 

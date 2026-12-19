@@ -60,6 +60,11 @@ public sealed class BacktestTests
 
         Assert.Equal((10.0, 10.0, 18.0, 7.0), (row.Forecast, row.Naive, row.Actual, row.Known));
         Assert.Equal([(Cut, 7 / 18.0)], Backtest.KnownPerCut(new[] { row }.AsPolarsQueryable()));
+
+        // Consumed by the orders known at the cut: 7 takes week 1's 5 (2 over); 100, wanted in week 4, takes weeks 4, 3 and 2
+        // back. Planned over the lead time: the net forecast, nothing, and the known order wanted in it.
+        BacktestRow consumed = Assert.Single(Backtest.At(data, new[] { Steady("a") }.AsPolarsQueryable(), Cut, End, new() { ConsumeForecast = true }).ToList());
+        Assert.Equal((7.0, 18.0, 7.0, false), (consumed.Forecast, consumed.Actual, consumed.Known, consumed.Covered));
     }
 
     [Fact]

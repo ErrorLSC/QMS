@@ -42,6 +42,6 @@ public interface ITableStore
     /// <summary>The route priorities a run ranks routes by (<see cref="Route.RoutePriorities"/>): fed in and kept by the planners; none by default.</summary>
     IReadOnlyList<Route.RoutePriority> Priorities => [];
 
-    /// <summary>The day an order line's demand counts on ([forecast] demand_date): the day ordered by default.</summary>
-    Demand.DemandDate DemandDate => Demand.DemandDate.Ordered;
+    /// <summary>The day an order line's demand counts on ([forecast] demand_date): the day wanted by default.</summary>
+    Demand.DemandDate DemandDate => Demand.DemandDate.Requested;
 }

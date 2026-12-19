@@ -26,7 +26,7 @@ public static class ScenarioLake
     /// <param name="demandDate">The day an order line's demand counts on, as the published run counted it.</param>
     public static (LakeStore Store, ScenarioRun Run) Begin(
         PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy, IReadOnlyList<Route.RoutePriority>? planners = null,
-        Demand.DemandDate demandDate = Demand.DemandDate.Ordered)
+        Demand.DemandDate demandDate = Demand.DemandDate.Requested)
     {
         string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
         if (stale.Length > 0)

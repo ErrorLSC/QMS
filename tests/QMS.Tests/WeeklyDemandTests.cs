@@ -68,10 +68,13 @@ public sealed class WeeklyDemandTests : IDisposable
 
         Assert.Equal(["at once 07-15 07-15", "earlier 07-10 07-10", "later 07-01 07-21"],
             source.Orders().ToList().Select(o => $"{o.ITEMNUM} {o.Ordered:MM-dd} {o.Requested:MM-dd}").Order());
-        Assert.Equal(["at once 07-15", "earlier 07-10", "later 07-21"], source.Lines(DemandDate.Requested).ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd}").Order());
-        Assert.Equal(["at once 07-15", "earlier 07-10", "later 07-01"], source.Lines().ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd}").Order());
+        // By the day wanted, a line wanted later leaves a 0 on the day ordered: its item was asked for from then.
+        Assert.Equal(["at once 07-15 4", "earlier 07-10 3", "later 07-01 0", "later 07-21 2"],
+            source.Lines(DemandDate.Requested).ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd} {l.LQORD}").Order());
+        Assert.Equal(source.Lines(DemandDate.Requested).ToList().Select(l => l.ToString()).Order(), source.Lines().ToList().Select(l => l.ToString()).Order());
+        Assert.Equal(["at once 07-15", "earlier 07-10", "later 07-01"], source.Lines(DemandDate.Ordered).ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd}").Order());
 
-        // By the day wanted, a line ordered before 18 July but wanted after it is not in that day's history.
+        // By the day wanted, a line ordered before 18 July but wanted after it is not in that day's history; its item is, from its order.
         Assert.Equal(["at once/1 2025-07-14 4", "earlier/1 2025-07-07 3"],
             [.. WeeklyDemand.Of(source.Lines(DemandDate.Requested), Array.Empty<Replacement>().AsPolarsQueryable(), new(2025, 7, 18)).ToList()
                 .Where(w => w.Quantity != 0).Select(w => FormattableString.Invariant($"{w.ITEMNUM}/{w.Warehouse} {w.Week:yyyy-MM-dd} {w.Quantity}")).Order()]);
@@ -83,7 +86,7 @@ public sealed class WeeklyDemandTests : IDisposable
         using RawTables raw = new();
         using Sources source = new(raw);
 
-        List<DemandLine> lines = source.Lines().ToList();
+        List<DemandLine> lines = source.Lines(DemandDate.Ordered).ToList();
 
         // DEMANDHISTORY's lines, kit receipts left out, were 28,684 with 153,446 pieces: every changed line was missing.
         Assert.Equal(28684 + 1210, lines.Count);

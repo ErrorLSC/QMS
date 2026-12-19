@@ -23,10 +23,11 @@ internal static class MeasureCommands
         {
             Description = "methods: every forecast method on every item; ml: the learnt forecast's feature sets; "
                 + "safety: forecast mixes and safety-stock scales, fitted on the early cuts and judged on the late; "
-                + "trended: forecasts and safety-stock formulas for trended demand",
+                + "trended: forecasts and safety-stock formulas for trended demand; "
+                + "netting: the forecast as it is, and consumed by the orders known at the cut (the net forecast and those orders)",
             HelpName = "what",
         };
-        compare.AcceptOnlyFromAmong("methods", "ml", "safety", "trended");
+        compare.AcceptOnlyFromAmong("methods", "ml", "safety", "trended", "netting");
         Option<string> lead = new("--lead")
         {
             Description = "route: each item over the lead time of the route it is planned by at the cut (from the deliveries up to it); iwi: IWI's, as it was then",
@@ -64,6 +65,7 @@ internal static class MeasureCommands
                 case "ml": Learnt(inputs.Data, cuts, dataEnd); break;
                 case "safety": Safety(inputs.Data, cuts, dataEnd); break;
                 case "trended": Trended(inputs.Data, cuts, dataEnd); break;
+                case "netting": Netting(inputs.Data, cuts, dataEnd, file.ForecastParams); break;
                 default: Chain(inputs.Data, cuts, dataEnd); break;
             }
             return 0;
@@ -82,6 +84,18 @@ internal static class MeasureCommands
             + string.Join(", ", Backtest.KnownPerCut(measured).Select(c => $"{c.Cut:MM-dd} {c.Share:P1}")) + "[/]");
         Summary("By demand type", Backtest.Summary(measured));
         Summary("By service level aimed at", Backtest.ByServiceLevel(measured));
+    }
+
+    private static void Netting(BacktestData data, DateOnly[] cuts, DateOnly dataEnd, ForecastParams forecast)
+    {
+        foreach (var (name, consume) in new[] { ("The forecast as it is", false), ("Consumed by the known orders", true) })
+        {
+            using DataFrame rows = Cli.Spin($"{name}, {cuts.Length} cuts…", () => Backtest.Run(data, cuts, dataEnd, new() { Forecast = forecast, ConsumeForecast = consume }));
+            Summary(name, Backtest.Summary(rows.AsQueryable<BacktestRow>()));
+        }
+        Cli.Note($"Consumed: what is planned over the lead time is the net forecast and the orders known at the cut wanted in it; "
+            + $"{forecast.ConsumeBackwardWeeks} weeks back, {forecast.ConsumeForwardWeeks} forward"
+            + (forecast.ConsumeOutlierShare is double share ? $", at most {share:P0} of a week by one order." : ", no limit to one order."));
     }
 
     private static void Summary(string title, IEnumerable<BacktestSummary> summary)

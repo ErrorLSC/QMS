@@ -143,8 +143,11 @@ public static class ConsolidationTable
             IQueryable<WarehouseOrdering> orderings = source.Orderings();
             IQueryable<VendorGlobalCode> codes = source.VendorCodes();
             IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
-            using DataFrame forecast = DemandForecast.Weeks(
-                lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, s.Forecast).ToDataFrame();
+            // As MRP plans it: the forecast less what the known orders consumed (see ForecastConsumption).
+            using DataFrame forecast = ForecastConsumption.Of(
+                source.Orders(), lines, replacements,
+                DemandForecast.Weeks(lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, s.Forecast),
+                asOf, s.Forecast).Weeks.ToDataFrame();
             RouteMasters masters = source.Routes();
 
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(

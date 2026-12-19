@@ -10,10 +10,10 @@ namespace QMS.Core.Demand;
 public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly Date, double LQORD);
 
 /// <summary>
-/// A customer's order line with both its dates: <paramref name="Ordered"/> (LODTE) and <paramref name="Requested"/>, the
-/// day the customer wants it (LRDTE, never before it was ordered).
+/// A customer's order line (<paramref name="LORD"/>, <paramref name="LLINE"/>) with both its dates: <paramref name="Ordered"/>
+/// (LODTE) and <paramref name="Requested"/>, the day the customer wants it (LRDTE, never before it was ordered).
 /// </summary>
-public sealed record OrderLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD);
+public sealed record OrderLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD, string LORD = "", string LLINE = "");
 
 /// <summary>
 /// The day an order line's demand counts on, in the history the classification, the forecast and the safety stock are
@@ -24,7 +24,10 @@ public enum DemandDate
     /// <summary>The day it was ordered (LODTE): placed early, demand comes early.</summary>
     Ordered,
 
-    /// <summary>The day the customer wants it (LRDTE, not before it was ordered): when the stock must be there.</summary>
+    /// <summary>
+    /// The day the customer wants it (LRDTE, not before it was ordered): when the stock must be there. The default: the
+    /// history ends where the known orders begin, which forecast consumption counts (<see cref="ForecastConsumption"/>).
+    /// </summary>
     Requested,
 }
 

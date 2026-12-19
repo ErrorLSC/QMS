@@ -36,8 +36,12 @@ public static class MrpTable
             IQueryable<DemandLine> lines = source.Lines();
             IQueryable<Replacement> replacements = source.Replacements();
             IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
-            IQueryable<ForecastWeek> forecast = DemandForecast.Weeks(
-                lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings);
+            // The forecast less what the known orders consumed: the orders themselves are in the stock (allocated).
+            NetForecast net = ForecastConsumption.Of(
+                source.Orders(), lines, replacements,
+                DemandForecast.Weeks(lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings),
+                asOf, forecastSettings);
+            IQueryable<ForecastWeek> forecast = net.Weeks;
             MrpData data = new(
                 lines, replacements, kinds, forecast, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
                 source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
@@ -46,7 +50,9 @@ public static class MrpTable
             // What cannot be bought is not ordered: it is a plan exception.
             using DataFrame orders = all.AsQueryable<SmartOrder>().Where(o => o.Plan != SmartMrp.Unsourced).ToDataFrame();
             var (symptoms, causes) = PlanExceptions.Of(all.AsQueryable<SmartOrder>(), data, asOf);
-            using DataFrame symptomRows = symptoms.ToDataFrame(), causeRows = causes.ToDataFrame();
+            var (overSymptoms, overCauses) = ForecastConsumption.Exceptions(net);
+            using DataFrame symptomRows = symptoms.Concat(overSymptoms.AsPolarsQueryable()).ToDataFrame();
+            using DataFrame causeRows = causes.Concat(overCauses.AsPolarsQueryable()).ToDataFrame();
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
             TableReplacement exceptions = store.Replace(PlanExceptions.Name, symptomRows, new(PlanExceptions.Key));
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));

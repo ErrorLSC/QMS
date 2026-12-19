@@ -40,19 +40,22 @@ public static class PlanExceptions
     /// <summary>The symptoms.</summary>
     public const string Unsourced = "Unsourced", Late = "Late";
 
+    /// <summary>The symptom of forecast consumption: known orders ask more than the forecast of their window (<see cref="ForecastConsumption"/>).</summary>
+    public const string OverConsumed = "OverConsumed";
+
     /// <summary>The causes, the engine's codes (their labels are the planners' to word, in their file).</summary>
     public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", NoLeadTime = "NO_LEAD_TIME",
-        LateByLeadTime = "LATE_BY_LEADTIME";
+        LateByLeadTime = "LATE_BY_LEADTIME", OrderAboveForecast = "ORDER_ABOVE_FORECAST";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route
     /// (<c>vendor|mode</c>), a planner's decision (its id), a PO line, a resource, a constraint, another exception.
     /// </summary>
     public const string MasterCell = "master_cell", RouteObject = "route", Decision = "decision", PoLine = "po_line", Resource = "resource",
-        Constraint = "constraint", Exception = "exception";
+        Constraint = "constraint", Exception = "exception", OrderLineObject = "order_line";
 
     /// <summary>The cell of VENDOR_MASTER that switches a route off.</summary>
     private static string ActiveCell(string vendor, string mode) => "VENDOR_MASTER[" + vendor + ", " + mode + "].IS_ACTIVE";

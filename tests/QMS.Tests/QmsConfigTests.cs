@@ -51,12 +51,25 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
-    public void Demand_counts_on_the_day_ordered_unless_the_settings_say_the_day_wanted()
+    public void Demand_counts_on_the_day_wanted_unless_the_settings_say_the_day_ordered()
     {
-        Assert.Equal(DemandDate.Ordered, QmsConfig.Parse(Sample).DemandDate);
-        Assert.Equal(DemandDate.Ordered, QmsConfig.Parse("").DemandDate);
-        Assert.Equal(DemandDate.Requested, QmsConfig.Parse("[forecast]\ndemand_date = \"requested\"\n").DemandDate);
+        Assert.Equal(DemandDate.Requested, QmsConfig.Parse(Sample).DemandDate);
+        Assert.Equal(DemandDate.Requested, QmsConfig.Parse("").DemandDate);
+        Assert.Equal(DemandDate.Ordered, QmsConfig.Parse("[forecast]\ndemand_date = \"ordered\"\n").DemandDate);
         Assert.Contains("demand_date", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast]\ndemand_date = \"shipped\"\n")).Message);
+    }
+
+    [Fact]
+    public void Known_orders_consume_three_months_back_none_forward_and_without_limit_unless_set()
+    {
+        ForecastParams sample = QmsConfig.Parse(Sample).ForecastParams, set = QmsConfig.Parse(
+            "[forecast]\nconsumption_backward_weeks = 4\nconsumption_forward_weeks = 2\nconsumption_outlier_share = 0.5\n").ForecastParams;
+
+        Assert.Equal((13, 0, (double?)null), (sample.ConsumeBackwardWeeks, sample.ConsumeForwardWeeks, sample.ConsumeOutlierShare));
+        Assert.Equal((new ForecastParams().ConsumeBackwardWeeks, new ForecastParams().ConsumeForwardWeeks), (13, 0));
+        Assert.Equal((4, 2, (double?)0.5), (set.ConsumeBackwardWeeks, set.ConsumeForwardWeeks, set.ConsumeOutlierShare));
+        Assert.Contains("consumption_outlier_share", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast]\nconsumption_outlier_share = 0\n")).Message);
+        Assert.Contains("consumption_backward_weeks", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast]\nconsumption_backward_weeks = -1\n")).Message);
     }
 
     [Fact]

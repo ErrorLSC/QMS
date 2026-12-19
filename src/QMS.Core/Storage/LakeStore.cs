@@ -115,7 +115,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     }
 
     /// <summary>The day an order line's demand counts on ([forecast] demand_date).</summary>
-    public QMS.Core.Demand.DemandDate DemandDate { get; init; } = QMS.Core.Demand.DemandDate.Ordered;
+    public QMS.Core.Demand.DemandDate DemandDate { get; init; } = QMS.Core.Demand.DemandDate.Requested;
 
     /// <summary>The route priorities the planners keep (their file), which a run ranks routes by after those fed in.</summary>
     public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];

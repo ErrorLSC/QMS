@@ -22,7 +22,7 @@ public sealed record BacktestData(
     IQueryable<OrderLine>? Orders = null)
 {
     /// <summary>The demand that came: <see cref="Orders"/>, or the <see cref="Lines"/> as ordered and wanted on their day.</summary>
-    public IQueryable<OrderLine> Came => Orders ?? Lines.Select(l => new OrderLine(l.ITEMNUM, l.Warehouse, l.Date, l.Date, l.LQORD));
+    public IQueryable<OrderLine> Came => Orders ?? Lines.Select(l => new OrderLine(l.ITEMNUM, l.Warehouse, l.Date, l.Date, l.LQORD, "", ""));
 
     /// <summary>
     /// IWI's items as they were at the end of <paramref name="cut"/>: an item's lead time is what its first change after
@@ -69,6 +69,13 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
     /// quantile of the demand over the lead time at the item's service level, less the forecast over it, 0 at least.
     /// </summary>
     public MlSafetyParams? LearntSafety { get; init; }
+
+    /// <summary>
+    /// Whether the orders known at the cut consume its forecast (<see cref="ForecastConsumption"/>, by the forecast's
+    /// settings): what is planned over the lead time is then the net forecast and the known orders wanted in it, as MRP
+    /// plans the net forecast with the orders in the stock.
+    /// </summary>
+    public bool ConsumeForecast { get; init; }
 
     /// <summary>The settings of <see cref="MlForecast"/>, where it is the <see cref="ForecastMethod"/>; null for the defaults.</summary>
     public MlParams? Ml { get; init; }
@@ -200,7 +207,10 @@ public static class Backtest
               select new DemandKind(c.ITEMNUM, c.Warehouse, m == null ? c.DemandType : m.Method, c.ActivityLevel);
         // A method forced on every item is that method: the forecast's own methods by type do not apply.
         ForecastParams? forecastSettings = method == null ? p.Forecast : (p.Forecast ?? new()) with { MethodsByType = new Dictionary<string, string>() };
-        IQueryable<LeadDemand> forecast = Mrp.OverLead(learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings), leads);
+        IQueryable<ForecastWeek> forecastWeeks = learnt ?? DemandForecast.Weeks(data.Lines, data.Replacements, kinds, cut, forecastSettings);
+        bool consume = p.ConsumeForecast;
+        if (consume) forecastWeeks = ForecastConsumption.Of(data.Came, data.Lines, data.Replacements, forecastWeeks, cut, forecastSettings).Weeks;
+        IQueryable<LeadDemand> forecast = Mrp.OverLead(forecastWeeks, leads);
         IQueryable<ItemSafety> safeties = SafetyStock.Of(data.Lines, data.Replacements, classes, data.Costs, warehouseItems, cut, p.Safety, p.Forecast);
 
         return
@@ -215,7 +225,7 @@ public static class Backtest
             join q in learntStock on new { c.ITEMNUM, c.Warehouse } equals new { q.ITEMNUM, q.Warehouse } into quantile
             from q in quantile.DefaultIfEmpty()
             let cold = coldZero && (c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive")
-            let within = f == null || cold ? 0 : f.Within
+            let within = (f == null || cold ? 0 : f.Within) + (consume && m != null ? m.Known : 0)
             let actual = m == null ? 0 : m.Actual
             let stock = s == null ? 0
                 : s.RecommendedServiceLevel != null && q != null ? Math.Max(0, q.Quantity - within)

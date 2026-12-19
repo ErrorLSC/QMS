@@ -69,6 +69,15 @@ public sealed record ForecastParams
 
     /// <summary>The smoothing of the probability of demand in TSB's method, each week.</summary>
     public double TsbBeta { get; init; } = 0.1;
+
+    /// <summary>The weeks before its own whose forecast a known order consumes (<see cref="ForecastConsumption"/>): three months.</summary>
+    public int ConsumeBackwardWeeks { get; init; } = 13;
+
+    /// <summary>The weeks after its own whose forecast a known order consumes: none, so that excess orders leave later forecasts alone.</summary>
+    public int ConsumeForwardWeeks { get; init; }
+
+    /// <summary>The most of a week's forecast one order consumes (above 0; 1 the whole), the rest over-consumed; null for no limit.</summary>
+    public double? ConsumeOutlierShare { get; init; }
 }
 
 public static class DemandForecast
