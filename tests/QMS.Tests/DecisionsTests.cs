@@ -169,6 +169,55 @@ public sealed class DecisionsTests : IDisposable
     }
 
     [Fact]
+    public void Reasons_are_the_files_added_and_retired_there_and_old_decisions_keep_theirs()
+    {
+        Plan(Friday, new Line("a", "1", "v", "Vessel", 10), new Line("b", "1", "v", "Vessel", 5));
+        DecisionStore store = new(File);
+        Worklist list = Worklist(store);
+        Assert.Equal(
+            [ReasonCodes.KnownDemand, ReasonCodes.ForecastTooHigh, ReasonCodes.VendorTerms, ReasonCodes.CombineOrders, ReasonCodes.Budget, ReasonCodes.MasterDataWrong, ReasonCodes.Other],
+            store.Reasons().Select(r => r.Code));
+
+        Reason added = store.SaveReason("shelf_life", "The item ages on the shelf", sort: 15);
+        Assert.Equal(["known_demand", "shelf_life"], store.Reasons().Take(2).Select(r => r.Code));
+        Assert.Null(list.Decide(Ask(Friday, "a", 4, "shelf_life"), null, "planner").Refusal);
+        Assert.Equal(15, store.SaveReason("shelf_life", "Ages on the shelf", needsNote: true).Sort); // its place kept
+        Assert.Equal(DecisionRefusal.Invalid, list.Decide(Ask(Friday, "b", 1, "shelf_life"), null, "planner").Refusal); // a note now needed
+
+        Assert.True(store.RetireReason("shelf_life"));
+        Assert.False(store.RetireReason("shelf_life"));
+        Assert.DoesNotContain(store.Reasons(), r => r.Code == "shelf_life");
+        Assert.Contains("retired", list.Decide(Ask(Friday, "b", 1, "shelf_life", "old"), null, "planner").Message);
+        using (DataFrame current = store.Decisions(Friday)) Assert.Equal("shelf_life", current.GetValue<string>(0, "ReasonCode"));
+        Assert.Throws<ArgumentException>(() => store.SaveReason("Shelf Life", "x"));
+        Assert.Throws<ArgumentException>(() => store.RetireReason("no_such"));
+
+        // The file keeps the rules whatever writes to it.
+        using SqliteConnection connection = new($"Data Source={File}");
+        connection.Open();
+        using (SqliteCommand on = connection.CreateCommand())
+        {
+            on.CommandText = "PRAGMA foreign_keys = ON";
+            on.ExecuteNonQuery();
+        }
+        static string Insert(string reason, string note) =>
+            "INSERT INTO line_decision (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, recommended_qty, decided_qty, reason_code, note, decided_by, decided_at) " +
+            $"VALUES ('2025-07-18', 'b', '1', 'v', 'Vessel', 1, 5, 1, '{reason}', {note}, 'x', '2025-07-18 00:00:00.000')";
+        foreach (string sql in new[] { Insert("no_such", "NULL"), Insert("shelf_life", "'old'"), Insert("other", "' '"), "DELETE FROM reason_code WHERE code = 'budget'", "UPDATE reason_code SET code = 'cash' WHERE code = 'budget'" })
+        {
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
+        }
+        using (SqliteCommand right = connection.CreateCommand())
+        {
+            right.CommandText = Insert("budget", "NULL");
+            Assert.Equal(1, right.ExecuteNonQuery());
+        }
+        _ = added;
+    }
+
+    [Fact]
     public async Task Writers_at_the_same_time_wait_for_each_other()
     {
         Plan(Friday, [.. Enumerable.Range(0, 8).Select(i => new Line($"i{i}", "1", "v", "Vessel", 10))]);

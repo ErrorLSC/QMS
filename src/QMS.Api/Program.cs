@@ -30,6 +30,7 @@ app.MapGet("/api/plans/{table}", Plans.Get);
 app.MapGet("/api/worklist", Decisions.Worklist);
 app.MapGet("/api/decisions", Decisions.List);
 app.MapPost("/api/decisions", Decisions.Post);
+app.MapGet("/api/reasons", Decisions.Reasons);
 app.MapGet("/api/scenarios", Scenarios.List);
 app.MapPost("/api/scenarios", Scenarios.Create);
 app.MapGet("/api/scenarios/{id:long}", Scenarios.Get);

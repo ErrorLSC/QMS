@@ -77,7 +77,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         if (recommended.Length == 0)
             return new(null, DecisionRefusal.NoSuchLine,
                 $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.");
-        if (DecisionStore.Check(request, recommended[0]) is string broken) return new(null, DecisionRefusal.Invalid, broken);
+        if (decisions.Check(request, recommended[0]) is string broken) return new(null, DecisionRefusal.Invalid, broken);
         return new(decisions.Record(request, version, recommended[0], decidedBy), null, null);
     }
 }

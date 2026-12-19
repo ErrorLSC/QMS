@@ -22,7 +22,17 @@ public sealed record LineDecision(
     long DecisionId, DateOnly PlanDate, string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Snapshot,
     long RecommendedQty, long DecidedQty, string? ReasonCode, string? Note, string DecidedBy, DateTime DecidedAt);
 
-/// <summary>Why a planner orders other than recommended.</summary>
+/// <summary>
+/// A reason a planner may give for ordering other than recommended, as the planners' file keeps it (table
+/// <c>reason_code</c>): <paramref name="NeedsNote"/> where it says nothing without a note; retired where no new decision
+/// may give it (the decisions that gave it keep it).
+/// </summary>
+public sealed record Reason(string Code, string Label, bool NeedsNote, long Sort, DateTime? RetiredAt);
+
+/// <summary>
+/// The reasons the planners' file starts with (migration 3); the list itself is the file's, changed there
+/// (<see cref="DecisionStore.SaveReason"/>, <see cref="DecisionStore.RetireReason"/>), not here.
+/// </summary>
 public static class ReasonCodes
 {
     /// <summary>Demand the history does not show: a project, a campaign, a customer's word.</summary>
@@ -39,8 +49,6 @@ public static class ReasonCodes
     public const string MasterDataWrong = "master_data_wrong";
     /// <summary>Anything else: a note says what.</summary>
     public const string Other = "other";
-
-    public static readonly IReadOnlyList<string> All = [KnownDemand, ForecastTooHigh, VendorTerms, CombineOrders, Budget, MasterDataWrong, Other];
 }
 
 /// <summary>
@@ -49,8 +57,9 @@ public static class ReasonCodes
 /// migrations numbered by <c>PRAGMA user_version</c>.
 /// </summary>
 /// <remarks>
-/// Rows are typed by a STRICT table, and the rules a decision keeps (a reason where the quantity differs, a note for
-/// <see cref="ReasonCodes.Other"/>, nothing negative) are CHECKs: whatever writes to the file keeps them. Dates are ISO
+/// Rows are typed by a STRICT table, and the rules a decision keeps (a reason where the quantity differs, one of the
+/// file's reasons and not retired, a note where the reason needs one, nothing negative) are the file's own: CHECKs, a
+/// foreign key and a trigger, so that whatever writes to the file keeps them. Dates are ISO
 /// text (<c>yyyy-MM-dd</c>, times in UTC <c>yyyy-MM-dd HH:mm:ss.fff</c>).
 /// </remarks>
 public sealed class DecisionStore
@@ -59,9 +68,7 @@ public sealed class DecisionStore
 
     private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
-    private static readonly string Reasons = string.Join(", ", ReasonCodes.All.Select(r => $"'{r}'"));
-
-    /// <summary>The decisions' part of the file's schema: its first migration (<see cref="OverridesFile.Migrations"/>).</summary>
+    /// <summary>The decisions' part of the file's schema: its first migration (<see cref="OverridesFile.Migrations"/>), as shipped: never edit it.</summary>
     public static readonly string Schema = $"""
         CREATE TABLE {Table} (
             id INTEGER PRIMARY KEY,
@@ -70,12 +77,12 @@ public sealed class DecisionStore
             snapshot_id INTEGER NOT NULL,
             recommended_qty INTEGER NOT NULL CHECK (recommended_qty >= 0),
             decided_qty INTEGER NOT NULL CHECK (decided_qty >= 0),
-            reason_code TEXT CHECK (reason_code IN ({Reasons})),
+            reason_code TEXT CHECK (reason_code IN ('known_demand', 'forecast_too_high', 'vendor_terms', 'combine_orders', 'budget', 'master_data_wrong', 'other')),
             note TEXT,
             decided_by TEXT NOT NULL CHECK (decided_by <> ''),
             decided_at TEXT NOT NULL,
             CHECK (decided_qty = recommended_qty OR reason_code IS NOT NULL),
-            CHECK (reason_code IS NOT '{ReasonCodes.Other}' OR trim(coalesce(note, '')) <> '')
+            CHECK (reason_code IS NOT 'other' OR trim(coalesce(note, '')) <> '')
         ) STRICT;
         CREATE INDEX {Table}_line ON {Table} (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, id);
         CREATE TRIGGER {Table}_no_update BEFORE UPDATE ON {Table} BEGIN SELECT RAISE(ABORT, '{Table} is append-only'); END;
@@ -83,6 +90,63 @@ public sealed class DecisionStore
         CREATE VIEW {Current} AS
             SELECT * FROM {Table} d
             WHERE d.id = (SELECT max(e.id) FROM {Table} e
+                          WHERE e.plan_date = d.plan_date AND e.ITEMNUM = d.ITEMNUM AND e.Warehouse = d.Warehouse
+                            AND e.VendorCode = d.VendorCode AND e.TransportMode = d.TransportMode);
+        """;
+
+    /// <summary>
+    /// The third migration: the reasons become the file's own table (<see cref="Reason"/>), seeded with the seven of
+    /// migration 1; <c>line_decision</c> is built again with a foreign key to it in place of the fixed list, its rows kept,
+    /// and a trigger refuses a retired reason or a missing note on every new decision.
+    /// </summary>
+    public const string ReasonSchema = """
+        CREATE TABLE reason_code (
+            code TEXT PRIMARY KEY CHECK (code GLOB '[a-z]*' AND code NOT GLOB '*[^a-z0-9_]*'),
+            label TEXT NOT NULL CHECK (trim(label) <> ''),
+            needs_note INTEGER NOT NULL DEFAULT 0 CHECK (needs_note IN (0, 1)),
+            sort INTEGER NOT NULL,
+            retired_at TEXT
+        ) STRICT;
+        INSERT INTO reason_code (code, label, needs_note, sort) VALUES
+            ('known_demand', 'Demand the history does not show: a project, a campaign, a customer''s word', 0, 10),
+            ('forecast_too_high', 'The forecast is higher than the demand expected', 0, 20),
+            ('vendor_terms', 'The vendor''s terms: a pack, a minimum, a discount for more', 0, 30),
+            ('combine_orders', 'Ordered with another line or another week''s order', 0, 40),
+            ('budget', 'Budget or stock-value limits', 0, 50),
+            ('master_data_wrong', 'Master data is wrong (to be corrected in the system of record)', 0, 60),
+            ('other', 'Anything else: the note says what', 1, 90);
+        CREATE TRIGGER reason_code_no_delete BEFORE DELETE ON reason_code BEGIN SELECT RAISE(ABORT, 'a reason is retired, not deleted'); END;
+        CREATE TRIGGER reason_code_same_code BEFORE UPDATE OF code ON reason_code BEGIN SELECT RAISE(ABORT, 'a reason keeps its code'); END;
+
+        DROP VIEW current_decision;
+        CREATE TABLE line_decision_3 (
+            id INTEGER PRIMARY KEY,
+            plan_date TEXT NOT NULL CHECK (plan_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            ITEMNUM TEXT NOT NULL, Warehouse TEXT NOT NULL, VendorCode TEXT NOT NULL, TransportMode TEXT NOT NULL,
+            snapshot_id INTEGER NOT NULL,
+            recommended_qty INTEGER NOT NULL CHECK (recommended_qty >= 0),
+            decided_qty INTEGER NOT NULL CHECK (decided_qty >= 0),
+            reason_code TEXT REFERENCES reason_code (code),
+            note TEXT,
+            decided_by TEXT NOT NULL CHECK (decided_by <> ''),
+            decided_at TEXT NOT NULL,
+            CHECK (decided_qty = recommended_qty OR reason_code IS NOT NULL)
+        ) STRICT;
+        INSERT INTO line_decision_3 SELECT * FROM line_decision;
+        DROP TABLE line_decision;
+        ALTER TABLE line_decision_3 RENAME TO line_decision;
+        CREATE INDEX line_decision_line ON line_decision (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, id);
+        CREATE TRIGGER line_decision_no_update BEFORE UPDATE ON line_decision BEGIN SELECT RAISE(ABORT, 'line_decision is append-only'); END;
+        CREATE TRIGGER line_decision_no_delete BEFORE DELETE ON line_decision BEGIN SELECT RAISE(ABORT, 'line_decision is append-only'); END;
+        CREATE TRIGGER line_decision_reason BEFORE INSERT ON line_decision WHEN NEW.reason_code IS NOT NULL BEGIN
+            SELECT RAISE(ABORT, 'the reason is retired')
+            WHERE (SELECT retired_at FROM reason_code WHERE code = NEW.reason_code) IS NOT NULL;
+            SELECT RAISE(ABORT, 'the reason needs a note')
+            WHERE (SELECT needs_note FROM reason_code WHERE code = NEW.reason_code) = 1 AND trim(coalesce(NEW.note, '')) = '';
+        END;
+        CREATE VIEW current_decision AS
+            SELECT * FROM line_decision d
+            WHERE d.id = (SELECT max(e.id) FROM line_decision e
                           WHERE e.plan_date = d.plan_date AND e.ITEMNUM = d.ITEMNUM AND e.Warehouse = d.Warehouse
                             AND e.VendorCode = d.VendorCode AND e.TransportMode = d.TransportMode);
         """;
@@ -143,19 +207,74 @@ public sealed class DecisionStore
 
     /// <summary>
     /// What is wrong with a decision, or null: the quantity is not negative, a quantity other than the recommended has a
-    /// reason, a reason is one of <see cref="ReasonCodes.All"/>, and <see cref="ReasonCodes.Other"/> has a note. The file's
-    /// CHECKs hold the same rules.
+    /// reason, the reason is one of the file's (<see cref="Reasons"/>) and not retired, and one that needs a note has it.
+    /// The file holds the same rules.
     /// </summary>
-    public static string? Check(DecisionRequest request, long recommendedQty)
+    public string? Check(DecisionRequest request, long recommendedQty)
     {
         if (request.DecidedQty < 0) return $"The quantity decided is {request.DecidedQty}: none is 0 (rejected), not less.";
-        if (request.ReasonCode is string reason && !ReasonCodes.All.Contains(reason))
-            return $"There is no reason {reason}: {string.Join(", ", ReasonCodes.All)}.";
         if (request.DecidedQty != recommendedQty && request.ReasonCode == null)
             return $"{request.DecidedQty} is not the {recommendedQty} recommended: say why (reasonCode).";
-        if (request.ReasonCode == ReasonCodes.Other && string.IsNullOrWhiteSpace(request.Note))
-            return $"The reason {ReasonCodes.Other} needs a note saying what it is.";
+        if (request.ReasonCode is not string code) return null;
+        List<Reason> reasons = Reasons(retired: true);
+        if (reasons.FirstOrDefault(r => r.Code == code) is not Reason reason)
+            return $"There is no reason {code}: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
+        if (reason.RetiredAt != null) return $"The reason {code} is retired: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
+        if (reason.NeedsNote && string.IsNullOrWhiteSpace(request.Note)) return $"The reason {code} needs a note saying what it is.";
         return null;
+    }
+
+    /// <summary>The file's reasons in their order; the retired too with <paramref name="retired"/>.</summary>
+    public List<Reason> Reasons(bool retired = false)
+    {
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = $"SELECT code, label, needs_note, sort, retired_at FROM reason_code {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY sort, code";
+        using SqliteDataReader r = command.ExecuteReader();
+        List<Reason> found = [];
+        while (r.Read())
+            found.Add(new(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
+                r.IsDBNull(4) ? null : DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
+        return found;
+    }
+
+    /// <summary>
+    /// Adds a reason, or gives one its new label, note rule and place (<paramref name="sort"/>: after the others where
+    /// null); a retired one comes back. Its code never changes: the decisions that gave it keep it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The code is not lower case letters, digits and underscores, or the label is empty.</exception>
+    public Reason SaveReason(string code, string label, bool needsNote = false, long? sort = null)
+    {
+        code = code.Trim();
+        if (code.Length == 0 || !char.IsAsciiLetterLower(code[0]) || !code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
+            throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.", nameof(code));
+        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.", nameof(label));
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO reason_code (code, label, needs_note, sort) VALUES ($code, $label, $note, coalesce($sort, (SELECT coalesce(max(sort), 0) + 10 FROM reason_code)))
+            ON CONFLICT (code) DO UPDATE SET label = excluded.label, needs_note = excluded.needs_note, sort = coalesce($sort, sort), retired_at = NULL
+            """;
+        command.Parameters.AddWithValue("$code", code);
+        command.Parameters.AddWithValue("$label", label.Trim());
+        command.Parameters.AddWithValue("$note", needsNote ? 1 : 0);
+        command.Parameters.AddWithValue("$sort", (object?)sort ?? DBNull.Value);
+        command.ExecuteNonQuery();
+        return Reasons(retired: true).Single(r => r.Code == code);
+    }
+
+    /// <summary>Retires a reason: no new decision gives it; those that did keep it. False where it was retired already.</summary>
+    /// <exception cref="ArgumentException">There is no such reason.</exception>
+    public bool RetireReason(string code)
+    {
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "UPDATE reason_code SET retired_at = $at WHERE code = $code AND retired_at IS NULL";
+        command.Parameters.AddWithValue("$code", code.Trim());
+        command.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
+        if (command.ExecuteNonQuery() == 1) return true;
+        if (Reasons(retired: true).Any(r => r.Code == code.Trim())) return false;
+        throw new ArgumentException($"There is no reason {code}.", nameof(code));
     }
 
     /// <summary>The current decision on each line of <paramref name="day"/>'s plan (all its decisions with <paramref name="history"/>), in the order made.</summary>
