@@ -35,7 +35,7 @@
         <label class="wide">Note
             <input type="text" @bind="_note" @bind:event="oninput" placeholder="@(NeedsNote ? "Say what it is" : "If it helps")" />
         </label>
-        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Row.IsLarge(_quantity, Above) ? $"Request approval for {_quantity:N0}" : _quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
+        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Row.IsLarge(_quantity, Waited, Above) ? $"Request approval for {_quantity:N0}" : _quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
         @if (Row.DecidedBy != null)
         {
             <p class="quiet wide">
@@ -47,6 +47,7 @@
     <dl>
         <div><dt>Available</dt><dd>@Row.AvailableStock.ToString("N0")</dd></div>
         <div><dt>On order</dt><dd>@Row.OnOrder.ToString("N0")</dd></div>
+        <div><dt>Customers wait for</dt><dd>@Math.Min(Waited, Row.OrderQty).ToString("N0") of it</dd></div>
         <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")</dd></div>
         <div><dt>Forecast over the lead</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
         <div><dt>Lead time</dt><dd>@Row.LeadDays d</dd></div>
@@ -114,6 +115,8 @@
     [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
     /// <summary>The yen above which replenishment needs an approval.</summary>
     [Parameter] public long Above { get; set; } = long.MaxValue;
+    /// <summary>The pieces of it customers wait for.</summary>
+    [Parameter] public long Waited { get; set; }
     [Parameter] public bool Busy { get; set; }
     [Parameter] public EventCallback<DecisionRequest> OnDecide { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }

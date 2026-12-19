@@ -35,14 +35,16 @@ public sealed class OrderApprovalsTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
-    private void Plan(params (string Item, long Quantity, string? Reason)[] lines)
+    private void Plan(params (string Item, long Quantity, string? Reason)[] lines) => Plan(4, lines);
+
+    /// <param name="available">Below 0: customers wait.</param>
+    private void Plan(long available, params (string Item, long Quantity, string? Reason)[] lines)
     {
         using DataFrame rows = DataFrame.From<SmartOrder>([.. lines.Select(l => new SmartOrder(
-            l.Item, "1", "v", "Vessel", "Sea", l.Quantity, 60, Friday.AddDays(60), null, "Y", null, l.Reason, "Steady Demand", "Active", 4, 2, 3, 12, 11, 1, $"PUMP {l.Item}", "P", Friday))]);
+            l.Item, "1", "v", "Vessel", "Sea", l.Quantity, 60, Friday.AddDays(60), null, "Y", null, l.Reason, "Steady Demand", "Active", available, 2, 3, 12, 11, 1, $"PUMP {l.Item}", "P", Friday))]);
         new PlanLake(Path.Combine(_root, "lake")).Write(MrpTable.Name, rows, Friday);
     }
 
@@ -59,16 +61,15 @@ public sealed class OrderApprovalsTests : IDisposable
     private string[] Sent() => [.. Buyers.Open(Friday)!.Value.Lines.Select(l => $"{l.ITEMNUM} {l.Quantity}")];
 
     [Fact]
-    public void Only_a_line_that_replenishes_and_is_above_the_amount_needs_one()
+    public void Only_replenishment_above_the_amount_needs_one()
     {
-        Plan(("a", 11, "Replenish"), ("b", 10, "Replenish"), ("c", 50, "Replenish & On-Demand"), ("d", 50, "On-Demand"), ("e", 50, "Replenish"));
-        foreach (var (item, quantity) in new[] { ("a", 11L), ("b", 10), ("c", 50), ("d", 50), ("e", 50) }) Decide(item, quantity);
+        Plan(("a", 11, "Replenish"), ("b", 10, "Replenish"), ("e", 50, "Replenish"));
+        foreach (var (item, quantity) in new[] { ("a", 11L), ("b", 10), ("e", 50) }) Decide(item, quantity);
 
         LargeOrder a = Assert.Single(Large.Of(Friday)!); // b is a million, not above it
         Assert.Equal(("a", 11, 1_100_000, Approval.Open), (a.Line.ITEMNUM, a.Quantity, a.Amount, a.State));
-        Assert.Equal(["b 10", "c 50", "d 50", "e 50"], Sent());
+        Assert.Equal(["b 10", "e 50"], Sent());
         Assert.Equal("a", Assert.Single(Buyers.Open(Friday)!.Value.Held.Unapproved).Line.ITEMNUM);
-        Assert.True(OrderApprovals.Replenishes(null) && OrderApprovals.Replenishes("SafetyStockTopUp"));
 
         // What is decided counts, not what was recommended; and the amount is the file's to say.
         Decide("a", 9, ReasonCodes.Budget);
@@ -76,6 +77,39 @@ public sealed class OrderApprovalsTests : IDisposable
         Large.Set(500_000, "planner");
         Assert.Equal(["b", "a"], Large.Of(Friday)!.Select(o => o.Line.ITEMNUM));
         Assert.Throws<ArgumentException>(() => Large.Set(-1, "planner"));
+    }
+
+    [Fact]
+    public void One_piece_a_customer_waits_for_does_not_let_the_others_through()
+    {
+        // 32 owed beyond the stock, 2 on order: 30 wait for this order, whatever its reason is called.
+        Plan(-32, ("a", 30, "On-Demand"), ("b", 40, "Replenish & On-Demand"), ("c", 41, "Replenish & On-Demand"), ("d", 500, "On-Demand"));
+        foreach (var (item, quantity) in new[] { ("a", 30L), ("b", 40), ("c", 41), ("d", 500) }) Decide(item, quantity);
+        Assert.Equal(["a 30", "b 40"], Sent()); // ten beyond are a million, not above it
+        Assert.Equal([("d", 30, 47_000_000), ("c", 30, 1_100_000)], Large.Of(Friday)!.Select(o => (o.Line.ITEMNUM, o.Waited, o.Amount)));
+
+        // Cut to what customers wait for, it goes at once.
+        Decide("d", 30, ReasonCodes.Budget);
+        Assert.Equal(["a 30", "b 40", "d 30"], Sent());
+
+        // Approved, and then fewer wait: more of it is replenishment than was approved.
+        Assert.Null(Answer(Approval.Approved, Boss(), "ok", ("c", 41)));
+        Assert.Contains("c 41", Sent());
+        Plan(-12, ("c", 41, "Replenish & On-Demand"));
+        Decide("c", 41);
+        Assert.Equal((10, 3_100_000, true), Large.Of(Friday)!.Select(o => (o.Waited, o.Amount, o.Earlier)).Single());
+    }
+
+    [Fact]
+    public void What_is_owed_counts_once_and_not_where_it_is_on_order_already()
+    {
+        static PlannedOrder Line(string mode, string plan, long quantity, int days, long available, long onOrder) => new(Key("a") with { TransportMode = mode }, plan, quantity, Friday.AddDays(days), available, onOrder);
+        static long[] Waited(params PlannedOrder[] lines) { Dictionary<PlanLineKey, long> w = OrderApprovals.Waited(lines); return [.. lines.Select(l => w[l.Line])]; }
+        Assert.Equal([0], Waited(Line("Vessel", "Sea", 50, 60, 5, 0)));
+        Assert.Equal([20], Waited(Line("Vessel", "Sea", 50, 60, -20, 0)));
+        Assert.Equal([0], Waited(Line("Vessel", "Sea", 50, 60, -20, 30))); // they get those on order
+        Assert.Equal([20], Waited(Line("Courier", SmartMrp.Bridge, 20, 9, -20, 30))); // flown to be there before them
+        Assert.Equal([12, 20], Waited(Line("Vessel", "Sea", 50, 60, -20, 0), Line("Courier", SmartMrp.Bridge, 8, 9, -20, 0))); // the flight brings 8 of the 20
     }
 
     [Fact]
@@ -167,19 +201,19 @@ public sealed class OrderApprovalsTests : IDisposable
     [Fact]
     public void The_approve_button_of_a_large_order_asks_for_it_there_and_then()
     {
-        Plan(("a", 20, "Replenish"), ("b", 2, "Replenish"), ("c", 50, "On-Demand"));
+        Plan(-52, ("a", 70, "Replenish & On-Demand"), ("b", 2, "On-Demand"), ("c", 50, "On-Demand")); // 50 of each are waited for
         Boss();
         IRenderedComponent<Orders> page = _page.Render<Orders>();
         page.WaitForElement("table");
         Assert.Equal(["Request approval", "Approve", "Approve"], new[] { "a", "b", "c" }.Select(i => page.Find($"[aria-label='Approve {i}']").TextContent));
-        Assert.Contains("no approval needed", page.Find("[aria-label='Approve c']").GetAttribute("title"));
+        Assert.Contains("customers wait for 50 of the 50: no approval needed", page.Find("[aria-label='Approve c']").GetAttribute("title"));
 
         page.Find("[aria-label='Approve b']").Click();
         page.WaitForAssertion(() => Assert.Equal(["b 2"], Sent()));
         Assert.Empty(page.FindAll("textarea")); // nothing to ask
 
         page.Find("[aria-label='Approve a']").Click();
-        Assert.Contains("May I have your approval for this order?", page.WaitForElement("textarea").GetAttribute("value"));
+        Assert.Contains("70 from vendor v by vessel, 50 for customers who wait and 20 to replenish, 2,000,000 yen for these at standard cost.", page.WaitForElement("textarea").GetAttribute("value"));
         Assert.Equal(["b 2"], Sent());
         page.FindAll("button").Single(b => b.TextContent == "I have asked").Click();
         page.WaitForAssertion(() => Assert.Contains("a: asked", page.Markup));
@@ -192,7 +226,7 @@ public sealed class OrderApprovalsTests : IDisposable
         page.WaitForElement(".letter");
         page.Find(".detail input[type=text]").Input("Re: yes");
         page.FindAll("button").Single(b => b.TextContent == "Approved: order it").Click();
-        page.WaitForAssertion(() => Assert.Equal(["a 20", "b 2"], Sent()));
+        page.WaitForAssertion(() => Assert.Equal(["a 70", "b 2"], Sent()));
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("[aria-label='Approval of a']")));
     }
 
@@ -211,7 +245,7 @@ public sealed class OrderApprovalsTests : IDisposable
         page.WaitForElement("[aria-label='Choose all']").Change(true);
         string letter = page.WaitForElement("textarea").GetAttribute("value")!;
         Assert.Contains("Dear Bo,", letter);
-        Assert.Contains("each is above 1,000,000 yen", letter);
+        Assert.Contains("Each has more than 1,000,000 yen of replenishment", letter);
         Assert.Contains("- a PUMP a, warehouse 1: 20 from vendor v by vessel, 2,000,000 yen at standard cost.\n  Available 4, on order 2; 12 forecast over the 60 days it takes, safety stock 3.", letter);
         Assert.Contains("Together: 3,200,000 yen.", letter);
         page.Find("input[type=text]").Input("Re: both");

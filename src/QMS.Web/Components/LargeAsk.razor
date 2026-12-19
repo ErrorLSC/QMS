@@ -1,10 +1,10 @@
 @* To ask for one large order or several in one e-mail, and record the answer: on the orders themselves, and on the page of them all. *@
 <aside class="detail" aria-label="Approval of large orders">
     <header>
-        <div><h2>@(Orders.Count == 1 ? Orders[0].Line.ITEMNUM : $"{Orders.Count} orders in one request")</h2><p>@(Orders.Count == 1 ? $"{Orders[0].Quantity:N0} for " : "")¥@Together.ToString("N0")@(Orders.Count == 1 ? "" : " together")</p></div>
+        <div><h2>@(Orders.Count == 1 ? Orders[0].Line.ITEMNUM : $"{Orders.Count} orders in one request")</h2><p>@(Orders.Count == 1 ? $"{Orders[0].Quantity:N0} pieces, " : "")¥@Together.ToString("N0") of replenishment@(Orders.Count == 1 ? "" : " together")</p></div>
         <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
     </header>
-    <p class="why">Replenishment above ¥@Above.ToString("N0"): the buyers have it once it is approved.</p>
+    <p class="why">@(Orders.Count == 1 && Orders[0].Waited > 0 ? $"Customers wait for {Orders[0].Waited:N0} of the {Orders[0].Quantity:N0}; the others are replenishment" : "Replenishment") above ¥@Above.ToString("N0"): the buyers have it once it is approved.@(Orders.Count == 1 && Orders[0].Waited > 0 ? $" Ordered at {Orders[0].Waited:N0}, it needs none." : "")</p>
     @if (Orders.Count == 1 && Orders[0].Answer is ApprovalAnswer last)
     {
         <p class="quiet">@last.State: @last.Quantity?.ToString("N0") for ¥@last.Amount?.ToString("N0"), @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}").@(Orders[0].Earlier ? " It is decided at another quantity since: ask again." : "")</p>

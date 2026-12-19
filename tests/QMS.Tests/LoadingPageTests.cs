@@ -94,7 +94,7 @@ public sealed class LoadingPageTests : IDisposable
         other.WaitForElement(".sailing");
         AngleSharp.Dom.IElement Button(string text) => page.FindAll("button").Single(b => b.TextContent.StartsWith(text));
         page.FindAll(".sailing")[1].Click();
-        page.Find("select[aria-label='Week bit PO-2 sails']").Change("1"); // planned for week 2
+        page.WaitForElement("select[aria-label='Week bit PO-2 sails']").Change("1"); // planned for week 2
         page.FindAll(".sailing")[1].Click();
         Button("Settled with the vendor").Click();
         page.WaitForAssertion(() => Assert.Contains("This sailing is settled", page.Markup));

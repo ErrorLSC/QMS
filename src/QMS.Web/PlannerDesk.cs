@@ -21,9 +21,12 @@ public sealed record OrderRow(
 {
     public PlanLineKey Key(DateOnly day) => new(day, ITEMNUM, Warehouse, VendorCode, TransportMode);
 
-    /// <summary>Whether the buyers have it at <paramref name="quantity"/> only once someone approved it (<see cref="OrderApprovals"/>): replenishment worth more than <paramref name="above"/> yen.</summary>
-    public bool IsLarge(long quantity, long above) =>
-        Plan != SmartMrp.Transfer && OrderApprovals.Replenishes(OrderReason) && OrderQty > 0 && Value is double value && Math.Round(quantity * value / OrderQty) > above;
+    /// <summary>Whether the buyers have it at <paramref name="quantity"/> only once someone approved it (<see cref="OrderApprovals"/>): the pieces beyond those <paramref name="waited"/> for are worth more than <paramref name="above"/> yen.</summary>
+    public bool IsLarge(long quantity, long waited, long above) =>
+        Plan != SmartMrp.Transfer && OrderQty > 0 && Value is double value && OrderApprovals.Replenishment(quantity, waited, value / OrderQty) > above;
+
+    /// <summary>The line as planned, for <see cref="OrderApprovals.Waited"/>.</summary>
+    public PlannedOrder Planned(DateOnly day) => new(Key(day), Plan, OrderQty, ArrivalDate, AvailableStock, OnOrder);
 }
 
 /// <summary>Where a line stands.</summary>

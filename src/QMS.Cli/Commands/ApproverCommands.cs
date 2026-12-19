@@ -66,7 +66,7 @@ internal static class ApproverCommands
     {
         Argument<long?> above = new("yen") { Description = "the new amount; none: what it is", Arity = ArgumentArity.ZeroOrOne };
         Option<FileInfo?> config = Cli.Config();
-        Command command = new("threshold", "The yen above which an order line that only replenishes the stock needs an approval before the buyers have it.") { above, config };
+        Command command = new("threshold", "The yen of replenishment, beyond what customers wait for, above which an order line needs an approval before the buyers have it.") { above, config };
         command.SetAction(parsed =>
         {
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
@@ -78,7 +78,7 @@ internal static class ApproverCommands
                 if (yen < 0) { AnsiConsole.MarkupLine("[red]✖[/] 0 yen or more."); return 1; }
                 orders.Set(yen, Environment.UserName);
             }
-            AnsiConsole.MarkupLine($"[green]✔[/] A replenishment line above {orders.Above:N0} yen needs an approval.");
+            AnsiConsole.MarkupLine($"[green]✔[/] A line with more than {orders.Above:N0} yen of replenishment needs an approval.");
             return 0;
         });
         return command;

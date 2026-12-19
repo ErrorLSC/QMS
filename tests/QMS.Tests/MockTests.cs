@@ -146,9 +146,9 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.Equal("MOCK MAIN WAREHOUSE and MOCK LONG GOODS YARD to MOCK REGIONAL BRANCH", shown.FindAll("h2").Last().TextContent);
         int truck = shown.FindAll(".sailing").ToList().FindIndex(s => s.TextContent.Contains(" truck"));
         shown.FindAll(".sailing")[truck].Click();
-        Assert.Contains("of long goods", shown.Find(".why").TextContent);
+        shown.WaitForAssertion(() => Assert.Contains("of long goods", shown.Find(".why").TextContent));
         shown.FindAll(".node.site")[2].Click();
-        Assert.NotEmpty(shown.FindAll(".flow.faded"));
+        shown.WaitForAssertion(() => Assert.NotEmpty(shown.FindAll(".flow.faded")));
     }
 
     [Fact]

@@ -94,7 +94,7 @@ else
         {
             <b>@_chosen.Count chosen</b>
             <span class="quiet">@Money(Chosen().Sum(r => r.Value ?? 0))</span>
-            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => r.IsLarge(r.OrderQty, _above)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
+            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
             <select aria-label="Reason to reject" @bind="_rejectFor">
                 <option value="">Reject because…</option>
                 @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
@@ -147,7 +147,7 @@ else
                 <TemplateColumn Title="Decision" SortBy="_byState">
                     @if (context.State == OrderState.Open)
                     {
-                        <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" title="@Told(context)" @onclick="() => Decide([Ask(context, context.OrderQty)])">@(context.IsLarge(context.OrderQty, _above) ? "Request approval" : "Approve")</button>
+                        <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" title="@Told(context)" @onclick="() => Decide([Ask(context, context.OrderQty)])">@(Large(context) ? "Request approval" : "Approve")</button>
                     }
                     else
                     {
@@ -170,7 +170,7 @@ else
         }
         else if (_open != null)
         {
-            <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Above="_above" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
+            <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Above="_above" Waited="WaitedFor(_open)" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
         }
     </div>
 }
@@ -229,13 +229,20 @@ else
     /// <summary>The line whose approval is asked for here, and while it waits.</summary>
     private PlanLineKey? _asking;
     private long _above = long.MaxValue;
+
+    /// <summary>The pieces of each line customers wait for.</summary>
+    private Dictionary<PlanLineKey, long> _waited = [];
     private List<Approver> _approvers = [];
 
     private LargeOrder? Asking => _asking == null ? null : _book?.Held.Unapproved.FirstOrDefault(o => o.Line == _asking);
 
     /// <summary>What the button does of a line worth more than the amount: it asks, or says why it need not.</summary>
-    private string? Told(OrderRow row) => row.IsLarge(row.OrderQty, _above) ? $"Replenishment above ¥{_above:N0}: decided now, and ordered once approved"
-        : row.Value > _above && !OrderApprovals.Replenishes(row.OrderReason) ? $"Above ¥{_above:N0}, but customers' orders wait for it: no approval needed" : null;
+    private string? Told(OrderRow row) => Large(row) ? $"Replenishment above ¥{_above:N0}: decided now, and ordered once approved"
+        : row.Value > _above && row.Plan != SmartMrp.Transfer ? $"Above ¥{_above:N0}, but customers wait for {Math.Min(WaitedFor(row), row.OrderQty):N0} of the {row.OrderQty:N0}: no approval needed" : null;
+
+    private bool Large(OrderRow row) => row.IsLarge(row.OrderQty, WaitedFor(row), _above);
+
+    private long WaitedFor(OrderRow row) => _waited.GetValueOrDefault(row.Key(_book!.Day));
 
     private LargeOrder Waits(OrderRow row) => _book!.Held.Unapproved.First(o => o.Line == row.Key(_book.Day));
 
@@ -263,6 +270,7 @@ else
         _before?.Dispose();
         (_before, _book) = (_book, book);
         _all = book.Rows.ToList();
+        _waited = OrderApprovals.Waited(_all.Where(r => r.Plan != SmartMrp.Transfer).Select(r => r.Planned(day)));
         _chosen.IntersectWith(_all.Select(r => r.Key(day)));
         if (_open != null) _open = _all.FirstOrDefault(r => r.Key(day) == _open.Key(day));
         Apply();

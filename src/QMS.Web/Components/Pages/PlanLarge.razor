@@ -25,7 +25,7 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">Decided orders above ¥@_above.ToString("N0") that only replenish the stock. The buyers have them once someone entitled to has approved them. Choose several to ask for them in one e-mail.</p>
+        <p class="quiet">Decided orders with more than ¥@_above.ToString("N0") of replenishment, beyond what customers wait for. The buyers have them once someone entitled to has approved them. Choose several to ask for them in one e-mail.</p>
     </section>
     @if (_refused != null)
     {
@@ -40,7 +40,7 @@ else
         <div class="split @(_chosen.Count == 0 ? "" : "opened")">
             <div class="grid">
                 <table>
-                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_chosen.Count == _orders.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">Amount, yen</th><th class="num">Available</th><th class="num">On order</th><th class="num" title="Over the lead time">Forecast</th><th>Approval</th></tr></thead>
+                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_chosen.Count == _orders.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num" title="Pieces customers wait for: not counted in the amount">Waited for</th><th class="num">Amount, yen</th><th class="num">Available</th><th class="num" title="Over the lead time">Forecast</th><th>Approval</th></tr></thead>
                     <tbody>
                         @foreach (LargeOrder o in _orders)
                         {
@@ -50,9 +50,9 @@ else
                                 <td>@o.Line.Warehouse</td>
                                 <td>@o.Line.VendorCode, @o.Line.TransportMode</td>
                                 <td class="num"><b>@o.Quantity.ToString("N0")</b></td>
+                                <td class="num">@(o.Waited > 0 ? o.Waited.ToString("N0") : "")</td>
                                 <td class="num">@o.Amount.ToString("N0")</td>
                                 <td class="num">@o.Available.ToString("N0")</td>
-                                <td class="num">@o.OnOrder.ToString("N0")</td>
                                 <td class="num">@o.Forecast.ToString("N1")</td>
                                 <td><span class="state @Style(o.State)" title="@o.Answer?.Note">@Name(o)</span></td>
                             </tr>

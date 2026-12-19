@@ -7,16 +7,20 @@ using QMS.Core.Demand;
 namespace QMS.Core.Decisions;
 
 /// <summary>
-/// An order line too large to go to the buyers on the planner's word: what was decided of it, its worth at standard cost,
-/// what it is for, and how the question stands (<see cref="Approval"/>).
+/// An order line too large to go to the buyers on the planner's word: what was decided of it, how many of those customers
+/// wait for (<paramref name="Waited"/>), what the others, which fill the stock, are worth at standard cost
+/// (<paramref name="Amount"/>), and how the question stands (<see cref="Approval"/>).
 /// </summary>
 /// <param name="Earlier">The last answer was about less, or was no approval of this quantity: to be asked again.</param>
 public sealed record LargeOrder(
-    PlanLineKey Line, string? ITEMDESC, string? Reason, long Quantity, long Amount, long Available, long OnOrder, double SafetyStock, double Forecast, long LeadDays,
+    PlanLineKey Line, string? ITEMDESC, long Quantity, long Waited, long Amount, long Available, long OnOrder, double SafetyStock, double Forecast, long LeadDays,
     DateOnly? NeedDate, long DecisionId, string DecidedBy, string? Note, string State, ApprovalAnswer? Answer, bool Earlier)
 {
     public bool Held => State != Approval.Approved;
 }
+
+/// <summary>An order line as planned: what it brings and when, and the stock of its item there.</summary>
+public sealed record PlannedOrder(PlanLineKey Line, string Plan, long OrderQty, DateOnly ArrivalDate, long AvailableStock, long OnOrder);
 
 /// <summary>An order line asked for: which, and the quantity the planner saw.</summary>
 public sealed record AskedOrder(PlanLineKey Line, long Quantity);
@@ -25,14 +29,14 @@ public sealed record AskedOrder(PlanLineKey Line, long Quantity);
 public sealed record OrderBatch(DateOnly Day, IReadOnlyList<AskedOrder> Orders, string State, long ApproverId, DateOnly On, string? Note);
 
 /// <summary>
-/// Large replenishment: an order line that only fills the stock, no customer waiting for it, worth more than
-/// <see cref="Above"/> is the buyers' only once someone entitled to has approved it.
+/// Large replenishment: an order line whose pieces that only fill the stock, no customer waiting for them, are worth more
+/// than <see cref="Above"/> is the buyers' only once someone entitled to has approved it.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Asked of what the planner decided, at the quantity decided, valued at standard cost. A line whose reason names waiting
-/// orders (On-Demand, alone or with replenishment) is none, nor is a flight that was approved as one, nor a line the
-/// buyers have at that quantity or more already.
+/// Asked of what the planner decided, at the quantity decided, valued at standard cost, less the pieces customers wait for
+/// (<see cref="Waited"/>): by the pieces, not by the reason of the line, or one piece owed would let any replenishment
+/// through with it. Not of a flight that was approved as one, nor of a line the buyers have at that quantity or more already.
 /// </para>
 /// <para>
 /// An approval is of a line of a day's plan, up to its quantity and amount: less is covered, more is asked anew, and the
@@ -56,7 +60,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         """;
 
     private sealed record Line(
-        string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ITEMDESC, string? OrderReason, long AvailableStock, long OnOrder, double SafetyStock,
+        string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ITEMDESC, string Plan, long OrderQty, DateOnly ArrivalDate, long AvailableStock, long OnOrder, double SafetyStock,
         double Forecast_within_LT, long LeadDays, DateOnly? NeedDate, string Source, long? DecisionId, long? DecidedQty, string? Note, string? DecidedBy, bool Stale);
 
     private readonly OverridesFile _file = new(path);
@@ -87,8 +91,29 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         command.ExecuteNonQuery();
     }
 
-    /// <summary>Whether an order for this reason only fills the stock: no customer's order waits for it.</summary>
-    public static bool Replenishes(string? reason) => reason?.Contains("On-Demand", StringComparison.Ordinal) != true;
+    /// <summary>
+    /// The pieces each line brings that customers wait for: what is owed beyond the stock (available below 0), and beyond
+    /// what is on order too but for a bridge, which is flown to be there before it. What is owed of an item counts once,
+    /// for the lines there first, as planned.
+    /// </summary>
+    public static Dictionary<PlanLineKey, long> Waited(IEnumerable<PlannedOrder> lines)
+    {
+        Dictionary<PlanLineKey, long> waited = [];
+        foreach (var item in lines.GroupBy(l => (l.Line.ITEMNUM, l.Line.Warehouse)))
+        {
+            long brought = 0;
+            foreach (PlannedOrder l in item.OrderBy(l => l.Plan != SmartMrp.Bridge).ThenBy(l => l.ArrivalDate).ThenBy(l => l.Line.VendorCode, StringComparer.Ordinal).ThenBy(l => l.Line.TransportMode, StringComparer.Ordinal))
+            {
+                long owed = Math.Max(-(l.AvailableStock + (l.Plan == SmartMrp.Bridge ? 0 : l.OnOrder)), 0);
+                waited[l.Line] = Math.Max(owed - brought, 0);
+                brought += l.OrderQty;
+            }
+        }
+        return waited;
+    }
+
+    /// <summary>What <paramref name="quantity"/> pieces are worth but for those <paramref name="waited"/> for, at <paramref name="cost"/> yen each.</summary>
+    public static long Replenishment(long quantity, long waited, double cost) => (long)Math.Round(Math.Max(quantity - waited, 0) * cost);
 
     /// <summary>The day's large orders as decided on its plan as it is now; null where the day is not published.</summary>
     public List<LargeOrder>? Of(DateOnly day)
@@ -100,8 +125,10 @@ public sealed class OrderApprovals(Worklist worklist, string path)
     /// <param name="rows">The lines for the buyers (<see cref="Worklist.ForBuyers"/>).</param>
     internal List<LargeOrder> Of(DataFrame rows, IReadOnlyList<SentLine> sent, DateOnly day)
     {
-        List<Line> decided = [.. rows.AsQueryable<Line>().Where(l => l.DecidedQty > 0 && !l.Stale && l.Source != Worklist.Flight).ToList().Where(l => Replenishes(l.OrderReason))];
+        List<Line> lines = rows.AsQueryable<Line>().Where(l => l.Source != Worklist.Flight).ToList(), decided = [.. lines.Where(l => l.DecidedQty > 0 && !l.Stale)];
         if (decided.Count == 0) return [];
+        PlanLineKey Key(Line l) => new(day, l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode);
+        Dictionary<PlanLineKey, long> waited = Waited(lines.Select(l => new PlannedOrder(Key(l), l.Plan, l.OrderQty, l.ArrivalDate, l.AvailableStock, l.OnOrder)));
         long above = Above;
         Dictionary<string, double> costs = worklist.Costs([.. decided.Select(l => l.ITEMNUM).Distinct()]);
         Dictionary<(string, string, string, string), long> told = sent.ToDictionary(s => (s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode), s => s.Quantity);
@@ -110,15 +137,16 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         [
             .. from l in decided
                let quantity = l.DecidedQty!.Value
-               let amount = (long)Math.Round(quantity * costs.GetValueOrDefault(l.ITEMNUM))
+               let key = Key(l)
+               let customers = Math.Min(waited[key], quantity)
+               let amount = Replenishment(quantity, customers, costs.GetValueOrDefault(l.ITEMNUM))
                where amount > above && quantity > told.GetValueOrDefault((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))
-               let key = new PlanLineKey(day, l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode)
                let answer = answers.GetValueOrDefault(Subject(key))
                // Approved up to its quantity and amount; asked or declined of that quantity alone.
                let stands = answer != null && (answer.State == Approval.Approved ? quantity <= answer.Quantity && amount <= answer.Amount : quantity == answer.Quantity)
                orderby amount descending, l.ITEMNUM
                select new LargeOrder(
-                   key, l.ITEMDESC, l.OrderReason, quantity, amount, l.AvailableStock, l.OnOrder, l.SafetyStock, l.Forecast_within_LT, l.LeadDays, l.NeedDate, l.DecisionId!.Value,
+                   key, l.ITEMDESC, quantity, customers, amount, l.AvailableStock, l.OnOrder, l.SafetyStock, l.Forecast_within_LT, l.LeadDays, l.NeedDate, l.DecisionId!.Value,
                    l.DecidedBy!, l.Note, stands ? answer!.State : Approval.Open, answer, answer != null && !stands),
         ];
     }

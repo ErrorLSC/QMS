@@ -37,8 +37,7 @@ public sealed class OrdersPageTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
     private static ProposedOrder Order(string item, string vendor, string mode, long quantity, long early = 0, string? replacedBy = null, string source = ProposedOrders.Mrp) => new(
