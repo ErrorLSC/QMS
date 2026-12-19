@@ -27,10 +27,16 @@ internal static class MeasureCommands
             HelpName = "what",
         };
         compare.AcceptOnlyFromAmong("methods", "ml", "safety", "trended");
+        Option<string> lead = new("--lead")
+        {
+            Description = "route: each item over the lead time of the route it is planned by at the cut (from the deliveries up to it); iwi: IWI's, as it was then",
+            DefaultValueFactory = _ => "route",
+        };
+        lead.AcceptOnlyFromAmong("route", "iwi");
         Option<FileInfo?> config = Cli.Config();
         Command command = new("backtest", "Runs the chain at each cut on the data up to it, and sets forecast and safety stock against the demand that came.")
         {
-            first, last, compare, config,
+            first, last, compare, lead, config,
         };
         command.SetAction(parsed =>
         {
@@ -38,8 +44,10 @@ internal static class MeasureCommands
             DateOnly firstCut = parsed.GetValue(first), dataEnd = parsed.GetValue(last);
             DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(i => firstCut.AddDays(28 * i)).TakeWhile(c => c < dataEnd)];
             string? what = parsed.GetValue(compare);
-            Cli.Title($"qms backtest{(what == null ? "" : " --compare " + what)}", $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}");
-            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file));
+            bool iwi = parsed.GetValue(lead) == "iwi";
+            Cli.Title($"qms backtest{(what == null ? "" : " --compare " + what)}",
+                $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}, lead times {(iwi ? "IWI's" : "the routes'")}");
+            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file, iwi));
             switch (what)
             {
                 case "methods": Methods(inputs.Data, cuts, dataEnd); break;

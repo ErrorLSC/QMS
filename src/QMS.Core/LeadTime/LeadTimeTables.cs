@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Changes;
+using QMS.Core.Route;
 using QMS.Core.Storage;
 
 namespace QMS.Core.LeadTime;
@@ -80,6 +81,21 @@ public static class LeadTimeTables
                 store.Replace(Smart, smart, new(Keys[Smart], Excluded: Updated)));
         });
         return run!;
+    }
+
+    /// <summary>
+    /// The routes' master data as the lead-time step finds them as of <paramref name="asOf"/>, from the deliveries and
+    /// invoices up to that day (not the tables stored): what a backtest plans by at a cut. Today's vendors, items and
+    /// switched-off routes.
+    /// </summary>
+    public static RouteMasters MastersAt(Sources source, DateOnly asOf)
+    {
+        IQueryable<Delivery> delivered = source.Deliveries();
+        IQueryable<TransportStats> stats = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf);
+        IQueryable<TransportStats> transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf);
+        return new RouteMasters(
+            TransportPreferences.Of(delivered, stats, asOf), source.Weights(), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, asOf),
+            source.WarehouseItems(), source.Inactive(), source.TransportOverrides());
     }
 
     /// <summary>

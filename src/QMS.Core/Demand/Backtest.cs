@@ -7,12 +7,13 @@ namespace QMS.Core.Demand;
 public sealed record LeadTimeChange(string ITEMNUM, string Warehouse, DateTime CHANGE_DATE, long? WLEAD);
 
 /// <summary>
-/// What the backtest reads: the orders and the master data, today's; with <paramref name="LeadTimeChanges"/>, the lead
-/// times as they were at each cut (<see cref="WarehouseItemsAt"/>).
+/// What the backtest reads: the orders and the master data, today's; with <paramref name="LeadsAt"/>, the lead time each
+/// item is planned by at a cut (its route's, from the deliveries up to it: <see cref="WarehouseItemsAt"/>); without it,
+/// IWI's, as they were at each cut where <paramref name="LeadTimeChanges"/> are given.
 /// </summary>
 public sealed record BacktestData(
     IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<ItemMaster> Items, IQueryable<ItemCost> Costs,
-    IQueryable<WarehouseItem> WarehouseItems, IQueryable<LeadTimeChange>? LeadTimeChanges = null)
+    IQueryable<WarehouseItem> WarehouseItems, IQueryable<LeadTimeChange>? LeadTimeChanges = null, Func<DateOnly, IQueryable<ItemLead>>? LeadsAt = null)
 {
     /// <summary>
     /// IWI's items as they were at the end of <paramref name="cut"/>: an item's lead time is what its first change after
@@ -21,6 +22,11 @@ public sealed record BacktestData(
     /// </summary>
     public IQueryable<WarehouseItem> WarehouseItemsAt(DateOnly cut)
     {
+        if (LeadsAt != null)
+            return
+                from w in WarehouseItems
+                join l in LeadsAt(cut) on new { w.ITEMNUM, w.Warehouse } equals new { l.ITEMNUM, l.Warehouse }
+                select new WarehouseItem(w.ITEMNUM, w.Warehouse, l.LeadDays, w.WSAFE);
         if (LeadTimeChanges == null) return WarehouseItems;
         DateTime after = cut.AddDays(1).ToDateTime(TimeOnly.MinValue);
         return WarehouseItems.JoinAsOf(

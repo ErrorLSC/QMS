@@ -11,11 +11,28 @@ internal sealed class Inputs : IDisposable
 {
     private readonly Sources _sources;
 
+    private readonly Dictionary<DateOnly, Polars.CSharp.DataFrame> _leads = [];
+
     /// <summary>The tables of the lake <paramref name="config"/> names.</summary>
-    public Inputs(QmsConfig config)
+    /// <param name="iwiLeads">Plan by IWI's lead times as they were at each cut (as before routes had lead times), not the routes'.</param>
+    public Inputs(QmsConfig config, bool iwiLeads = false)
     {
         _sources = new Sources(Stores.Reading(config));
-        Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges());
+        QMS.Core.Fcl.CargoRules cargo = config.CargoRules;
+        IQueryable<ItemPlace> places = _sources.WarehouseItems().Select(w => new ItemPlace(w.ITEMNUM, w.Warehouse));
+        // Each cut's routes from the deliveries up to it, the goods that never fly kept off the air.
+        // Each cut's computed once and kept: the backtest asks for a cut's again for every mix.
+        Func<DateOnly, IQueryable<ItemLead>>? leads = iwiLeads ? null : cut =>
+        {
+            if (!_leads.TryGetValue(cut, out Polars.CSharp.DataFrame? kept))
+            {
+                RouteMasters masters = LeadTimeTables.MastersAt(_sources, cut);
+                if (cargo != QMS.Core.Fcl.CargoRules.None) masters = masters with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(_sources.Goods(), cargo) };
+                _leads[cut] = kept = SmartMrp.PlannedLeads(places, masters).ToDataFrame();
+            }
+            return kept.AsQueryable<ItemLead>();
+        };
+        Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges(), leads);
     }
 
     /// <summary>The orders and the master data.</summary>
@@ -35,6 +52,7 @@ internal sealed class Inputs : IDisposable
 
     public void Dispose()
     {
+        foreach (Polars.CSharp.DataFrame kept in _leads.Values) kept.Dispose();
         _sources.Dispose();
     }
 }
