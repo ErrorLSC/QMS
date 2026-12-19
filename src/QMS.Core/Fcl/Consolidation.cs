@@ -286,7 +286,7 @@ public static class ConsolidationTable
             Dictionary<ItemSupply, double> ready = RouteLeadTimes.Prepare(
                     items.Select(i => new ItemSupply(i.ITEMNUM, i.VendorCode, i.Warehouse))
                         .Concat(waiting.Select(l => new ItemSupply(l.ITEMNUM, l.VendorCode, l.Warehouse))).Distinct().AsPolarsQueryable(),
-                    masters.Prepare)
+                    masters.Prepare, masters.PrepareOverrides)
                 .ToList().ToDictionary(p => new ItemSupply(p.ITEMNUM, p.VendorCode, p.Warehouse), p => Math.Ceiling(p.Days ?? 0));
             List<OpenCargo> open = Open(waiting, ready, source, masters, s.Cargo ?? CargoRules.None);
 

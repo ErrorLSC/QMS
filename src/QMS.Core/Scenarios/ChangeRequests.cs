@@ -30,7 +30,7 @@ public sealed record ChangeRequestRow(
 /// </summary>
 /// <remarks>
 /// The cells become requests that have no measured tier: MOQ, lot size, safety stock set by hand, weight, whether a
-/// vendor's mode is active. Values that compete with the statistics (a mode's transport days,
+/// vendor's mode is active. Values that compete with the statistics (a mode's transport days, a vendor's prepare days,
 /// <see cref="Overlays.Overriding"/>) become production overrides with a validity instead, not requests.
 /// </remarks>
 public sealed class ChangeRequests(string path)

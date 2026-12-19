@@ -6,8 +6,13 @@ using static Polars.CSharp.Polars;
 
 namespace QMS.Core.Scenarios;
 
-/// <summary>A master-data table a scenario may change: the columns that identify a row, and those it may set.</summary>
-public sealed record OverlayTable(string Name, IReadOnlyList<string> Key, IReadOnlyList<string> Columns);
+/// <summary>
+/// A master-data table a scenario may change: the columns that identify a row, and those it may set. Where the master data
+/// have no such column (<paramref name="Rows"/> names the table its rows are then found in), its values are whole numbers that
+/// come before what is measured only, and say why. A column of
+/// <paramref name="Optional"/> narrows a cell where given: an item there is one of the item master's.
+/// </summary>
+public sealed record OverlayTable(string Name, IReadOnlyList<string> Key, IReadOnlyList<string> Columns, string? Rows = null, IReadOnlyList<string>? Optional = null);
 
 /// <summary>
 /// A cell of master data as a scenario sets it: the table, the row by its key (the key columns the table lacks are null),
@@ -43,12 +48,16 @@ public sealed class OverlayException(IReadOnlyList<string> problems)
 /// </summary>
 /// <remarks>
 /// Only planning's master data: an item's lead time, safety stock set by hand, MOQ and lot size in a warehouse (IWI), its
-/// weight (IIM), a vendor's lead time and whether it is active by a mode (VENDOR_MASTER). Never the cost (IIM.ISCST):
+/// weight (IIM), a vendor's lead time and whether it is active by a mode (VENDOR_MASTER), and the days a vendor takes to have
+/// an order ready (<see cref="VendorPrepare"/>, which the ERP does not keep). Never the cost (IIM.ISCST):
 /// that is finance's, not a planning what-if.
 /// </remarks>
 public static class Overlays
 {
     public const string ItemWarehouse = "IWI", ItemMaster = "IIM", VendorMaster = "VENDOR_MASTER";
+
+    /// <summary>No table of the ERP's: a vendor's prepare days, for all its items or for one, by every mode, as a planner knows them where the measured lag behind.</summary>
+    public const string VendorPrepare = "VENDOR_PREPARE", PrepareDays = "PrepareDays";
 
     public static readonly IReadOnlyList<OverlayTable> Tables =
     [
@@ -56,14 +65,16 @@ public static class Overlays
         new(ItemWarehouse, ["ITEMNUM", "Warehouse"], ["WSAFE", "MOQ", "WLOTS"]),
         new(ItemMaster, ["ITEMNUM"], ["NETWEIGHT_KG"]),
         new(VendorMaster, ["VendorCode", "TransportMode"], ["TransportLeadTimeDays", "IS_ACTIVE"]),
+        new(VendorPrepare, ["VendorCode"], [PrepareDays], Rows: VendorMaster, Optional: ["ITEMNUM"]),
     ];
 
     /// <summary>
     /// The cells that come before what the chain measures, not only before what the master data say: a vendor's transport
-    /// days by a mode win over the days its shipments took (<see cref="Storage.ITableStore.Overrides"/>). The other cells
+    /// days by a mode win over the days its shipments took (<see cref="Storage.ITableStore.Overrides"/>), and so do its prepare
+    /// days. The other cells
     /// have no measured tier and are laid over the master data.
     /// </summary>
-    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays")];
+    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays"), (VendorPrepare, PrepareDays)];
 
     /// <summary>Whether the overlay is one of <see cref="Overriding"/>.</summary>
     public static bool Overrides(ScenarioOverlay o) => Overriding.Contains((o.Table, o.Column));
@@ -79,7 +90,7 @@ public static class Overlays
     /// <summary>
     /// What is wrong with each overlay, read against the master data of <paramref name="warehouse"/>: the table and the
     /// column are ones a scenario may set, the key is whole and names a row there, the value reads as the column's type and
-    /// is not negative (IS_ACTIVE: Y or N), and no cell is set twice. Empty where all are right.
+    /// is not negative (IS_ACTIVE: Y or N), prepare days say why, and no cell is set twice. Empty where all are right.
     /// </summary>
     public static List<string> Check(IReadOnlyList<ScenarioOverlay> overlays, ITableStore warehouse)
     {
@@ -100,11 +111,12 @@ public static class Overlays
                 problems.Add($"{o.Cell}: of {table.Name}, a scenario sets only {string.Join(", ", table.Columns)}.");
                 continue;
             }
-            string[] missing = [.. table.Key.Where(k => string.IsNullOrWhiteSpace(o.KeyValue(k)))];
-            string[] extra = [.. KeyColumns.Except(table.Key).Where(k => o.KeyValue(k) != null)];
+            string[] optional = [.. table.Optional ?? []];
+            string[] missing = [.. table.Key.Concat(optional.Where(k => o.KeyValue(k) != null)).Where(k => string.IsNullOrWhiteSpace(o.KeyValue(k)))];
+            string[] extra = [.. KeyColumns.Except(table.Key).Except(optional).Where(k => o.KeyValue(k) != null)];
             if (missing.Length > 0 || extra.Length > 0)
             {
-                problems.Add($"{o.Cell}: a row of {table.Name} is named by {string.Join(", ", table.Key)}" +
+                problems.Add($"{o.Cell}: a row of {table.Name} is named by {string.Join(", ", table.Key)}" + (optional.Length > 0 ? $" ({string.Join(", ", optional)} too, if of that only)" : "") +
                     (missing.Length > 0 ? $"; {string.Join(", ", missing)} missing" : "") + (extra.Length > 0 ? $"; {string.Join(", ", extra)} not one of them" : "") + ".");
                 continue;
             }
@@ -114,17 +126,30 @@ public static class Overlays
         foreach (var group in keyed.GroupBy(o => o.Table))
         {
             OverlayTable table = Of(group.Key)!;
-            using DataFrame master = warehouse.Read(table.Name, [.. table.Key, .. group.Select(o => o.Column).Distinct()]);
+            using DataFrame master = warehouse.Read(table.Rows ?? table.Name, [.. table.Key, .. table.Rows == null ? group.Select(o => o.Column).Distinct() : []]);
             using PolarsSchema schema = master.Schema;
-            using DataFrame cells = Cells(group, table, null);
-            using DataFrame keys = master.Select([.. table.Key.Select(k => (IntoExprColumn)Col(k))]);
-            using DataFrame unknown = cells.Join(keys, [.. table.Key], JoinType.Anti, maintainOrder: JoinMaintainOrder.Left);
-            HashSet<long> absent = [.. Enumerable.Range(0, (int)unknown.Height).Select(i => unknown.GetValue<long>(i, Row))];
-            foreach (var (o, i) in group.Select((o, i) => (o, (long)i)))
-                if (absent.Contains(i)) problems.Add($"{o.Cell}: {table.Name} has no such row.");
-                else if (Problem(o, schema[o.Column]) is string wrong) problems.Add($"{o.Cell}: {wrong}");
+            HashSet<ScenarioOverlay> absent = Absent([.. group], table, master), itemless = [];
+            if (table.Optional?.Contains("ITEMNUM") == true && group.Where(o => o.ITEMNUM != null).ToArray() is { Length: > 0 } narrowed)
+            {
+                using DataFrame items = warehouse.Read(ItemMaster, "ITEMNUM");
+                itemless = Absent(narrowed, Of(ItemMaster)!, items);
+            }
+            foreach (ScenarioOverlay o in group)
+                if (absent.Contains(o)) problems.Add($"{o.Cell}: {table.Rows ?? table.Name} has no such row.");
+                else if (itemless.Contains(o)) problems.Add($"{o.Cell}: {ItemMaster} has no item {o.ITEMNUM}.");
+                else if (Problem(o, table.Rows == null ? schema[o.Column] : DataType.Int64) is string wrong) problems.Add($"{o.Cell}: {wrong}");
+                else if (table.Rows != null && string.IsNullOrWhiteSpace(o.Note)) problems.Add($"{o.Cell}: say why (a note): the plan shows it.");
         }
         return problems;
+    }
+
+    /// <summary>The overlays whose key (<paramref name="table"/>'s) names no row of <paramref name="master"/>.</summary>
+    private static HashSet<ScenarioOverlay> Absent(IReadOnlyList<ScenarioOverlay> overlays, OverlayTable table, DataFrame master)
+    {
+        using DataFrame cells = Cells(overlays, table, null);
+        using DataFrame keys = master.Select([.. table.Key.Select(k => (IntoExprColumn)Col(k))]);
+        using DataFrame unknown = cells.Join(keys, [.. table.Key], JoinType.Anti, maintainOrder: JoinMaintainOrder.Left);
+        return [.. Enumerable.Range(0, (int)unknown.Height).Select(i => overlays[(int)unknown.GetValue<long>(i, Row)])];
     }
 
     private const string Row = nameof(CellRow.OverlayRow), Value = nameof(CellRow.OverlayValue);

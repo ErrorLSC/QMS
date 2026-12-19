@@ -6,7 +6,7 @@ namespace QMS.Core.Scenarios;
 
 /// <summary>
 /// A value that comes before what is measured in production, from a published scenario: <paramref name="Cell"/> (a
-/// mode's transport days), valid for the runs as of <paramref name="From"/> to <paramref name="Until"/>, or ended early.
+/// mode's transport days, a vendor's prepare days), valid for the runs as of <paramref name="From"/> to <paramref name="Until"/>, or ended early.
 /// </summary>
 public sealed record ProductionOverride(
     long Id, long ScenarioId, string Scenario, ScenarioOverlay Cell, DateOnly From, DateOnly Until, string CreatedBy, DateTime CreatedAt,
@@ -28,7 +28,7 @@ public sealed record ProductionPriority(long Id, long ScenarioId, string Scenari
 
 /// <summary>
 /// The production overrides published scenarios leave in the planners' file: the cells that compete with the statistics
-/// (<see cref="Overlays.Overriding"/>: a mode's transport days) come before what is measured for a while, then the
+/// (<see cref="Overlays.Overriding"/>: a mode's transport days, a vendor's prepare days) come before what is measured for a while, then the
 /// statistics take over again. They are planning decisions, not master data: a validity always (30 days by default, of
 /// the runs' as-of days), never a second static master. A planner may end one early, saying why.
 /// </summary>
@@ -120,6 +120,76 @@ public sealed class ProductionOverrides(string path)
             BEGIN SELECT RAISE(ABORT, 'an override is a record: it is never deleted'); END;
         """;
 
+    /// <summary>
+    /// A vendor's prepare days, for all its items or one, among the cells of scenarios and the production overrides, the file's twenty-second migration:
+    /// SQLite changes no CHECK in place, so both tables are made again with their rows, indexes and triggers. Prepare days
+    /// always say why. Never edit it: add the next.
+    /// </summary>
+    public const string PrepareSchema = """
+        CREATE TABLE scenario_overlay_22 (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario (id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            CHECK (
+                (table_name = 'IWI' AND ITEMNUM IS NOT NULL AND Warehouse IS NOT NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name IN ('WSAFE', 'MOQ', 'WLOTS', 'WLEAD'))
+                OR (table_name = 'IIM' AND ITEMNUM IS NOT NULL AND Warehouse IS NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name = 'NETWEIGHT_KG')
+                OR (table_name = 'VENDOR_MASTER' AND ITEMNUM IS NULL AND Warehouse IS NULL AND VendorCode IS NOT NULL AND TransportMode IS NOT NULL
+                    AND column_name IN ('TransportLeadTimeDays', 'IS_ACTIVE'))
+                OR (table_name = 'VENDOR_PREPARE' AND (ITEMNUM IS NULL OR trim(ITEMNUM) <> '') AND Warehouse IS NULL AND VendorCode IS NOT NULL AND TransportMode IS NULL
+                    AND column_name = 'PrepareDays' AND note IS NOT NULL AND trim(note) <> ''))
+        ) STRICT;
+        INSERT INTO scenario_overlay_22 SELECT id, scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at FROM scenario_overlay;
+        DROP TABLE scenario_overlay;
+        ALTER TABLE scenario_overlay_22 RENAME TO scenario_overlay;
+        CREATE UNIQUE INDEX scenario_overlay_cell ON scenario_overlay (
+            scenario_id, table_name, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''), column_name);
+        CREATE TRIGGER scenario_overlay_frozen_insert BEFORE INSERT ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = NEW.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_update BEFORE UPDATE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_delete BEFORE DELETE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TABLE production_override_22 (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario_publish (scenario_id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            valid_from TEXT NOT NULL CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            valid_until TEXT NOT NULL CHECK (valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND valid_until >= valid_from),
+            created_by TEXT NOT NULL CHECK (created_by <> ''),
+            created_at TEXT NOT NULL,
+            ended_on TEXT CHECK (ended_on IS NULL OR ended_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            ended_by TEXT,
+            end_note TEXT,
+            CHECK ((ended_on IS NULL) = (ended_by IS NULL) AND (ended_on IS NULL) = (end_note IS NULL)),
+            CHECK (Warehouse IS NULL AND VendorCode IS NOT NULL AND (
+                (table_name = 'VENDOR_MASTER' AND column_name = 'TransportLeadTimeDays' AND ITEMNUM IS NULL AND TransportMode IS NOT NULL)
+                OR (table_name = 'VENDOR_PREPARE' AND (ITEMNUM IS NULL OR trim(ITEMNUM) <> '') AND column_name = 'PrepareDays' AND TransportMode IS NULL AND note IS NOT NULL AND trim(note) <> '')))
+        ) STRICT;
+        INSERT INTO production_override_22 SELECT id, scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until,
+            created_by, created_at, ended_on, ended_by, end_note FROM production_override;
+        DROP TABLE production_override;
+        ALTER TABLE production_override_22 RENAME TO production_override;
+        CREATE TRIGGER production_override_ended_once BEFORE UPDATE ON production_override WHEN OLD.ended_on IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'an override ended is kept as it was'); END;
+        CREATE TRIGGER production_override_kept BEFORE DELETE ON production_override
+            BEGIN SELECT RAISE(ABORT, 'an override is a record: it is never deleted'); END;
+        """;
+
     private static string Day(DateOnly day) => day.ToString(DateFormat, CultureInfo.InvariantCulture);
 
     private static DateOnly Day(string text) => DateOnly.ParseExact(text, DateFormat, CultureInfo.InvariantCulture);
@@ -140,11 +210,12 @@ public sealed class ProductionOverrides(string path)
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO production_override (scenario_id, table_name, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at)
-                VALUES ($scenario, $table, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at)
+                INSERT INTO production_override (scenario_id, table_name, ITEMNUM, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at)
+                VALUES ($scenario, $table, $item, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at)
                 """;
             insert.Parameters.AddWithValue("$scenario", scenario);
             insert.Parameters.AddWithValue("$table", cell.Table);
+            insert.Parameters.AddWithValue("$item", (object?)cell.ITEMNUM ?? DBNull.Value);
             insert.Parameters.AddWithValue("$vendor", (object?)cell.VendorCode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$mode", (object?)cell.TransportMode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$column", cell.Column);
@@ -167,7 +238,7 @@ public sealed class ProductionOverrides(string path)
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT o.id, o.scenario_id, s.name, o.table_name, o.VendorCode, o.TransportMode, o.column_name, o.value, o.note, o.valid_from, o.valid_until,
-                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note
+                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM
             FROM production_override o JOIN scenario s ON s.id = o.scenario_id ORDER BY o.id DESC
             """;
         using SqliteDataReader r = command.ExecuteReader();
@@ -175,7 +246,7 @@ public sealed class ProductionOverrides(string path)
         string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
         while (r.Read())
             found.Add(new(
-                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), null, null, Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8)),
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), Text(16), null, Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8)),
                 Day(r.GetString(9)), Day(r.GetString(10)), r.GetString(11),
                 DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(12), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc),
                 Text(13) is string ended ? Day(ended) : null, Text(14), Text(15)));

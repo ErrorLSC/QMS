@@ -6,7 +6,7 @@ namespace QMS.Cli.Commands;
 
 /// <summary>
 /// `qms override`: the production overrides published scenarios left ([overrides] file): values that come before what is
-/// measured for a while (a mode's transport days), each with its validity; listed, or ended early.
+/// measured for a while (a mode's transport days, a vendor's prepare days), each with its validity; listed, or ended early.
 /// </summary>
 internal static class OverrideCommands
 {
@@ -29,7 +29,7 @@ internal static class OverrideCommands
             List<ProductionPriority> ranked = [.. kept.Priorities().Where(p => day is not DateOnly d || p.ValidOn(d))];
             if (shown.Count == 0 && ranked.Count == 0)
             {
-                Cli.Note("No production overrides: a published scenario leaves them for its transport days and route priorities (qms scenario publish).");
+                Cli.Note("No production overrides: a published scenario leaves them for its transport days, prepare days and route priorities (qms scenario publish).");
                 return 0;
             }
             if (ranked.Count > 0)
@@ -58,7 +58,7 @@ internal static class OverrideCommands
         Argument<long> id = new("id") { Description = "the override (qms override list)" };
         Argument<DateOnly> on = Cli.Date("on", "the first as-of day that no longer takes it");
         Option<string> note = new("--note") { Description = "why it ends early", Required = true };
-        Option<bool> priority = new("--priority") { Description = "the id is a route priority's, not a transport override's" };
+        Option<bool> priority = new("--priority") { Description = "the id is a route priority's, not a transport or prepare override's" };
         Option<FileInfo?> config = Cli.Config();
         Command command = new("end", "Ends a production override early, saying why: runs as of that day and after take the measured days (or the priorities as before) again.")
         {

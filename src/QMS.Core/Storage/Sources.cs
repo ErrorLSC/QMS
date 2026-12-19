@@ -158,6 +158,13 @@ public sealed class Sources(ITableStore store) : IDisposable
                 o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override"))]))
         .AsQueryable<TransportOverride>();
 
+    /// <summary>The prepare days of vendors, or of one of their items, that come before the measured ones, as <see cref="TransportOverrides"/>.</summary>
+    public IQueryable<PrepareOverride> PrepareOverrides() =>
+        Keep(DataFrame.From<PrepareOverride>([.. store.Overrides
+            .Where(o => o.Table == QMS.Core.Scenarios.Overlays.VendorPrepare)
+            .Select(o => new PrepareOverride(o.VendorCode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override", o.ITEMNUM))]))
+        .AsQueryable<PrepareOverride>();
+
     /// <summary>The route priorities of the store (<see cref="ITableStore.Priorities"/>).</summary>
     public IQueryable<RoutePriority> Priorities() => Keep(DataFrame.From<RoutePriority>([.. store.Priorities])).AsQueryable<RoutePriority>();
 
@@ -224,7 +231,7 @@ public sealed class Sources(ITableStore store) : IDisposable
         new(
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
             Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities(),
-            Network: Network.Count == 0 ? null : Network.AsPolarsQueryable());
+            Network: Network.Count == 0 ? null : Network.AsPolarsQueryable(), PrepareOverrides: PrepareOverrides());
 
     /// <summary>
     /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in

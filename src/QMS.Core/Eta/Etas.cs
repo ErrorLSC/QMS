@@ -20,11 +20,12 @@ public sealed record EtaRow(
     string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex,
     string? IsFinalBatch, string ETA_Overdue, string? LeadTimeSource = null);
 
-/// <summary>What the ETAs are computed from; <paramref name="Overrides"/>, the transport days that come before the measured (none where null).</summary>
+/// <summary>What the ETAs are computed from; <paramref name="Overrides"/> and <paramref name="PrepareOverrides"/>, the transport and the prepare days that come before the measured (none where null).</summary>
 public sealed record EtaData(
     IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
     IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries,
-    IQueryable<TransportOverride>? Overrides = null, IQueryable<PrepareStats>? Prepare = null);
+    IQueryable<TransportOverride>? Overrides = null, IQueryable<PrepareStats>? Prepare = null,
+    IQueryable<PrepareOverride>? PrepareOverrides = null);
 
 public static partial class Etas
 {
@@ -45,9 +46,10 @@ public static partial class Etas
     [GeneratedRegex(ConfirmedComment)]
     private static partial Regex Confirmation();
 
+    /// <summary>An ETA before it says where its days came from; <paramref name="Prepares"/>: whether they count the prepare days.</summary>
     private sealed record Draft(
         string ITEMNUM, string Warehouse, string PONUM, string POLINE, string VendorCode, string TransportMode, double InTransitQty, DateOnly ETA_Date,
-        string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex, string? IsFinalBatch);
+        string ETA_Flag, string? Fallback_TransportUsed, string? Fallback_TotalLeadUsed, string? Comment, long BatchIndex, string? IsFinalBatch, bool Prepares);
 
     private sealed record Step(int Index);
 
@@ -101,7 +103,7 @@ public static partial class Etas
         // The item tables count couriers as air (see TransportModes.AsFlown); Python looked couriers up as such, and found none.
         IQueryable<ModeDays> usual = Usual.AsPolarsQueryable();
         // Each lane's transport days by the three tiers (RouteLeadTimes.Transport): the lines' own modes, and the sea's for a fast line shipped long ago.
-        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(data.Lines.Select(l => new ItemSupply(l.ITEMNUM, l.VendorCode, l.Warehouse)).Distinct(), data.Prepare ?? Array.Empty<PrepareStats>().AsPolarsQueryable());
+        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(data.Lines.Select(l => new ItemSupply(l.ITEMNUM, l.VendorCode, l.Warehouse)).Distinct(), data.Prepare ?? Array.Empty<PrepareStats>().AsPolarsQueryable(), data.PrepareOverrides);
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
             data.Lines.Select(l => new VendorLane(l.VendorCode, l.TransportMode, l.Warehouse))
                 .Union(data.Lines.Select(l => new VendorLane(l.VendorCode, TransportModes.Vessel, l.Warehouse))),
@@ -167,7 +169,7 @@ public static partial class Etas
             from p in prepared
             where p.Case == 1 && p.InvoiceDate != null
             select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.InvoiceDate!.Value,
-                Confirmed, null, null, p.Comment ?? "", 0, null);
+                Confirmed, null, null, p.Comment ?? "", 0, null, false);
 
         var atSea =
             from p in prepared
@@ -188,13 +190,13 @@ public static partial class Etas
             let taken = t == null ? null : t.Days
             let days = taken ?? (u != null ? u.Days : UnknownDays)
             select new Draft(a.ITEMNUM, a.Warehouse, a.PONUM, a.POLINE, a.VendorCode, a.Mode, a.InTransitQty, a.Invoiced.AddDays((int)Math.Ceiling(days)),
-                Shipped, t == null || t.Source == RouteLeadTimes.FromMaster || t.Source == RouteLeadTimes.None ? "Y" : "N", null, null, 0, null);
+                Shipped, t == null || t.Source == RouteLeadTimes.FromMaster || t.Source == RouteLeadTimes.None ? "Y" : "N", null, null, 0, null, false);
 
         IQueryable<Draft> single =
             from p in prepared
             where p.Case == 5 && p.Lead != null
             select new Draft(p.ITEMNUM, p.Warehouse, p.PONUM, p.POLINE, p.VendorCode, p.TransportMode, p.RemainingQty, p.POEntryDate.AddDays((int)Math.Ceiling(p.Lead!.Value)),
-                p.NoPrepare ? TransportOnly : p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null);
+                p.NoPrepare ? TransportOnly : p.FallbackTotal == "Y" ? StaticLead : Single, null, p.FallbackTotal, p.Comment, 0, null, true);
 
         // The last invoice of each line (its number before a dash), delivered or vendor's date.
         var invoiced =
@@ -266,7 +268,7 @@ public static partial class Etas
             select new Draft(t.ITEMNUM, t.Warehouse, t.PONUM, t.POLINE + "-" + i.Index, t.VendorCode, t.TransportMode,
                 last ? t.Total - t.Each * (t.Batches - 1) : t.Each,
                 t.From.AddDays(t.Interval * (t.HasShipped ? i.Index : i.Index - 1) + t.TransportDays),
-                t.Flag, null, null, null, i.Index, last ? "Y" : "N");
+                t.Flag, null, null, null, i.Index, last ? "Y" : "N", !t.HasShipped);
 
         // Whole pieces: no more batches than pieces; the last takes the tail's share (one at least, and room for one in
         // each other), the others share the rest, the last of them what is left over.
@@ -302,20 +304,22 @@ public static partial class Etas
             select new Draft(b.ITEMNUM, b.Warehouse, b.PONUM, b.Count > 1 ? b.POLINE + "-" + i.Index : b.POLINE, b.VendorCode, b.TransportMode,
                 last && b.Split ? b.TailQty : i.Index == b.Fronts ? b.Rest : b.Each,
                 b.Start.AddDays((i.Index - 1) * b.Interval + b.TransportDays),
-                Batch, null, null, null, i.Index, last ? "Y" : "N");
+                Batch, null, null, null, i.Index, last ? "Y" : "N", true);
 
         return
             from r in confirmed.Concat(inTransit).Concat(tailBatches).Concat(likelyBatches).Concat(single)
             join t in lanes on new { r.VendorCode, r.TransportMode, r.Warehouse } equals new { t.VendorCode, t.TransportMode, t.Warehouse } into used
             from t in used.DefaultIfEmpty()
+            join k in prepares on new { r.ITEMNUM, r.VendorCode, r.Warehouse } equals new { k.ITEMNUM, k.VendorCode, k.Warehouse }
+            let manual = k.Why != null && r.Prepares ? "prepare " + k.Source + ", " : ""
             let overdue = r.ETA_Date < monday
             orderby r.PONUM, r.POLINE, r.ITEMNUM, r.Warehouse
             select new EtaRow(
                 r.ITEMNUM, r.Warehouse, r.PONUM, r.POLINE, r.VendorCode, r.TransportMode, r.InTransitQty, r.ETA_Date, r.ETA_Flag,
                 r.Fallback_TransportUsed, r.Fallback_TotalLeadUsed, r.ETA_Flag == Confirmed && overdue ? r.Comment + Overdue : r.Comment,
                 r.BatchIndex, r.IsFinalBatch, overdue ? "True" : "False",
-                // Where the days came from: the vendor's date, IWI's lead time, else the lane's transport (and the smart lead time's prepare).
+                // Where the days came from: the vendor's date, else the prepare days where overridden, and the lane's transport.
                 r.ETA_Flag == Confirmed ? "vendor's date" : r.ETA_Flag == TransportOnly ? "no prepare time known: transport only"
-                    : t == null ? "transport mode's usual days" : "transport " + t.Source + (t.Why == null ? "" : " (" + t.Why + ")"));
+                    : t == null ? manual + "transport mode's usual days" : manual + "transport " + t.Source + (t.Why == null ? "" : " (" + t.Why + ")"));
     }
 }

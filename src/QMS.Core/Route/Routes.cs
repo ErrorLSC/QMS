@@ -11,14 +11,15 @@ public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT
 
 /// <summary>
 /// What the routes of an item are found in; <paramref name="Inactive"/>, the routes the master data switched off (none
-/// where null), <paramref name="Overrides"/>, the transport days that come before the measured (none where null), and
+/// where null), <paramref name="Overrides"/> and <paramref name="PrepareOverrides"/>, the transport and the prepare days that come before the measured (none where null), and
 /// <paramref name="Network"/>, the lanes between the warehouses (none where null): an item comes to a warehouse by its lane, and no other way, where the warehouse at its other end keeps the item; and
 /// <paramref name="NeverFly"/>, the goods no route by air or courier is allowed for (none where null).
 /// </summary>
 public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
     IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null,
-    IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null, IQueryable<Network.SupplyLane>? Network = null);
+    IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null, IQueryable<Network.SupplyLane>? Network = null,
+    IQueryable<PrepareOverride>? PrepareOverrides = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -128,7 +129,7 @@ public static class Routes
         IQueryable<RouteRank> ranks = RoutePriorities.Resolve(
             routes.Select(r => new VendorRoute(r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode)).Distinct(),
             data.Priorities ?? Array.Empty<RoutePriority>().AsPolarsQueryable());
-        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(routes.Select(r => new ItemSupply(r.ITEMNUM, r.VendorCode, r.Warehouse)).Distinct(), data.Prepare);
+        IQueryable<ItemPrepare> prepares = RouteLeadTimes.Prepare(routes.Select(r => new ItemSupply(r.ITEMNUM, r.VendorCode, r.Warehouse)).Distinct(), data.Prepare, data.PrepareOverrides);
 
         return
             from r in routes

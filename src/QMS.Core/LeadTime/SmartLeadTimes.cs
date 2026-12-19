@@ -30,11 +30,12 @@ public static class SmartLeadTimes
     /// </remarks>
     public static IQueryable<SmartLeadTime> Of(
         IQueryable<TransportPreference> preferences, IQueryable<PrepareStats> prepare, IQueryable<TransportStats> transport,
-        IQueryable<VendorLeadTime> vendors, DateOnly asOf, IQueryable<TransportOverride>? overrides = null)
+        IQueryable<VendorLeadTime> vendors, DateOnly asOf, IQueryable<TransportOverride>? overrides = null,
+        IQueryable<PrepareOverride>? prepareOverrides = null)
     {
         IQueryable<TransportOverride> manual = overrides ?? Array.Empty<TransportOverride>().AsPolarsQueryable();
-        // The prepare time by its tiers (RouteLeadTimes.Prepare): the item's here, elsewhere, else its vendor's here.
-        IQueryable<ItemPrepare> tiers = RouteLeadTimes.Prepare(preferences.Select(f => new ItemSupply(f.ITEMNUM, f.VendorCode, f.Warehouse)).Distinct(), prepare);
+        // The prepare time by its tiers (RouteLeadTimes.Prepare): overridden, the item's here, elsewhere, else its vendor's here.
+        IQueryable<ItemPrepare> tiers = RouteLeadTimes.Prepare(preferences.Select(f => new ItemSupply(f.ITEMNUM, f.VendorCode, f.Warehouse)).Distinct(), prepare, prepareOverrides);
         var joined =
             from f in preferences
             join p in prepare on new { f.ITEMNUM, f.Warehouse, f.VendorCode } equals new { p.ITEMNUM, p.Warehouse, p.VendorCode } into prepared
@@ -46,12 +47,12 @@ public static class SmartLeadTimes
             join o in manual on new { f.VendorCode, f.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
             from o in overridden.DefaultIfEmpty()
             join k in tiers on new { f.ITEMNUM, f.VendorCode, f.Warehouse } equals new { k.ITEMNUM, k.VendorCode, k.Warehouse }
-            // A manual override is kept to: it stands for every measure of the transport.
+            // A manual override is kept to: it stands for every measure of the transport, or of the prepare time.
             let overriding = o == null ? null : (double?)o.TransportLeadTimeDays
             let setDays = v == null ? null : (double?)v.TransportLeadTimeDays
             let q60Prep = k.Days
-            // Without the item's own prepare stats here, its tier's days stand for each of their measures.
-            let pooled = p == null ? k.Days : null
+            // Without the item's own prepare stats here, or with an override before them, its tier's days stand for each of their measures.
+            let stands = p == null || k.Why != null
             let q60Measured = t == null ? null : t.Q60TransportLeadTime
             select new
             {
@@ -60,7 +61,7 @@ public static class SmartLeadTimes
                 f.VendorCode,
                 f.TransportMode,
                 Prep = p,
-                Pooled = pooled,
+                Stands = stands,
                 Q60Prep = q60Prep,
                 Mean = overriding ?? (t == null ? null : t.MeanTransportLeadTime) ?? setDays,
                 Usual = overriding ?? (t == null ? null : t.ModeTransportLeadTime) ?? setDays,
@@ -84,11 +85,11 @@ public static class SmartLeadTimes
                 j.Warehouse,
                 j.VendorCode,
                 j.TransportMode,
-                ((j.Prep == null ? j.Pooled : j.Prep.MeanPrepDays) ?? 0) + (j.Mean ?? 0),
-                ((j.Prep == null ? j.Pooled : j.Prep.ModePrepDays) ?? 0) + (j.Usual ?? 0),
+                ((j.Stands ? j.Q60Prep : j.Prep.MeanPrepDays) ?? 0) + (j.Mean ?? 0),
+                ((j.Stands ? j.Q60Prep : j.Prep.ModePrepDays) ?? 0) + (j.Usual ?? 0),
                 (j.Q60Prep ?? 0) + (j.Q60 ?? 0),
-                ((j.Prep == null ? j.Pooled : j.Prep.Q90PrepDays) ?? 0) + (j.Q90 ?? 0),
-                ((j.Prep == null ? j.Pooled : j.Prep.ExpSmoothPrepDays) ?? 0) + (j.Smoothed ?? 0),
+                ((j.Stands ? j.Q60Prep : j.Prep.Q90PrepDays) ?? 0) + (j.Q90 ?? 0),
+                ((j.Stands ? j.Q60Prep : j.Prep.ExpSmoothPrepDays) ?? 0) + (j.Smoothed ?? 0),
                 Math.Sqrt(((j.Prep == null ? null : j.Prep.PrepStd) ?? 0) * (j.Deviation ?? 0)),
                 j.Q60Prep,
                 j.Q60,

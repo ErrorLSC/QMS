@@ -8,6 +8,12 @@ namespace QMS.Core.LeadTime;
 /// </summary>
 public sealed record TransportOverride(string VendorCode, string TransportMode, long TransportLeadTimeDays, string Why);
 
+/// <summary>
+/// The days a vendor takes to have an order ready that come before the measured ones (a scenario's cell), and why: for
+/// <paramref name="ITEMNUM"/> only, or for all its items where null. An item's own come before its vendor's.
+/// </summary>
+public sealed record PrepareOverride(string VendorCode, long PrepareDays, string Why, string? ITEMNUM = null);
+
 /// <summary>A vendor's shipments by a mode to a warehouse: what a route's transport time is found for.</summary>
 public sealed record VendorLane(string VendorCode, string TransportMode, string Warehouse);
 
@@ -22,8 +28,8 @@ public sealed record LaneTransport(string VendorCode, string TransportMode, stri
 /// <summary>An item from a vendor to a warehouse: what a prepare time is found for.</summary>
 public sealed record ItemSupply(string ITEMNUM, string VendorCode, string Warehouse);
 
-/// <summary>An item's prepare days from a vendor to a warehouse by the tiers (<see cref="RouteLeadTimes.Prepare"/>), and which; none where none is.</summary>
-public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Warehouse, double? Days, string Source);
+/// <summary>An item's prepare days from a vendor to a warehouse by the tiers (<see cref="RouteLeadTimes.Prepare"/>), and which ("Override (why)" where overridden, <paramref name="Why"/> null where not); none where none is.</summary>
+public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Warehouse, double? Days, string Source, string? Why);
 
 /// <summary>
 /// A route's lead time is its prepare time and its transport time, each found by tiers and each saying where it came
@@ -31,8 +37,8 @@ public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Wareh
 /// </summary>
 /// <remarks>
 /// Transport, by lane (vendor, mode, warehouse): a manual override (a scenario's), else the 60th percentile of the
-/// lane's shipments, else VENDOR_MASTER's days set by hand. Prepare, by item, vendor and warehouse: the 60th percentile of
-/// the item's from that vendor to that warehouse, else to another (the most), else the median of the vendor's items' to
+/// lane's shipments, else VENDOR_MASTER's days set by hand. Prepare, by item, vendor and warehouse: a manual override (a
+/// scenario's) for the item from the vendor, else for all the vendor's items, else the 60th percentile of the item's from that vendor to that warehouse, else to another (the most), else the median of the vendor's items' to
 /// that warehouse. Where neither tier has days, the route has no lead time: it is not planned by a guess, but said to
 /// have none. The prepare percentiles count the lines still waiting (<see cref="OpenWaits"/>). IWI's lead time (WLEAD) is not a route's and is not used.
 /// </remarks>
@@ -43,11 +49,12 @@ public static class RouteLeadTimes
     public const string OtherWarehouse = "OtherWarehouse", VendorStats = "VendorStats";
 
     /// <summary>
-    /// The prepare days of each of <paramref name="supplies"/>: the item's from the vendor to the warehouse, else to
-    /// another (the most), else the median of the vendor's items' to the warehouse (60th percentiles all); none where none is.
+    /// The prepare days of each of <paramref name="supplies"/>: overridden for the item, else for its vendor, else the item's from the vendor
+    /// to the warehouse, else to another (the most), else the median of the vendor's items' to the warehouse (60th percentiles all); none where none is.
     /// </summary>
-    public static IQueryable<ItemPrepare> Prepare(IQueryable<ItemSupply> supplies, IQueryable<PrepareStats> stats)
+    public static IQueryable<ItemPrepare> Prepare(IQueryable<ItemSupply> supplies, IQueryable<PrepareStats> stats, IQueryable<PrepareOverride>? overrides = null)
     {
+        IQueryable<PrepareOverride> manual = overrides ?? Array.Empty<PrepareOverride>().AsPolarsQueryable();
         var elsewhere =
             from p in stats
             where p.Q60PrepDays != null
@@ -66,11 +73,18 @@ public static class RouteLeadTimes
             from e in there.DefaultIfEmpty()
             join v in pooled on new { k.VendorCode, k.Warehouse } equals new { v.VendorCode, v.Warehouse } into vendor
             from v in vendor.DefaultIfEmpty()
+            join i in manual.Where(o => o.ITEMNUM != null) on new { k.ITEMNUM, k.VendorCode } equals new { ITEMNUM = i.ITEMNUM!, i.VendorCode } into itself
+            from i in itself.DefaultIfEmpty()
+            join a in manual.Where(o => o.ITEMNUM == null) on k.VendorCode equals a.VendorCode into all
+            from a in all.DefaultIfEmpty()
+            let set = i != null ? (double?)i.PrepareDays : a != null ? (double?)a.PrepareDays : null
+            let why = i != null ? i.Why : a != null ? a.Why : null
             let own = h == null ? null : h.Q60PrepDays
             let other = e == null ? null : (double?)e.Days
             let pool = v == null ? null : v.Days
-            select new ItemPrepare(k.ITEMNUM, k.VendorCode, k.Warehouse, own ?? other ?? pool,
-                own != null ? Measured : other != null ? OtherWarehouse : pool != null ? VendorStats : None);
+            select new ItemPrepare(k.ITEMNUM, k.VendorCode, k.Warehouse, set ?? own ?? other ?? pool,
+                set != null ? Overridden + " (" + why + ")" : own != null ? Measured : other != null ? OtherWarehouse : pool != null ? VendorStats : None,
+                why);
     }
 
     /// <summary>"transport Stats", "transport Override (scenario 'x': note)".</summary>

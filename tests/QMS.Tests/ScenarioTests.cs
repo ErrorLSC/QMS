@@ -153,8 +153,8 @@ public sealed class ScenarioTests : IDisposable
         connection.Open();
         string Insert(string table, string? item, string? warehouse, string? vendor, string? mode, string column) =>
             $"""
-            INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, set_by, set_at)
-            VALUES ({s.Id}, '{table}', {Q(item)}, {Q(warehouse)}, {Q(vendor)}, {Q(mode)}, '{column}', '1', 'x', '2025-07-18 00:00:00.000')
+            INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at)
+            VALUES ({s.Id}, '{table}', {Q(item)}, {Q(warehouse)}, {Q(vendor)}, {Q(mode)}, '{column}', '1', 'why', 'x', '2025-07-18 00:00:00.000')
             """;
         static string Q(string? v) => v == null ? "NULL" : $"'{v}'";
         void Run(string sql)
@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(21, DecisionStore.Version);
+        Assert.Equal(22, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake

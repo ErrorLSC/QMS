@@ -13,7 +13,7 @@ namespace QMS.Cli.Commands;
 /// </summary>
 internal static class ScenarioCommands
 {
-    public static Command Scenario() => new("scenario", "What-if scenarios: master-data cells (IWI, IIM weight, VENDOR_MASTER) changed for a run of their own, compared with the published plan.")
+    public static Command Scenario() => new("scenario", "What-if scenarios: master-data cells (IWI, IIM weight, VENDOR_MASTER, a vendor's prepare days) changed for a run of their own, compared with the published plan.")
     {
         Create(), Set(), Unset(), Import(), Prioritize(), Unprioritize(), Show(), List(), Run(), Diff(), Publish(), Discard(),
     };
@@ -65,9 +65,9 @@ internal static class ScenarioCommands
         public Option[] All => [Item, Warehouse, Vendor, Mode];
 
         public static CellOptions Make() => new(
-            new("--item") { Description = "the item (IWI, IIM)", HelpName = "ITEMNUM" },
+            new("--item") { Description = "the item (IWI, IIM; VENDOR_PREPARE: for this item only)", HelpName = "ITEMNUM" },
             new("--warehouse") { Description = "the warehouse (IWI)" },
-            new("--vendor") { Description = "the vendor (VENDOR_MASTER)", HelpName = "code" },
+            new("--vendor") { Description = "the vendor (VENDOR_MASTER, VENDOR_PREPARE)", HelpName = "code" },
             new("--mode") { Description = "the transport mode (VENDOR_MASTER)", HelpName = "Vessel|Air|…" });
 
         public ScenarioOverlay Cell(ParseResult parsed, string table, string column, string value, string? note) =>
@@ -84,7 +84,7 @@ internal static class ScenarioCommands
     {
         Argument<string> which = Which(), table = TableArgument(), column = ColumnArgument();
         Argument<string> value = new("value") { Description = "the value the scenario gives the cell" };
-        Option<string?> note = new("--note") { Description = "why" };
+        Option<string?> note = new("--note") { Description = "why (a vendor's prepare days must say)" };
         CellOptions cell = CellOptions.Make();
         return On("set", "Sets a cell of the master data in the scenario (again: the new value); the row is named by its key options. The scenario goes back to draft.",
             [which, table, column, value], [.. cell.All, note], (parsed, _, lake, store) =>
