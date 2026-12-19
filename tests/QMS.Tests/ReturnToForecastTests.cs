@@ -1,5 +1,6 @@
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Eta;
 
 namespace QMS.Tests;
 
@@ -93,5 +94,32 @@ public sealed class ReturnToForecastTests
             "a|1|ForecastNotReturned NO_SUPPLY   - 3 of the forecast W03 with no supply in the plan",
             "b|1|ForecastNotReturned NO_SUPPLY   b|1|Unsourced 2 of the forecast W05 with no supply in the plan",
         ], causes.Select(c => $"{c.ExceptionId} {c.CauseCode} {c.ObjectKind} {c.ObjectRef} {c.ParentExceptionId ?? "-"} {c.Detail}"));
+    }
+
+    [Fact]
+    public void Firm_supply_only_pegs_again_without_the_planned_orders()
+    {
+        // Week 2 met by a planned order, week 3 by a PO line: without the planned order the PO line meets week 2, late.
+        ForecastWeek[] weeks = [new("a", "1", "m", 2, 2), new("a", "1", "m", 3, 2)];
+        NetForecast net = new(weeks.AsPolarsQueryable(), [], new HashSet<(string, string)>(), [], weeks.AsPolarsQueryable());
+        EtaRow[] etas = [new("a", "1", "PO1", "10", "v1", "Vessel", 2, Week(3), "", null, null, null, 1, "Y", "N")];
+        SmartOrder[] planned = [new("a", "1", "v2", "Courier", "Main", 2, 7, Week(2), null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, null, null, AsOf)];
+        IQueryable<DemandLine> lines = new DemandLine[] { new("a", "1", AsOf.AddDays(-30), 1) }.AsPolarsQueryable();
+        IQueryable<Replacement> none = Array.Empty<Replacement>().AsPolarsQueryable();
+        IQueryable<ItemCost> costs = Array.Empty<ItemCost>().AsPolarsQueryable();
+
+        using Polars.CSharp.DataFrame pegs = Pegging.Of(
+            net, Array.Empty<ItemSafety>().AsPolarsQueryable(), Array.Empty<OnHand>().AsPolarsQueryable(), etas.AsPolarsQueryable(), planned.AsPolarsQueryable(),
+            lines, none, AsOf).ToDataFrame();
+        List<RtfWeek> all = ReturnToForecast.Of(pegs.AsQueryable<Peg>(), net, Array.Empty<ItemLead>().AsPolarsQueryable(), costs, AsOf, 26).ToList();
+        using Polars.CSharp.DataFrame firm = ReturnToForecast.Firm(
+            net, Array.Empty<ItemSafety>().AsPolarsQueryable(), Array.Empty<OnHand>().AsPolarsQueryable(), etas.AsPolarsQueryable(), lines, none, costs, AsOf, 26);
+
+        Assert.Equal(
+            ["a 07-28 W2: F2 O0 N2 D2 | oh0 po0 pl2 fu0 | late0 short0 | rtf2 gap0 0", "a 08-04 W3: F2 O0 N2 D2 | oh0 po2 pl0 fu0 | late0 short0 | rtf2 gap0 0"],
+            all.Select(Show));
+        Assert.Equal(
+            ["a 07-28 W2: F2 O0 N2 D2 | oh0 po0 pl0 fu0 | late2@08-04 short0 | rtf0 gap2 0", "a 08-04 W3: F2 O0 N2 D2 | oh0 po0 pl0 fu0 | late0 short2 | rtf0 gap2 0"],
+            firm.AsQueryable<RtfWeek>().ToList().Select(Show));
     }
 }

@@ -76,6 +76,20 @@ public sealed class PlansApiTests : IDisposable
     }
 
     [Fact]
+    public async Task The_return_to_forecast_is_served_for_sales()
+    {
+        using (DataFrame rows = DataFrame.From<RtfWeek>([new("a", "1", new(2025, 7, 21), 1, 7, 5, 2, 7, 6, 0, 0, 0, 1, new(2025, 7, 28), 0, 6, 1, 10)]))
+            new PlanLake(_root).Write(ReturnToForecast.Name, rows, Friday);
+
+        HttpResponseMessage response = await _factory.CreateClient().GetAsync("/api/plans/return_to_forecast?day=2025-07-18");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using DataFrame read = DataFrame.ReadIpcStream(await response.Content.ReadAsByteArrayAsync());
+        RtfWeek week = Assert.Single(read.Drop(PlanLake.Day).AsQueryable<RtfWeek>().ToList());
+        Assert.Equal((new DateOnly(2025, 7, 21), 6.0, 1.0), (week.WeekStart, week.Rtf, week.Gap));
+    }
+
+    [Fact]
     public async Task A_version_already_had_is_not_sent_again()
     {
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null)]);

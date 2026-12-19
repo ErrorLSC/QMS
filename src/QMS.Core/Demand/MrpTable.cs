@@ -66,7 +66,8 @@ public static class MrpTable
             IQueryable<ItemPlace> missedItems = pegs
                 .Where(p => (p.DemandKind == Pegging.Order || p.DemandKind == Pegging.Forecast) && (p.SupplyKind == "" || p.DaysLate > 0))
                 .Select(p => new ItemPlace(p.ITEMNUM, p.Warehouse)).Distinct().AsPolarsQueryable();
-            using DataFrame leadRows = SmartMrp.PlannedLeads(missedItems, data.Routes).ToDataFrame();
+            // The routes as MRP takes them: goods that never fly have no air route.
+            using DataFrame leadRows = SmartMrp.PlannedLeads(missedItems, SmartMrp.Masters(data)).ToDataFrame();
             Dictionary<(string, string), long?> leads = leadRows.AsQueryable<ItemLead>().ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);
@@ -74,7 +75,7 @@ public static class MrpTable
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
-                : RtfFirm(net, data, source, lines, replacements, asOf, horizon);
+                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon);
             using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. unreturnedSymptoms]);
             using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. unreturnedCauses]);
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
@@ -85,14 +86,5 @@ public static class MrpTable
             replaced = new(ordered, exceptions, why, pegged, returned);
         });
         return replaced!;
-    }
-
-    /// <summary>The return to forecast of the supply there or bought only: on hand and the open PO lines, pegged without the planned orders.</summary>
-    private static DataFrame RtfFirm(
-        NetForecast net, MrpData data, Sources source, IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, int horizon)
-    {
-        using DataFrame firm = Pegging.Of(
-            net, data.Safeties, source.OnHand(), data.Etas, Array.Empty<SmartOrder>().AsPolarsQueryable(), lines, replacements, asOf).ToDataFrame();
-        return ReturnToForecast.Of(firm.AsQueryable<Peg>(), net, Array.Empty<ItemLead>().AsPolarsQueryable(), source.Costs(), asOf, horizon).ToDataFrame();
     }
 }

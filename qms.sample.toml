@@ -122,5 +122,5 @@ bridge_to = 1.0
 [rtf]
 # The return to forecast (RETURN_TO_FORECAST, written by mrp): what supply commits to each forecast week. true counts
 # the orders MRP plans now and those a later run places in time (needed beyond the lead time); false only the supply
-# there or bought: stock on hand and the open PO lines.
+# there or bought: stock on hand and the open PO lines. The exceptions (ForecastNotReturned) follow the plan either way.
 planned = true
