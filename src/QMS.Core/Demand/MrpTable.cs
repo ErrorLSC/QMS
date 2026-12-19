@@ -37,12 +37,12 @@ public static class MrpTable
             IQueryable<DemandLine> lines = source.Lines();
             IQueryable<Replacement> replacements = source.Replacements();
             IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
-            // The forecast less what the known orders consumed: the orders themselves are in the stock (allocated).
+            // The forecast less what the known orders consumed, and the orders the stock's allocation does not hold.
             NetForecast net = ForecastConsumption.Of(
                 source.Orders(), lines, replacements,
                 DemandForecast.Weeks(lines, replacements, kinds.Select(c => new DemandKind(c.ITEMNUM, c.Warehouse, c.DemandType, c.ActivityLevel)), asOf, forecastSettings),
-                asOf, forecastSettings);
-            IQueryable<ForecastWeek> forecast = net.Weeks;
+                asOf, forecastSettings, source.OnHand());
+            IQueryable<ForecastWeek> forecast = net.Planned;
             MrpData data = new(
                 lines, replacements, kinds, forecast, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
                 source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
@@ -52,6 +52,7 @@ public static class MrpTable
             using DataFrame orders = all.AsQueryable<SmartOrder>().Where(o => o.Plan != SmartMrp.Unsourced).ToDataFrame();
             var (symptoms, causes) = PlanExceptions.Of(all.AsQueryable<SmartOrder>(), data, asOf);
             var (overSymptoms, overCauses) = ForecastConsumption.Exceptions(net);
+            var (gapSymptoms, gapCauses) = ForecastConsumption.UnallocatedExceptions(net);
             List<PlanException> mrpSymptoms = symptoms.ToList();
             using DataFrame pegRows = Pegging.Of(
                 net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf).ToDataFrame();
@@ -61,8 +62,8 @@ public static class MrpTable
                 .Select(p => new ItemPlace(p.ITEMNUM, p.Warehouse)).Distinct().AsPolarsQueryable();
             Dictionary<(string, string), long?> leads = SmartMrp.PlannedLeads(shortItems, data.Routes).ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpSymptoms.Select(e => e.ExceptionId).ToHashSet(), leads, asOf);
-            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. lateSymptoms]);
-            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. lateCauses]);
+            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms]);
+            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses]);
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
             TableReplacement exceptions = store.Replace(PlanExceptions.Name, symptomRows, new(PlanExceptions.Key));
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));

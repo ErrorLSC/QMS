@@ -46,13 +46,16 @@ public static class PlanExceptions
     /// <summary>The symptom of pegging: a known order line met after it is wanted, or not at all (<see cref="Pegging"/>).</summary>
     public const string OrderLate = "OrderLate";
 
+    /// <summary>The symptom of a data gap: known orders the stock's allocation does not hold (<see cref="ForecastConsumption"/>).</summary>
+    public const string Unallocated = "Unallocated";
+
     /// <summary>The causes, the engine's codes (their labels are the planners' to word, in their file).</summary>
     public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", NoLeadTime = "NO_LEAD_TIME",
         LateByLeadTime = "LATE_BY_LEADTIME", OrderAboveForecast = "ORDER_ABOVE_FORECAST",
-        SupplyLate = "SUPPLY_LATE", NoSupply = "NO_SUPPLY";
+        SupplyLate = "SUPPLY_LATE", NoSupply = "NO_SUPPLY", OrderNotAllocated = "ORDER_NOT_ALLOCATED";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply, OrderNotAllocated];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route

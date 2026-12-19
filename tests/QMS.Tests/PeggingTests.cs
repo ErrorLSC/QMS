@@ -18,7 +18,7 @@ public sealed class PeggingTests
         Consumption[] orders, ForecastWeek[] forecast, ItemSafety[] safeties, OnHand[] stock, EtaRow[] etas, SmartOrder[] planned)
     {
         IQueryable<Peg> query = Pegging.Of(
-            new NetForecast(forecast.AsPolarsQueryable(), orders, new HashSet<(string, string)>()), safeties.AsPolarsQueryable(), stock.AsPolarsQueryable(),
+            new NetForecast(forecast.AsPolarsQueryable(), orders, new HashSet<(string, string)>(), [], forecast.AsPolarsQueryable()), safeties.AsPolarsQueryable(), stock.AsPolarsQueryable(),
             etas.AsPolarsQueryable(), planned.AsPolarsQueryable(), new DemandLine[] { new("a", "1", AsOf.AddDays(-30), 1) }.AsPolarsQueryable(),
             Array.Empty<Replacement>().AsPolarsQueryable(), AsOf);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());

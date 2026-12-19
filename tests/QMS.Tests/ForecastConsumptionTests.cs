@@ -17,10 +17,10 @@ public sealed class ForecastConsumptionTests
         new(item, "1", ordered ?? AsOf.AddDays(-3), Week(step).AddDays(day), quantity, "o", line);
 
     private static NetForecast Net(OrderLine[] orders, ForecastWeek[] forecast, ForecastParams? settings = null, Replacement[]? replacements = null,
-        DemandLine[]? lines = null) =>
+        DemandLine[]? lines = null, OnHand[]? stock = null) =>
         ForecastConsumption.Of(
             orders.AsPolarsQueryable(), (lines ?? [new("a", "1", AsOf.AddDays(-30), 1)]).AsPolarsQueryable(),
-            (replacements ?? []).AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf, settings);
+            (replacements ?? []).AsPolarsQueryable(), forecast.AsPolarsQueryable(), AsOf, settings, stock?.AsPolarsQueryable());
 
     private static string[] Weeks(NetForecast net) =>
         [.. net.Weeks.ToList().OrderBy(w => w.ITEMNUM).ThenBy(w => w.Step).Select(w => FormattableString.Invariant($"{w.ITEMNUM} {w.Step} {w.Quantity}"))];
@@ -97,6 +97,27 @@ public sealed class ForecastConsumptionTests
 
         Assert.Equal("new 1 6", Weeks(net)[0]);
         Assert.Equal("new", Assert.Single(net.Consumptions).ITEMNUM);
+    }
+
+    [Fact]
+    public void What_the_allocation_does_not_hold_is_planned_as_demand_the_latest_wanted_lines_first_and_shown()
+    {
+        // 6 allocated (on hand 4, available -2) holds line 1 (week 1, 4) and 2 of line 2 (week 3, 5): 3 of it are not.
+        // The forecast of 10 a week is consumed all the same.
+        NetForecast net = Net([Order("1", 1, 4), Order("2", 3, 5), Order("other", 2, 2, item: "b")], [.. Flat(), .. Flat("b", 0)],
+            stock: [new("a", "1", 4, -2)]);
+
+        Assert.Equal(["a o 2 3 3", "b o other 2 2"], net.Unallocated.Select(u => FormattableString.Invariant($"{u.ITEMNUM} {u.LORD} {u.LLINE} {u.Step} {u.Quantity}")));
+        Assert.Equal(["a 1 6", "a 2 10", "a 3 5", "a 4 10", "a 5 10", "a 6 10"], Weeks(net)[..6]); // consumed
+        string[] planned = [.. net.Planned.ToList().OrderBy(w => w.ITEMNUM).ThenBy(w => w.Step).Select(w => FormattableString.Invariant($"{w.ITEMNUM} {w.Step} {w.Quantity}"))];
+        Assert.Equal(["a 1 6", "a 2 10", "a 3 8", "a 4 10", "a 5 10", "a 6 10", "b 1 0", "b 2 2"], planned[..8]);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", net.Planned.Explain());
+
+        var (symptoms, causes) = ForecastConsumption.UnallocatedExceptions(net);
+        Assert.Equal(["a|1|Unallocated 3", "b|1|Unallocated 2"], symptoms.Select(e => FormattableString.Invariant($"{e.ExceptionId} {e.ShortQty}")));
+        Assert.Equal([PlanExceptions.OrderNotAllocated, PlanExceptions.OrderNotAllocated], causes.Select(c => c.CauseCode));
+        // Without the stock, every known order is taken as held.
+        Assert.Empty(Net([Order("1", 1, 4)], Flat()).Unallocated);
     }
 
     [Fact]

@@ -43,6 +43,8 @@ public sealed class CauseLabels
             "Expedite it, bring the order's stock from elsewhere, or agree a later day with the customer."),
         [PlanExceptions.NoSupply] = ("No supply: nothing on hand, on order or planned is left for the customer's order",
             "Order it (see why the plan does not), or agree a later day with the customer."),
+        [PlanExceptions.OrderNotAllocated] = ("Order not allocated: the stock's allocation does not hold this customer's order",
+            "It is planned as demand all the same; check it in the ERP: allocate it, or cancel it if it was placed only to hold stock."),
     };
 
     private readonly OverridesFile _file;
