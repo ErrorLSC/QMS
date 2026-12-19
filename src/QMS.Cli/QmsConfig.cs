@@ -8,7 +8,7 @@ using Tomlyn.Model;
 namespace QMS.Cli;
 
 /// <summary>[consolidation]: how `qms consolidate` (and `run` after mrp) consolidates; a key left out takes the code's default.</summary>
-public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? Domestic, int? Horizon, double? SafetyScale);
+public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? Domestic, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);
 
 /// <summary>
 /// [lake]: where QMS keeps its tables as Iceberg tables, a directory (relative to the settings file); the chain's
@@ -243,8 +243,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
-            Known(c, "consolidation.", "hub", "box_price", "domestic", "horizon", "safety_scale");
-            consolidation = new(Text(c, "hub"), Number(c, "box_price"), Number(c, "domestic"), Whole(c, "horizon"), Number(c, "safety_scale"));
+            Known(c, "consolidation.", "hub", "box_price", "domestic", "horizon", "safety_scale", "max_wait", "stuck_days");
+            consolidation = new(
+                Text(c, "hub"), Number(c, "box_price"), Number(c, "domestic"), Whole(c, "horizon"), Number(c, "safety_scale"), Whole(c, "max_wait"), Whole(c, "stuck_days"));
+            if (consolidation.MaxWait < 0) throw new InvalidDataException($"consolidation.max_wait is weeks, 0 or more, not {consolidation.MaxWait}.");
+            if (consolidation.StuckDays < 0) throw new InvalidDataException($"consolidation.stuck_days is days, 0 or more, not {consolidation.StuckDays}.");
         }
         HoldingConfig? holding = null;
         if (Table(root, "holding") is TomlTable h)
@@ -332,7 +335,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         return new(
             hub ?? Consolidation?.Hub, boxPrice ?? Consolidation?.BoxPrice, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
             horizon ?? Consolidation?.Horizon ?? defaults.Horizon, Holding?.ToHolding(), safetyScale ?? Consolidation?.SafetyScale ?? defaults.SafetyScale,
-            CargoRules, ForecastParams, MrpParams);
+            CargoRules, ForecastParams, MrpParams, Consolidation?.MaxWait ?? defaults.MaxWait, Consolidation?.StuckDays ?? defaults.StuckDays);
     }
 
     private static Dictionary<string, string> Methods(TomlTable table, string section) =>

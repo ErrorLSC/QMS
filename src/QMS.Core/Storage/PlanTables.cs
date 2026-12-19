@@ -29,6 +29,7 @@ public static class PlanTables
         new(Pegging.Name, Pegging.Key),
         new(ReturnToForecast.Name, ReturnToForecast.Key),
         new(Consolidation.Name, ConsolidationTable.Key),
+        new(Consolidation.OpenName, ConsolidationTable.OpenKey),
         new(PlanCalendar.Name, PlanCalendar.Key),
         new(InventoryPlan.Name, InventoryPlan.Key),
     ];

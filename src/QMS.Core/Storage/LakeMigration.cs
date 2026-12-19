@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Planning;
 using static Polars.CSharp.Polars;
@@ -25,7 +26,20 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake)];
+
+    /// <summary>
+    /// CONSOLIDATION_ORDERS with OrderWeek, last: a line was ordered the week it shipped then, the vendor's days to have it
+    /// ready not counted.
+    /// </summary>
+    private static IEnumerable<LakeMigrated> ConsolidationOrderWeek(PlanLake lake)
+    {
+        const string orderWeek = nameof(ConsolidationLine.OrderWeek);
+        if (!lake.Has(Consolidation.Name) || Columns(lake, Consolidation.Name).Contains(orderWeek)) yield break;
+        Iceberg.AddColumns(lake.Location(Consolidation.Name), [new(orderWeek, DataType.Int64)]);
+        UpdateBranches(lake, Consolidation.Name, new Dictionary<string, Expr> { [orderWeek] = Col(nameof(ConsolidationLine.ShipWeek)) });
+        yield return new(Consolidation.Name, $"added {orderWeek} (the week shipped, for the days kept before)");
+    }
 
     /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>
     public const string LeadTimeSource = "LeadTimeSource";

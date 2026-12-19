@@ -20,8 +20,13 @@ public sealed record Holding(double StoragePerM3Week = 300, double CapitalPerYea
     public double PerWeek(double litres, double value) => StoragePerM3Week * litres / 1000 + CapitalPerYear * value / 52;
 }
 
-/// <summary>A line to ship: its gross kilograms, litres and value, and the last week (from 0) it can leave and still arrive in time.</summary>
-public sealed record CargoLine(string Id, double Kg, double Litres, double Value, int LatestWeek);
+/// <summary>
+/// A line to ship: its gross kilograms, litres and value, the last week (from 0) it can leave and still arrive in time, and
+/// the first it can leave at all (<paramref name="EarliestWeek"/>: when it is ready). <paramref name="Ordered"/>: goods
+/// bought already, which leave when ready unless they wait to share a shipment, at the cost of holding each week waited;
+/// goods still to be ordered cost it each week they come before their last.
+/// </summary>
+public sealed record CargoLine(string Id, double Kg, double Litres, double Value, int LatestWeek, int EarliestWeek = 0, bool Ordered = false);
 
 /// <summary>What leaves in a week: the boxes, the kilograms in them, the LCL revenue tons (in kg) and the freight.</summary>
 public sealed record ShipWeek(int Week, int Boxes, long Kg, long Litres, long LclRevenueKg, double Freight);
@@ -97,7 +102,7 @@ public static class LotSizing
             {
                 BoolVar b = model.NewBoolVar($"l{i}w{s}");
                 leaves[i][s] = b;
-                objective.AddTerm(b, holdCents[i] * Math.Max(lines[i].LatestWeek - s, 0));
+                objective.AddTerm(b, holdCents[i] * HeldWeeks(lines[i], s, horizon, holding));
                 if (hint != null) model.AddHint(b, Math.Clamp(hint[i], first, last) == s);
             }
             model.AddExactlyOne(leaves[i].Values);
@@ -140,6 +145,10 @@ public static class LotSizing
     /// to the week its middle kilogram falls in; the plan is costed again line by line. Optimal means the kilograms' model
     /// was solved to optimality, not that the lines' plan is <see cref="Solve"/>'s.
     /// </para>
+    /// <para>
+    /// Lines ready in different weeks are told apart (a due week's kilograms are dealt only among weeks all its lines can
+    /// leave in); those ordered already (<see cref="CargoLine.Ordered"/>) are few and leave each by a choice of its own.
+    /// </para>
     /// </remarks>
     public static LotPlan SolveByDue(
         IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0,
@@ -150,34 +159,50 @@ public static class LotSizing
 
         long[] kg = [.. lines.Select(l => Math.Max((long)Math.Round(l.Kg), 1))];
         long[] holdCents = HoldCents(lines, holding);
-        int[] due = [.. lines.Select(l => Window(l, horizon, holding).Last)];
-        int[] earliest = [.. lines.Select(l => Window(l, horizon, holding).First)];
+        (int First, int Last)[] window = [.. lines.Select(l => Window(l, horizon, holding))];
 
-        // Each due week's lines, the cheapest to hold a kilogram first.
-        var groups = Enumerable.Range(0, lines.Count).GroupBy(i => due[i])
+        // Each due week's lines ready the same week, the cheapest to hold a kilogram first.
+        var groups = Enumerable.Range(0, lines.Count).Where(i => !lines[i].Ordered).GroupBy(i => window[i])
             .ToDictionary(g => g.Key, g => g.OrderBy(i => (double)holdCents[i] / kg[i]).ThenBy(i => i).ToArray());
 
         CpModel model = new();
         LinearExprBuilder objective = LinearExpr.NewBuilder();
-        var leave = new Dictionary<(int Due, int Week), IntVar>();
+        var leave = new Dictionary<((int First, int Last) Group, int Week), IntVar>();
         var weekKg = Enumerable.Range(0, horizon).Select(_ => LinearExpr.NewBuilder()).ToArray();
         var weekLitres = Enumerable.Range(0, horizon).Select(_ => LinearExpr.NewBuilder()).ToArray();
         BoolVar[] ships = [.. Enumerable.Range(0, horizon).Select(s => model.NewBoolVar($"y{s}"))];
-        foreach (var (t, members) in groups)
+        var alone = new Dictionary<int, Dictionary<int, BoolVar>>();
+        for (int i = 0; i < lines.Count; i++)
         {
+            if (!lines[i].Ordered) continue;
+            alone[i] = [];
+            for (int s = window[i].First; s <= window[i].Last; s++)
+            {
+                BoolVar b = model.NewBoolVar($"o{i}w{s}");
+                alone[i][s] = b;
+                weekKg[s].AddTerm(b, kg[i]);
+                weekLitres[s].AddTerm(b, (long)Math.Round(lines[i].Litres * 1000));
+                model.AddImplication(b, ships[s]);
+                objective.AddTerm(b, holdCents[i] * HeldWeeks(lines[i], s, horizon, holding));
+                if (hint != null) model.AddHint(b, Math.Clamp(hint[i], window[i].First, window[i].Last) == s);
+            }
+            model.AddExactlyOne(alone[i].Values);
+        }
+        foreach (var (group, members) in groups)
+        {
+            (int first, int t) = group;
             long total = members.Sum(i => kg[i]);
             long milliLitres = (long)Math.Round(members.Sum(i => lines[i].Litres) * 1000.0 / total);
-            int first = members.Min(i => earliest[i]);
 
             for (int s = first; s <= t; s++)
             {
-                IntVar x = model.NewIntVar(0, total, $"x{t}w{s}");
-                leave[(t, s)] = x;
+                IntVar x = model.NewIntVar(0, total, $"x{first}_{t}w{s}");
+                leave[(group, s)] = x;
                 weekKg[s].Add(x);
                 weekLitres[s].AddTerm(x, milliLitres);
                 model.Add(x <= total * ships[s]);
             }
-            model.Add(LinearExpr.Sum(Enumerable.Range(first, t - first + 1).Select(s => leave[(t, s)])) == total);
+            model.Add(LinearExpr.Sum(Enumerable.Range(first, t - first + 1).Select(s => leave[(group, s)])) == total);
 
             // The cumulative holding of the cheapest kilograms, at each line's end: a convex curve through (0, 0).
             long[] atKg = new long[members.Length + 1], atCents = new long[members.Length + 1];
@@ -185,8 +210,8 @@ public static class LotSizing
             for (int d = 1; d <= t - first; d++)
             {
                 // The kilograms that left d weeks early or more, and their holding for that week.
-                LinearExpr early = LinearExpr.Sum(Enumerable.Range(first, t - d - first + 1).Select(s => leave[(t, s)]));
-                IntVar held = model.NewIntVar(0, atCents[^1], $"h{t}d{d}");
+                LinearExpr early = LinearExpr.Sum(Enumerable.Range(first, t - d - first + 1).Select(s => leave[(group, s)]));
+                IntVar held = model.NewIntVar(0, atCents[^1], $"h{first}_{t}d{d}");
                 for (int j = 0; j < members.Length; j++)
                 {
                     long width = atKg[j + 1] - atKg[j], rise = atCents[j + 1] - atCents[j];
@@ -197,7 +222,7 @@ public static class LotSizing
             }
             if (hint != null)
                 for (int s = first; s <= t; s++)
-                    model.AddHint(leave[(t, s)], members.Where(i => Math.Clamp(hint[i], first, t) == s).Sum(i => kg[i]));
+                    model.AddHint(leave[(group, s)], members.Where(i => Math.Clamp(hint[i], first, t) == s).Sum(i => kg[i]));
         }
 
         Bounds bounds = new(kg.Sum(), (long)Math.Ceiling(lines.Sum(l => l.Litres) * 1000) + kg.Sum(), 1000);
@@ -208,19 +233,20 @@ public static class LotSizing
 
         // Deal the kilograms out: the cheapest to hold first, into the earliest week, by each line's middle kilogram.
         int[] weeks = new int[lines.Count];
-        foreach (var (t, members) in groups)
+        foreach (var (i, choice) in alone) weeks[i] = choice.First(x => solver.BooleanValue(x.Value)).Key;
+        foreach (var (group, members) in groups)
         {
-            int first = members.Min(i => earliest[i]);
+            (int first, int t) = group;
             long[] upTo = new long[t - first + 1];
             long sum = 0;
-            for (int s = first; s <= t; s++) upTo[s - first] = sum += solver.Value(leave[(t, s)]);
+            for (int s = first; s <= t; s++) upTo[s - first] = sum += solver.Value(leave[(group, s)]);
             long at = 0;
             foreach (int i in members)
             {
                 double middle = at + kg[i] / 2.0;
                 int s = first;
                 while (s < t && middle > upTo[s - first]) s++;
-                weeks[i] = Math.Max(s, earliest[i]);
+                weeks[i] = s;
                 at += kg[i];
             }
         }
@@ -275,7 +301,7 @@ public static class LotSizing
         long[] holdCents = HoldCents(lines, holding);
         List<ShipWeek> shipped = [];
         long freightCents = 0, holdingCents = 0;
-        for (int i = 0; i < lines.Count; i++) holdingCents += holdCents[i] * Math.Max(lines[i].LatestWeek - weeks[i], 0);
+        for (int i = 0; i < lines.Count; i++) holdingCents += holdCents[i] * HeldWeeks(lines[i], weeks[i], horizon, holding);
         for (int s = 0; s < horizon; s++)
         {
             long k = Enumerable.Range(0, lines.Count).Where(i => weeks[i] == s).Sum(i => kg[i]);
@@ -289,11 +315,19 @@ public static class LotSizing
         return new(optimal, freightCents / 100.0, holdingCents / 100.0, weeks, [.. shipped]);
     }
 
-    /// <summary>The weeks a line may leave in: not after its last (week 0 if that has passed), not more than the guard's weeks before it.</summary>
+    /// <summary>The weeks a line pays holding for when it leaves in <paramref name="week"/>: those it waits once ready where it is ordered already, else those it comes early.</summary>
+    private static int HeldWeeks(CargoLine line, int week, int horizon, Holding holding) =>
+        line.Ordered ? week - Window(line, horizon, holding).First : Math.Max(line.LatestWeek - week, 0);
+
+    /// <summary>
+    /// The weeks a line may leave in: not after its last (week 0 if that has passed), not more than the guard's weeks before
+    /// it, not before it is ready; one ready only after its last leaves as soon as it is ready.
+    /// </summary>
     public static (int First, int Last) Window(CargoLine line, int horizon, Holding holding)
     {
-        int last = Math.Clamp(line.LatestWeek, 0, horizon - 1);
-        return (Math.Clamp(line.LatestWeek - holding.MaxEarlyWeeks, 0, last), last);
+        int ready = Math.Clamp(line.EarliestWeek, 0, horizon - 1);
+        int last = Math.Clamp(line.LatestWeek, ready, horizon - 1);
+        return (Math.Clamp(line.Ordered ? ready : Math.Max(line.LatestWeek - holding.MaxEarlyWeeks, ready), 0, last), last);
     }
 
     /// <summary>The boxes and the LCL revenue kilograms of a week's best charge (<see cref="WeekCost"/>).</summary>

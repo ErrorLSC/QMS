@@ -95,38 +95,52 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
-            TableReplacement replaced;
-            List<ConsolidationLine> lines;
-            try { (replaced, lines) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
+            TableReplacement replaced, open;
+            ConsolidationPlan plan;
+            try { (replaced, open, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
             catch (ArgumentException e)
             {
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
                 return 1;
             }
-            ShowShipments(lines);
-            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon")]);
+            ShowShipments(plan);
+            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet")]);
             Finish(store);
             return 0;
         });
         return command;
     }
 
-    private static void ShowShipments(List<ConsolidationLine> lines)
+    private static void ShowShipments(ConsolidationPlan plan)
     {
-        Table table = Cli.Table("Shipments", "Vendor", "Week", "Lines", "Pulled", "t", "Boxes", "Freight");
-        foreach (var g in lines.GroupBy(l => (l.VendorCode, l.ShipWeek)))
+        Table table = Cli.Table("Sailings", "Vendor", "Week of", "Open PO t", "New t", "of it early", "ordered now", "Boxes", "Freight");
+        var sailings = plan.Lines.Select(l => (l.VendorCode, l.ShipWeekStart, l.WeekBoxes, l.WeekFreight))
+            .Concat(plan.Open.Where(o => o.ShipWeekStart != null).Select(o => (o.VendorCode, ShipWeekStart: o.ShipWeekStart!.Value, o.WeekBoxes, o.WeekFreight)))
+            .DistinctBy(w => (w.VendorCode, w.ShipWeekStart)).OrderBy(w => w.VendorCode, StringComparer.Ordinal).ThenBy(w => w.ShipWeekStart);
+        static string Tonnes(double kg) => kg == 0 ? "" : $"{kg / 1000:N1}";
+        foreach (var w in sailings)
+        {
+            List<ConsolidationLine> lines = [.. plan.Lines.Where(l => l.VendorCode == w.VendorCode && l.ShipWeekStart == w.ShipWeekStart)];
             table.AddRow(
-                Markup.Escape(g.Key.VendorCode), g.Key.ShipWeek == 0 ? "[bold green]now[/]" : $"+{g.Key.ShipWeek}", $"{g.Count():N0}",
-                $"{g.Count(l => l.Plan == Consolidation.Pulled):N0}", $"{g.Sum(l => l.Kg) / 1000:N1}", $"{g.First().WeekBoxes:N0}",
-                g.First().WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
+                Markup.Escape(w.VendorCode), $"{w.ShipWeekStart:yyyy-MM-dd}", Tonnes(plan.Open.Where(o => o.VendorCode == w.VendorCode && o.ShipWeekStart == w.ShipWeekStart).Sum(o => o.Kg)),
+                Tonnes(lines.Sum(l => l.Kg)), Tonnes(lines.Where(l => l.Plan == Consolidation.Pulled).Sum(l => l.Kg)),
+                Tonnes(lines.Where(l => l.OrderWeek == 0).Sum(l => l.Kg)), $"{w.WeekBoxes:N0}", w.WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
+        }
         AnsiConsole.Write(table);
-        Cli.Note("Only the week marked now is to be ordered; the rest is planned again next week.");
+        Cli.Note("Only what is ordered now is to be ordered; the rest is planned again next week. Ready dates are estimates: the vendor confirms what shares a box.");
+        List<OpenCargoLine> stuck = [.. plan.Open.Where(o => o.State == Consolidation.Stuck)];
+        foreach (OpenCargoLine o in stuck)
+            AnsiConsole.MarkupLine(
+                $"[yellow]Not counted on: PO {Markup.Escape(o.PONUM)} line {Markup.Escape(o.POLINE)}, {o.Quantity:N0} of {Markup.Escape(o.ITEMNUM)} ({o.Kg:N0} kg), ordered {o.POEntryDate:yyyy-MM-dd}, should have been ready {o.ReadyDate:yyyy-MM-dd}: ask the vendor.[/]");
     }
 
     /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
-        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS).", (db, asOf, config) =>
-            [Replaced(Consolidation.Name, ConsolidationTable.Update(db, asOf, settings).Replaced, "PO lines over the horizon")]);
+        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS), with the PO lines not shipped yet (CONSOLIDATION_OPEN_PO).", (db, asOf, config) =>
+        {
+            var (replaced, open, _) = ConsolidationTable.Update(db, asOf, settings);
+            return [Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet")];
+        });
 
     private static Command Run()
     {

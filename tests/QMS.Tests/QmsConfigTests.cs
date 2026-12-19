@@ -21,7 +21,7 @@ public sealed class QmsConfigTests
     {
         QmsConfig config = QmsConfig.Parse(Sample);
 
-        Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0), config.Consolidation);
+        Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0, 2, 35), config.Consolidation);
         Assert.Equal(new LakeConfig("data/lake", false), config.Lake);
         Assert.False(config.PlanLake!.Review);
         Assert.Equal(new Holding(300, 0.05, 52), config.Holding!.ToHolding());
@@ -96,6 +96,17 @@ public sealed class QmsConfigTests
         Assert.Contains("calendar.week_start", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nweek_start = \"3\"\n")).Message);
         // Plans are kept by partial week: the bucket is the reader's to choose.
         Assert.Contains("calendar.bucket", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[calendar]\nbucket = \"month\"\n")).Message);
+    }
+
+    [Fact]
+    public void Goods_wait_for_a_box_two_weeks_and_are_counted_on_for_35_days_unless_told_otherwise()
+    {
+        foreach (string text in new[] { "", Sample })
+            Assert.Equal((2, 35), (QmsConfig.Parse(text).ConsolidationSettings().MaxWait, QmsConfig.Parse(text).ConsolidationSettings().StuckDays));
+        ConsolidationSettings set = QmsConfig.Parse("[consolidation]\nmax_wait = 0\nstuck_days = 60\n").ConsolidationSettings();
+        Assert.Equal((0, 60), (set.MaxWait, set.StuckDays));
+        Assert.Contains("max_wait", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nmax_wait = -1\n")).Message);
+        Assert.Contains("stuck_days", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nstuck_days = -1\n")).Message);
     }
 
     [Fact]

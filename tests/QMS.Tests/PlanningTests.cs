@@ -159,6 +159,22 @@ public sealed class LakeMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Consolidated_lines_kept_before_were_ordered_the_week_they_shipped()
+    {
+        PlanLake lake = new(_root);
+        DateOnly day = new(2025, 7, 18);
+        using (DataFrame rows = DataFrame.From<QMS.Core.Fcl.ConsolidationLine>(
+            [new("a", "1", "v", 3, 2, new(2025, 7, 28), "Pulled", 5, 10, 5, 100, 1, 10, 100, day, 9)]))
+        using (DataFrame before = rows.Drop("OrderWeek"))
+            lake.Write(QMS.Core.Fcl.Consolidation.Name, before, day);
+
+        Assert.Equal([QMS.Core.Fcl.Consolidation.Name], LakeMigration.Run(lake).Select(m => m.Table));
+        using DataFrame kept = lake.ReadDay(QMS.Core.Fcl.Consolidation.Name, day, PlanLake.Main);
+        Assert.Equal(2, kept.GetValue<long>(0, "OrderWeek"));
+        Assert.Empty(LakeMigration.Run(lake));
+    }
+
+    [Fact]
     public void An_earlier_lake_gets_the_inventory_plan_and_loses_the_eta_week_in_place()
     {
         DateOnly july11 = new(2025, 7, 11), july18 = new(2025, 7, 18);

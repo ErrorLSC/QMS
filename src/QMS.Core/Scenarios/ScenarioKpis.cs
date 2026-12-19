@@ -37,7 +37,9 @@ public static class ScenarioKpis
 
     private sealed record OrderLine(string ITEMNUM, string Warehouse, string TransportMode, string Plan, long OrderQty, DateOnly ArrivalDate);
 
-    private sealed record Shipped(string VendorCode, long ShipWeek, long? WeekBoxes, double? WeekFreight);
+    private sealed record Shipped(string VendorCode, long ShipWeek, long? WeekBoxes, double? WeekFreight, long OrderWeek);
+
+    private sealed record Loaded(string VendorCode, long? ShipWeek, long? WeekBoxes, double? WeekFreight);
 
     private sealed record Safety(string ITEMNUM, string Warehouse, double FinalSafetyStock);
 
@@ -94,12 +96,20 @@ public static class ScenarioKpis
 
         if (lake.Has(Consolidation.Name))
         {
-            using DataFrame shippedFrame = Day(Consolidation.Name, "VendorCode", "ShipWeek", "WeekBoxes", "WeekFreight");
-            // A week's boxes and freight are its vendor's, the same in each of its lines: once a vendor and week.
-            var weeks = shippedFrame.AsQueryable<Shipped>().Distinct().ToList();
-            rows.Add(new(Boxes, Now, weeks.Where(w => w.ShipWeek == 0).Sum(w => w.WeekBoxes ?? 0)));
+            using DataFrame shippedFrame = Day(Consolidation.Name, "VendorCode", "ShipWeek", "WeekBoxes", "WeekFreight", "OrderWeek");
+            List<Shipped> lines = shippedFrame.AsQueryable<Shipped>().Distinct().ToList();
+            if (lake.Has(Consolidation.OpenName))
+            {
+                using DataFrame loadedFrame = Day(Consolidation.OpenName, "VendorCode", "ShipWeek", "WeekBoxes", "WeekFreight");
+                lines.AddRange(loadedFrame.AsQueryable<Loaded>().Where(l => l.ShipWeek != null).Distinct().ToList()
+                    .Select(l => new Shipped(l.VendorCode, l.ShipWeek!.Value, l.WeekBoxes, l.WeekFreight, l.ShipWeek.Value)));
+            }
+            // A sailing's boxes and freight are its vendor's, the same in each of its lines: once a vendor and week. Now: what
+            // is ordered or loaded now sails in it.
+            var weeks = lines.GroupBy(l => (l.VendorCode, l.ShipWeek)).Select(g => (g.First().WeekBoxes, g.First().WeekFreight, Now: g.Any(l => l.OrderWeek == 0))).ToList();
+            rows.Add(new(Boxes, Now, weeks.Where(w => w.Now).Sum(w => w.WeekBoxes ?? 0)));
             rows.Add(new(Boxes, Horizon, weeks.Sum(w => w.WeekBoxes ?? 0)));
-            rows.Add(new(Freight, Now, weeks.Where(w => w.ShipWeek == 0).Sum(w => w.WeekFreight ?? 0)));
+            rows.Add(new(Freight, Now, weeks.Where(w => w.Now).Sum(w => w.WeekFreight ?? 0)));
             rows.Add(new(Freight, Horizon, weeks.Sum(w => w.WeekFreight ?? 0)));
         }
 

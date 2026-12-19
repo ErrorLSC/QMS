@@ -36,6 +36,10 @@ domestic = 35000
 horizon = 8
 # The consolidated items' safety stock as a share of ITEM_SAFETY's (1: as stored).
 safety_scale = 1.0
+# The vendor's PO lines not shipped yet share the box. Ready goods may wait at the vendor this many weeks for a fuller one...
+max_wait = 2
+# ...and one not shipped this many days after it should have been ready is not counted on, but listed to ask about.
+stuck_days = 35
 
 [holding]
 # Rented storage, yen a cubic metre a week.

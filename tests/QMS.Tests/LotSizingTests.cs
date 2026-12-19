@@ -217,4 +217,31 @@ public sealed class LotSizingTests
 
         Assert.Equal((false, false, CargoRules.None.OtherDensity), (cargo.Consolidated, cargo.SeaOnly, cargo.Density));
     }
+
+    [Fact]
+    public void Lines_ready_later_and_goods_ordered_already_leave_in_their_weeks_and_by_due_week_costs_about_the_exact_plan()
+    {
+        Random random = new(11);
+        for (int run = 0; run < 12; run++)
+        {
+            List<CargoLine> lines = [.. Enumerable.Range(0, 14).Select(i =>
+            {
+                int ready = random.Next(0, 4), kg = 200 + random.Next(1500);
+                return new CargoLine($"{i}", kg, kg / 2, kg * (100 + random.Next(2000)), ready + random.Next(0, 4), ready, Ordered: i % 2 == 0);
+            })];
+            LotPlan exact = LotSizing.Solve(lines, 8, Lane, new(), workers: 1, seed: 1), byDue = LotSizing.SolveByDue(lines, 8, Lane, new(), workers: 1, seed: 1);
+            foreach (LotPlan plan in new[] { exact, byDue })
+                Assert.All(lines.Zip(plan.LineWeeks), l => Assert.InRange(l.Second, l.First.EarliestWeek, l.First.LatestWeek));
+            Assert.True(exact.Optimal && byDue.Cost >= exact.Cost - 1 && byDue.Cost <= exact.Cost * 1.1, $"{run}: {exact.Cost} {byDue.Cost}");
+            Assert.Equal(LotSizing.Plan(lines, exact.LineWeeks, 8, Lane, new(), true).Cost, exact.Cost, 6);
+        }
+    }
+
+    [Fact]
+    public void Goods_ordered_already_leave_at_once_where_waiting_saves_nothing_and_new_ones_come_no_sooner_than_they_must()
+    {
+        LotPlan plan = LotSizing.Solve(
+            [new("ordered", 15_000, 7_500, 1_000_000, 5, 1, Ordered: true), new("new", 15_000, 7_500, 1_000_000, 5, 1)], 8, Lane, new(), workers: 1, seed: 1);
+        Assert.Equal([1, 5], plan.LineWeeks);
+    }
 }
