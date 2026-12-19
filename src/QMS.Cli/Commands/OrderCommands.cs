@@ -110,6 +110,9 @@ internal static class OrderCommands
         if (held.Undecided + held.Rejected > 0) Cli.Note($"Not for the buyers: {held.Undecided:N0} lines undecided, {held.Rejected:N0} rejected.");
         if (held.Stale > 0)
             AnsiConsole.MarkupLine($"[yellow]{held.Stale:N0} {(held.Stale == 1 ? "line was" : "lines were")} decided on an earlier version of the plan: held back until decided again.[/]");
+        foreach (LargeOrder o in held.Unapproved)
+            AnsiConsole.MarkupLine(
+                $"[yellow]Held: {Markup.Escape($"{o.Line.ITEMNUM} {o.Line.Warehouse} {o.Line.VendorCode} {o.Line.TransportMode}")}, {o.Quantity:N0} for {o.Amount:N0} yen, replenishment that needs an approval ({(o.State == Approval.Asked ? $"asked {Markup.Escape(o.Answer!.ApproverName)}" : o.State == Approval.Declined ? $"declined by {Markup.Escape(o.Answer!.ApproverName)}" : "not asked yet")}): the Large orders page.[/]");
         foreach (LightSailing s in held.Light)
             AnsiConsole.MarkupLine(
                 $"[yellow]The box from {Markup.Escape(s.VendorCode)} in the week of {s.ShipWeekStart:yyyy-MM-dd} no longer pays: {s.DecidedKg / 1000:N1} t as decided, {s.PlannedKg / 1000:N1} planned, LCL is cheaper under {s.BoxFromKg / 1000:N1}.[/]");

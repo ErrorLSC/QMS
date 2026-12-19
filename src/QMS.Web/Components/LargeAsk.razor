@@ -1,0 +1,35 @@
+@* To ask for one large order or several in one e-mail, and record the answer: on the orders themselves, and on the page of them all. *@
+<aside class="detail" aria-label="Approval of large orders">
+    <header>
+        <div><h2>@(Orders.Count == 1 ? Orders[0].Line.ITEMNUM : $"{Orders.Count} orders in one request")</h2><p>@(Orders.Count == 1 ? $"{Orders[0].Quantity:N0} for " : "")¥@Together.ToString("N0")@(Orders.Count == 1 ? "" : " together")</p></div>
+        <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
+    </header>
+    <p class="why">Replenishment above ¥@Above.ToString("N0"): the buyers have it once it is approved.</p>
+    @if (Orders.Count == 1 && Orders[0].Answer is ApprovalAnswer last)
+    {
+        <p class="quiet">@last.State: @last.Quantity?.ToString("N0") for ¥@last.Amount?.ToString("N0"), @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}").@(Orders[0].Earlier ? " It is decided at another quantity since: ask again." : "")</p>
+    }
+    <AnswerForm Approvers="Approvers" Amount="Together" Limit="a => a.OrdersLimit ?? 0" Subject="@LargeOrderLetter.Subject(Orders)" Letter="to => LargeOrderLetter.Body(Orders, Above, to, Environment.UserName)"
+                Asked="@(Orders.Count == 1 ? Orders[0].Answer?.ApproverId : null)" State="@(Orders.Count == 1 ? Orders[0].State : null)" Approve="@(Orders.Count == 1 ? "Approved: order it" : $"Approved: order all {Orders.Count}")"
+                Decline="@(Orders.Count == 1 ? "Declined" : "All declined")" Busy="Busy" OnAnswer="Answer">
+        @if (Orders.Count > 1)
+        {
+            <p class="quiet wide">For all that are chosen. Where only some may go, leave those chosen, record it, then choose the others.</p>
+        }
+    </AnswerForm>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly Day { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<LargeOrder> Orders { get; set; } = [];
+    [Parameter, EditorRequired] public long Above { get; set; }
+    [Parameter, EditorRequired] public List<Approver> Approvers { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<OrderBatch> OnAnswer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private long Together => Orders.Sum(o => o.Amount);
+
+    private Task Answer((string State, long Approver, DateOnly On, string? Note) a) =>
+        OnAnswer.InvokeAsync(new(Day, [.. Orders.Select(o => new AskedOrder(o.Line, o.Quantity))], a.State, a.Approver, a.On, a.Note));
+}

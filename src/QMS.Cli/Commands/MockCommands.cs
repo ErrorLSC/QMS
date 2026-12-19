@@ -51,8 +51,8 @@ internal static class MockCommands
     {
         foreach (string warehouse in MockDatabase.Mapped) new BinCodes(overrides).Mark(warehouse, [MockDatabase.FloorCode], BinCodes.Floor, "mock");
         Approvers approvals = new(overrides);
-        approvals.Save("team.lead@example.com", "Robin Example", "Supply team lead", 500_000);
-        approvals.Save("director@example.com", "Sam Example", "Director", 5_000_000, releases: true);
+        approvals.Save("team.lead@example.com", "Robin Example", "Supply team lead", 500_000, ordersLimit: 3_000_000);
+        approvals.Save("director@example.com", "Sam Example", "Director", 5_000_000, releases: true, ordersLimit: 20_000_000);
     }
 
     private static int Refuse(string why)

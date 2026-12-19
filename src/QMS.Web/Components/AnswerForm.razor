@@ -4,7 +4,7 @@
         <select @bind="_approver">
             @foreach (Approver a in Approvers)
             {
-                <option value="@a.Id" disabled="@(!Able(a))">@a.Name, @a.Title@(Amount == null ? "" : $" (up to ¥{a.AmountLimit:N0})")</option>
+                <option value="@a.Id" disabled="@(!Able(a))">@a.Name, @a.Title@(Amount == null ? "" : $" (up to ¥{Limit(a):N0})")</option>
             }
         </select>
     </label>
@@ -44,6 +44,8 @@ else
 
     /// <summary>What it comes to, where the approvers' limits count.</summary>
     [Parameter] public long? Amount { get; set; }
+    /// <summary>The most an approver may approve of this.</summary>
+    [Parameter] public Func<Approver, long> Limit { get; set; } = a => a.AmountLimit;
     [Parameter, EditorRequired] public string Subject { get; set; } = "";
 
     /// <summary>The letter to the approver of that name.</summary>
@@ -67,7 +69,7 @@ else
 
     private long _approver { get => _chosen; set { _chosen = value; Write(); } }
 
-    private bool Able(Approver a) => Amount == null || a.AmountLimit >= Amount;
+    private bool Able(Approver a) => Amount == null || Limit(a) >= Amount;
 
     private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _chosen && Able(a));
 

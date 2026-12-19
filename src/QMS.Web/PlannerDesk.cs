@@ -20,6 +20,10 @@ public sealed record OrderRow(
     string? Note, string? DecidedBy, DateTime? DecidedAt, string State)
 {
     public PlanLineKey Key(DateOnly day) => new(day, ITEMNUM, Warehouse, VendorCode, TransportMode);
+
+    /// <summary>Whether the buyers have it at <paramref name="quantity"/> only once someone approved it (<see cref="OrderApprovals"/>): replenishment worth more than <paramref name="above"/> yen.</summary>
+    public bool IsLarge(long quantity, long above) =>
+        Plan != SmartMrp.Transfer && OrderApprovals.Replenishes(OrderReason) && OrderQty > 0 && Value is double value && Math.Round(quantity * value / OrderQty) > above;
 }
 
 /// <summary>Where a line stands.</summary>
@@ -60,7 +64,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -326,6 +330,18 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
+
+    /// <summary>The day's orders too large for the buyers without an approval, and the yen that is large above; null where the day is not published.</summary>
+    public (List<LargeOrder> Orders, long Above)? Large(DateOnly day) => large.Of(day) is List<LargeOrder> orders ? (orders, large.Above) : null;
+
+    /// <summary>The yen above which a replenishment line needs an approval.</summary>
+    public long LargeAbove() => large.Above;
+
+    /// <summary>Who may approve them.</summary>
+    public List<Approver> OrderApprovers() => approvers.OfOrders();
+
+    /// <summary>Records one request or answer for several large orders; what is wrong with it, else null.</summary>
+    public string? Answer(OrderBatch answer) => Told(answer.Day, large.RecordAll(answer, Environment.UserName));
 
     /// <summary>Who may release a plan whose history is in doubt.</summary>
     public List<Approver> Releasers() => approvers.OfReleases();

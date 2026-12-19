@@ -12,7 +12,7 @@ namespace QMS.Core.Decisions;
 /// A line for the buyers: order <paramref name="Quantity"/> (<see cref="BuyerOrders.New"/>), make the order sent before
 /// <paramref name="Quantity"/> instead of <paramref name="SentQty"/> (<see cref="BuyerOrders.Change"/>), or cancel it
 /// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already. A line of the
-/// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why; a flight of goods that as a rule never fly says who approved it.
+/// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why; a flight of goods that as a rule never fly, and a large order, say who approved them.
 /// </summary>
 public sealed record BuyerLine(
     string Action, string VendorCode, string TransportMode, string ITEMNUM, string? ITEMDESC, string Warehouse, long Quantity, long SentQty, long RecommendedQty,
@@ -25,13 +25,14 @@ public sealed record BuyerLine(
 /// <param name="Rejected">Decided at 0, and never sent.</param>
 /// <param name="Gone">Sent to the buyers, and no longer in the plan as published since: theirs to look at, no decision can be made on them.</param>
 /// <param name="Light">The sailings whose boxes no longer pay at the quantities decided.</param>
-public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone, IReadOnlyList<LightSailing> Light);
+/// <param name="Unapproved">Decided, and too large to order without an approval they do not have (<see cref="OrderApprovals"/>).</param>
+public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone, IReadOnlyList<LightSailing> Light, IReadOnlyList<LargeOrder> Unapproved);
 
 /// <summary>A sailing planned at <paramref name="PlannedKg"/> that weighs <paramref name="DecidedKg"/> as decided, less than the <paramref name="BoxFromKg"/> its boxes pay from.</summary>
 public sealed record LightSailing(string VendorCode, DateOnly ShipWeekStart, double PlannedKg, double DecidedKg, double BoxFromKg);
 
-/// <summary>Who approved the flight a decision ordered.</summary>
-public sealed record ApprovedFlight(long DecisionId, string By);
+/// <summary>Who approved what a decision ordered: a flight, or a large order.</summary>
+public sealed record ApprovedOrder(long DecisionId, string By);
 
 /// <summary>What the buyers were last told of a line: the quantity.</summary>
 public sealed record SentLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Quantity);
@@ -45,7 +46,7 @@ public sealed record BuyerExport(long Id, List<BuyerLine> Lines);
 /// told, so that the next has only what is new or changed since: a line sent twice would be ordered twice.
 /// </summary>
 /// <remarks>
-/// Undecided lines and stale decisions (<see cref="Worklist.Stale"/>) are held back and counted. A line sent and then
+/// Undecided lines, stale decisions (<see cref="Worklist.Stale"/>) and large orders nobody approved are held back and counted. A line sent and then
 /// decided stale keeps what was sent until it is decided again. Lines are told apart by plan day: whether an order of an
 /// earlier plan was placed is for the ERP's open PO lines to say, which the next plan counts.
 /// </remarks>
@@ -86,10 +87,11 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         long OrderQty, string Source, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, double? BoxFromKg, string? Why);
 
     private readonly OverridesFile _file = new(path);
+    private readonly OrderApprovals _large = new(worklist, path);
 
     /// <summary>The lines the buyers are to act on, by vendor, mode and item; those they have already too with <paramref name="all"/>.</summary>
     /// <param name="sent">What the buyers were last told of each line of the day.</param>
-    public static IQueryable<BuyerLine> Of(IQueryable<Line> lines, IQueryable<SentLine> sent, IQueryable<Reason> reasons, IQueryable<ApprovedFlight> approved, DateOnly day, bool all = false) =>
+    public static IQueryable<BuyerLine> Of(IQueryable<Line> lines, IQueryable<SentLine> sent, IQueryable<Reason> reasons, IQueryable<ApprovedOrder> approved, DateOnly day, bool all = false) =>
         from l in lines
         where l.DecidedQty != null && !l.Stale
         join s in sent on new { l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode } equals new { s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode } into told
@@ -114,15 +116,18 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         using (rows)
         {
             IQueryable<Line> lines = rows.AsQueryable<Line>();
-            List<SentLine> sent = LastSent(day);
+            List<SentLine> sent = LastSent(_file, day);
+            List<LargeOrder> large = _large.Of(rows, sent, day), unapproved = [.. large.Where(o => o.Held)];
+            HashSet<long> waiting = [.. unapproved.Select(o => o.DecisionId)];
             List<Line> listed = lines.ToList();
             HashSet<(string, string, string, string)> planned = [.. listed.Select(l => (l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))];
             HashSet<(string, string, string, string)> told = [.. sent.Where(s => s.Quantity > 0).Select(s => (s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode))];
             HeldBack held = new(
                 listed.LongCount(l => l.DecisionId == null), listed.LongCount(l => l.Stale),
                 listed.LongCount(l => l.DecidedQty == 0 && !l.Stale && !told.Contains((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))),
-                [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))], Light(listed));
-            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), Approved(day).AsPolarsQueryable(), day, all).ToList(), held);
+                [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))], Light(listed), unapproved);
+            List<ApprovedOrder> approved = [.. Flown(day), .. large.Where(o => !o.Held).Select(o => new ApprovedOrder(o.DecisionId, $"{o.Answer!.ApproverName}, {o.Answer.ApproverTitle}, {o.Answer.On:yyyy-MM-dd}"))];
+            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), approved.AsPolarsQueryable(), day, all).ToList().Where(l => !waiting.Contains(l.DecisionId)).ToList(), held);
         }
     }
 
@@ -193,22 +198,22 @@ public sealed class BuyerOrders(Worklist worklist, string path)
     }
 
     /// <summary>Who approved each flight ordered of the day's plan.</summary>
-    private List<ApprovedFlight> Approved(DateOnly day)
+    private List<ApprovedOrder> Flown(DateOnly day)
     {
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "SELECT decision_id, approver_name, approver_title, answered_on FROM flight_answer WHERE plan_date = $day AND state = 'approved'";
         command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
         using SqliteDataReader r = command.ExecuteReader();
-        List<ApprovedFlight> found = [];
+        List<ApprovedOrder> found = [];
         while (r.Read()) found.Add(new(r.GetInt64(0), $"{r.GetString(1)}, {r.GetString(2)}, {r.GetString(3)}"));
         return found;
     }
 
     /// <summary>What the buyers were last told of each line of the day's plan, by whatever version of it.</summary>
-    private List<SentLine> LastSent(DateOnly day)
+    internal static List<SentLine> LastSent(OverridesFile file, DateOnly day)
     {
-        using SqliteConnection connection = _file.Open();
+        using SqliteConnection connection = file.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, quantity FROM (

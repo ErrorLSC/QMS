@@ -62,13 +62,13 @@ public sealed class PlanReleases(string? overrides)
         DateTime now = at ?? DateTime.UtcNow;
         if (Approval.Broken(state, on, now) is string broken) return (null, broken);
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
-        if (state == Approval.Approved && note == null) return (null, "An approval says what the approver wrote, or which e-mail it is in.");
+        if (state == Approval.Approved && note == null) return (null, Approval.Unsaid);
         ReleaseCase found = Of(store);
         if (found.Doubts.Count == 0) return (null, $"Nothing is in doubt of the plan of {store.AsOf:yyyy-MM-dd}: it needs no approval.");
         if (seen != null && seen != found.Subject) return (null, "The data changed since: read it again.");
         if (state == Approval.Asked && found.State == Approval.Approved) return (null, "It is approved already: record that it was declined to take it back.");
         if (new Approvers(overrides).OfReleases().FirstOrDefault(a => a.Id == approver) is not Approver who)
             return (null, "Say who was asked: an approver who may release a plan and is not retired (qms approver save --releases).");
-        return (new ApprovalLog(overrides, ApprovalLog.Release).Insert(store.AsOf, found.Subject, state, who, on, note, by, now), null);
+        return (new ApprovalLog(overrides, ApprovalLog.Release).Insert(store.AsOf, [new(found.Subject)], state, who, null, on, note, by, now)[0], null);
     }
 }

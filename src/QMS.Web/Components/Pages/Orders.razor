@@ -42,6 +42,10 @@ else
     {
         <p class="notice bad">A newer plan, of @held.ToString("yyyy-MM-dd"), is held: its order history looks incomplete. <a href="release">What is in doubt</a></p>
     }
+    @if (_book.Held.Unapproved.Count > 0)
+    {
+        <p class="notice">@_book.Held.Unapproved.Count decided @(_book.Held.Unapproved.Count == 1 ? "order waits" : "orders wait") for an approval, @Money(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment: the buyers do not have @(_book.Held.Unapproved.Count == 1 ? "it" : "them") yet. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
+    }
     @foreach (LightSailing s in _book.Held.Light)
     {
         <p class="notice">The box from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") no longer pays: @Tonnes(s.DecidedKg) t as decided, @Tonnes(s.PlannedKg) planned. LCL is cheaper under @Tonnes(s.BoxFromKg).</p>
@@ -90,7 +94,7 @@ else
         {
             <b>@_chosen.Count chosen</b>
             <span class="quiet">@Money(Chosen().Sum(r => r.Value ?? 0))</span>
-            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">Approve as recommended</button>
+            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => r.IsLarge(r.OrderQty, _above)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
             <select aria-label="Reason to reject" @bind="_rejectFor">
                 <option value="">Reject because…</option>
                 @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
@@ -107,7 +111,7 @@ else
         <p class="notice bad" role="alert">@_refused</p>
     }
 
-    <div class="split @(_open == null ? "" : "opened")">
+    <div class="split @(_open == null && Asking == null ? "" : "opened")">
         <div class="grid">
             <QuickGrid Items="_shown" ItemKey="r => r.Key(_book.Day)" RowClass="RowClass">
                 <TemplateColumn Class="pick">
@@ -115,7 +119,7 @@ else
                     <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
                 </TemplateColumn>
                 <TemplateColumn Title="Item" SortBy="_byItem">
-                    <button type="button" class="item" @onclick="() => _open = context"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
+                    <button type="button" class="item" @onclick="() => (_open, _asking) = (context, null)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
                 </TemplateColumn>
                 <PropertyColumn Property="r => r.Warehouse" Title="Wh" Sortable="true" />
                 <PropertyColumn Property="r => r.VendorCode" Title="Vendor" Sortable="true" />
@@ -143,11 +147,15 @@ else
                 <TemplateColumn Title="Decision" SortBy="_byState">
                     @if (context.State == OrderState.Open)
                     {
-                        <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" @onclick="() => Decide([Ask(context, context.OrderQty)])">Approve</button>
+                        <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" title="@Told(context)" @onclick="() => Decide([Ask(context, context.OrderQty)])">@(context.IsLarge(context.OrderQty, _above) ? "Request approval" : "Approve")</button>
                     }
                     else
                     {
                         <span class="state @context.State">@StateName(context.State)@(context.State == OrderState.Changed ? $" {context.DecidedQty:N0}" : "")</span>
+                        @if (_book.Held.Unapproved.Any(o => o.Line == context.Key(_book.Day)))
+                        {
+                            <button type="button" class="small" aria-label="@($"Approval of {context.ITEMNUM}")" @onclick="() => _asking = context.Key(_book.Day)">@(Waits(context).State switch { Approval.Asked => "Asked: the answer", Approval.Declined => "Declined: ask again", _ => "Request approval" })</button>
+                        }
                     }
                 </TemplateColumn>
             </QuickGrid>
@@ -156,9 +164,13 @@ else
                 <p class="quiet empty">No line is like that.</p>
             }
         </div>
-        @if (_open != null)
+        @if (Asking is LargeOrder large)
         {
-            <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
+            <LargeAsk @key="large.Line" Day="_book.Day" Orders="[large]" Above="_above" Approvers="_approvers" Busy="_busy" OnAnswer="Answer" OnClose="() => _asking = null" />
+        }
+        else if (_open != null)
+        {
+            <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Above="_above" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
         }
     </div>
 }
@@ -199,7 +211,8 @@ else
             return;
         }
         if (_book?.Day == day) return;
-        _reasons = await Task.Run(Desk.Reasons);
+        (_reasons, _above, _approvers) = await Task.Run(() => (Desk.Reasons(), Desk.LargeAbove(), Desk.OrderApprovers()));
+        _asking = null;
         _chosen.Clear();
         _open = null;
         await Read(day);
@@ -212,6 +225,32 @@ else
     }
 
     private DateOnly? _heldDay;
+
+    /// <summary>The line whose approval is asked for here, and while it waits.</summary>
+    private PlanLineKey? _asking;
+    private long _above = long.MaxValue;
+    private List<Approver> _approvers = [];
+
+    private LargeOrder? Asking => _asking == null ? null : _book?.Held.Unapproved.FirstOrDefault(o => o.Line == _asking);
+
+    /// <summary>What the button does of a line worth more than the amount: it asks, or says why it need not.</summary>
+    private string? Told(OrderRow row) => row.IsLarge(row.OrderQty, _above) ? $"Replenishment above ¥{_above:N0}: decided now, and ordered once approved"
+        : row.Value > _above && !OrderApprovals.Replenishes(row.OrderReason) ? $"Above ¥{_above:N0}, but customers' orders wait for it: no approval needed" : null;
+
+    private LargeOrder Waits(OrderRow row) => _book!.Held.Unapproved.First(o => o.Line == row.Key(_book.Day));
+
+    private async Task Answer(OrderBatch answer)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            _refused = await Task.Run(() => Desk.Answer(answer));
+            if (_refused == null) _said = $"{answer.Orders[0].Line.ITEMNUM}: {answer.State}.";
+            await Read(answer.Day);
+        }
+        finally { _busy = false; }
+    }
 
     private async Task Read(DateOnly day)
     {
@@ -278,6 +317,8 @@ else
             }
             // Refused or not, the page shows what is there now: a plan published again reads as the new one.
             await Read(book.Day);
+            // Decided, and the buyers do not have it yet: ask for it at once.
+            if (outcome.Refusal == null) _asking = requests.Count == 1 ? requests[0].Line : null;
         }
         finally { _busy = false; }
     }

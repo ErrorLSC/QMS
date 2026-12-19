@@ -151,7 +151,7 @@ public sealed class BuyerOrdersTests : IDisposable
     public void The_lines_are_chosen_by_the_engine()
     {
         IQueryable<BuyerLine> query = BuyerOrders.Of(
-            Array.Empty<BuyerOrders.Line>().AsPolarsQueryable(), Array.Empty<SentLine>().AsPolarsQueryable(), Array.Empty<Reason>().AsPolarsQueryable(), Array.Empty<ApprovedFlight>().AsPolarsQueryable(), Friday);
+            Array.Empty<BuyerOrders.Line>().AsPolarsQueryable(), Array.Empty<SentLine>().AsPolarsQueryable(), Array.Empty<Reason>().AsPolarsQueryable(), Array.Empty<ApprovedOrder>().AsPolarsQueryable(), Friday);
         string plan = query.Explain();
         Assert.True(plan.StartsWith("[Query Plan - 100% Native Pushdown]"), plan);
     }

@@ -102,6 +102,14 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
             return DataFrame.Concat([lines, alike]);
     }
 
+    /// <summary>The standard costs (IIM) of these items, those that have one.</summary>
+    internal Dictionary<string, double> Costs(string[] items)
+    {
+        if (!lake.Has("IIM")) return [];
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "ISCST");
+        return masters.AsQueryable<ItemCost>().Where(c => items.Contains(c.ITEMNUM) && c.ISCST != null).ToList().DistinctBy(c => c.ITEMNUM).ToDictionary(c => c.ITEMNUM, c => c.ISCST!.Value);
+    }
+
     /// <summary>The source of a line that is an approved flight.</summary>
     public const string Flight = "Flight";
 

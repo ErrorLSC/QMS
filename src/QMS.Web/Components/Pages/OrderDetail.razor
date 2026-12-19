@@ -35,7 +35,7 @@
         <label class="wide">Note
             <input type="text" @bind="_note" @bind:event="oninput" placeholder="@(NeedsNote ? "Say what it is" : "If it helps")" />
         </label>
-        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(_quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
+        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Row.IsLarge(_quantity, Above) ? $"Request approval for {_quantity:N0}" : _quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
         @if (Row.DecidedBy != null)
         {
             <p class="quiet wide">
@@ -112,6 +112,8 @@
     [Parameter, EditorRequired] public DateOnly Day { get; set; }
     [Parameter, EditorRequired] public OrderRow Row { get; set; } = null!;
     [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
+    /// <summary>The yen above which replenishment needs an approval.</summary>
+    [Parameter] public long Above { get; set; } = long.MaxValue;
     [Parameter] public bool Busy { get; set; }
     [Parameter] public EventCallback<DecisionRequest> OnDecide { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }

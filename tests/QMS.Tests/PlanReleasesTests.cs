@@ -114,7 +114,7 @@ public sealed class PlanReleasesTests : IDisposable
         Releases.Record(Store, Approval.Declined, owner, Today, null, "planner");
         using SqliteConnection connection = new OverridesFile(Planners).Open();
         Assert.Contains("may not release", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection,
-            "INSERT INTO approval SELECT NULL, kind, plan_date, subject, 'approved', 1, 'LSC', approver_email, approver_title, answered_on, 'ok', recorded_by, recorded_at FROM approval")).Message);
+            "INSERT INTO approval (kind, plan_date, subject, state, approver_id, approver_name, approver_email, approver_title, answered_on, note, recorded_by, recorded_at) SELECT kind, plan_date, subject, 'approved', 1, 'LSC', approver_email, approver_title, answered_on, 'ok', recorded_by, recorded_at FROM approval")).Message);
         Assert.Contains("append-only", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection, "DELETE FROM approval")).Message);
     }
 

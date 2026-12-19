@@ -1,0 +1,154 @@
+@page "/large"
+@implements IDisposable
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Large orders · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_orders == null)
+{
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the orders…")</p>
+}
+else
+{
+    <section class="head">
+        <h1>Large orders</h1>
+        <label>Plan of
+            <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"large?plan={e.Value}"))">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">Decided orders above ¥@_above.ToString("N0") that only replenish the stock. The buyers have them once someone entitled to has approved them. Choose several to ask for them in one e-mail.</p>
+    </section>
+    @if (_refused != null)
+    {
+        <p class="notice bad" role="alert">@_refused</p>
+    }
+    @if (_orders.Count == 0)
+    {
+        <p>No order decided so far needs an approval. They come here once they are <a href="?plan=@_day.ToString("yyyy-MM-dd")">decided</a>.</p>
+    }
+    else
+    {
+        <div class="split @(_chosen.Count == 0 ? "" : "opened")">
+            <div class="grid">
+                <table>
+                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_chosen.Count == _orders.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">Amount, yen</th><th class="num">Available</th><th class="num">On order</th><th class="num" title="Over the lead time">Forecast</th><th>Approval</th></tr></thead>
+                    <tbody>
+                        @foreach (LargeOrder o in _orders)
+                        {
+                            <tr @key="o.Line" class="@(_chosen.Contains(o.Line) ? "current" : null)">
+                                <td class="pick"><input type="checkbox" aria-label="@($"Choose {o.Line.ITEMNUM} {o.Line.Warehouse}")" checked="@_chosen.Contains(o.Line)" @onchange="e => Choose(o, e.Value is true)" /></td>
+                                <td><button type="button" class="item" @onclick="() => { _chosen.Clear(); _chosen.Add(o.Line); }"><b>@o.Line.ITEMNUM</b><span>@o.ITEMDESC</span></button></td>
+                                <td>@o.Line.Warehouse</td>
+                                <td>@o.Line.VendorCode, @o.Line.TransportMode</td>
+                                <td class="num"><b>@o.Quantity.ToString("N0")</b></td>
+                                <td class="num">@o.Amount.ToString("N0")</td>
+                                <td class="num">@o.Available.ToString("N0")</td>
+                                <td class="num">@o.OnOrder.ToString("N0")</td>
+                                <td class="num">@o.Forecast.ToString("N1")</td>
+                                <td><span class="state @Style(o.State)" title="@o.Answer?.Note">@Name(o)</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (Chosen() is { Count: > 0 } chosen)
+            {
+                <LargeAsk Day="_day" Orders="chosen" Above="_above" Approvers="_approvers" Busy="_busy" OnAnswer="Answer" OnClose="_chosen.Clear" />
+            }
+        </div>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private List<DateOnly>? _days;
+    private DateOnly _day;
+    private long _above;
+    private List<LargeOrder>? _orders;
+    private List<Approver> _approvers = [];
+    private readonly HashSet<PlanLineKey> _chosen = [];
+    private string? _failure, _refused;
+    private bool _busy, _gone;
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"{Plan} is no day: yyyy-MM-dd."; return; }
+        if (_orders != null && day == _day) return;
+        (_approvers, _day) = (await Task.Run(Desk.OrderApprovers), day);
+        _chosen.Clear();
+        await Read();
+    }
+
+    private async Task Read()
+    {
+        if (await Task.Run(() => Desk.Large(_day)) is not var (orders, above)) { _failure = $"No plan of {_day:yyyy-MM-dd} is published."; return; }
+        if (_gone) return;
+        (_failure, _orders, _above) = (null, orders, above);
+        _chosen.IntersectWith(orders.Select(o => o.Line));
+    }
+
+    private List<LargeOrder> Chosen() => [.. _orders!.Where(o => _chosen.Contains(o.Line))];
+
+    private void Choose(LargeOrder order, bool chosen)
+    {
+        if (chosen) _chosen.Add(order.Line);
+        else _chosen.Remove(order.Line);
+    }
+
+    private void ChooseAll(bool all)
+    {
+        _chosen.Clear();
+        if (all) _chosen.UnionWith(_orders!.Select(o => o.Line));
+    }
+
+    private async Task Answer(OrderBatch request)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            _refused = await Task.Run(() => Desk.Answer(request));
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
+    {
+        if (_gone || _busy || _orders == null || day != _day) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    private static string Name(LargeOrder o) => o.State switch
+    {
+        Approval.Asked => $"Asked {o.Answer!.ApproverName}, {o.Answer.On:MM-dd}", Approval.Approved => $"Approved by {o.Answer!.ApproverName}", Approval.Declined => $"Declined by {o.Answer!.ApproverName}",
+        _ => o.Earlier ? "Ask again" : "Not asked yet",
+    };
+
+    private static string Style(string state) => state switch
+    {
+        Approval.Approved => OrderState.Approved, Approval.Asked => OrderState.Changed, Approval.Declined => OrderState.Rejected, _ => "",
+    };
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}
