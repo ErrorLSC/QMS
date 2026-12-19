@@ -5,6 +5,7 @@ using Polars.CSharp.Linq;
 using QMS.Core.Bins;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
+using QMS.Core.Planning;
 using QMS.Core.Storage;
 using QMS.Web.Components.Pages;
 
@@ -122,6 +123,45 @@ public sealed class BinMapTests : IDisposable
     }
 
     [Fact]
+    public void The_page_goes_along_the_plans_weeks()
+    {
+        using BunitContext page = new();
+        Web.Web.AddDesk(page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
+        page.JSInterop.Mode = JSRuntimeMode.Loose;
+        page.JSInterop.SetupModule(_ => true).Mode = JSRuntimeMode.Loose;
+        PlanLake lake = new(Path.Combine(_root, "lake"));
+        foreach (var (name, rows) in Tables())
+            using (rows) lake.Seed(name, rows, byDay: false);
+        void Plan<T>(string name, params T[] rows)
+        {
+            using DataFrame frame = DataFrame.From<T>(rows);
+            lake.Write(name, frame, Friday);
+        }
+        using (DataFrame stock = DataFrame.From<OnHand>([new("a", "5", 5, 4), new("c", "5", 2, 2)])) lake.Seed("STKOH_IWI_AVAIL", stock, byDay: false);
+        // b comes as proposed, more than its bin holds; a is wanted more than there is.
+        Plan(MrpTable.Name, new SmartOrder("b", "5", "v", "Courier", "Main", 1000, 7, new(2025, 7, 25), null, "Y", null, null, "", "", 0, 0, 0, 0, 0, 1, null, null, Friday));
+        Plan(InventoryPlan.Name, new InventoryMove("a", "5", new(2025, 7, 21), new(2025, 7, 27), InventoryPlan.Demand, -9));
+        Plan(QMS.Core.Fcl.Cargo.Name, new QMS.Core.Fcl.ItemVolume("a", 1, 1, "IIM", Friday), new QMS.Core.Fcl.ItemVolume("b", 10, 10, "IIM", Friday));
+        using (DataFrame calendar = PlanCalendar.Of(Friday, 2)) lake.Write(PlanCalendar.Name, calendar, Friday);
+
+        IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
+        shown.WaitForElement("canvas");
+        shown.FindAll("button").Single(b => b.TextContent == "Weeks ahead").Click();
+        shown.WaitForAssertion(() => Assert.Contains("Now, 2025-07-18", shown.Find("output").TextContent));
+        Assert.Contains("B1", shown.Find("aside").TextContent); // too full later
+        shown.Find("input[type=range]").Input("2");
+        shown.WaitForAssertion(() => Assert.Equal("End of 2025-07-27", shown.Find("output").TextContent));
+        Assert.Contains("Coming in: 1 items", shown.Markup);
+        Assert.Contains("Run out then: 1 items", shown.Markup);
+        Assert.Contains("1,000", shown.FindAll("aside table")[0].TextContent);
+        shown.Find("input[type=checkbox]").Change(false);
+        shown.WaitForAssertion(() => Assert.Contains("None: what comes has room", shown.Markup));
+        Assert.Contains("Coming in: 0 items", shown.Markup);
+        shown.FindAll("button").Single(b => b.TextContent == "Play").Click();
+        shown.WaitForAssertion(() => Assert.Contains("End of 2025-07-31", shown.Find("output").TextContent), TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public void The_page_lights_what_is_asked_for_and_leaves_out_the_inactive()
     {
         string planners = Path.Combine(_root, "overrides.db");
@@ -149,6 +189,8 @@ public sealed class BinMapTests : IDisposable
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
         shown.FindAll("button").Single(b => b.TextContent == "How full").Click();
         shown.WaitForAssertion(() => Assert.Contains("run it again to see how full", shown.Markup)); // this plan kept no volumes
+        shown.FindAll("button").Single(b => b.TextContent == "Weeks ahead").Click();
+        shown.WaitForAssertion(() => Assert.Contains("kept without an inventory plan", shown.Markup));
         shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
         shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
         Assert.Equal(["P 1 1 500,000 7", "Q 0 0 0 6"], shown.FindAll("aside tbody tr").Select(r => string.Join(" ", r.Children.Select(c => c.TextContent.Trim()))));

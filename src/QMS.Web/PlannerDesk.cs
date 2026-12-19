@@ -4,6 +4,7 @@ using QMS.Core.Bins;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Planning;
 using QMS.Core.Storage;
 
 namespace QMS.Web;
@@ -193,6 +194,25 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         using DataFrame? volumes = Published(Cargo.Name, day);
         return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day, codes.Now(), measures.Now(),
             volumes?.AsQueryable<ItemVolume>().Select(v => new PieceVolume(v.ITEMNUM, v.Litres)).ToList().ToDictionary(v => v.ITEMNUM, v => v.Litres));
+    }
+
+    /// <summary>
+    /// The warehouse of <paramref name="map"/> over its day's inventory plan, with the orders proposed as the planners decided
+    /// them where <paramref name="ordered"/>; null where the day was published without an inventory plan or its calendar.
+    /// </summary>
+    public StockAhead? Ahead(BinMap map, bool ordered)
+    {
+        using DataFrame? plan = Published(InventoryPlan.Name, map.Day), calendar = Published(PlanCalendar.Name, map.Day);
+        if (plan == null || calendar == null || calendar.IsEmpty) return null;
+        using DataFrame? lines = ordered ? worklist.Of(map.Day) : null;
+        // A decision on an earlier version of the plan does not count, as for the sailings.
+        using DataFrame orders = lines == null ? DataFrame.From<ProposedArrival>([]) : (
+            from l in lines.AsQueryable<Line>()
+            select new ProposedArrival(l.ITEMNUM, l.Warehouse, l.ArrivalDate, l.DecidedQty == null || l.Stale ? l.OrderQty : l.DecidedQty.Value)).ToDataFrame();
+        using Sources source = new(new LakeStore(lake, new LakeWarehouse(lake), map.Day) { Inactive = inactive.Now() });
+        IQueryable<CalendarDay> days = calendar.AsQueryable<CalendarDay>();
+        return StockAhead.Of(map, StockAhead.BucketsOf(days).ToList(),
+            StockAhead.Balance(plan.AsQueryable<InventoryMove>(), orders.AsQueryable<ProposedArrival>(), days, source.OnHand(), map.Warehouse, map.Day).ToList());
     }
 
     /// <summary>The bins with their kind and size, guessed or measured, and how full they are, as a CSV.</summary>

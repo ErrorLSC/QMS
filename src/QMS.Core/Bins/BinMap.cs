@@ -39,9 +39,10 @@ public sealed record ItemPair(string A, string B, long Orders, double? Metres);
 /// <param name="OffTheMap">The items in use at home in a bin whose place is not known: not on the map, but not without a place.</param>
 /// <param name="Sizes">What each bin holds (<see cref="BinSizes"/>), but for the picking point; null: not asked.</param>
 /// <param name="Litres">What a piece of each item takes up, put right by the bins it lies in (<see cref="BinSizes.Fitted"/>); null: not known.</param>
+/// <param name="HomeOf">The home bin of every item that has one on the map, in use or not.</param>
 public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs,
     IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders, IReadOnlyList<PlacelessItem> Placeless, int OffTheMap,
-    IReadOnlyDictionary<string, BinSize>? Sizes = null, IReadOnlyDictionary<string, double>? Litres = null)
+    IReadOnlyDictionary<string, BinSize>? Sizes = null, IReadOnlyDictionary<string, double>? Litres = null, IReadOnlyDictionary<string, string>? HomeOf = null)
 {
     /// <summary>The kind (ILM.WLTYP) of the place orders are picked from and brought to.</summary>
     public const string PickingPoint = "P";
@@ -163,7 +164,8 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
                orderby pieces > 0 ? 0 : awaited > 0 ? 1 : 2, year.GetValueOrDefault(i) descending, i
                select new PlacelessItem(i, g?.IDESC, g?.NETWEIGHT_KG, g?.CXPPLC, g?.PGC, pieces, awaited, year.GetValueOrDefault(i),
                    lies != null && noBins[lies] == Decisions.BinCodes.Floor ? lies : null),
-        ], elsewhere.Count(Placed), sizes, litres == null ? null : BinSizes.Fitted(stock, sizes, litres));
+        ], elsewhere.Count(Placed), sizes, litres == null ? null : BinSizes.Fitted(stock, sizes, litres),
+        at.ToDictionary(h => h.Key, h => h.Value.WLOC));
     }
 
     /// <summary>The items of the order lines, the most picked first.</summary>

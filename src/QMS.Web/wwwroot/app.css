@@ -84,6 +84,8 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .turns { margin-left: auto; display: flex; gap: 6px; }
 .scene { position: sticky; top: 12px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px 12px; }
 .scene canvas { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); touch-action: none; cursor: grab; }
+/* The plan's weeks to slide along. */
+.weeks { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; } .weeks input { flex: 1; min-width: 0; padding: 0; accent-color: var(--act); } .weeks output { min-width: 150px; font-weight: 600; font-variant-numeric: tabular-nums; } .weeks button { min-width: 62px; }
 .scale { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 4px; }
 .bin-tip { position: absolute; padding: 6px 10px; white-space: nowrap; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); pointer-events: none; } .bin-tip[hidden] { display: none; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
