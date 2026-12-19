@@ -25,9 +25,9 @@ public sealed record SlotPlan(IReadOnlyList<SlotMove> Moves, IReadOnlyList<Homed
 /// <remarks>
 /// <para>
 /// Goods stay in the racks of their kind: the tall ones along the walls for what is big and heavy, the shelves for what is
-/// small. A column of bins that reaches above <see cref="TruckFrom"/> is a tall rack. Of the shelves, the bins that share a
-/// place are small boxes or drawers: an item goes only to a bin of a like size. The data hold no measures of goods or bins,
-/// nor what a rack bears: a heavy item goes up only where as much lies at that height already.
+/// small, and only where they fit: a bin holds what its size says (<see cref="BinSizes"/>). A column of bins that reaches above <see cref="TruckFrom"/> is a tall rack. Of the shelves, the bins that share a
+/// place are small boxes or drawers: an item goes only to a bin of a like size. Sizes and volumes are estimates, and nobody
+/// knows what a rack bears: a heavy item goes up only where as much lies at that height already.
 /// </para>
 /// <para>
 /// The walk is the year's orders walked again: each from the picking point along the aisles (across and along, not aslant)
@@ -94,13 +94,15 @@ public static class Slotting
         private readonly double[] _walk;
         private readonly int _limit;
         private readonly Dictionary<double, double> _borne;
+        private readonly Room _room;
 
         public Planner(BinMap map, double lift)
         {
             _lift = lift;
             _pick = map.Bins.FirstOrDefault(b => b.WLTYP == BinMap.PickingPoint);
             _bins = map.Bins.Where(b => b != _pick).ToDictionary(b => b.WLOC);
-            _kind = Kinds([.. _bins.Values]);
+            _kind = map.Kinds();
+            _room = new(map);
             _items = map.Homes.Where(h => _bins.ContainsKey(h.WLOC)).ToDictionary(h => h.ITEMNUM);
             _home = _items.Values.ToDictionary(h => h.ITEMNUM, h => h.WLOC);
             _inside = _bins.Keys.ToDictionary(b => b, _ => new HashSet<string>());
@@ -138,21 +140,23 @@ public static class Slotting
         /// </summary>
         private SlotMove? Down(HomedItem item)
         {
-            if (Free(Rack).OrderBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin free) return Do(Lift, item, free.WLOC, null, null);
+            double litres = _room.Of(item);
+            if (Free(Rack).Where(b => _room.Fits(b.WLOC, litres, alone: true)).OrderBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin free) return Do(Lift, item, free.WLOC, null, null);
             foreach (HomedItem heavy in _items.Values
-                .Where(h => _kind[_home[h.ITEMNUM]] == Rack && h.Kg > _lift && !_touched.Contains(_home[h.ITEMNUM]) && !_touched.Contains(h.ITEMNUM) && Alone(h.ITEMNUM))
+                .Where(h => _kind[_home[h.ITEMNUM]] == Rack && h.Kg > _lift && !_touched.Contains(_home[h.ITEMNUM]) && !_touched.Contains(h.ITEMNUM) && Alone(h.ITEMNUM)
+                    && _room.Fits(_home[h.ITEMNUM], litres, alone: true))
                 .OrderBy(h => h.OrdersYear).ThenBy(Load).ThenBy(h => h.ITEMNUM, StringComparer.Ordinal))
             {
                 IEnumerable<Bin> above = Free(Above);
                 if (Alone(item.ITEMNUM)) above = above.Append(_bins[item.WLOC]);
-                if (above.Where(b => Load(heavy) <= Borne(b.Z)).OrderBy(b => b.Z).ThenBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin room)
+                if (above.Where(b => Load(heavy) <= Borne(b.Z) && _room.Fits(b.WLOC, _room.Of(heavy), alone: true)).OrderBy(b => b.Z).ThenBy(Far).ThenBy(b => b.WLOC, StringComparer.Ordinal).FirstOrDefault() is Bin room)
                     return Do(Lift, item, _home[heavy.ITEMNUM], heavy, room.WLOC);
             }
             Bin? shared = (
                 from b in _bins.Values
                 where _kind[b.WLOC] == Rack
                 let there = _inside[b.WLOC]
-                where there.Count > 0 && there.Count < _limit && there.All(i => _items.TryGetValue(i, out HomedItem? r) && Light(r))
+                where there.Count > 0 && there.Count < _limit && there.All(i => _items.TryGetValue(i, out HomedItem? r) && Light(r)) && _room.Fits(b.WLOC, litres, alone: false)
                 orderby there.Any(i => _items[i].Line == item.Line) ? 0 : 1, there.Count, Far(b), b.WLOC
                 select b).FirstOrDefault();
             return shared == null ? null : Do(Lift, item, shared.WLOC, null, null);
@@ -179,6 +183,8 @@ public static class Slotting
             foreach (var (i, b) in changes)
             {
                 _inside[_home[i]].Remove(i);
+                _room.Put(_home[i], -_room.Of(_items[i]));
+                _room.Put(b, _room.Of(_items[i]));
                 _home[i] = b;
                 _touched.Add(i);
             }
@@ -212,13 +218,14 @@ public static class Slotting
             Bin here = _bins[_home[item.ITEMNUM]];
             string kind = _kind[here.WLOC];
             double now = Detour(item.ITEMNUM, here);
-            IEnumerable<(Bin To, HomedItem? Other, double Gain)> places = Free(kind).Select(b => (b, (HomedItem?)null, now - Detour(item.ITEMNUM, b)));
+            IEnumerable<(Bin To, HomedItem? Other, double Gain)> places = Free(kind).Where(b => _room.Fits(b.WLOC, _room.Of(item), alone: true)).Select(b => (b, (HomedItem?)null, now - Detour(item.ITEMNUM, b)));
             if (Alone(item.ITEMNUM))
                 places = places.Concat(
                     from b in _bins.Values
                     where _kind[b.WLOC] == kind && b != here && !_touched.Contains(b.WLOC) && _inside[b.WLOC].Count == 1
                     let other = _items.GetValueOrDefault(_inside[b.WLOC].First())
                     where other != null && _home[other.ITEMNUM] == b.WLOC && !_touched.Contains(other.ITEMNUM)
+                        && _room.Fits(b.WLOC, _room.Of(item), alone: true) && _room.Fits(here.WLOC, _room.Of(other), alone: true)
                     select (b, (HomedItem?)other, now - Detour(item.ITEMNUM, b) + Detour(other.ITEMNUM, b) - Detour(other.ITEMNUM, here)));
             (HomedItem, string, HomedItem?, double Saved)? best = null;
             foreach (var (to, other, _) in places.Where(p => p.Gain >= Worth).OrderByDescending(p => p.Gain).ThenBy(p => p.To.WLOC, StringComparer.Ordinal).Take(8))

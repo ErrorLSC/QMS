@@ -22,6 +22,8 @@ public sealed class Web
         static IResult Csv(string name, string text) => Results.File([.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(text)], "text/csv", name);
         app.MapGet("/warehouse/moves.csv", (string warehouse, double kg, PlannerDesk desk) =>
             kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"moves-{warehouse}.csv", desk.MovesCsv(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/warehouse/bins.csv", (string warehouse, PlannerDesk desk) =>
+            desk.BinWarehouses().Contains(warehouse) ? Csv($"bins-{warehouse}.csv", desk.BinsCsv(warehouse)) : Results.NotFound());
         app.MapGet("/warehouse/places.csv", (string warehouse, double kg, PlannerDesk desk) =>
             kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"places-{warehouse}.csv", desk.PlacesCsv(warehouse, kg)) : Results.NotFound());
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
@@ -39,6 +41,7 @@ public sealed class Web
         services.AddSingleton(_ => new LoadingAgreements(overrides));
         services.AddSingleton(_ => new InactiveItems(overrides));
         services.AddSingleton(_ => new BinCodes(overrides));
+        services.AddSingleton(_ => new BinMeasures(overrides));
         services.AddSingleton<FlightApprovals>();
         services.AddSingleton<PlannerDesk>();
     }

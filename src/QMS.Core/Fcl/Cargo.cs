@@ -16,6 +16,9 @@ public sealed record ItemGoods(string ITEMNUM, string? CXPPLC, string? PGC, stri
 public sealed record ItemCargo(
     string ITEMNUM, string? CXPPLC, double GrossKg, double Litres, double Density, bool Consolidated, bool SeaOnly, string WeightSource, double Cost);
 
+/// <summary>A row of ITEM_CARGO: what a piece weighs and takes up, packed, both estimates (<see cref="Cargo"/>).</summary>
+public sealed record ItemVolume(string ITEMNUM, double GrossKg, double Litres, string WeightSource, DateOnly CalcDate);
+
 /// <summary>An item, by its number.</summary>
 public sealed record ItemKey(string ITEMNUM);
 
@@ -45,6 +48,18 @@ public sealed record CargoRules(
 /// </remarks>
 public static class Cargo
 {
+    /// <summary>ITEM_CARGO, how heavy and how big a piece of each item is: for those outside the chain who ask whether goods fit.</summary>
+    public const string Name = "ITEM_CARGO";
+
+    public static readonly string[] Key = ["ITEMNUM"];
+
+    /// <summary>The rows of <see cref="Name"/>: the items of a weight known or taken from their group.</summary>
+    public static IQueryable<ItemVolume> Volumes(IQueryable<ItemGoods> items, CargoRules rules, DateOnly asOf) =>
+        from c in Of(items, rules)
+        where c.Litres > 0
+        orderby c.ITEMNUM
+        select new ItemVolume(c.ITEMNUM, c.GrossKg, c.Litres, c.WeightSource, asOf);
+
     public const string FromMaster = "IIM", FromGroup = "PGC median", Unknown = "Unknown";
 
     /// <summary>The goods of <paramref name="items"/> that may never fly.</summary>

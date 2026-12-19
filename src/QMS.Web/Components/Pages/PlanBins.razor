@@ -55,7 +55,7 @@ else
                     <span class="key"><i style="background: var(--@colour)"></i>@means</span>
                 }
             </div>
-            <p class="quiet">Drag to turn, scroll to come closer, click a place to see what it holds. Heights are drawn double.</p>
+            <p class="quiet">Drag to turn, scroll to come closer, click a place to see what it holds. Heights are drawn half as high again.</p>
         </div>
         <aside class="detail" aria-label="What is shown">
             @if (_place is int at)
@@ -64,6 +64,10 @@ else
                     <div><h2>@(string.Join(", ", _places[at].Bins.Take(3)))@(_places[at].Bins.Count > 3 ? $" and {_places[at].Bins.Count - 3} more" : "")</h2><p>@_places[at].X.ToString("0.0") × @_places[at].Y.ToString("0.0") m, @_places[at].Z.ToString("0.0") m up</p></div>
                     <button type="button" class="plain" aria-label="Close" @onclick="Clear">✕</button>
                 </header>
+                @if (_map.Sizes?.GetValueOrDefault(_places[at].Bins[0]) is BinSize s1)
+                {
+                    <p>@KindOf(s1.Kind), @s1.Width.ToString("0.##") × @s1.Depth.ToString("0.##") × @s1.Height.ToString("0.##") m@(s1.Share > 1 ? $" between {s1.Share} bins, {Cubic(s1.Litres)} each" : $", {Cubic(s1.Litres)}")@(s1.Measured ? ", measured" : " by a guess")@(_map.Litres != null ? $"; about {Percent(Full(at))} full" : "").</p>
+                }
                 <section>
                     <h3>In stock, @Yen(_stockAt[at].Sum(s => s.STOCKVAL))</h3>
                     @if (!_stockAt[at].Any())
@@ -111,6 +115,37 @@ else
                         </tbody>
                     </table>
                 </section>
+            }
+            else if (_view == Room)
+            {
+                <header><div><h2>@(_map.Litres == null ? "How big the bins are" : $"{Percent(_kindRows.Sum(k => k.Used) / Math.Max(_kindRows.Sum(k => k.Litres), 1))} full")</h2><p>@Cubic(_kindRows.Sum(k => k.Litres)) of bins@(_map.Litres == null ? "" : $", {Cubic(_kindRows.Sum(k => k.Used))} of goods")</p></div></header>
+                @if (_map.Litres == null)
+                {
+                    <p class="notice">This plan was kept before the items' volumes were: run it again to see how full the bins are.</p>
+                }
+                <table class="pegs">
+                    <thead><tr><th>Kind</th><th class="num">Bins</th><th class="num">Free</th><th class="num">They hold</th><th class="num">Full</th></tr></thead>
+                    <tbody>
+                        @foreach (KindRow k in _kindRows)
+                        {
+                            <tr><td>@KindOf(k.Kind)</td><td class="num">@k.Bins.ToString("N0")</td><td class="num">@k.Free.ToString("N0")</td><td class="num">@Cubic(k.Litres)</td><td class="num">@Percent(k.Used / Math.Max(k.Litres, 1e-9))</td></tr>
+                        }
+                    </tbody>
+                </table>
+                <section>
+                    <h3>The fullest bins</h3>
+                    <table class="pegs">
+                        <thead><tr><th>Bin</th><th>Kind</th><th class="num">Holds</th><th class="num">Full</th></tr></thead>
+                        <tbody>
+                            @foreach (var (bin, size, full) in _map.Sizes!.Values.Select(z => (z.WLOC, z, _used3.GetValueOrDefault(z.WLOC) / z.Litres)).Where(z => z.Item3 > 0).OrderByDescending(z => z.Item3).ThenBy(z => z.WLOC, StringComparer.Ordinal).Take(12))
+                            {
+                                <tr><td><button type="button" class="item" @onclick="() => Choose(_at[bin])"><b>@bin</b></button></td><td>@KindOf(size.Kind)</td><td class="num">@Cubic(size.Litres)</td><td class="num">@Percent(full)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </section>
+                <p><a href="@($"warehouse/bins.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}")" download>Every bin, its kind and size (CSV)</a></p>
+                <p class="quiet">Sizes are guessed from where the bins are, volumes from what goods weigh: goods that lie in a bin are taken to fit it. qms bin size puts a bin right.</p>
             }
             else if (_view == Picks)
             {
@@ -186,14 +221,18 @@ else
                             else
                             {
                                 <table class="pegs">
-                                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">There now</th><th class="num">Alike lie in such</th><th class="num">From them</th></tr></thead>
+                                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">There now</th><th class="num">Full with it</th><th class="num">Alike lie in such</th><th class="num">From them</th></tr></thead>
                                     <tbody>
                                         @foreach (BinChoice c in _placing.Choices)
                                         {
-                                            <tr><td><button type="button" class="item" @onclick="() => Choose(_at[c.WLOC])"><b>@c.WLOC</b></button></td><td>@KindOf(c.Kind)</td><td class="num">@(c.Residents == 0 ? "free" : c.Residents)</td><td class="num">@((c.Share * 100).ToString("0"))%</td><td class="num">@c.Metres.ToString("0.0") m</td></tr>
+                                            <tr><td><button type="button" class="item" @onclick="() => Choose(_at[c.WLOC])"><b>@c.WLOC</b></button></td><td>@KindOf(c.Kind)</td><td class="num">@(c.Residents == 0 ? "free" : c.Residents)</td><td class="num">@(c.Full is double full ? Percent(full) : "–")</td><td class="num">@((c.Share * 100).ToString("0"))%</td><td class="num">@c.Metres.ToString("0.0") m</td></tr>
                                         }
                                     </tbody>
                                 </table>
+                            }
+                            @if (_placing.Choices.Any(c => !c.Fits))
+                            {
+                                <p class="notice">No bin takes all @((_placing.Item.Quantity + _placing.Item.OnOrder).ToString("N0")) pieces by our estimate: these are the roomiest.</p>
                             }
                             @if (_placing.Alike.Count > 0)
                             {
@@ -260,7 +299,7 @@ else
                         }
                     </section>
                     <p><a href="@($"warehouse/moves.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
-                    <p class="quiet">Goods stay in racks of their kind. We have no measures of goods or bins: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
+                    <p class="quiet">Goods stay in racks of their kind. Sizes and volumes are estimates: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
                 }
             }
             else
@@ -301,25 +340,30 @@ else
 }
 
 @code {
-    private sealed record Place(double X, double Y, double Z, IReadOnlyList<string> Bins);
+    /// <param name="Wide">How far it reaches along X, along Y and up, metres.</param>
+    private sealed record Place(double X, double Y, double Z, IReadOnlyList<string> Bins, double Wide, double Deep, double High);
+
+    private sealed record KindRow(string Kind, int Bins, int Free, double Litres, double Used);
 
     private sealed record ItemGroup(int Id, string Name, IReadOnlyList<PickedItem> Items, double Spread);
 
     /// <summary>A business line: what it has in stock, where, and its picks. The name is empty where the item has none.</summary>
     private sealed record LineRow(string Name, int Items, IReadOnlyList<int> Places, double Value, long Picks);
 
-    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together", Moves = "moves", Places = "places";
+    private const string Stock = "stock", Picks = "picks", Lines = "lines", Together = "together", Moves = "moves", Places = "places", Room = "room";
 
     /// <summary>Metres: from this on two bins are far apart.</summary>
     private const double Far = 5;
 
-    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move"), (Places, "Without a place")];
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Room, "How full"), (Lines, "Business lines"), (Together, "Ordered together"), (Moves, "Where to move"), (Places, "Without a place")];
 
     private BinMap? _map;
     private List<string> _warehouses = [];
     private List<Place> _places = [];
     private Dictionary<string, int> _at = [];
     private HashSet<string> _used = [];
+    private Dictionary<string, double> _used3 = [];
+    private List<KindRow> _kindRows = [];
     private ILookup<int, BinStock> _stockAt = Array.Empty<BinStock>().ToLookup(_ => 0);
     private ILookup<int, PickedItem> _homeAt = Array.Empty<PickedItem>().ToLookup(_ => 0);
     private Dictionary<string, PickedItem> _items = [];
@@ -352,6 +396,7 @@ else
         {
             if (_view == Lines)
                 return [("bin-0", "nothing in stock"), .. _lineRows.Take(Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))), .. _lineRows.Count > Told ? [($"line-{Told + 1}", "other lines")] : Array.Empty<(string, string)>()];
+            if (_view == Room) return new[] { "nothing", "to 10%", "to 25%", "to 50%", "to 80%", "fuller" }.Select((s, i) => ($"bin-{i}", s));
             if (_view == Places) return [("bin-0", "in use"), ("bin-2", "free")];
             if (_view == Moves) return [("bin-3", "light goods above the first level"), ("bin-0", "the rest")];
             string[] steps = _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
@@ -381,7 +426,20 @@ else
         BinMap map = await Task.Run(() => Desk.Bins(warehouse));
         if (_gone) return;
         // Bins of a drawer share a place: one box for all.
-        _places = [.. map.Bins.GroupBy(b => (b.X, b.Y, b.Z)).Select(g => new Place(g.Key.X, g.Key.Y, g.Key.Z, [.. g.Select(b => b.WLOC)]))];
+        _places = [.. map.Bins.GroupBy(b => (b.X, b.Y, b.Z)).Select(g =>
+        {
+            // The picking point has no size: a small box.
+            BinSize? s = map.Sizes?.GetValueOrDefault(g.First().WLOC);
+            return new Place(g.Key.X, g.Key.Y, g.Key.Z, [.. g.Select(b => b.WLOC)], s == null ? 0.5 : s.AlongY ? s.Depth : s.Width, s == null ? 0.5 : s.AlongY ? s.Width : s.Depth, s?.Height ?? 0.5);
+        })];
+        _used3 = map.Stock.GroupBy(s => s.LOCATION).ToDictionary(g => g.Key, g => g.Sum(s => (map.Litres?.GetValueOrDefault(s.ITEMNUM) ?? 0) * s.QTYOH));
+        _kindRows =
+        [
+            .. from s in map.Sizes?.Values ?? []
+               group s by s.Kind into g
+               orderby g.Sum(s => s.Litres) descending
+               select new KindRow(g.Key, g.Count(), g.Count(s => !map.Stock.Any(i => i.LOCATION == s.WLOC)), g.Sum(s => s.Litres), g.Sum(s => _used3.GetValueOrDefault(s.WLOC))),
+        ];
         _at = _places.SelectMany((p, i) => p.Bins.Select(b => (b, i))).ToDictionary(x => x.b, x => x.i);
         _used = [.. map.Stock.Select(s => s.LOCATION)];
         _stockAt = map.Stock.ToLookup(s => _at[s.LOCATION]);
@@ -424,7 +482,7 @@ else
         {
             _module ??= await Script.InvokeAsync<IJSObjectReference>("import", "./" + Assets["bins.js"]);
             _me ??= DotNetObjectReference.Create(this);
-            _scene ??= await _module.InvokeAsync<IJSObjectReference>("create", _canvas, _places.Select(p => new[] { p.X, p.Y, p.Z }), _me);
+            _scene ??= await _module.InvokeAsync<IJSObjectReference>("create", _canvas, _places.Select(p => new[] { p.X, p.Y, p.Z, p.Wide, p.Deep, p.High }), _me);
             await _scene.InvokeVoidAsync("paint", Enumerable.Range(0, _places.Count).Select(Colour), Enumerable.Range(0, _places.Count).Select(Label), _lit, _lines, _view == Lines);
         }
         catch (JSDisconnectedException) { } // the browser is gone, and the scene with it
@@ -433,9 +491,17 @@ else
     private int Colour(int p) =>
         _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
         : _view == Lines ? (Here(p) is [string most, ..] ? 10 + Slot(_line != null && _lit.Contains(p) ? _line : most) : 0)
+        : _view == Room ? (_stockAt[p].Any() ? Level(Math.Max(Full(p), 1e-9), 0.1, 0.25, 0.5, 0.8) : 0)
         : _view == Places ? (_stockAt[p].Any() || _homeAt[p].Any() ? 0 : 2)
         : _view == Moves ? (_lightUp.Contains(p) ? 3 : 0)
         : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
+
+    /// <summary>How full the bins of a place are, all together.</summary>
+    private double Full(int p) => _places[p].Bins.Sum(b => _used3.GetValueOrDefault(b)) / Math.Max(_places[p].Bins.Sum(b => _map!.Sizes?.GetValueOrDefault(b)?.Litres ?? 0), 1e-9);
+
+    private static string Percent(double share) => $"{share * 100:0}%";
+
+    private static string Cubic(double litres) => litres >= 1000 ? $"{litres / 1000:N1} m³" : $"{litres:N0} l";
 
     /// <summary>The lines with stock in a place, the one worth most first.</summary>
     private List<string> Here(int p) => [.. _stockAt[p].GroupBy(s => s.Line ?? "").OrderByDescending(g => g.Sum(s => s.STOCKVAL)).ThenBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key)];
@@ -448,6 +514,7 @@ else
         return bins + ": " + (_view == Stock ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items, {Yen(_stockAt[p].Sum(s => s.STOCKVAL))}" : "empty")
             : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
             : _view == Lines ? string.Join(", ", Here(p).Select(l => $"{Called(l)} {Yen(_stockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty"))
+            : _view == Room ? (_stockAt[p].Any() ? $"{Percent(Full(p))} of {Cubic(_places[p].Bins.Sum(b => _map!.Sizes?.GetValueOrDefault(b)?.Litres ?? 0))}" : "empty")
             : _view is Moves or Places ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items" : "empty")
             : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
     }

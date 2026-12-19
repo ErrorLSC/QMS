@@ -147,6 +147,8 @@ public sealed class BinMapTests : IDisposable
         shown.FindAll("button").Single(b => b.TextContent == "Picks").Click();
         shown.WaitForAssertion(() => Assert.Contains("Picked often, by forklift", shown.Markup));
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
+        shown.FindAll("button").Single(b => b.TextContent == "How full").Click();
+        shown.WaitForAssertion(() => Assert.Contains("run it again to see how full", shown.Markup)); // this plan kept no volumes
         shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
         shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
         Assert.Equal(["P 1 1 500,000 7", "Q 0 0 0 6"], shown.FindAll("aside tbody tr").Select(r => string.Join(" ", r.Children.Select(c => c.TextContent.Trim()))));

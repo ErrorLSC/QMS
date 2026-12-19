@@ -59,7 +59,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -190,7 +190,24 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public BinMap Bins(string warehouse)
     {
         DateOnly day = Days() is [DateOnly newest, ..] ? newest : DateOnly.FromDateTime(DateTime.Today);
-        return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day, codes.Now());
+        using DataFrame? volumes = Published(Cargo.Name, day);
+        return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day, codes.Now(), measures.Now(),
+            volumes?.AsQueryable<ItemVolume>().Select(v => new PieceVolume(v.ITEMNUM, v.Litres)).ToList().ToDictionary(v => v.ITEMNUM, v => v.Litres));
+    }
+
+    /// <summary>The bins with their kind and size, guessed or measured, and how full they are, as a CSV.</summary>
+    public string BinsCsv(string warehouse)
+    {
+        BinMap map = Bins(warehouse);
+        ILookup<string, BinStock> stock = map.Stock.ToLookup(s => s.LOCATION);
+        System.Text.StringBuilder csv = new("Bin,Kind,X,Y,Z,WidthM,DepthM,HeightM,SharedBy,Litres,Source,Items,LitresInIt\r\n");
+        foreach (Bin b in map.Bins.Where(b => map.Sizes!.ContainsKey(b.WLOC)))
+        {
+            BinSize s = map.Sizes![b.WLOC];
+            csv.AppendJoin(',', new object?[] { b.WLOC, s.Kind == Slotting.Above ? Slotting.Rack : s.Kind, b.X, b.Y, b.Z, s.Width, s.Depth, s.Height, s.Share, Math.Round(s.Litres, 1), s.Measured ? "measured" : "guessed",
+                stock[b.WLOC].Count(), map.Litres == null ? null : Math.Round(stock[b.WLOC].Sum(i => map.Litres.GetValueOrDefault(i.ITEMNUM) * i.QTYOH), 1) }.Select(Cell)).Append("\r\n");
+        }
+        return csv.ToString();
     }
 
     /// <summary>What to move in a warehouse, as a CSV for who moves it: what makes room goes first.</summary>

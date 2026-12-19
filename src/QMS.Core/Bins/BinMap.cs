@@ -37,8 +37,11 @@ public sealed record ItemPair(string A, string B, long Orders, double? Metres);
 /// </remarks>
 /// <param name="Placeless">The items in use without a home bin, what is in stock first, then what is on its way, the most ordered before.</param>
 /// <param name="OffTheMap">The items in use at home in a bin whose place is not known: not on the map, but not without a place.</param>
+/// <param name="Sizes">What each bin holds (<see cref="BinSizes"/>), but for the picking point; null: not asked.</param>
+/// <param name="Litres">What a piece of each item takes up, put right by the bins it lies in (<see cref="BinSizes.Fitted"/>); null: not known.</param>
 public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs,
-    IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders, IReadOnlyList<PlacelessItem> Placeless, int OffTheMap)
+    IReadOnlyList<HomedItem> Homes, IReadOnlyList<BinMap.OnOrder> Orders, IReadOnlyList<PlacelessItem> Placeless, int OffTheMap,
+    IReadOnlyDictionary<string, BinSize>? Sizes = null, IReadOnlyDictionary<string, double>? Litres = null)
 {
     /// <summary>The kind (ILM.WLTYP) of the place orders are picked from and brought to.</summary>
     public const string PickingPoint = "P";
@@ -60,6 +63,9 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
 
     public sealed record Picks(string ITEMNUM, string? IDESC, string? WLOC, long Count, string? Line);
 
+    /// <summary>Each bin's kind, as measured or guessed, but for the picking point's.</summary>
+    internal Dictionary<string, string> Kinds() => Sizes?.ToDictionary(s => s.Key, s => s.Value.Kind) ?? Slotting.Kinds([.. Bins.Where(b => b.WLTYP != PickingPoint)]);
+
     /// <summary>The warehouses with bins of known places.</summary>
     public static List<string> Warehouses(ITableStore store)
     {
@@ -68,7 +74,10 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
     }
 
     /// <param name="codes">The bin codes that are no bins (<see cref="Decisions.BinCodes"/>): goods at home there are without a place.</param>
-    public static BinMap Of(ITableStore store, string warehouse, DateOnly day, IReadOnlyList<Decisions.BinCode>? codes = null)
+    /// <param name="measures">What somebody measured of the bins.</param>
+    /// <param name="litres">What a piece of each item takes up, estimated (ITEM_CARGO); null: not known.</param>
+    public static BinMap Of(ITableStore store, string warehouse, DateOnly day, IReadOnlyList<Decisions.BinCode>? codes = null,
+        IReadOnlyList<Decisions.BinMeasure>? measures = null, IReadOnlyDictionary<string, double>? litres = null)
     {
         using Sources source = new(store);
         IQueryable<Bin> places = source.Table("ILM", "Warehouse", "WLOC", "X", "Y", "Z", "WLTYP").AsQueryable<Bin>().Where(b => b.Warehouse == warehouse);
@@ -119,6 +128,8 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
             select new Awaited(g.Key, g.Sum(s => s.QTYOH ?? 0))).ToList().ToDictionary(s => s.ITEMNUM, s => s.Quantity);
         List<string> elsewhere = [.. everywhere.Keys.Union(year.Keys).Union(coming.Keys).Where(i => !at.ContainsKey(i))];
 
+        Dictionary<string, BinSize> sizes = BinSizes.Of([.. bins.Where(b => b.WLTYP != PickingPoint)], measures);
+
         List<PickedItem> items = [];
         double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
         foreach (Picks p in picks)
@@ -152,7 +163,7 @@ public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> B
                orderby pieces > 0 ? 0 : awaited > 0 ? 1 : 2, year.GetValueOrDefault(i) descending, i
                select new PlacelessItem(i, g?.IDESC, g?.NETWEIGHT_KG, g?.CXPPLC, g?.PGC, pieces, awaited, year.GetValueOrDefault(i),
                    lies != null && noBins[lies] == Decisions.BinCodes.Floor ? lies : null),
-        ], elsewhere.Count(Placed));
+        ], elsewhere.Count(Placed), sizes, litres == null ? null : BinSizes.Fitted(stock, sizes, litres));
     }
 
     /// <summary>The items of the order lines, the most picked first.</summary>

@@ -1,6 +1,6 @@
 // The one script of these pages: draws the bins as boxes and turns them under the pointer, which a round trip to the
 // server for every frame could not. What is shown, and in what colour, the page says (paint).
-const size = 0.44, tall = 0.34, stretch = 2; // a box in metres; heights are drawn twice as high as they are
+const inside = 0.9, stretch = 1.5; // of a bin, the part drawn, so that one is told from the next; heights are drawn half as high again
 
 export function create(canvas, places, page) {
   const g = canvas.getContext("2d"), tip = canvas.nextElementSibling;
@@ -36,12 +36,12 @@ export function create(canvas, places, page) {
     for (let x = Math.ceil(box.x0 / 5) * 5; x <= box.x1; x += 5) { stroke(point(x, box.y0, 0), point(x, box.y1, 0)); g.fillText(x + " m", ...point(x, box.y0 - 1.2, 0)); }
     for (let y = Math.ceil(box.y0 / 5) * 5; y <= box.y1; y += 5) { stroke(point(box.x0, y, 0), point(box.x1, y, 0)); g.fillText(y + " m", ...point(box.x0 - 1.4, y, 0)); }
 
-    const sin = Math.sin(yaw), cos = Math.cos(yaw), h = size / 2, t = tall / 2;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw), h = inside / 2;
     // The far ones first; of the sides, the two that face us.
     const order = places.map((p, i) => [turn(...p)[2], i]).sort((a, b) => b[0] - a[0]);
     drawn = [];
     for (const [, i] of order) {
-      const [x, y, z] = places[i], c = (dx, dy, dz) => point(x + dx * h, y + dy * h, z + dz * t);
+      const [x, y, z, w, d, up] = places[i], c = (dx, dy, dz) => point(x + dx * w * h, y + dy * d * h, z + dz * up * h);
       const sx = sin < 0 ? 1 : -1, sy = cos > 0 ? -1 : 1;
       const faces = [
         [c(sx, -1, -1), c(sx, 1, -1), c(sx, 1, 1), c(sx, -1, 1)], [c(-1, sy, -1), c(1, sy, -1), c(1, sy, 1), c(-1, sy, 1)], [c(-1, -1, 1), c(1, -1, 1), c(1, 1, 1), c(-1, 1, 1)]];

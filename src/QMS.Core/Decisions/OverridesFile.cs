@@ -17,7 +17,7 @@ public sealed class OverridesFile
         Scenarios.ProductionOverrides.Schema, Scenarios.ProductionOverrides.PrioritySchema,
         BuyerOrders.Schema, DecisionStore.DueOnlySchema, FlightApprovals.Schema,
         FlightApprovals.BatchSchema, InactiveItems.Schema, LoadingAgreements.Schema,
-        BinCodes.Schema];
+        BinCodes.Schema, BinMeasures.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;
