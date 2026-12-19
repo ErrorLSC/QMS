@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using QMS.Core.Demand;
+using QMS.Core.LeadTime;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -37,14 +38,24 @@ public sealed class MergedTableTests
             lake.Show(ForecastTable.Name, AsOf, "ITEMNUM", "Forecast_monthly", "ForecastDate", "ForecastModel", "ForecastSeriesJSON"));
     }
 
+    private sealed record Item(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG, double? ISCST);
+
+    private sealed record Vendor(string VendorCode, string TransportMode, long? TransportLeadTimeDays, string? IS_ACTIVE, string? GlobalCode);
+
     [Fact]
     public void Only_what_differs_in_the_safety_stock_is_written()
     {
         using TestLake lake = new TestLake(Root(), new(
                 ("DEMANDHISTORY", DataFrame.From<HistoryRow>([new("a", "1", new(2025, 7, 7), 4), new("a", "1", new(2025, 7, 14), 6), new("b", "1", new(2025, 7, 15), 5)])),
                 ("DPS", DataFrame.From<Replacement>([])),
-                ("IIM", DataFrame.From<ItemCost>([new("a", 10), new("b", 10)])),
-                ("IWI", DataFrame.From<WarehouseItem>([new("a", "1", 14, 0), new("b", "1", 14, 3)]))))
+                ("IIM", DataFrame.From<Item>([new("a", "v", 1, 10), new("b", "v", 1, 10)])),
+                ("IWI", DataFrame.From<WarehouseItem>([new("a", "1", 14, 0), new("b", "1", 14, 3)])),
+                ("VENDOR_MASTER", DataFrame.From<Vendor>([new("v", "Truck", 7, "Y", "v")]))))
+            // Their route: by truck from v, 7 days to prepare and 7 on the way (IWI's 14 days are not read).
+            .Seed(LeadTimeTables.Preferences, DataFrame.From<TransportPreference>([]))
+            .Seed(LeadTimeTables.Transport, DataFrame.From<TransportStats>([new("v", "Truck", "1", 7, 0, 7, 7, 7, 7, 5, null, null, AsOf)]))
+            .Seed(LeadTimeTables.Prepare, DataFrame.From<PrepareStats>(
+                [new("a", "v", "1", 7, 0, 7, 7, 7, 7, 5, AsOf), new("b", "v", "1", 7, 0, 7, 7, 7, 7, 5, AsOf)]))
             .Seed(DemandTypeTable.Name, DataFrame.From<DemandClass>(
             [
                 new("a", "1", "Steady Demand", 2, 0, 0.2, null, null, "Active", AsOf),

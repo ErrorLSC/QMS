@@ -20,6 +20,9 @@ public sealed record SmartOrder(
     double SafetyStock, double Forecast_within_LT, double NetRequirement, long MOQ, string? ITEMDESC, string? CXPPLC, DateOnly CalcDate,
     string? LeadTimeSource = null);
 
+/// <summary>The lead time an item is planned by, in days; none where it has no route to take (<see cref="SmartMrp.PlannedLeads"/>).</summary>
+public sealed record ItemLead(string ITEMNUM, string Warehouse, long? LeadDays);
+
 /// <summary>What the smart MRP plans from; without <paramref name="Goods"/> and <paramref name="Cargo"/>, no item is barred from flying.</summary>
 public sealed record MrpData(
     IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<DemandClass> Classes, IQueryable<ForecastWeek> Forecast,
@@ -39,6 +42,22 @@ public static class SmartMrp
     /// (<see cref="PlanExceptions"/>). What an SKU is bought by is a route, not a vendor.
     /// </summary>
     public const string Unsourced = "Unsourced";
+
+    /// <summary>
+    /// The lead time each item is planned by: its best route's by sea, else its best other route's (as <see cref="Of"/>
+    /// plans it); none where it has no route to take. The safety stock covers the same lead time as the order.
+    /// </summary>
+    public static IQueryable<ItemLead> PlannedLeads(IQueryable<ItemPlace> places, RouteMasters masters)
+    {
+        IQueryable<RankedRoute> best = Routes.Ranked(Routes.Candidates(places, masters)).Where(r => r.Best);
+        return
+            from p in places
+            join s in best.Where(r => r.Sea) on new { p.ITEMNUM, p.Warehouse } equals new { s.Route.ITEMNUM, s.Route.Warehouse } into bySea
+            from s in bySea.DefaultIfEmpty()
+            join f in best.Where(r => !r.Sea) on new { p.ITEMNUM, p.Warehouse } equals new { f.Route.ITEMNUM, f.Route.Warehouse } into byOther
+            from f in byOther.DefaultIfEmpty()
+            select new ItemLead(p.ITEMNUM, p.Warehouse, s != null ? s.Route.LeadDays : f != null ? (long?)f.Route.LeadDays : null);
+    }
 
     /// <summary>The routes' master data of a plan, with the goods that never fly (<see cref="Cargo.NeverFly"/>) where it has cargo rules.</summary>
     public static RouteMasters Masters(MrpData data) =>

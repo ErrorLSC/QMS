@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Route;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
@@ -13,12 +14,30 @@ public static class SafetyTable
     public static readonly string[] Key = ["ITEMNUM", "Warehouse"];
 
     /// <summary>
+    /// IWI's items with the lead time of the route each is planned by in place of IWI's (<see cref="SmartMrp.PlannedLeads"/>,
+    /// the lead-time tables of this run): a lead time is a route's. An item with no route to take has none.
+    /// </summary>
+    public static IQueryable<WarehouseItem> PlannedItems(Sources source, QMS.Core.Fcl.CargoRules? cargo)
+    {
+        IQueryable<WarehouseItem> items = source.WarehouseItems();
+        RouteMasters routes = source.Routes();
+        if (cargo != null) routes = routes with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(source.Goods(), cargo) };
+        IQueryable<ItemLead> leads = SmartMrp.PlannedLeads(items.Select(w => new ItemPlace(w.ITEMNUM, w.Warehouse)), routes);
+        return
+            from w in items
+            join l in leads on new { w.ITEMNUM, w.Warehouse } equals new { l.ITEMNUM, l.Warehouse }
+            select new WarehouseItem(w.ITEMNUM, w.Warehouse, l.LeadDays, w.WSAFE);
+    }
+
+    /// <summary>
     /// Computes the safety stock as of <paramref name="asOf"/> by the classification in ITEM_DEMAND_TYPE and merges it
     /// into the table, in one transaction. A row that comes out the same keeps its SafetyCalcDate, and an item without
-    /// orders its row.
+    /// orders its row. Each item covers the lead time of the route it is planned by (<see cref="PlannedItems"/>).
     /// </summary>
     /// <returns>The rows inserted and those updated.</returns>
-    public static (int New, int Changed) Update(ITableStore store, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
+    /// <param name="cargo">Which goods may never fly: their routes by air are none, as SmartMRP plans them.</param>
+    public static (int New, int Changed) Update(
+        ITableStore store, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null)
     {
         (int, int) counts = default;
         store.Step(() =>
@@ -27,7 +46,7 @@ public static class SafetyTable
             using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
             using DataFrame computed = SafetyStock.Of(
                 source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>(), source.Costs(),
-                source.WarehouseItems(), asOf, settings, forecastSettings).ToDataFrame();
+                PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame();
 
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 

@@ -26,13 +26,13 @@ internal static class ChainCommands
             var (added, changed) = ForecastTable.Update(db, asOf, config.ForecastParams);
             return [new Written(ForecastTable.Name, null, added, changed, null)];
         }),
-        new("safety", "Sets each item's safety stock by its type and service level (ITEM_SAFETY).", (db, asOf, config) =>
-        {
-            var (added, changed) = SafetyTable.Update(db, asOf, config.SafetyParams, config.ForecastParams);
-            return [new Written(SafetyTable.Name, null, added, changed, null)];
-        }),
         new("leadtime", "Measures lead times from the deliveries: transport, prepare, modes, preferences, behaviour, freight (six tables).", (db, asOf, _) =>
             LeadTimeTables.Update(db, asOf).Tables.Select(t => Replaced(t.Table, t.Replaced))),
+        new("safety", "Sets each item's safety stock by its type and service level, over the lead time of the route it is planned by (ITEM_SAFETY).", (db, asOf, config) =>
+        {
+            var (added, changed) = SafetyTable.Update(db, asOf, config.SafetyParams, config.ForecastParams, config.CargoRules);
+            return [new Written(SafetyTable.Name, null, added, changed, null)];
+        }),
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES).", (db, asOf, config) =>
