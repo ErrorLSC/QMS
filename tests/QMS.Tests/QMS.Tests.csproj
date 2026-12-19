@@ -7,6 +7,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
+    <PackageReference Include="bunit" Version="2.15.2" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -19,6 +20,7 @@
     <ProjectReference Include="../../src/QMS.Core/QMS.Core.csproj" />
     <ProjectReference Include="../../src/QMS.Cli/QMS.Cli.csproj" />
     <ProjectReference Include="../../src/QMS.Api/QMS.Api.csproj" />
+    <ProjectReference Include="../../src/QMS.Web/QMS.Web.csproj" />
   </ItemGroup>
 
 </Project>

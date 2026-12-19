@@ -3,6 +3,7 @@
     <Project Path="src/QMS.Api/QMS.Api.csproj" />
     <Project Path="src/QMS.Cli/QMS.Cli.csproj" />
     <Project Path="src/QMS.Core/QMS.Core.csproj" />
+    <Project Path="src/QMS.Web/QMS.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/QMS.Tests/QMS.Tests.csproj" />

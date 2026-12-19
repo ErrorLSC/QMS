@@ -52,6 +52,19 @@ public sealed class PlanLake(string root, bool review = false)
     /// <summary>The tag of the day published.</summary>
     public static string Tag(DateOnly asOf) => $"plan-{asOf:yyyy-MM-dd}";
 
+    /// <summary>The days a table was published for (its tags), the newest first.</summary>
+    public List<DateOnly> PublishedDays(string table)
+    {
+        if (!Has(table)) return [];
+        using DataFrame refs = Iceberg.Refs(Location(table));
+        List<DateOnly> days = [];
+        for (int i = 0; i < refs.Height; i++)
+            if (refs.GetValue<string>(i, "name") is string name && name.StartsWith("plan-", StringComparison.Ordinal)
+                && DateOnly.TryParseExact(name["plan-".Length..], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateOnly day))
+                days.Add(day);
+        return [.. days.OrderDescending()];
+    }
+
     /// <summary>Where a table lies in the lake: its name in lower case.</summary>
     public string Location(string table) => Path.Combine(Root, table.ToLowerInvariant());
 

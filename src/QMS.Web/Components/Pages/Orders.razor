@@ -1,0 +1,294 @@
+@page "/"
+@implements IDisposable
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Orders @Day?.ToString("yyyy-MM-dd") · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_book == null)
+{
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the plan…")</p>
+}
+else
+{
+    <section class="head">
+        <h1>Orders to decide</h1>
+        <label>Plan of
+            <select value="@_book.Day.ToString("yyyy-MM-dd")" @onchange="Another">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">
+            @_all.Count lines, @Money(_all.Sum(r => r.Value ?? 0)) at standard cost.
+            @if (_book.Replaced > 0)
+            {
+                <span>@_book.Replaced sea lines of MRP are replaced by the box's.</span>
+            }
+        </p>
+    </section>
+
+    @foreach (LightSailing s in _book.Held.Light)
+    {
+        <p class="notice">The box from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") no longer pays: @Tonnes(s.DecidedKg) t as decided, @Tonnes(s.PlannedKg) planned. LCL is cheaper under @Tonnes(s.BoxFromKg).</p>
+    }
+
+    <section class="filters">
+        <div class="states" role="group" aria-label="State">
+            <button type="button" class="@(_state == null ? "on" : "")" aria-pressed="@(_state == null ? "true" : "false")" @onclick="() => Show(null)">All <b>@_all.Count</b></button>
+            @foreach (string state in OrderState.All)
+            {
+                int count = _all.Count(r => r.State == state);
+                if (count > 0 || _state == state)
+                {
+                    <button type="button" class="@state @(_state == state ? "on" : "")" aria-pressed="@(_state == state ? "true" : "false")" @onclick="() => Show(state)">@StateName(state) <b>@count</b></button>
+                }
+            }
+        </div>
+        <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
+        <select aria-label="Source" value="@_source" @onchange="e => { _source = e.Value?.ToString(); Apply(); }">
+            <option value="">MRP and box</option>
+            <option value="@ProposedOrders.Mrp">MRP</option>
+            <option value="@ProposedOrders.Consolidated">Box (consolidation)</option>
+        </select>
+        <select aria-label="Vendor" value="@_vendor" @onchange="e => { _vendor = e.Value?.ToString(); Apply(); }">
+            <option value="">All vendors</option>
+            @foreach (var v in _all.GroupBy(r => r.VendorCode).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+            {
+                <option value="@v.Key">@v.Key (@v.Count())</option>
+            }
+        </select>
+        <select aria-label="Mode" value="@_mode" @onchange="e => { _mode = e.Value?.ToString(); Apply(); }">
+            <option value="">All modes</option>
+            @foreach (string m in _all.Select(r => r.TransportMode).Distinct().Order(StringComparer.Ordinal))
+            {
+                <option value="@m">@m</option>
+            }
+        </select>
+    </section>
+
+    <section class="bulk" aria-live="polite">
+        @if (_chosen.Count == 0)
+        {
+            <span class="quiet">@(_said ?? "Choose lines to decide on them together, or open one for its story.")</span>
+        }
+        else
+        {
+            <b>@_chosen.Count chosen</b>
+            <span class="quiet">@Money(Chosen().Sum(r => r.Value ?? 0))</span>
+            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">Approve as recommended</button>
+            <select aria-label="Reason to reject" @bind="_rejectFor">
+                <option value="">Reject because…</option>
+                @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
+                {
+                    <option value="@r.Code">@r.Label</option>
+                }
+            </select>
+            <button type="button" disabled="@(_busy || string.IsNullOrEmpty(_rejectFor))" @onclick="() => Decide(Chosen().Select(r => Ask(r, 0, _rejectFor)))">Reject</button>
+            <button type="button" class="plain" @onclick="_chosen.Clear">Clear</button>
+        }
+    </section>
+    @if (_refused != null)
+    {
+        <p class="notice bad" role="alert">@_refused</p>
+    }
+
+    <div class="split @(_open == null ? "" : "opened")">
+        <div class="grid">
+            <QuickGrid Items="_shown" ItemKey="r => r.Key(_book.Day)" RowClass="RowClass">
+                <TemplateColumn Class="pick">
+                    <HeaderTemplate><input type="checkbox" aria-label="Choose all shown" checked="@AllChosen" @onchange="e => ChooseAll(e.Value is true)" /></HeaderTemplate>
+                    <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
+                </TemplateColumn>
+                <TemplateColumn Title="Item" SortBy="_byItem">
+                    <button type="button" class="item" @onclick="() => _open = context"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
+                </TemplateColumn>
+                <PropertyColumn Property="r => r.Warehouse" Title="Wh" Sortable="true" />
+                <PropertyColumn Property="r => r.VendorCode" Title="Vendor" Sortable="true" />
+                <TemplateColumn Title="By" SortBy="_byMode">
+                    @context.TransportMode
+                    @if (context.Source == ProposedOrders.Consolidated)
+                    {
+                        <span class="tag box" title="@context.Why">box</span>
+                    }
+                    else if (context.Plan == SmartMrp.Bridge)
+                    {
+                        <span class="tag" title="Flown to last until the sea order comes">bridge</span>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Recommended" SortBy="_byQuantity" Align="Align.Right">
+                    <b>@context.OrderQty.ToString("N0")</b>
+                    @if (context.EarlyQty > 0)
+                    {
+                        <span class="early">@context.DueQty.ToString("N0") due + @context.EarlyQty.ToString("N0") early</span>
+                    }
+                </TemplateColumn>
+                <TemplateColumn Title="Value" SortBy="_byValue" Align="Align.Right">@(context.Value is double v ? v.ToString("N0") : "–")</TemplateColumn>
+                <TemplateColumn Title="Needed" SortBy="_byNeed">@(context.NeedDate?.ToString("MM-dd") ?? "–")</TemplateColumn>
+                <TemplateColumn Title="Arrives" SortBy="_byArrival"><span class="@(context.InTime == "N" ? "late" : "")" title="@(context.InTime == "N" ? "After it is needed" : null)">@context.ArrivalDate.ToString("MM-dd")</span></TemplateColumn>
+                <TemplateColumn Title="Decision" SortBy="_byState">
+                    @if (context.State == OrderState.Open)
+                    {
+                        <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" @onclick="() => Decide([Ask(context, context.OrderQty)])">Approve</button>
+                    }
+                    else
+                    {
+                        <span class="state @context.State">@StateName(context.State)@(context.State == OrderState.Changed ? $" {context.DecidedQty:N0}" : "")</span>
+                    }
+                </TemplateColumn>
+            </QuickGrid>
+            @if (_count == 0)
+            {
+                <p class="quiet empty">No line is like that.</p>
+            }
+        </div>
+        @if (_open != null)
+        {
+            <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The plan's day; the newest published without one.</summary>
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private DateOnly? Day => _book?.Day;
+
+    private List<DateOnly>? _days;
+    private List<Reason> _reasons = [];
+    private OrderBook? _book, _before;
+    private List<OrderRow> _all = [];
+    private IQueryable<OrderRow>? _shown;
+    private int _count;
+    private readonly HashSet<PlanLineKey> _chosen = [];
+    private OrderRow? _open;
+    private string? _state = OrderState.Open, _source, _vendor, _mode, _text, _rejectFor, _said, _refused, _failure;
+    private bool _busy, _gone;
+
+    private readonly GridSort<OrderRow>
+        _byItem = GridSort<OrderRow>.ByAscending(r => r.ITEMNUM), _byMode = GridSort<OrderRow>.ByAscending(r => r.TransportMode).ThenAscending(r => r.Source),
+        _byQuantity = GridSort<OrderRow>.ByAscending(r => r.OrderQty), _byValue = GridSort<OrderRow>.ByAscending(r => r.Value),
+        _byNeed = GridSort<OrderRow>.ByAscending(r => r.NeedDate), _byArrival = GridSort<OrderRow>.ByAscending(r => r.ArrivalDate),
+        _byState = GridSort<OrderRow>.ByAscending(r => r.State);
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
+        {
+            _failure = $"{Plan} is no day: yyyy-MM-dd.";
+            return;
+        }
+        if (_book?.Day == day) return;
+        _reasons = await Task.Run(Desk.Reasons);
+        _chosen.Clear();
+        _open = null;
+        await Read(day);
+    }
+
+    private async Task Read(DateOnly day)
+    {
+        OrderBook? book = await Task.Run(() => Desk.Open(day));
+        if (_gone) { book?.Dispose(); return; }
+        if (book == null) { _failure = $"No plan of {day:yyyy-MM-dd} is published."; return; }
+        _failure = null;
+        // The grid may still be reading the frame it shows: only the one before that goes.
+        _before?.Dispose();
+        (_before, _book) = (_book, book);
+        _all = book.Rows.ToList();
+        _chosen.IntersectWith(_all.Select(r => r.Key(day)));
+        if (_open != null) _open = _all.FirstOrDefault(r => r.Key(day) == _open.Key(day));
+        Apply();
+    }
+
+    private void Show(string? state) { _state = state; Apply(); }
+
+    private void Apply()
+    {
+        _shown = PlannerDesk.Filter(_book!.Rows, _state, _source, _vendor, _mode, _text);
+        List<OrderRow> now = _shown.ToList();
+        _count = now.Count;
+        // What is not shown is not decided on unseen.
+        _chosen.IntersectWith(now.Select(r => r.Key(_book.Day)));
+    }
+
+    private IEnumerable<OrderRow> Chosen() => _all.Where(r => _chosen.Contains(r.Key(_book!.Day)));
+
+    private string? RowClass(OrderRow row) => _open != null && row.Key(_book!.Day) == _open.Key(_book.Day) ? "current" : null;
+
+    private bool AllChosen => _count > 0 && _chosen.Count == _count;
+
+    private void ChooseAll(bool all)
+    {
+        _chosen.Clear();
+        if (all) _chosen.UnionWith(_shown!.ToList().Select(r => r.Key(_book!.Day)));
+    }
+
+    private void Choose(OrderRow row, bool chosen)
+    {
+        if (chosen) _chosen.Add(row.Key(_book!.Day));
+        else _chosen.Remove(row.Key(_book!.Day));
+    }
+
+    private DecisionRequest Ask(OrderRow row, long quantity, string? reason = null) => new(row.Key(_book!.Day), quantity, reason, null);
+
+    private async Task Decide(IEnumerable<DecisionRequest> asked)
+    {
+        List<DecisionRequest> requests = [.. asked];
+        if (_busy || requests.Count == 0) return;
+        _busy = true;
+        try
+        {
+            OrderBook book = _book!;
+            DecisionsOutcome outcome = await Task.Run(() => Desk.Decide(book, requests));
+            _refused = outcome.Message;
+            if (outcome.Refusal == null)
+            {
+                _said = requests.Count == 1 ? $"{requests[0].Line.ITEMNUM} decided: {requests[0].DecidedQty:N0}." : $"{requests.Count} lines decided.";
+                _chosen.Clear();
+                _rejectFor = null;
+            }
+            // Refused or not, the page shows what is there now: a plan published again reads as the new one.
+            await Read(book.Day);
+        }
+        finally { _busy = false; }
+    }
+
+    /// <summary>Someone decided, here or on another page.</summary>
+    private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
+    {
+        if (_gone || _busy || _book?.Day != day) return;
+        await Read(day);
+        StateHasChanged();
+    });
+
+    private void Another(ChangeEventArgs e) => Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("plan", e.Value?.ToString()));
+
+    internal static string StateName(string state) => state switch
+    {
+        OrderState.Open => "Undecided", OrderState.Stale => "Decide again", OrderState.Approved => "Approved", OrderState.Changed => "Changed to", _ => "Rejected",
+    };
+
+    private static string Money(double yen) => yen >= 1e6 ? $"¥{yen / 1e6:N1} M" : $"¥{yen:N0}";
+
+    private static string Tonnes(double kg) => (kg / 1000).ToString("N1");
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+        _before?.Dispose();
+        _book?.Dispose();
+    }
+}

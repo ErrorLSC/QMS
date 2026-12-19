@@ -1,0 +1,157 @@
+@inject PlannerDesk Desk
+
+<aside class="detail" aria-label="@Row.ITEMNUM">
+    <header>
+        <div><h2>@Row.ITEMNUM</h2><p>@Row.ITEMDESC</p></div>
+        <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
+    </header>
+
+    @if (Row.Why != null)
+    {
+        <p class="why">@Row.Why</p>
+    }
+
+    <form class="decide" @onsubmit="Save">
+        <label>Order
+            <input type="number" min="0" step="1" @bind="_quantity" @bind:event="oninput" />
+        </label>
+        <span class="quiet">of @Row.OrderQty.ToString("N0") recommended@(Row.MOQ > 1 ? $", MOQ {Row.MOQ:N0}" : "")</span>
+        @if (Row.EarlyQty > 0 && _quantity != Row.DueQty)
+        {
+            <button type="button" class="small" @onclick="DueOnly">@(Row.DueQty == 0 ? "None: nothing is due yet" : $"Only the {Row.DueQty:N0} due")</button>
+        }
+        @if (_quantity != Row.OrderQty)
+        {
+            <label class="wide">Because
+                <select @bind="_reason">
+                    <option value="">Choose a reason…</option>
+                    @foreach (Reason r in Reasons)
+                    {
+                        <option value="@r.Code">@r.Label</option>
+                    }
+                </select>
+            </label>
+        }
+        <label class="wide">Note
+            <input type="text" @bind="_note" @bind:event="oninput" placeholder="@(NeedsNote ? "Say what it is" : "If it helps")" />
+        </label>
+        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(_quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
+        @if (Row.DecidedBy != null)
+        {
+            <p class="quiet wide">
+                @Row.DecidedBy decided @Row.DecidedQty?.ToString("N0"), @Row.DecidedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")@(Row.ReasonCode is string code ? $": {Reasons.FirstOrDefault(r => r.Code == code)?.Label ?? code}" : "")@(Row.Note is string note ? $" ({note})" : "")@(Row.State == OrderState.Stale ? ". The plan was published again since." : ".")
+            </p>
+        }
+    </form>
+
+    <dl>
+        <div><dt>Available</dt><dd>@Row.AvailableStock.ToString("N0")</dd></div>
+        <div><dt>On order</dt><dd>@Row.OnOrder.ToString("N0")</dd></div>
+        <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")</dd></div>
+        <div><dt>Forecast over the lead</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
+        <div><dt>Lead time</dt><dd>@Row.LeadDays d</dd></div>
+        <div><dt>Demand</dt><dd>@Row.DemandType, @Row.ActivityLevel</dd></div>
+    </dl>
+
+    @if (_story == null)
+    {
+        <p class="quiet">Reading the item's plan…</p>
+    }
+    else
+    {
+        @if (Row.Source == ProposedOrders.Consolidated && _story.Issues.Count + _story.Pegs.Count > 0)
+        {
+            <p class="quiet">What follows is MRP's plan of the item, before the box took its sea line's place.</p>
+        }
+        @foreach (ItemIssue issue in _story.Issues)
+        {
+            <section class="issue">
+                <h3>@Symptom(issue.Symptom)</h3>
+                <p class="quiet">@issue.ShortQty.ToString("N1") from @issue.NeedDate.ToString("yyyy-MM-dd")</p>
+                @foreach (IssueCause cause in issue.Causes)
+                {
+                    <p>@cause.Label@(cause.Detail == null ? "" : $" ({cause.Detail})"). <em>@cause.Action</em></p>
+                }
+            </section>
+        }
+        <section>
+            <h3>What supply meets what demand</h3>
+            @if (_story.Pegs.Count == 0)
+            {
+                <p class="quiet">Nothing is pegged: no known orders, forecast or safety stock.</p>
+            }
+            else
+            {
+                <table class="pegs">
+                    <thead><tr><th>Needed</th><th>Demand</th><th class="num">Qty</th><th>Met by</th><th>There</th></tr></thead>
+                    <tbody>
+                        @foreach (Peg p in _story.Pegs.OrderBy(p => p.DemandKind == Pegging.Safety).ThenBy(p => p.NeedDate).ThenBy(p => p.AvailableDate ?? DateOnly.MaxValue).Take(_whole ? int.MaxValue : First))
+                        {
+                            <tr class="@(p.SupplyKind == "" ? "short" : p.DaysLate > 0 && p.DemandKind != Pegging.Safety ? "behind" : "")">
+                                <td>@(p.DemandKind is Pegging.Safety or Pegging.Allocated ? "now" : p.NeedDate?.ToString("MM-dd"))</td>
+                                <td>@Demand(p)</td>
+                                <td class="num">@p.Quantity.ToString("N1")</td>
+                                <td>@Supply(p)</td>
+                                <td>@(p.SupplyKind == "" ? "" : p.SupplyKind == Pegging.OnHandSupply ? "now" : p.AvailableDate?.ToString("MM-dd"))@(p.DaysLate > 0 && p.DemandKind != Pegging.Safety ? $", {p.DaysLate} d late" : "")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                @if (!_whole && _story.Pegs.Count > First)
+                {
+                    <button type="button" class="plain" @onclick="() => _whole = true">All @_story.Pegs.Count</button>
+                }
+            }
+        </section>
+    }
+</aside>
+
+@code {
+    private const int First = 14;
+
+    [Parameter, EditorRequired] public DateOnly Day { get; set; }
+    [Parameter, EditorRequired] public OrderRow Row { get; set; } = null!;
+    [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<DecisionRequest> OnDecide { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private long _quantity;
+    private string? _reason, _note;
+    private ItemStory? _story;
+    private bool _whole;
+
+    private bool NeedsNote => _quantity != Row.OrderQty && Reasons.Any(r => r.Code == _reason && r.NeedsNote);
+
+    private bool Ready => _quantity >= 0 && (_quantity == Row.OrderQty || (!string.IsNullOrEmpty(_reason) && (!NeedsNote || !string.IsNullOrWhiteSpace(_note))));
+
+    protected override async Task OnInitializedAsync()
+    {
+        // As it was decided, unless that was on another plan.
+        bool stands = Row.DecidedQty != null && Row.State != OrderState.Stale;
+        (_quantity, _reason, _note) = stands ? (Row.DecidedQty!.Value, Row.ReasonCode, Row.Note) : (Row.OrderQty, null, null);
+        _story = await Task.Run(() => Desk.Story(Day, Row.ITEMNUM, Row.Warehouse));
+    }
+
+    private void DueOnly() => (_quantity, _reason) = (Row.DueQty, Reasons.Any(r => r.Code == ReasonCodes.DueOnly) ? ReasonCodes.DueOnly : _reason);
+
+    private Task Save() => Ready && !Busy
+        ? OnDecide.InvokeAsync(new(Row.Key(Day), _quantity, _quantity == Row.OrderQty || string.IsNullOrEmpty(_reason) ? null : _reason, _note)) : Task.CompletedTask;
+
+    private static string Symptom(string symptom) => symptom switch
+    {
+        PlanExceptions.Unsourced => "Cannot be bought", PlanExceptions.Late => "Comes after it is needed", PlanExceptions.OverConsumed => "Orders above the forecast",
+        PlanExceptions.OrderLate => "A customer waits", PlanExceptions.Unallocated => "Orders without stock allocated",
+        PlanExceptions.ForecastNotReturned => "Forecast not covered in time", _ => symptom,
+    };
+
+    private static string Demand(Peg p) => p.DemandKind switch
+    {
+        Pegging.Order => $"order {p.DemandRef.Replace('|', '-')}", Pegging.Forecast => $"forecast {p.DemandRef}", Pegging.Allocated => "past-due orders", _ => "safety stock",
+    };
+
+    private static string Supply(Peg p) => p.SupplyKind switch
+    {
+        "" => "nothing yet", Pegging.OnHandSupply => "stock", Pegging.PoLine => $"PO {p.SupplyRef.Replace('|', '-')}", _ => $"to order, {p.SupplyRef.Replace('|', ' ')}",
+    };
+}

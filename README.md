@@ -43,7 +43,9 @@ The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `conso
 
 Settings live in `qms.toml` in the working directory (or the file given with `--config`): copy `qms.sample.toml`, which explains every key. The real file is kept out of git, as it names vendors. A command's option wins over the file, the file over the code's defaults; an unknown key is an error.
 
-The HTTP API (`src/QMS.Api`) serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) and their decisions (`GET`/`POST /api/decisions`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file.
+The planners' pages (`src/QMS.Web`, Blazor on the server) read the lake with the same LINQ and record decisions in the planners' file: the orders proposed, why, what each item's supply meets, approved, changed or rejected one by one or together. `dotnet run --project src/QMS.Web` opens them on http://localhost:5080. There is no sign-in yet: decisions are recorded as the user the server runs as, so keep it on this machine.
+
+The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) and their decisions (`GET`/`POST /api/decisions`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file.
 
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 
@@ -61,6 +63,7 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
 | `src/QMS.Cli` | the `qms` command |
 | `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |
+| `src/QMS.Web` | the planners' pages (Blazor): orders to decide on |
 | `tests/QMS.Tests` | unit tests, and tests against the stored results of the Python version |
 | `archive/python` | the original Python version, kept for reference |
 

@@ -308,7 +308,7 @@ public sealed class DecisionsTests : IDisposable
             Assert.Equal(ArrowTypeId.Int64, batch.Schema.GetFieldByName("DecidedQty").DataType.TypeId);
             Assert.Equal(ArrowTypeId.Timestamp, batch.Schema.GetFieldByName("DecidedAt").DataType.TypeId);
             Assert.Equal(ArrowTypeId.Boolean, batch.Schema.GetFieldByName(Core.Decisions.Worklist.Stale).DataType.TypeId);
-            Assert.Contains(batch.Schema.GetFieldByName("ReasonCode").DataType.TypeId, new[] { ArrowTypeId.String, ArrowTypeId.LargeString });
+            Assert.Equal(ArrowTypeId.StringView, batch.Schema.GetFieldByName("ReasonCode").DataType.TypeId);
         }
 
         HttpResponseMessage posted = await client.SendAsync(Post(new(Friday, "a", "1", "v", "Vessel", 0, ReasonCodes.MasterDataWrong), etag));

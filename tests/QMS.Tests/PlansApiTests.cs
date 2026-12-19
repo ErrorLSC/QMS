@@ -48,7 +48,7 @@ public sealed class PlansApiTests : IDisposable
     }
 
     [Fact]
-    public async Task A_days_plan_comes_as_an_Arrow_stream_a_browser_reads()
+    public async Task A_days_plan_comes_as_an_Arrow_stream_other_readers_read()
     {
         Plan(Monday, [new("a", "1", "v", "Vessel", 3, new(2025, 9, 1), 120.5)]);
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null), new("b", "1", "v", "Vessel", 5, new(2025, 9, 5), 80)]);
@@ -61,8 +61,8 @@ public sealed class PlansApiTests : IDisposable
         byte[] body = await response.Content.ReadAsByteArrayAsync();
         List<RecordBatch> batches = Batches(body);
         Schema schema = batches[0].Schema;
-        // Read by Apache Arrow's own reader: strings as (large) UTF-8, not string views; dates as days; integers as 64 bits.
-        Assert.Contains(schema.GetFieldByName("ITEMNUM").DataType.TypeId, new[] { ArrowTypeId.String, ArrowTypeId.LargeString });
+        // Read by Apache Arrow's own reader: strings as views; dates as days; integers as 64 bits.
+        Assert.Equal(ArrowTypeId.StringView, schema.GetFieldByName("ITEMNUM").DataType.TypeId);
         Assert.Equal(ArrowTypeId.Date32, schema.GetFieldByName("ArrivalDate").DataType.TypeId);
         Assert.Equal(ArrowTypeId.Date32, schema.GetFieldByName(PlanLake.Day).DataType.TypeId);
         Assert.Equal(ArrowTypeId.Int64, schema.GetFieldByName("OrderQty").DataType.TypeId);

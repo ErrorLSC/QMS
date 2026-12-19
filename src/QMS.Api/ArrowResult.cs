@@ -14,9 +14,10 @@ public sealed class ArrowResult(DataFrame frame, string? ETag = null) : IResult
     public const string ContentType = "application/vnd.apache.arrow.stream";
 
     /// <summary>
-    /// The oldest Arrow layout: strings as LargeUtf8, not string views, which Arrow readers in the browser may not read.
+    /// The newest Arrow layout Polars writes: strings as views. Its readers are services (.NET, Python, Rust), not browsers:
+    /// the planners' pages (QMS.Web) read the lake themselves.
     /// </summary>
-    public const int CompatLevel = 0;
+    public const int CompatLevel = -1;
 
     public async Task ExecuteAsync(HttpContext context)
     {

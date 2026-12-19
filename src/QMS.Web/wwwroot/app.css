@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#f4f5f3, #171a19); --sheet: light-dark(#fff, #1f2322); --line: light-dark(#dcdfda, #343a38);
+  --ink: light-dark(#1c2321, #e6eae7); --soft: light-dark(#5c6763, #9aa5a0); --act: light-dark(#0b6b57, #5cc4a8); --on-act: light-dark(#fff, #0d1f1a);
+  --warn: light-dark(#8a4b00, #eeb163); --warn-bg: light-dark(#fdf1dd, #372a15); --bad: light-dark(#a32020, #f19a90); --bad-bg: light-dark(#fbe7e4, #3c1f1c);
+  --good-bg: light-dark(#e0f1ea, #1b362d); --pick: light-dark(#eaf4f0, #22302b);
+  font: 14px/1.45 system-ui, "Noto Sans", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); }
+h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0; } h3 { font-size: 14px; margin: 0 0 4px; }
+p { margin: 0; }
+button, input, select { font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; min-height: 32px; }
+button { cursor: pointer; } button:hover:not(:disabled) { border-color: var(--act); } button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--act); border-color: var(--act); color: var(--on-act); font-weight: 600; }
+button.plain { background: none; border-color: transparent; color: var(--act); }
+button.small { min-height: 26px; padding: 2px 9px; }
+:focus-visible { outline: 2px solid var(--act); outline-offset: 1px; }
+input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: var(--act); vertical-align: middle; }
+.quiet { color: var(--soft); }
+.top { display: flex; align-items: center; gap: 24px; padding: 0 20px; height: 46px; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.top a { color: inherit; text-decoration: none; padding: 13px 2px; } .top a.active { box-shadow: inset 0 -2px var(--act); }
+.top .who { margin-left: auto; color: var(--soft); }
+main { padding: 18px 20px 40px; display: grid; gap: 12px; }
+main > * { min-width: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; }
+.filters, .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bulk { min-height: 34px; } .bulk select { max-width: 260px; }
+.states { display: flex; flex-wrap: wrap; } .states button { border-radius: 0; margin-left: -1px; }
+.states button:first-child { border-radius: 5px 0 0 5px; margin: 0; } .states button:last-child { border-radius: 0 5px 5px 0; }
+.states .on { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.notice { padding: 8px 12px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); } .notice.bad { background: var(--bad-bg); color: var(--bad); }
+.split { display: grid; gap: 16px; align-items: start; } .split.opened { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+.grid { overflow-x: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+thead th { color: var(--soft); font-weight: 600; font-size: 13px; }
+tbody tr:hover { background: var(--pick); } tbody tr.current { background: var(--pick); box-shadow: inset 3px 0 var(--act); }
+tbody tr:last-child td { border-bottom: 0; }
+.col-justify-right, .num { text-align: right; } th .col-title { display: flex; color: inherit; text-decoration: none; } th .col-title:hover { color: var(--act); }
+th .col-header-content { display: flex; align-items: center; gap: 4px; } th.col-justify-right .col-header-content { justify-content: flex-end; }
+.sort-indicator { width: 1em; text-align: center; } th[aria-sort=ascending] .sort-indicator::after { content: "↑"; } th[aria-sort=descending] .sort-indicator::after { content: "↓"; }
+td.pick, th.pick { width: 34px; padding-right: 0; }
+button.item { all: unset; cursor: pointer; display: grid; line-height: 1.3; } button.item:focus-visible { outline: 2px solid var(--act); }
+button.item b { color: var(--act); } button.item span { color: var(--soft); font-size: 12px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.early { display: block; color: var(--warn); font-size: 12px; }
+.late { color: var(--bad); }
+.tag { margin-left: 6px; font-size: 12px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--soft); } .tag.box { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
+.state { padding: 2px 8px; border-radius: 3px; } .state.approved { background: var(--good-bg); color: var(--act); } .state.changed, .state.stale { background: var(--warn-bg); color: var(--warn); } .state.rejected { background: var(--bad-bg); color: var(--bad); }
+.empty { padding: 20px; }
+.detail { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 14px; }
+.detail > * { min-width: 0; }
+.detail header { display: flex; justify-content: space-between; align-items: start; } .detail header p { color: var(--soft); }
+.why { background: var(--warn-bg); color: var(--warn); padding: 8px 10px; border-radius: 5px; }
+.decide { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .decide input[type=number] { width: 96px; } .decide .wide { flex: 1 1 100%; display: grid; gap: 2px; }
+dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; } dl div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted var(--line); } dt { color: var(--soft); } dd { margin: 0; text-align: right; }
+.issue { border-left: 3px solid var(--bad); padding-left: 10px; display: grid; gap: 4px; } .issue em { color: var(--soft); font-style: normal; }
+.pegs th, .pegs td { padding: 3px 6px 3px 0; white-space: normal; font-size: 13px; } .pegs .short { color: var(--bad); } .pegs .behind { color: var(--warn); }
+#blazor-error-ui { display: none; }
+@media (max-width: 1000px) { .split.opened { grid-template-columns: minmax(0, 1fr); } .split.opened .detail { order: -1; position: static; max-height: none; } }

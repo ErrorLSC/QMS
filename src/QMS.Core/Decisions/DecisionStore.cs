@@ -178,37 +178,50 @@ public sealed class DecisionStore
     /// </summary>
     /// <returns>The decision as recorded.</returns>
     /// <exception cref="ArgumentException">The decision breaks a rule (see <see cref="Check"/>).</exception>
-    public LineDecision Record(DecisionRequest request, long snapshot, long recommendedQty, string decidedBy, DateTime? at = null)
-    {
-        if (Check(request, recommendedQty) is string broken) throw new ArgumentException(broken, nameof(request));
-        if (string.IsNullOrWhiteSpace(decidedBy)) throw new ArgumentException("A decision is made by someone.", nameof(decidedBy));
-        DateTime decidedAt = DateTime.SpecifyKind(TrimToMilliseconds(at ?? DateTime.UtcNow), DateTimeKind.Utc);
-        string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+    public LineDecision Record(DecisionRequest request, long snapshot, long recommendedQty, string decidedBy, DateTime? at = null) =>
+        Record([(request, recommendedQty)], snapshot, decidedBy, at)[0];
 
+    /// <summary>Records several decisions on one plan version as <see cref="Record(DecisionRequest, long, long, string, DateTime?)"/> does, all of them or none.</summary>
+    public List<LineDecision> Record(IReadOnlyList<(DecisionRequest Request, long RecommendedQty)> made, long snapshot, string decidedBy, DateTime? at = null)
+    {
+        if (string.IsNullOrWhiteSpace(decidedBy)) throw new ArgumentException("A decision is made by someone.", nameof(decidedBy));
+        foreach (var (request, recommended) in made)
+            if (Check(request, recommended) is string broken) throw new ArgumentException(broken, nameof(made));
+        DateTime decidedAt = DateTime.SpecifyKind(TrimToMilliseconds(at ?? DateTime.UtcNow), DateTimeKind.Utc);
+
+        List<LineDecision> recorded = [];
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"""
-            INSERT INTO {Table} (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, recommended_qty, decided_qty,
-                                 reason_code, note, decided_by, decided_at)
-            VALUES ($day, $item, $warehouse, $vendor, $mode, $snapshot, $recommended, $decided, $reason, $note, $by, $at)
-            RETURNING id
-            """;
-        PlanLineKey line = request.Line;
-        command.Parameters.AddWithValue("$day", line.PlanDate.ToString(DateFormat, CultureInfo.InvariantCulture));
-        command.Parameters.AddWithValue("$item", line.ITEMNUM);
-        command.Parameters.AddWithValue("$warehouse", line.Warehouse);
-        command.Parameters.AddWithValue("$vendor", line.VendorCode);
-        command.Parameters.AddWithValue("$mode", line.TransportMode);
-        command.Parameters.AddWithValue("$snapshot", snapshot);
-        command.Parameters.AddWithValue("$recommended", recommendedQty);
-        command.Parameters.AddWithValue("$decided", request.DecidedQty);
-        command.Parameters.AddWithValue("$reason", (object?)request.ReasonCode ?? DBNull.Value);
-        command.Parameters.AddWithValue("$note", (object?)note ?? DBNull.Value);
-        command.Parameters.AddWithValue("$by", decidedBy);
-        command.Parameters.AddWithValue("$at", decidedAt.ToString(TimeFormat, CultureInfo.InvariantCulture));
-        long id = (long)command.ExecuteScalar()!;
-        return new(id, line.PlanDate, line.ITEMNUM, line.Warehouse, line.VendorCode, line.TransportMode, snapshot,
-            recommendedQty, request.DecidedQty, request.ReasonCode, note, decidedBy, decidedAt);
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        foreach (var (request, recommendedQty) in made)
+        {
+            string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+            using SqliteCommand command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"""
+                INSERT INTO {Table} (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, recommended_qty, decided_qty,
+                                     reason_code, note, decided_by, decided_at)
+                VALUES ($day, $item, $warehouse, $vendor, $mode, $snapshot, $recommended, $decided, $reason, $note, $by, $at)
+                RETURNING id
+                """;
+            PlanLineKey line = request.Line;
+            command.Parameters.AddWithValue("$day", line.PlanDate.ToString(DateFormat, CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$item", line.ITEMNUM);
+            command.Parameters.AddWithValue("$warehouse", line.Warehouse);
+            command.Parameters.AddWithValue("$vendor", line.VendorCode);
+            command.Parameters.AddWithValue("$mode", line.TransportMode);
+            command.Parameters.AddWithValue("$snapshot", snapshot);
+            command.Parameters.AddWithValue("$recommended", recommendedQty);
+            command.Parameters.AddWithValue("$decided", request.DecidedQty);
+            command.Parameters.AddWithValue("$reason", (object?)request.ReasonCode ?? DBNull.Value);
+            command.Parameters.AddWithValue("$note", (object?)note ?? DBNull.Value);
+            command.Parameters.AddWithValue("$by", decidedBy);
+            command.Parameters.AddWithValue("$at", decidedAt.ToString(TimeFormat, CultureInfo.InvariantCulture));
+            long id = (long)command.ExecuteScalar()!;
+            recorded.Add(new(id, line.PlanDate, line.ITEMNUM, line.Warehouse, line.VendorCode, line.TransportMode, snapshot,
+                recommendedQty, request.DecidedQty, request.ReasonCode, note, decidedBy, decidedAt));
+        }
+        transaction.Commit();
+        return recorded;
     }
 
     private static DateTime TrimToMilliseconds(DateTime t) => new(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond, t.Kind);

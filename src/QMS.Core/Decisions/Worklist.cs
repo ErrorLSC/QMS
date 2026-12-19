@@ -20,6 +20,9 @@ public enum DecisionRefusal
     Invalid,
 }
 
+/// <summary>Several decisions recorded together, or why none was: the first refused.</summary>
+public sealed record DecisionsOutcome(IReadOnlyList<LineDecision> Decisions, DecisionRefusal? Refusal = null, string? Message = null);
+
 /// <summary>A decision recorded, or why not.</summary>
 public sealed record DecisionOutcome(LineDecision? Decision, DecisionRefusal? Refusal, string? Message);
 
@@ -84,6 +87,31 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         using DataFrame decided = current.Drop("PlanDate");
         using DataFrame joined = plan.Join(decided, MrpTable.Key, JoinType.Left, maintainOrder: JoinMaintainOrder.Left);
         return joined.WithColumns((Col("Snapshot").IsNotNull() & (Col("Snapshot") != Lit(version))).Alias(Stale));
+    }
+
+    /// <summary>
+    /// Records decisions on lines of one day's plan as <see cref="Decide"/> does, the plan read once: all of them, or none
+    /// where one is refused.
+    /// </summary>
+    public DecisionsOutcome DecideAll(DateOnly day, IReadOnlyList<DecisionRequest> requests, long? seen, string decidedBy)
+    {
+        if (requests.FirstOrDefault(r => r.Line.PlanDate != day) is DecisionRequest other)
+            throw new ArgumentException($"The decisions are on the plan of {day:yyyy-MM-dd}, not {other.Line.PlanDate:yyyy-MM-dd}.", nameof(requests));
+        if (Version(day) is not long version) return new([], DecisionRefusal.NotPublished, $"No plan of {day:yyyy-MM-dd} is published.");
+        if (seen is long s && s != version) return new([], DecisionRefusal.Republished, $"The plan of {day:yyyy-MM-dd} was published again since: read it again.");
+        using DataFrame plan = Lines(day);
+        Dictionary<PlanLineKey, long> recommended = plan.AsQueryable<PlanLine>().ToList()
+            .ToDictionary(l => new PlanLineKey(day, l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode), l => l.OrderQty);
+        List<(DecisionRequest, long)> made = [];
+        foreach (DecisionRequest request in requests)
+        {
+            PlanLineKey key = request.Line;
+            if (!recommended.TryGetValue(key, out long quantity))
+                return new([], DecisionRefusal.NoSuchLine, $"The plan of {day:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode} to decide on.");
+            if (decisions.Check(request, quantity) is string broken) return new([], DecisionRefusal.Invalid, $"{key.ITEMNUM}: {broken}");
+            made.Add((request, quantity));
+        }
+        return new(decisions.Record(made, version, decidedBy));
     }
 
     /// <summary>
