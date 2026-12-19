@@ -1,3 +1,5 @@
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
 using QMS.Core.Fcl;
 
 namespace QMS.Tests;
@@ -123,5 +125,39 @@ public sealed class ConsolidationTests
         Assert.Equal(["fast 0 0", "slow 0 4"], plan.Lines.Select(l => $"{l.ITEMNUM} {l.OrderWeek} {l.ShipWeek}").Order());
         Assert.All(plan.Lines, l => Assert.Equal((3_000.0, Monday.AddDays(7 * (int)l.ShipWeek)), (l.WeekKg!.Value, l.ShipWeekStart))); // apart
         Assert.Equal((0, 0, -1, 1), (Consolidation.WeekOf(Monday, AsOf), Consolidation.WeekOf(AsOf.AddDays(2), AsOf), Consolidation.WeekOf(Monday.AddDays(-1), AsOf), Consolidation.WeekOf(AsOf.AddDays(3), AsOf)));
+    }
+
+    private static SmartOrder Mrp(string item, string vendor, string mode, long quantity) => new(
+        item, "1", vendor, mode, mode == "Vessel" ? "Sea" : "Bridge", quantity, 60, AsOf.AddDays(60), AsOf.AddDays(10), "N", null, null, "Steady Demand", "Active",
+        0, 0, 0, 0, 0, 1, null, "P", AsOf);
+
+    [Fact]
+    public void The_consolidations_line_takes_the_place_of_MRPs_by_sea_and_says_why_it_brings_some_early()
+    {
+        // Item a: 1 t due now and the coming weeks early; b is first ordered in week 2; c is not consolidated.
+        SeaPlanItem[] items = [Item("a", 40, 10, 10), Item("b", 70, 0, 10, safety: 20)];
+        ConsolidationPlan plan = Consolidation.Plan(items, [Open("1", 2_000, 0)], Lanes, AsOf, new ConsolidationSettings());
+        // Cut b's lines to the weeks after this one, whatever the solver brought early.
+        plan = plan with { Lines = [.. plan.Lines.Where(l => l.ITEMNUM == "a" || l.DueWeek > 1).Select(l => l.ITEMNUM == "a" ? l : l with { OrderWeek = l.DueWeek, ShipWeek = l.DueWeek })] };
+        SmartOrder[] mrp = [Mrp("a", "other", "Vessel", 10), Mrp("a", "v", "Courier", 2), Mrp("b", "v", "Vessel", 7), Mrp("c", "v", "Vessel", 3)];
+
+        IQueryable<ProposedOrder> query = ProposedOrders.FromMrp(mrp.AsPolarsQueryable(), ProposedOrders.Items(plan, AsOf).AsPolarsQueryable());
+        string explained = query.Explain();
+        Assert.True(explained.StartsWith("[Query Plan - 100% Native Pushdown]"), explained);
+        long now = plan.Lines.Where(l => l is { ITEMNUM: "a", OrderWeek: 0 }).Sum(l => l.OrderQty);
+        Assert.Equal(
+            [$"a Vessel 10 {(FormattableString)$"consolidation: {now} now, from v"}", "a Courier 2 ", "b Vessel 7 consolidation: nothing now, first in the week of 2025-08-04, from v", "c Vessel 3 "],
+            query.ToList().Select(o => $"{o.ITEMNUM} {o.TransportMode} {o.OrderQty} {o.ReplacedBy}"));
+
+        Dictionary<(string, string), MrpOrder> figures = new[] { "a", "b" }.ToDictionary(i => (i, "1"), i => new MrpOrder(
+            "1", i, 1, "Vessel", 21, null, "P", "ROD", null, null, 40, 5, "Steady Demand", "Active", null, 30, 20, 20, 10, 10, "Smart", null, AsOf));
+        ProposedOrder line = Assert.Single(ProposedOrders.FromConsolidation(plan, items.Select(i => i.Item), figures, mrp, Lanes, AsOf));
+        Assert.Equal(("a", "v", "Vessel", ProposedOrders.Consolidated, now, 10L, now - 10), (line.ITEMNUM, line.VendorCode, line.TransportMode, line.Source, line.OrderQty, line.DueQty, line.EarlyQty));
+        Assert.True(line.EarlyQty > 0 && line.ReplacedBy == null);
+        Assert.Equal((AsOf.AddDays(21), AsOf.AddDays(10), "N", "ROD"), (line.ArrivalDate, line.NeedDate, line.InTime, line.ITEMDESC));
+        Assert.Equal((Monday, 100.0, 1L, 2_200.0), (line.ShipWeekStart, line.UnitKg, line.SailingBoxes, line.BoxFromKg!.Value));
+        Assert.StartsWith($"10 due now, {now - 10} early (due the weeks of 2025-07-21 to ", line.Why);
+        Assert.Contains("not for want of stock; to sail the week of 2025-07-14: ", line.Why);
+        Assert.Contains("with 2.0 t on order already, 1 box, ", line.Why);
     }
 }

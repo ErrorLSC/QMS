@@ -47,6 +47,8 @@ public static class ReasonCodes
     public const string Budget = "budget";
     /// <summary>Master data is wrong (to be corrected in the system of record, not here).</summary>
     public const string MasterDataWrong = "master_data_wrong";
+    /// <summary>Only what is due: the stock that would fill the box is not wanted (migration 11).</summary>
+    public const string DueOnly = "due_only";
     /// <summary>Anything else: a note says what.</summary>
     public const string Other = "other";
 }
@@ -149,6 +151,12 @@ public sealed class DecisionStore
             WHERE d.id = (SELECT max(e.id) FROM line_decision e
                           WHERE e.plan_date = d.plan_date AND e.ITEMNUM = d.ITEMNUM AND e.Warehouse = d.Warehouse
                             AND e.VendorCode = d.VendorCode AND e.TransportMode = d.TransportMode);
+        """;
+
+    /// <summary>The eleventh migration: a reason to leave out what a consolidated line brings early; a file that has its own of that code keeps it.</summary>
+    public const string DueOnlySchema = """
+        INSERT INTO reason_code (code, label, needs_note, sort) VALUES ('due_only', 'Only what is due: the freight saved is not worth the stock brought early', 0, 45)
+        ON CONFLICT (code) DO NOTHING;
         """;
 
     /// <summary>The schema version this code writes.</summary>

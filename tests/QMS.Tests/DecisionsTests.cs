@@ -175,7 +175,7 @@ public sealed class DecisionsTests : IDisposable
         DecisionStore store = new(File);
         Worklist list = Worklist(store);
         Assert.Equal(
-            [ReasonCodes.KnownDemand, ReasonCodes.ForecastTooHigh, ReasonCodes.VendorTerms, ReasonCodes.CombineOrders, ReasonCodes.Budget, ReasonCodes.MasterDataWrong, ReasonCodes.Other],
+            [ReasonCodes.KnownDemand, ReasonCodes.ForecastTooHigh, ReasonCodes.VendorTerms, ReasonCodes.CombineOrders, ReasonCodes.DueOnly, ReasonCodes.Budget, ReasonCodes.MasterDataWrong, ReasonCodes.Other],
             store.Reasons().Select(r => r.Code));
 
         Reason added = store.SaveReason("shelf_life", "The item ages on the shelf", sort: 15);

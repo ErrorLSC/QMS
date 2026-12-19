@@ -93,7 +93,7 @@ internal static class OrderCommands
 
     private static void Show(IReadOnlyList<BuyerLine> lines)
     {
-        Table table = Cli.Table(null, "", "Vendor", "Mode", "Item", "Wh", "Quantity", "Sent", "Planned", "Arrives", "Decided by");
+        Table table = Cli.Table(null, "", "Vendor", "Mode", "Item", "Wh", "Quantity", "Sent", "Planned", "Arrives", "To sail", "Decided by");
         foreach (BuyerLine l in lines)
             table.AddRow(
                 l.Action switch
@@ -101,7 +101,7 @@ internal static class OrderCommands
                     BuyerOrders.New => "[green]new[/]", BuyerOrders.Change => "[yellow]change[/]", BuyerOrders.Cancel => "[red]cancel[/]", _ => "[grey]sent[/]",
                 },
                 Markup.Escape(l.VendorCode), Markup.Escape(l.TransportMode), Markup.Escape(l.ITEMNUM), Markup.Escape(l.Warehouse), $"{l.Quantity:N0}",
-                l.SentQty == 0 ? "" : $"{l.SentQty:N0}", $"{l.RecommendedQty:N0}", $"{l.ArrivalDate:yyyy-MM-dd}", Markup.Escape(l.DecidedBy));
+                l.SentQty == 0 ? "" : $"{l.SentQty:N0}", $"{l.RecommendedQty:N0}", $"{l.ArrivalDate:yyyy-MM-dd}", l.SuggestedSailing is DateOnly s ? $"week of {s:MM-dd}" : "", Markup.Escape(l.DecidedBy));
         AnsiConsole.Write(table);
     }
 
@@ -110,6 +110,9 @@ internal static class OrderCommands
         if (held.Undecided + held.Rejected > 0) Cli.Note($"Not for the buyers: {held.Undecided:N0} lines undecided, {held.Rejected:N0} rejected.");
         if (held.Stale > 0)
             AnsiConsole.MarkupLine($"[yellow]{held.Stale:N0} {(held.Stale == 1 ? "line was" : "lines were")} decided on an earlier version of the plan: held back until decided again.[/]");
+        foreach (LightSailing s in held.Light)
+            AnsiConsole.MarkupLine(
+                $"[yellow]The box from {Markup.Escape(s.VendorCode)} in the week of {s.ShipWeekStart:yyyy-MM-dd} no longer pays: {s.DecidedKg / 1000:N1} t as decided, {s.PlannedKg / 1000:N1} planned, LCL is cheaper under {s.BoxFromKg / 1000:N1}.[/]");
         foreach (SentLine s in held.Gone)
             AnsiConsole.MarkupLine(
                 $"[yellow]Sent before, and no longer in the plan: {Markup.Escape($"{s.ITEMNUM} {s.Warehouse} {s.VendorCode} {s.TransportMode}")}, {s.Quantity:N0}: tell the buyers whether to keep it.[/]");

@@ -215,15 +215,16 @@ public static class ConsolidationTable
     /// <summary>
     /// Consolidates as of <paramref name="asOf"/>: the classification, forecast and safety stock stored, the stock, the
     /// lead-time tables, the sea freight fitted with every warehouse one port, the vendors' open PO lines not shipped yet
-    /// and what they are pegged to; the rows put in place of both tables'.
+    /// and what they are pegged to; the rows put in place of both tables', and what is
+    /// ordered now in place of SmartMRP's lines by sea in the orders proposed (<see cref="ProposedOrders"/>).
     /// </summary>
-    public static (TableReplacement Replaced, TableReplacement Open, ConsolidationPlan Plan) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
+    public static (TableReplacement Replaced, TableReplacement Open, TableReplacement Proposed, ConsolidationPlan Plan) Update(ITableStore store, DateOnly asOf, ConsolidationSettings? settings = null)
     {
         ConsolidationSettings s = settings ?? new();
         int planning = (s.Forecast ?? new()).HorizonWeeks;
         if (s.Horizon > planning)
             throw new ArgumentException($"Consolidation looks {s.Horizon} weeks ahead, past the planning horizon of {planning} weeks ([forecast] horizon_weeks).", nameof(settings));
-        TableReplacement? replaced = null, loaded = null;
+        TableReplacement? replaced = null, loaded = null, proposed = null;
         ConsolidationPlan? result = null;
         store.Step(() =>
         {
@@ -287,8 +288,14 @@ public static class ConsolidationTable
             using DataFrame frame = DataFrame.From<ConsolidationLine>(result.Lines), loads = DataFrame.From<OpenCargoLine>(result.Open);
             replaced = store.Replace(Consolidation.Name, frame, new(Key));
             loaded = store.Replace(Consolidation.OpenName, loads, new(OpenKey));
+
+            IQueryable<SmartOrder> mrp = source.Table(MrpTable.Name).AsQueryable<SmartOrder>();
+            using DataFrame theirs = ProposedOrders.FromMrp(mrp, ProposedOrders.Items(result, asOf).AsPolarsQueryable()).ToDataFrame();
+            using DataFrame ours = DataFrame.From<ProposedOrder>(ProposedOrders.FromConsolidation(result, items, orders, mrp.ToList(), lanes, asOf));
+            using DataFrame proposals = DataFrame.Concat([theirs, ours]);
+            proposed = store.Replace(ProposedOrders.Name, proposals, new(ProposedOrders.Key));
         });
-        return (replaced!, loaded!, result!);
+        return (replaced!, loaded!, proposed!, result!);
     }
 
     /// <summary>

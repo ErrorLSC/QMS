@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.Storage;
 using static Polars.CSharp.Polars;
 
@@ -23,8 +24,9 @@ public enum DecisionRefusal
 public sealed record DecisionOutcome(LineDecision? Decision, DecisionRefusal? Refusal, string? Message);
 
 /// <summary>
-/// The lines planners decide on: a day's published SMART_MRP_ORDERS with each line's current decision. Only what is
-/// published is decided on, never a draft.
+/// The lines planners decide on: a day's published PROPOSED_ORDERS (<see cref="ProposedOrders"/>: SmartMRP's, and the
+/// consolidation's in place of those by sea it replaces) with each line's current decision. Only what is published is
+/// decided on, never a draft. A day published before there was such a table has SmartMRP's lines.
 /// </summary>
 /// <remarks>
 /// A day's plan version is the snapshot its tag (<see cref="PlanLake.Tag"/>) points at: a day is tagged each time it is
@@ -38,6 +40,8 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     /// <summary>The columns of a plan line a decision needs.</summary>
     public sealed record PlanLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty);
 
+    private sealed record ReplacedLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ReplacedBy);
+
     /// <summary>The quantity <paramref name="plan"/> recommends for the line <paramref name="key"/>: none where it has no such line.</summary>
     public static IQueryable<long> Recommended(IQueryable<PlanLine> plan, PlanLineKey key) =>
         plan.Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
@@ -47,7 +51,26 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     internal List<Reason> Reasons() => decisions.Reasons(retired: true);
 
     /// <summary>The version of <paramref name="day"/>'s published plan; null where it has none.</summary>
-    public long? Version(DateOnly day) => lake.SnapshotOf(MrpTable.Name, PlanLake.Tag(day));
+    public long? Version(DateOnly day) => lake.SnapshotOf(Table(day), PlanLake.Tag(day));
+
+    private string Table(DateOnly day) => lake.SnapshotOf(ProposedOrders.Name, PlanLake.Tag(day)) != null ? ProposedOrders.Name : MrpTable.Name;
+
+    /// <summary>The day's published lines, or with <paramref name="replaced"/> those the consolidation replaced, with every column of <see cref="ProposedOrder"/>.</summary>
+    private DataFrame Lines(DateOnly day, bool replaced = false)
+    {
+        using DataFrame plan = lake.ReadDay(Table(day), day, PlanLake.Tag(day));
+        using DataFrame shape = DataFrame.From<ProposedOrder>([]);
+        using PolarsSchema schema = shape.Schema;
+        using DataFrame whole = plan.WithColumns(
+        [
+            .. shape.Columns.Except(plan.Columns).Select(c => (IntoExprColumn)(c == nameof(ProposedOrder.Source) ? Lit(ProposedOrders.Mrp) : LitNull().Cast(schema[c])).Alias(c)),
+        ]);
+        Expr live = Col(nameof(ProposedOrder.ReplacedBy)).IsNull();
+        return whole.Filter(replaced ? !live : live);
+    }
+
+    /// <summary>SmartMRP's lines by sea that the consolidation replaced, each saying by what: not to be decided on. Null where the day is not published.</summary>
+    public DataFrame? Replaced(DateOnly day) => Version(day) == null ? null : Lines(day, replaced: true);
 
     /// <summary>
     /// <paramref name="day"/>'s published lines, each with the columns of its current decision (null where none) and
@@ -56,7 +79,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     public DataFrame? Of(DateOnly day)
     {
         if (Version(day) is not long version) return null;
-        using DataFrame plan = lake.ReadDay(MrpTable.Name, day, PlanLake.Tag(day));
+        using DataFrame plan = Lines(day);
         using DataFrame current = decisions.Decisions(day);
         using DataFrame decided = current.Drop("PlanDate");
         using DataFrame joined = plan.Join(decided, MrpTable.Key, JoinType.Left, maintainOrder: JoinMaintainOrder.Left);
@@ -75,11 +98,17 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         if (seen is long s && s != version)
             return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
 
-        using DataFrame plan = lake.ReadDay(MrpTable.Name, key.PlanDate, PlanLake.Tag(key.PlanDate));
+        using DataFrame plan = Lines(key.PlanDate);
         long[] recommended = [.. Recommended(plan.AsQueryable<PlanLine>(), key)];
         if (recommended.Length == 0)
+        {
+            using DataFrame replaced = Lines(key.PlanDate, replaced: true);
+            string? by = replaced.AsQueryable<ReplacedLine>()
+                .Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
+                .Select(l => l.ReplacedBy).ToList().FirstOrDefault();
             return new(null, DecisionRefusal.NoSuchLine,
-                $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.");
+                $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}{(by == null ? "" : $" to decide on, replaced by {by}")}.");
+        }
         if (decisions.Check(request, recommended[0]) is string broken) return new(null, DecisionRefusal.Invalid, broken);
         return new(decisions.Record(request, version, recommended[0], decidedBy), null, null);
     }

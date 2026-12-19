@@ -3,6 +3,7 @@ using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -164,5 +165,40 @@ public sealed class BuyerOrdersTests : IDisposable
         using SqliteConnection connection = new OverridesFile(Planners).Open();
         foreach (string sql in new[] { "DELETE FROM order_export_line", "UPDATE order_export_line SET quantity = 1", "DELETE FROM order_export", "UPDATE order_export SET file = 'x'" })
             Assert.Contains("append-only", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection, sql)).Message);
+    }
+
+    private static ProposedOrder Proposed(string item, string vendor, string source, long quantity, long early = 0, string? replacedBy = null) => new(
+        item, "1", vendor, "Vessel", source, "Sea", quantity, 60, Friday.AddDays(60), null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, "ROD", "P",
+        Friday, null, quantity - early, early, source == ProposedOrders.Mrp ? null : new(2025, 8, 4), source == ProposedOrders.Mrp ? null : 100,
+        source == ProposedOrders.Mrp ? null : 9_000, source == ProposedOrders.Mrp ? null : 1, null, source == ProposedOrders.Mrp ? null : 7_500,
+        source == ProposedOrders.Mrp ? null : "to share the freight", replacedBy);
+
+    [Fact]
+    public void A_consolidated_line_is_decided_on_in_place_of_the_one_it_replaces_and_a_box_made_light_is_said()
+    {
+        Plan(("mrp only", 1)); // SmartMRP's table is not read where the day has proposals
+        using (DataFrame rows = DataFrame.From<ProposedOrder>(
+            [
+                Proposed("a", "v", ProposedOrders.Mrp, 57, replacedBy: "consolidation: 89 now, from v"), Proposed("a", "v", ProposedOrders.Consolidated, 89, early: 31),
+                Proposed("b", "w", ProposedOrders.Mrp, 96, replacedBy: "consolidation: nothing now"), Proposed("c", "v", ProposedOrders.Mrp, 5),
+            ]))
+            new PlanLake(Path.Combine(_root, "lake")).Write(ProposedOrders.Name, rows, Friday);
+
+        using (DataFrame lines = _worklist.Of(Friday)!)
+            Assert.Equal(["a 89", "c 5"], Enumerable.Range(0, (int)lines.Height).Select(i => $"{lines.GetValue<string>(i, "ITEMNUM")} {lines.GetValue<long>(i, "OrderQty")}"));
+        using (DataFrame replaced = _worklist.Replaced(Friday)!)
+            Assert.Equal(2, replaced.Height);
+        DecisionOutcome refused = _worklist.Decide(new(new(Friday, "b", "1", "w", "Vessel"), 96, null, null), null, "planner");
+        Assert.Equal(DecisionRefusal.NoSuchLine, refused.Refusal);
+        Assert.Contains("replaced by consolidation: nothing now", refused.Message);
+
+        Decide("a", 89); // the consolidation's line, though the one replaced has the same key
+        Decide("c", 5);
+        var (orders, held) = _orders.Open(Friday)!.Value;
+        Assert.Equal(["a 89 Consolidation 2025-08-04 to share the freight", "c 5 MRP  "], orders.Select(l => $"{l.ITEMNUM} {l.Quantity} {l.Source} {l.SuggestedSailing:yyyy-MM-dd} {l.Why}"));
+        Assert.Empty(held.Light);
+
+        Decide("a", 58, ReasonCodes.DueOnly); // 31 pieces of 100 kg less: 5.9 t, LCL is cheaper under 7.5
+        Assert.Equal(new LightSailing("v", new(2025, 8, 4), 9_000, 5_900, 7_500), Assert.Single(_orders.Open(Friday)!.Value.Held.Light));
     }
 }

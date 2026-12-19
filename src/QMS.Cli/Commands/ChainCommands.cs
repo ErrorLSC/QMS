@@ -35,11 +35,12 @@ internal static class ChainCommands
         }),
         new("eta", "Predicts when each open PO line arrives, by the lead times stored (PO_ETA_RECOMMENDATION).", (db, asOf, _) =>
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
-        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES); the demand by what the plan before committed (DEMAND_NETTING); which supply meets which demand (PEGGING); what supply commits to the forecast, week by week (RETURN_TO_FORECAST).", (db, asOf, config) =>
+        new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES); the demand by what the plan before committed (DEMAND_NETTING); which supply meets which demand (PEGGING); what supply commits to the forecast, week by week (RETURN_TO_FORECAST); the orders proposed to the planners (PROPOSED_ORDERS).", (db, asOf, config) =>
         {
             MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules, config.RtfParams, config.NettingParams);
             return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes"),
-                Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks")];
+                Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks"),
+                Replaced(ProposedOrders.Name, run.Proposed, "lines for the planners")];
         }),
         new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
             Inventory(db, asOf, config)),
@@ -95,16 +96,17 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
-            TableReplacement replaced, open;
+            TableReplacement replaced, open, proposed;
             ConsolidationPlan plan;
-            try { (replaced, open, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
+            try { (replaced, open, proposed, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
             catch (ArgumentException e)
             {
                 AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
                 return 1;
             }
             ShowShipments(plan);
-            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet")]);
+            Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
+                Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
             Finish(store);
             return 0;
         });
@@ -138,8 +140,9 @@ internal static class ChainCommands
     private static Step ConsolidateStep(ConsolidationSettings settings) =>
         new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS), with the PO lines not shipped yet (CONSOLIDATION_OPEN_PO).", (db, asOf, config) =>
         {
-            var (replaced, open, _) = ConsolidationTable.Update(db, asOf, settings);
-            return [Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet")];
+            var (replaced, open, proposed, _) = ConsolidationTable.Update(db, asOf, settings);
+            return [Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
+                Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")];
         });
 
     private static Command Run()

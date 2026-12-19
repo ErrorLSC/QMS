@@ -17,15 +17,16 @@ public static class Decisions
     private static string PlanTag(long version, DateOnly day) => $"{version}-{day:yyyyMMdd}";
 
     /// <summary>
-    /// GET /api/worklist?day=yyyy-MM-dd: the day's published plan lines with their current decisions, as an Arrow stream
-    /// (404 where the day is not published).
+    /// GET /api/worklist?day=yyyy-MM-dd[&amp;replaced=true]: the day's published plan lines with their current decisions, as an Arrow stream
+    /// (404 where the day is not published). With replaced=true, SmartMRP's lines by sea the consolidation replaced, each saying
+    /// by what, instead: not to be decided on.
     /// </summary>
-    public static IResult Worklist(DateOnly day, Worklist worklist, DecisionStore store, HttpRequest request)
+    public static IResult Worklist(DateOnly day, bool? replaced, Worklist worklist, DecisionStore store, HttpRequest request)
     {
         if (worklist.Version(day) is not long version) return Results.Problem($"No plan of {day:yyyy-MM-dd} is published.", statusCode: 404);
-        string etag = $"\"{PlanTag(version, day)}+{store.Latest(day)}\"";
+        string etag = $"\"{PlanTag(version, day)}+{(replaced == true ? "replaced" : store.Latest(day))}\"";
         if (ArrowResult.NotModified(request, etag)) return Results.StatusCode(StatusCodes.Status304NotModified);
-        DataFrame? lines = worklist.Of(day);
+        DataFrame? lines = replaced == true ? worklist.Replaced(day) : worklist.Of(day);
         return lines == null ? Results.Problem($"No plan of {day:yyyy-MM-dd} is published.", statusCode: 404) : new ArrowResult(lines, etag);
     }
 

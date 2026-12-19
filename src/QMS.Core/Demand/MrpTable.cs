@@ -8,9 +8,10 @@ using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
 
-/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs and the return to forecast.</summary>
+/// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast and the orders proposed.</summary>
 public sealed record MrpRun(
-    TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf);
+    TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
+    TableReplacement Proposed);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -86,7 +87,11 @@ public static class MrpTable
             TableReplacement classed = store.Replace(Netting.Name, nettedRows, new(Netting.Key));
             TableReplacement pegged = store.Replace(Pegging.Name, pegRows, new(Pegging.Key));
             TableReplacement returned = store.Replace(ReturnToForecast.Name, rtfRows, new(ReturnToForecast.Key));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned);
+            // As they are, until the consolidation, where it runs, puts its own in place of those by sea.
+            using DataFrame proposals = QMS.Core.Fcl.ProposedOrders.FromMrp(
+                orders.AsQueryable<SmartOrder>(), Array.Empty<QMS.Core.Fcl.ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
+            TableReplacement proposed = store.Replace(QMS.Core.Fcl.ProposedOrders.Name, proposals, new(QMS.Core.Fcl.ProposedOrders.Key));
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed);
         });
         return replaced!;
     }

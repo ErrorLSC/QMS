@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Decisions;
@@ -10,18 +11,24 @@ namespace QMS.Core.Decisions;
 /// <summary>
 /// A line for the buyers: order <paramref name="Quantity"/> (<see cref="BuyerOrders.New"/>), make the order sent before
 /// <paramref name="Quantity"/> instead of <paramref name="SentQty"/> (<see cref="BuyerOrders.Change"/>), or cancel it
-/// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already.
+/// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already. A line of the
+/// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why.
 /// </summary>
 public sealed record BuyerLine(
     string Action, string VendorCode, string TransportMode, string ITEMNUM, string? ITEMDESC, string Warehouse, long Quantity, long SentQty, long RecommendedQty,
-    long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate, string? Reason, string? Note, string DecidedBy, DateTime DecidedAt, DateOnly PlanDate, long DecisionId);
+    long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate, string? Reason, string? Note, string DecidedBy, DateTime DecidedAt, DateOnly PlanDate, long DecisionId,
+    string Source, DateOnly? SuggestedSailing, string? Why);
 
 /// <summary>The lines of a day's plan that are not for the buyers, or not any more, counted.</summary>
 /// <param name="Undecided">No decision yet.</param>
 /// <param name="Stale">Decided on an earlier version of the plan: to be decided again.</param>
 /// <param name="Rejected">Decided at 0, and never sent.</param>
 /// <param name="Gone">Sent to the buyers, and no longer in the plan as published since: theirs to look at, no decision can be made on them.</param>
-public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone);
+/// <param name="Light">The sailings whose boxes no longer pay at the quantities decided.</param>
+public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone, IReadOnlyList<LightSailing> Light);
+
+/// <summary>A sailing planned at <paramref name="PlannedKg"/> that weighs <paramref name="DecidedKg"/> as decided, less than the <paramref name="BoxFromKg"/> its boxes pay from.</summary>
+public sealed record LightSailing(string VendorCode, DateOnly ShipWeekStart, double PlannedKg, double DecidedKg, double BoxFromKg);
 
 /// <summary>What the buyers were last told of a line: the quantity.</summary>
 public sealed record SentLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Quantity);
@@ -72,7 +79,8 @@ public sealed class BuyerOrders(Worklist worklist, string path)
     /// <summary>The columns of a worklist line the export reads.</summary>
     public sealed record Line(
         string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ITEMDESC, long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate,
-        long? DecisionId, long? RecommendedQty, long? DecidedQty, string? ReasonCode, string? Note, string? DecidedBy, DateTime? DecidedAt, bool Stale);
+        long? DecisionId, long? RecommendedQty, long? DecidedQty, string? ReasonCode, string? Note, string? DecidedBy, DateTime? DecidedAt, bool Stale,
+        long OrderQty, string Source, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, double? BoxFromKg, string? Why);
 
     private readonly OverridesFile _file = new(path);
 
@@ -92,7 +100,7 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         select new BuyerLine(
             quantity == before ? Sent : before == 0 ? New : quantity == 0 ? Cancel : Change, l.VendorCode, l.TransportMode, l.ITEMNUM, l.ITEMDESC, l.Warehouse,
             quantity, before, l.RecommendedQty!.Value, l.MOQ, l.NeedDate, l.ArrivalDate, r == null ? null : r.Label, l.Note, l.DecidedBy!, l.DecidedAt!.Value, day,
-            l.DecisionId!.Value);
+            l.DecisionId!.Value, l.Source, l.ShipWeekStart, l.Why);
 
     /// <summary>The lines for the buyers now (see <see cref="Of"/>), and those held back; null where the day is not published.</summary>
     public (List<BuyerLine> Lines, HeldBack Held)? Open(DateOnly day, bool all = false)
@@ -108,10 +116,24 @@ public sealed class BuyerOrders(Worklist worklist, string path)
             HeldBack held = new(
                 listed.LongCount(l => l.DecisionId == null), listed.LongCount(l => l.Stale),
                 listed.LongCount(l => l.DecidedQty == 0 && !l.Stale && !told.Contains((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))),
-                [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))]);
+                [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))], Light(listed));
             return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), day, all).ToList(), held);
         }
     }
+
+    /// <summary>The sailings whose boxes no longer pay: less what was decided off their lines, the undecided taken as recommended.</summary>
+    private static List<LightSailing> Light(IEnumerable<Line> lines) =>
+    [
+        .. from l in lines
+           where l.Source == ProposedOrders.Consolidated && l.ShipWeekStart != null && l.SailingKg != null && l.BoxFromKg != null
+           group l by (l.VendorCode, Week: l.ShipWeekStart!.Value) into g
+           let planned = g.First().SailingKg!.Value
+           let decided = planned - g.Where(l => l.DecidedQty != null && !l.Stale).Sum(l => (l.OrderQty - l.DecidedQty!.Value) * (l.UnitKg ?? 0))
+           let least = g.First().BoxFromKg!.Value
+           where decided < least && planned >= least
+           orderby g.Key.VendorCode, g.Key.Week
+           select new LightSailing(g.Key.VendorCode, g.Key.Week, planned, decided, least),
+    ];
 
     /// <summary>
     /// Exports the lines for the buyers: <paramref name="write"/> makes the file <paramref name="file"/> of them, and the
