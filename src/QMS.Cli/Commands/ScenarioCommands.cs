@@ -333,12 +333,13 @@ internal static class ScenarioCommands
             HelpName = "days",
         };
         return On("publish", "Publishes the scenario's run as the official plan of its day: what is published moves to it, the day is tagged; the scenario is kept as a record.",
-            [which], [validDays], (parsed, _, lake, store) =>
+            [which], [validDays], (parsed, file, lake, store) =>
             {
                 int days = parsed.GetValue(validDays);
                 if (days < 1) throw new ArgumentException($"--valid-days is {days}: an override is valid a day at least.");
                 var (scenario, run) = store.Publishable(Find(store, parsed.GetRequiredValue(which)).Id);
                 List<ScenarioOverlay> cells = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
+                if (ReleaseCommands.Held(Stores.Open(file, run.BaseDay, scenario.Branch), file)) return 1;
                 List<string> moved = ScenarioLake.Publish(lake, scenario, run);
                 store.Published(scenario.Id, run, moved.Count, Environment.UserName);
                 AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {run.BaseDay:yyyy-MM-dd} (tag {PlanLake.Tag(run.BaseDay)}): "

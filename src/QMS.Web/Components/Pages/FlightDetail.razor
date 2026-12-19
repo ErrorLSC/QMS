@@ -32,39 +32,11 @@
     }
 
     <section class="decide">
-        <label>Fly <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" @bind:after="Write" /></label>
+        <label>Fly <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" /></label>
         <span class="quiet">of @F.OrderQty.ToString("N0"), @(F.Freight == null ? "at least " : "")¥@Amount.ToString("N0")@(F.Freight == null ? " without the freight" : "")</span>
-        <label class="wide">Approver
-            <select @bind="_approver" @bind:after="Write">
-                @foreach (Approver a in Approvers)
-                {
-                    <option value="@a.Id" disabled="@(a.AmountLimit < Amount)">@a.Name, @a.Title (up to ¥@a.AmountLimit.ToString("N0"))</option>
-                }
-            </select>
-        </label>
     </section>
-    @if (Who == null)
-    {
-        <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver: qms approver save." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
-    }
-    else
-    {
-        <section class="letter">
-            <h3>The e-mail to @Who.Name</h3>
-            <textarea rows="14" aria-label="E-mail" @bind="_body" @bind:event="oninput"></textarea>
-            <div class="bulk">
-                <a class="button" href="@FlightLetter.Mail(Who.Email, FlightLetter.Subject(F, _quantity), _body)">Open in my mail</a>
-                <button type="button" disabled="@(Busy || Case.Row.State == FlightApprovals.Approved)" @onclick="() => Answer(FlightApprovals.Asked)">I have asked</button>
-            </div>
-        </section>
-        <section class="decide">
-            <h3 class="wide">The answer</h3>
-            <label>On <input type="date" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind="_on" /></label>
-            <label class="wide">What they wrote <input type="text" @bind="_note" @bind:event="oninput" placeholder="Or the e-mail's subject, to find it again" /></label>
-            <button type="button" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(_note))" @onclick="() => Answer(FlightApprovals.Approved)">Approved: order @_quantity.ToString("N0") by air</button>
-            <button type="button" disabled="@Busy" @onclick="() => Answer(FlightApprovals.Declined)">Declined</button>
-        </section>
-    }
+    <AnswerForm Approvers="Approvers" Amount="Amount" Subject="@FlightLetter.Subject(F, _quantity)" Letter="to => FlightLetter.Body(F, _quantity, Case.Waiting, to, Environment.UserName)" Asked="_asked" State="@Case.Row.State"
+                Approve="@($"Approved: order {_quantity:N0} by air")" Busy="Busy" OnAnswer="Answer" />
     <section class="decide">
         <label class="wide">Not worth asking, because
             <select @bind="_reason">
@@ -89,25 +61,19 @@
     [Parameter] public EventCallback<(string Reason, string? Note)> OnDrop { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
-    private long _quantity, _approver;
-    private string _body = "";
-    private string? _note, _reason;
-    private DateOnly _on = DateOnly.FromDateTime(DateTime.Today);
+    private long _quantity;
+    private long? _asked;
+    private string? _reason;
 
     private BlockedFlight F => Case.Row.Flight;
     private long Amount => F.Amount(Math.Max(_quantity, 1));
-    private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _approver && a.AmountLimit >= Amount);
 
     protected override void OnInitialized()
     {
         FlightAnswer? last = Case.Row.Earlier ? null : Case.Row.Answer;
-        _quantity = last?.Quantity ?? F.OrderQty;
-        _approver = last != null && Approvers.Any(a => a.Id == last.ApproverId) ? last.ApproverId : Approvers.FirstOrDefault(a => a.AmountLimit >= F.Amount(_quantity))?.Id ?? 0;
-        Write();
+        (_quantity, _asked) = (last?.Quantity ?? F.OrderQty, last?.ApproverId);
     }
 
-    /// <summary>The letter anew for another quantity or approver.</summary>
-    private void Write() => _body = Who is Approver to && _quantity > 0 ? FlightLetter.Body(F, _quantity, Case.Waiting, to.Name, Environment.UserName) : "";
-
-    private Task Answer(string state) => OnAnswer.InvokeAsync(new(new(Day, F.ITEMNUM, F.Warehouse, F.VendorCode, F.TransportMode), state, _quantity, _approver, state == FlightApprovals.Asked ? DateOnly.FromDateTime(DateTime.Today) : _on, _note));
+    private Task Answer((string State, long Approver, DateOnly On, string? Note) a) =>
+        OnAnswer.InvokeAsync(new(new(Day, F.ITEMNUM, F.Warehouse, F.VendorCode, F.TransportMode), a.State, _quantity, a.Approver, a.On, a.Note));
 }

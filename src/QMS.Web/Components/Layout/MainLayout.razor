@@ -9,16 +9,19 @@
         <span class="environment">@environment</span>
     }
     <nav aria-label="Main">
-        <NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="flights">Flights</NavLink><NavLink href="loading">Loading</NavLink>
-        <a href="@Views[0].Href" class="@(Analysis ? "active" : null)">BI</a>
+        <NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="loading">Loading</NavLink>
+        @foreach (var (name, views) in Groups)
+        {
+            <a href="@views[0].Href" class="@(Here?.Name == name ? "active" : null)">@name</a>
+        }
     </nav>
     <span class="who">@Environment.UserName</span>
 </header>
-@if (Analysis)
+@if (Here is var (group, pages))
 {
     <div class="bi">
-        <nav class="side" aria-label="BI">
-            @foreach (var (href, name) in Views)
+        <nav class="side" aria-label="@group">
+            @foreach (var (href, name) in pages)
             {
                 <NavLink href="@href">@name</NavLink>
             }
@@ -32,9 +35,20 @@ else
 }
 
 @code {
-    /// <summary>The pages to look at rather than to decide on, together under one tab.</summary>
-    private static readonly (string Href, string Name)[] Views = [("demand", "Demand"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")];
+    /// <summary>The tabs of several pages, with a list of them at the side: the exceptions to approve, and what is to be looked at rather than decided on.</summary>
+    private static readonly (string Name, (string Href, string Name)[] Pages)[] Groups =
+    [
+        ("Approvals", [("flights", "Flights"), ("release", "Plan release")]),
+        ("BI", [("demand", "Demand"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
+    ];
 
-    /// <summary>Whether the page shown is one of them: the layout is drawn again with each page.</summary>
-    private bool Analysis => Views.Any(v => v.Href == Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0]);
+    /// <summary>The tab the page shown is under, if any: the layout is drawn again with each page.</summary>
+    private (string Name, (string Href, string Name)[] Pages)? Here
+    {
+        get
+        {
+            string page = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
+            return Groups.Where(g => g.Pages.Any(v => v.Href == page)).Select(g => ((string, (string, string)[])?)g).FirstOrDefault();
+        }
+    }
 }

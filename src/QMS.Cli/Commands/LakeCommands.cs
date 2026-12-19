@@ -17,7 +17,7 @@ internal static class LakeCommands
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
     private static Command On(
         string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work,
-        bool empty = false, Action<QmsConfig, PlanLake>? after = null)
+        bool empty = false, Action<QmsConfig, PlanLake>? after = null, Func<ParseResult, QmsConfig, bool>? stopped = null)
     {
         Option<FileInfo?> config = Cli.Config();
         Command command = new(name, description);
@@ -41,6 +41,7 @@ internal static class LakeCommands
                 AnsiConsole.MarkupLine("[yellow]The lake has no plans yet: mrp and consolidate write them.[/]");
                 return 0;
             }
+            if (stopped?.Invoke(parsed, file) == true) return 1;
             int done = work(parsed, lake, tables);
             if (done == 0) after?.Invoke(file, lake);
             return done;
@@ -157,7 +158,7 @@ internal static class LakeCommands
     private static Command Publish()
     {
         Argument<DateOnly> asOf = Cli.Date("as-of", "the day planned as of: the tag the published plan gets");
-        return On("publish", "Publishes the draft: what is published moves forward to it, and the day is tagged.", [asOf], [], (parsed, lake, tables) =>
+        return On("publish", "Publishes the draft: what is published moves forward to it, and the day is tagged. Not one whose order history is in doubt, unless it was approved (qms release).", [asOf], [], (parsed, lake, tables) =>
         {
             DateOnly day = parsed.GetValue(asOf);
             foreach (var (table, _) in tables)
@@ -165,7 +166,7 @@ internal static class LakeCommands
                     ? $"[green]✔[/] {table.ToLowerInvariant()} published, tagged {PlanLake.Tag(day)}"
                     : $"[grey]· {table.ToLowerInvariant()}: nothing in the draft to publish[/]");
             return 0;
-        });
+        }, stopped: (parsed, file) => ReleaseCommands.Held(Stores.Open(file, parsed.GetValue(asOf)), file));
     }
 
     private static Command Discard() => On("discard", "Discards the draft: it goes back to what is published.", [], [], (_, lake, tables) =>

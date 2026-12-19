@@ -6,9 +6,6 @@ using QMS.Core.Fcl;
 
 namespace QMS.Core.Decisions;
 
-/// <summary>Someone who may approve a flight the rule stops, up to <paramref name="AmountLimit"/> yen; retired: asked no more, what they approved stays.</summary>
-public sealed record Approver(long Id, string Name, string Email, string Title, long AmountLimit, DateTime? RetiredAt);
-
 /// <summary>
 /// What was recorded of a blocked flight: that an approver was asked, or how they answered, with who they were then
 /// (name, title, limit) and the decision on the line it made (<paramref name="DecisionId"/>, none for a question).
@@ -42,9 +39,7 @@ public sealed record BatchRequest(DateOnly Day, IReadOnlyList<AskedFlight> Fligh
 public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
 {
     /// <summary>A flight's states: nobody asked; asked; answered; or the planner did not think it worth asking.</summary>
-    public const string Open = "open", Asked = "asked", Approved = "approved", Declined = "declined", Dropped = "dropped";
-
-    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
+    public const string Open = Approval.Open, Asked = Approval.Asked, Approved = Approval.Approved, Declined = Approval.Declined, Dropped = "dropped";
 
     /// <summary>The twelfth migration: who may approve, with one to start with, and what was asked and answered.</summary>
     public const string Schema = """
@@ -92,56 +87,6 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
 
     private readonly OverridesFile _file = new(decisions.Path);
 
-    /// <summary>The approvers by name; the retired too with <paramref name="retired"/>.</summary>
-    public List<Approver> Approvers(bool retired = false)
-    {
-        using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT id, name, email, title, amount_limit, retired_at FROM approver {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY name, id";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<Approver> found = [];
-        while (r.Read()) found.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : Time(r.GetString(5))));
-        return found;
-    }
-
-    /// <summary>Adds an approver, or gives the one of that e-mail their new name, title and limit; a retired one comes back. What they answered before keeps who they were.</summary>
-    /// <exception cref="ArgumentException">The e-mail is none, the name or title is empty, or the limit is below 0.</exception>
-    public Approver Save(string email, string name, string title, long amountLimit)
-    {
-        (email, name, title) = (email.Trim(), name.Trim(), title.Trim());
-        int at = email.IndexOf('@');
-        if (at < 1 || at == email.Length - 1 || email.Any(char.IsWhiteSpace)) throw new ArgumentException($"'{email}' is no e-mail address.", nameof(email));
-        if (name.Length == 0) throw new ArgumentException("An approver has a name.", nameof(name));
-        if (title.Length == 0) throw new ArgumentException("An approver has a title.", nameof(title));
-        if (amountLimit < 0) throw new ArgumentException($"The most an approver may approve is 0 yen or more, not {amountLimit}.", nameof(amountLimit));
-        using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO approver (name, email, title, amount_limit) VALUES ($name, $email, $title, $limit)
-            ON CONFLICT (email) DO UPDATE SET name = excluded.name, title = excluded.title, amount_limit = excluded.amount_limit, retired_at = NULL
-            """;
-        command.Parameters.AddWithValue("$name", name);
-        command.Parameters.AddWithValue("$email", email);
-        command.Parameters.AddWithValue("$title", title);
-        command.Parameters.AddWithValue("$limit", amountLimit);
-        command.ExecuteNonQuery();
-        return Approvers().Single(a => string.Equals(a.Email, email, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>Retires an approver: asked no more. False where they were already.</summary>
-    /// <exception cref="ArgumentException">There is none of that e-mail.</exception>
-    public bool Retire(string email)
-    {
-        using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE approver SET retired_at = $at WHERE email = $email AND retired_at IS NULL";
-        command.Parameters.AddWithValue("$email", email.Trim());
-        command.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
-        if (command.ExecuteNonQuery() == 1) return true;
-        if (Approvers(retired: true).Any(a => string.Equals(a.Email, email.Trim(), StringComparison.OrdinalIgnoreCase))) return false;
-        throw new ArgumentException($"There is no approver {email}.", nameof(email));
-    }
-
     /// <summary>The day's blocked flights as they stand; null where the day is not published.</summary>
     public List<FlightRow>? Of(DateOnly day)
     {
@@ -177,14 +122,14 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
                    answered_on, note, decision_id, recorded_by, recorded_at
             FROM flight_answer WHERE plan_date = $day ORDER BY id
             """;
-        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$day", Approval.Text(day));
         using SqliteDataReader r = command.ExecuteReader();
         List<FlightAnswer> found = [];
         while (r.Read())
             found.Add(new(
                 r.GetInt64(0), new(day, r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetInt64(5), r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9),
-                r.GetString(10), r.GetString(11), r.GetString(12), DateOnly.ParseExact(r.GetString(13), DateFormat, CultureInfo.InvariantCulture), r.IsDBNull(14) ? null : r.GetString(14),
-                r.IsDBNull(15) ? null : r.GetInt64(15), r.GetString(16), Time(r.GetString(17))));
+                r.GetString(10), r.GetString(11), r.GetString(12), Approval.Date(r.GetString(13)), r.IsDBNull(14) ? null : r.GetString(14),
+                r.IsDBNull(15) ? null : r.GetInt64(15), r.GetString(16), Approval.Time(r.GetString(17))));
         return found;
     }
 
@@ -206,12 +151,11 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
     public (IReadOnlyList<FlightAnswer> Answers, DecisionRefusal? Refusal, string? Message) RecordAll(BatchRequest request, long? seen, string by, DateTime? at = null)
     {
         (IReadOnlyList<FlightAnswer>, DecisionRefusal?, string?) No(DecisionRefusal refusal, string why) => ([], refusal, why);
-        if (request.State is not (Asked or Approved or Declined)) return No(DecisionRefusal.Invalid, $"An answer is {Asked}, {Approved} or {Declined}, not {request.State}.");
+        DateTime now = at ?? DateTime.UtcNow;
+        if (Approval.Broken(request.State, request.On, now) is string broken) return No(DecisionRefusal.Invalid, broken);
         if (request.Flights.Count == 0) return No(DecisionRefusal.Invalid, "Choose a flight to ask for.");
         if (request.Flights.Any(f => f.Quantity < 1)) return No(DecisionRefusal.Invalid, "A flight is of one piece at least.");
         if (request.Flights.Select(f => f.Line).Distinct().Count() < request.Flights.Count) return No(DecisionRefusal.Invalid, "A flight is in the request twice.");
-        DateTime now = at ?? DateTime.UtcNow;
-        if (request.On > DateOnly.FromDateTime(now.ToLocalTime())) return No(DecisionRefusal.Invalid, $"{request.On:yyyy-MM-dd} is still to come.");
         if (worklist.Version(request.Day) is not long version || Of(request.Day) is not List<FlightRow> rows) return No(DecisionRefusal.NotPublished, $"No plan of {request.Day:yyyy-MM-dd} is published.");
         if (seen is long s && s != version) return No(DecisionRefusal.Republished, $"The plan of {request.Day:yyyy-MM-dd} was published again since: read it again.");
 
@@ -223,7 +167,7 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
             if (request.State == Asked && row.State == Approved)
                 return No(DecisionRefusal.Invalid, $"{f.Line.ITEMNUM} is approved already: record that it was declined to take it back, or approved at another quantity.");
         }
-        if (Approvers().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver) return No(DecisionRefusal.Invalid, "Say who was asked: an approver who is not retired.");
+        if (new Approvers(decisions.Path).OfFlights().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver) return No(DecisionRefusal.Invalid, "Say who was asked: an approver of flights who is not retired.");
         long together = request.Flights.Sum(f => known[f.Line].Flight.Amount(f.Quantity));
         if (together > approver.AmountLimit)
             return No(DecisionRefusal.Invalid, string.Create(CultureInfo.InvariantCulture, $"{approver.Name} may approve up to {approver.AmountLimit:#,0} yen, and this is {together:#,0}: ask someone who may."));
@@ -267,11 +211,11 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
             """;
         foreach (var (name, value) in new (string, object?)[]
             {
-                ("$day", line.PlanDate.ToString(DateFormat, CultureInfo.InvariantCulture)), ("$item", line.ITEMNUM), ("$warehouse", line.Warehouse), ("$vendor", line.VendorCode),
+                ("$day", Approval.Text(line.PlanDate)), ("$item", line.ITEMNUM), ("$warehouse", line.Warehouse), ("$vendor", line.VendorCode),
                 ("$mode", line.TransportMode), ("$snapshot", version), ("$state", request.State), ("$quantity", asked.Quantity), ("$amount", amount), ("$approver", approver.Id),
                 ("$name", approver.Name), ("$email", approver.Email), ("$title", approver.Title), ("$limit", approver.AmountLimit),
-                ("$on", request.On.ToString(DateFormat, CultureInfo.InvariantCulture)), ("$note", note), ("$decision", decision), ("$by", by),
-                ("$at", now.ToString(TimeFormat, CultureInfo.InvariantCulture)), ("$batch", batch), ("$together", together),
+                ("$on", Approval.Text(request.On)), ("$note", note), ("$decision", decision), ("$by", by),
+                ("$at", Approval.Text(now)), ("$batch", batch), ("$together", together),
             })
             insert.Parameters.AddWithValue(name, value ?? DBNull.Value);
         long id = (long)insert.ExecuteScalar()!;
@@ -301,6 +245,4 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
 
     private static string NoFlight(PlanLineKey key) =>
         $"The plan of {key.PlanDate:yyyy-MM-dd} has no blocked flight {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.";
-
-    private static DateTime Time(string text) => DateTime.SpecifyKind(DateTime.ParseExact(text, TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc);
 }

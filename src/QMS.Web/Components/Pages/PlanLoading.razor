@@ -126,7 +126,7 @@ else
                     <section class="letter">
                         <h3>The instruction to @_vendor</h3>
                         <textarea rows="18" aria-label="Instruction" @bind="_body" @bind:event="oninput"></textarea>
-                        <div class="bulk"><a class="button" href="@FlightLetter.Mail("", LoadingLetter.Subject(now), Long(now) ? "" : _body)">Open in my mail</a></div>
+                        <div class="bulk"><a class="button" href="@MailLink.Of("", LoadingLetter.Subject(now), Long(now) ? "" : _body)">Open in my mail</a></div>
                         @if (Long(now))
                         {
                             <p class="quiet">Too long for a link: the mail opens with its subject, copy the text above into it.</p>
@@ -348,5 +348,5 @@ else
 
     private static double Freight(IEnumerable<Sailing> sailings) => sailings.Sum(s => s.Freight);
 
-    private bool Long(Sailing s) => FlightLetter.Mail("", LoadingLetter.Subject(s), _body).Length > FlightLetter.LinkLimit;
+    private bool Long(Sailing s) => MailLink.Of("", LoadingLetter.Subject(s), _body).Length > MailLink.Limit;
 }

@@ -235,6 +235,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public DataFrame? Previous(string table) =>
         Lake.Has(table) && Lake.LatestDay(table, AsOf.AddDays(-1), PlanLake.Main) is DateOnly day ? Planned(Lake.ReadDay(table, day, PlanLake.Main)) : null;
 
+    public DataFrame? Published(string table) =>
+        Lake.Has(table) && Lake.LatestDay(table, AsOf, PlanLake.Main) is DateOnly day && day != PlanLake.SeedDay ? Planned(Lake.ReadDay(table, day, PlanLake.Main)) : null;
+
     /// <summary>The table as the run reads it: a log whole, any other on the newest day at or before the as-of.</summary>
     /// <param name="inactive">The rows of the inactive items too (<see cref="Inactive"/>).</param>
     private DataFrame Current(string table, bool inactive = false)

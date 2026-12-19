@@ -38,7 +38,7 @@ else
     {
         @foreach (DemandAlert doubt in _book.Doubts)
         {
-            <p class="notice bad doubt" role="alert">@Doubt(doubt)</p>
+            <p class="notice bad doubt" role="alert">@DemandAlerts.Say(doubt) This plan was published all the same.</p>
         }
         <section class="filters">
             <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
@@ -210,10 +210,4 @@ else
     }
 
     private string? RowClass(DemandAlert a) => _open is DemandAlert o && (o.ITEMNUM, o.Warehouse) == (a.ITEMNUM, a.Warehouse) ? "current" : null;
-
-    private static string Doubt(DemandAlert a) => a.Kind == DemandAlerts.HistoryLost
-        ? $"Order history is missing: {a.Recent:N0} order lines in the weeks where the plan before counted {a.Usual:N0}. Check the import before trusting this plan."
-        : a.Kind == DemandAlerts.LinesMissing
-        ? $"Order lines are missing: the orders number {a.Usual:N0} lines and {a.Recent:N0} are here. Check the import before trusting this plan."
-        : $"{(a.Warehouse == "" ? "All warehouses" : $"Warehouse {a.Warehouse}")}: {a.Recent:N0} order lines in the last two weeks, where {a.Usual:N0} are usual. Unless these were holidays, the import may have lost orders: check it before trusting this plan.";
 }

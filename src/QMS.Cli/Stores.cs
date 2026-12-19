@@ -13,13 +13,13 @@ internal static class Stores
     /// the warehouse's raw tables imported into it (qms lake import).
     /// </summary>
     /// <exception cref="NoStoreException">The settings have no [lake] path.</exception>
-    public static LakeStore Open(QmsConfig config, DateOnly asOf)
+    public static LakeStore Open(QmsConfig config, DateOnly asOf, string branch = PlanLake.Draft)
     {
         if (config.PlanLake is not PlanLake lake)
             throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
-        return new LakeStore(lake, new LakeWarehouse(lake), asOf) { Planners = Planners(config), Inactive = Inactive(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf), Manual = Produced(config)(asOf) };
+        return new LakeStore(lake, new LakeWarehouse(lake), asOf, branch) { Planners = Planners(config), Inactive = Inactive(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf), Manual = Produced(config)(asOf) };
     }
 
     /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>

@@ -45,7 +45,7 @@ public sealed record DemandAlert(
 /// <para>
 /// One item that drops has lost a customer; all that drop at once have most likely lost their data. The order lines of the
 /// last fortnight are compared with the median of the thirteen before (<see cref="DataGap"/>: under half), and each past week's
-/// with what the plan before counted in it (<see cref="HistoryLost"/>: under nine tenths together): history does not shrink.
+/// with what the plan published last counted in it (<see cref="HistoryLost"/>: under nine tenths together): history does not shrink.
 /// Lines lost here and there over the whole history, as an import once lost seven in ten of them, leave neither trace, but
 /// orders that jump from line 1 to line 4 (<see cref="LinesMissing"/>: over two fifths of the numbers, of the last four weeks or of all).
 /// Orders number their lines 1, 2, 3; a few of them are always cancelled.
@@ -171,6 +171,14 @@ public static class DemandAlerts
         return were >= LeastLines && left < 0.9 * were ? [Whole(HistoryLost, "", left, were, were, were, asOf)] : [];
     }
 
+    /// <summary>A doubt in words.</summary>
+    public static string Say(DemandAlert doubt) => doubt.Kind switch
+    {
+        HistoryLost => FormattableString.Invariant($"Order history is missing: {doubt.Recent:#,0} order lines in the weeks where the plan published last counted {doubt.Usual:#,0}."),
+        LinesMissing => FormattableString.Invariant($"Order lines are missing: the orders number {doubt.Usual:#,0} lines and {doubt.Recent:#,0} are here."),
+        _ => FormattableString.Invariant($"{(doubt.Warehouse == "" ? "All warehouses" : $"Warehouse {doubt.Warehouse}")}: {doubt.Recent:#,0} order lines in the last two weeks, where {doubt.Usual:#,0} are usual. Holidays do this too; else the import lost orders."),
+    };
+
     private sealed record Numbers(bool Recent, long Last, long There);
 
     /// <summary>The orders up to <paramref name="asOf"/>, recent or not: their last lines' numbers and their lines, together.</summary>
@@ -250,6 +258,22 @@ public static class DemandAlerts
     /// <summary>The order lines the alerts are made of (<see cref="Sources.Asked"/>), a replaced item's as its successor's.</summary>
     public static IQueryable<AskedLine> Lines(Sources source, DateOnly asOf) => Succeeded(source.Asked(), source.Lines(), source.Replacements(), asOf);
 
+    /// <summary>What is in doubt of the order history as the store has it: lines missing, weeks shrunk, a gap of late. None where it is whole.</summary>
+    public static IReadOnlyList<DemandAlert> Doubts(ITableStore store, DateOnly asOf)
+    {
+        using Sources source = new(store);
+        using DataFrame kept = Lines(source, asOf).ToDataFrame();
+        IQueryable<AskedLine> asked = kept.AsQueryable<AskedLine>();
+        return Doubts(store, source, asked, Weeks(asked, source.Descriptions(), source.Costs(), asOf).ToList(), asOf);
+    }
+
+    private static IReadOnlyList<DemandAlert> Doubts(ITableStore store, Sources source, IQueryable<AskedLine> asked, IReadOnlyList<DemandPulse> weeks, DateOnly asOf)
+    {
+        // The plan published last, of this day too: an import that lost orders is often the day's second.
+        using DataFrame? earlier = store.Published(Pulse);
+        return [.. Lost(weeks, earlier?.AsQueryable<DemandPulse>().ToList() ?? [], asOf), .. Missing(source.Numbered(), asOf), .. Gaps(asked, asOf)];
+    }
+
     /// <summary>Counts the weeks and finds the alerts as of <paramref name="asOf"/>, in place of the tables' rows.</summary>
     /// <param name="cargo">Which goods may never fly: their lead time is the sea's.</param>
     public static (TableReplacement Pulse, TableReplacement Alerts) Update(ITableStore store, DateOnly asOf, QMS.Core.Fcl.CargoRules? cargo = null)
@@ -261,11 +285,9 @@ public static class DemandAlerts
             using DataFrame kept = Lines(source, asOf).ToDataFrame();
             IQueryable<AskedLine> asked = kept.AsQueryable<AskedLine>();
             using DataFrame weeks = Weeks(asked, source.Descriptions(), source.Costs(), asOf).ToDataFrame();
-            using DataFrame? earlier = store.Previous(Pulse);
-            List<DemandPulse> before = earlier?.AsQueryable<DemandPulse>().ToList() ?? [];
             using DataFrame alerts = DataFrame.From<DemandAlert>(
             [
-                .. Lost(weeks.AsQueryable<DemandPulse>().ToList(), before, asOf), .. Missing(source.Numbered(), asOf), .. Gaps(asked, asOf),
+                .. Doubts(store, source, asked, weeks.AsQueryable<DemandPulse>().ToList(), asOf),
                 .. Of(asked, source.Descriptions(), source.Costs(), source.Stock(), SafetyTable.PlannedItems(source, cargo), asOf),
             ]);
             replaced = (store.Replace(Pulse, weeks, new(PulseKey)), store.Replace(Name, alerts, new(Key)));

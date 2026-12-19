@@ -43,6 +43,8 @@ public sealed class Web
         services.AddSingleton(_ => new BinCodes(overrides));
         services.AddSingleton(_ => new BinMeasures(overrides));
         services.AddSingleton<FlightApprovals>();
+        services.AddSingleton(_ => new Approvers(overrides));
+        services.AddSingleton(_ => new PlanReleases(overrides));
         services.AddSingleton<PlannerDesk>();
     }
 }

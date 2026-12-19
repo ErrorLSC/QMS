@@ -69,8 +69,7 @@ internal static class ChainCommands
                 Cli.Title($"qms {step.Name}", $"as of {day:yyyy-MM-dd}");
                 LakeStore store = Stores.Open(file, day);
                 Show(Cli.Spin($"{step.Name}…", () => step.Work(store, day, file).ToList()));
-                Finish(store);
-                return 0;
+                return Finish(store, file);
             });
             yield return command;
         }
@@ -113,8 +112,7 @@ internal static class ChainCommands
             ShowShipments(plan);
             Show([Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
                 Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
-            Finish(store);
-            return 0;
+            return Finish(store, file);
         });
         return command;
     }
@@ -176,10 +174,10 @@ internal static class ChainCommands
             LakeStore store = Stores.Open(file, day);
             if (store.Inactive.Count > 0) Cli.Note($"{store.Inactive.Count} inactive items are left out (qms item list).");
             Show(RunSteps(steps, store, file));
-            Finish(store);
+            int done = Finish(store, file);
             Stores.WarnPending(file);
             Stores.WarnEnding(file, day);
-            return 0;
+            return done;
         });
         return command;
     }
@@ -210,20 +208,24 @@ internal static class ChainCommands
         return written;
     }
 
-    /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed.</summary>
-    private static void Finish(LakeStore lake)
+    /// <summary>After a run on the lake: the days it read, and its draft published unless plans are reviewed, or its history is in doubt.</summary>
+    /// <returns>The exit code: 1 where the plan was to be published and is held.</returns>
+    private static int Finish(LakeStore lake, QmsConfig file)
     {
         if (lake.DaysRead.Count > 0)
             Cli.Note("Read from the lake as of " + string.Join(", ", lake.DaysRead
                 .GroupBy(d => d.Value)
                 .Select(g => $"{(g.Key is DateOnly d ? d == PlanLake.SeedDay ? "the seed" : d.ToString("yyyy-MM-dd") : "nothing yet")}: {string.Join(", ", g.Select(t => t.Key.ToLowerInvariant()))}")) + ".");
+        bool held = ReleaseCommands.Held(lake, file);
         if (lake.Lake.Review)
         {
             Cli.Note($"The plans wait in the draft: qms lake diff {lake.AsOf:yyyy-MM-dd}, then publish or discard.");
-            return;
+            return 0;
         }
+        if (held) return 1;
         List<string> published = lake.Publish();
         Cli.Note($"Published {published.Count} tables of the lake, tagged {PlanLake.Tag(lake.AsOf)}.");
+        return 0;
     }
 
     private static IEnumerable<Written> Classify(ITableStore db, DateOnly asOf)

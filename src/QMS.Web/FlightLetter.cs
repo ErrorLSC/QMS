@@ -80,13 +80,6 @@ public static class FlightLetter
     /// <summary>What the flights come to, at the quantities planned.</summary>
     public static long Together(IEnumerable<FlightCase> flights) => flights.Sum(c => c.Row.Flight.Amount(c.Row.Flight.OrderQty));
 
-    /// <summary>What a mail link may hold: some programs cut it at about two thousand characters.</summary>
-    public const int LinkLimit = 1_900;
-
-    /// <summary>A link that opens the planner's own mail with the letter in it.</summary>
-    public static string Mail(string to, string subject, string body) =>
-        $"mailto:{Uri.EscapeDataString(to)}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body.Replace("\n", "\r\n"))}";
-
     private static string Who(Peg p) => p.DemandKind switch
     {
         Pegging.Order => $"customer order {p.DemandRef.Replace('|', '-')}", Pegging.Allocated => "customer orders past due", _ => $"forecast {p.DemandRef}",

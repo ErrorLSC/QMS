@@ -38,6 +38,10 @@ else
         </p>
     </section>
 
+    @if (_heldDay is DateOnly held)
+    {
+        <p class="notice bad">A newer plan, of @held.ToString("yyyy-MM-dd"), is held: its order history looks incomplete. <a href="release">What is in doubt</a></p>
+    }
     @foreach (LightSailing s in _book.Held.Light)
     {
         <p class="notice">The box from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") no longer pays: @Tonnes(s.DecidedKg) t as decided, @Tonnes(s.PlannedKg) planned. LCL is cheaper under @Tonnes(s.BoxFromKg).</p>
@@ -199,7 +203,15 @@ else
         _chosen.Clear();
         _open = null;
         await Read(day);
+        // After the orders are there: it reads the whole history.
+        if (!_gone) _ = InvokeAsync(async () =>
+        {
+            _heldDay = await Task.Run(() => Desk.NextPlan() is { Case.Held: true } waiting ? waiting.Case.Day : (DateOnly?)null);
+            if (!_gone && _heldDay != null) StateHasChanged();
+        });
     }
+
+    private DateOnly? _heldDay;
 
     private async Task Read(DateOnly day)
     {

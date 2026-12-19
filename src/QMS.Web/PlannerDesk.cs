@@ -60,7 +60,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -114,7 +114,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Who may approve a flight.</summary>
-    public List<Approver> Approvers() => approvals.Approvers();
+    public List<Approver> Approvers() => approvers.OfFlights();
 
     /// <summary>The day's flights that need an approval, those not asked for first, the most pieces it is sooner for before; null where it is not published.</summary>
     public (long Version, List<FlightCase> Cases)? Flights(DateOnly day)
@@ -326,6 +326,40 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
+
+    /// <summary>Who may release a plan whose history is in doubt.</summary>
+    public List<Approver> Releasers() => approvers.OfReleases();
+
+    /// <summary>The plan that waits in the draft, whether it may be published, and how big it is beside the one published before; null where none waits.</summary>
+    public PlanWaiting? NextPlan()
+    {
+        // The alerts are written last: a draft of them is of a whole run. Else the orders', of a step run alone.
+        if (new[] { DemandAlerts.Name, MrpTable.Name }.FirstOrDefault(t => lake.SnapshotOf(t, PlanLake.Draft) is long d && d != lake.SnapshotOf(t, PlanLake.Main)) is not string table
+            || lake.LatestDay(table, DateOnly.MaxValue, PlanLake.Draft) is not DateOnly day) return null;
+        DateOnly? before = Days() is [DateOnly newest, ..] ? newest : null;
+        return new(releases.Of(Draft(day)), Size(day, PlanLake.Draft), before, before is DateOnly b ? Size(b, PlanLake.Tag(b)) : null);
+    }
+
+    private LakeStore Draft(DateOnly day) => new(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() };
+
+    private sealed record Ordered(string ITEMNUM, long OrderQty);
+
+    private sealed record Foreseen(string ITEMNUM, double Forecast_monthly);
+
+    /// <summary>What a plan orders now and forecasts for four weeks, at standard cost.</summary>
+    private PlanSize Size(DateOnly day, string reference)
+    {
+        DataFrame? Rows(string table) => lake.Has(table) && lake.Current(table, reference) is string at && lake.SnapshotOf(table, at) != null ? lake.ReadDay(table, day, at) : null;
+        using DataFrame? orders = Rows(MrpTable.Name), forecasts = Rows(ForecastTable.Name);
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "ISCST");
+        Dictionary<string, double> costs = masters.AsQueryable<ItemCost>().ToList().DistinctBy(c => c.ITEMNUM).ToDictionary(c => c.ITEMNUM, c => c.ISCST ?? 0);
+        List<Ordered> lines = orders?.AsQueryable<Ordered>().ToList() ?? [];
+        return new(lines.Count, lines.Sum(l => l.OrderQty * costs.GetValueOrDefault(l.ITEMNUM)), (forecasts?.AsQueryable<Foreseen>().ToList() ?? []).Sum(f => f.Forecast_monthly * costs.GetValueOrDefault(f.ITEMNUM)));
+    }
+
+    /// <summary>Records an approver asked to release the plan that waits, or their answer; what is wrong with it, else null.</summary>
+    public string? Release(ReleaseCase seen, string state, long approver, DateOnly on, string? note) =>
+        Told(seen.Day, releases.Record(Draft(seen.Day), state, approver, on, note, Environment.UserName, seen.Subject).Message);
 
     /// <summary>The day's demand and its alerts; null where its plan kept none.</summary>
     public DemandBook? Demand(DateOnly day)

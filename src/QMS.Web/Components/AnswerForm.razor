@@ -1,0 +1,90 @@
+@* To ask an approver by e-mail and record their answer, whatever it is about: who, the letter, what they said. *@
+<section class="decide">
+    <label class="wide">Approver
+        <select @bind="_approver">
+            @foreach (Approver a in Approvers)
+            {
+                <option value="@a.Id" disabled="@(!Able(a))">@a.Name, @a.Title@(Amount == null ? "" : $" (up to ¥{a.AmountLimit:N0})")</option>
+            }
+        </select>
+    </label>
+</section>
+@if (Who is not Approver who)
+{
+    <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver for this: qms approver save." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
+}
+else
+{
+    string subject = Subject, mail = MailLink.Of(who.Email, subject, _body);
+    bool tooLong = mail.Length > MailLink.Limit;
+    <section class="letter">
+        <h3>The e-mail to @who.Name</h3>
+        <textarea rows="14" aria-label="E-mail" @bind="_body" @bind:event="oninput"></textarea>
+        <div class="bulk">
+            <a class="button" href="@(tooLong ? MailLink.Of(who.Email, subject, "") : mail)">Open in my mail</a>
+            <button type="button" disabled="@(Busy || State == Approval.Approved)" @onclick="() => Answer(Approval.Asked)">I have asked</button>
+        </div>
+        @if (tooLong)
+        {
+            <p class="quiet">Too long for a link: the mail opens with its subject, copy the text above into it.</p>
+        }
+    </section>
+    <section class="decide">
+        <h3 class="wide">The answer</h3>
+        @ChildContent
+        <label>On <input type="date" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind="_on" /></label>
+        <label class="wide">What they wrote <input type="text" @bind="_note" @bind:event="oninput" placeholder="Or the e-mail's subject, to find it again" /></label>
+        <button type="button" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(_note))" @onclick="() => Answer(Approval.Approved)">@Approve</button>
+        <button type="button" disabled="@Busy" @onclick="() => Answer(Approval.Declined)">@Decline</button>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public List<Approver> Approvers { get; set; } = [];
+
+    /// <summary>What it comes to, where the approvers' limits count.</summary>
+    [Parameter] public long? Amount { get; set; }
+    [Parameter, EditorRequired] public string Subject { get; set; } = "";
+
+    /// <summary>The letter to the approver of that name.</summary>
+    [Parameter, EditorRequired] public Func<string, string> Letter { get; set; } = null!;
+
+    /// <summary>The approver asked last, to begin with.</summary>
+    [Parameter] public long? Asked { get; set; }
+    [Parameter] public string? State { get; set; }
+    [Parameter, EditorRequired] public string Approve { get; set; } = "";
+    [Parameter] public string Decline { get; set; } = "Declined";
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<(string State, long Approver, DateOnly On, string? Note)> OnAnswer { get; set; }
+
+    /// <summary>What to mind of the answer.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private long _chosen;
+    private string _body = "", _written = "";
+    private string? _note;
+    private DateOnly _on = DateOnly.FromDateTime(DateTime.Today);
+
+    private long _approver { get => _chosen; set { _chosen = value; Write(); } }
+
+    private bool Able(Approver a) => Amount == null || a.AmountLimit >= Amount;
+
+    private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _chosen && Able(a));
+
+    protected override void OnInitialized() => _chosen = Asked ?? 0;
+
+    protected override void OnParametersSet()
+    {
+        if (Who == null) _chosen = Approvers.FirstOrDefault(Able)?.Id ?? 0;
+        Write();
+    }
+
+    /// <summary>Written anew where it would be another letter; what the planner changed stays until then.</summary>
+    private void Write()
+    {
+        string letter = Who is Approver to ? Letter(to.Name) : "";
+        if (letter != _written) _body = _written = letter;
+    }
+
+    private Task Answer(string state) => OnAnswer.InvokeAsync((state, _chosen, state == Approval.Asked ? DateOnly.FromDateTime(DateTime.Today) : _on, _note));
+}

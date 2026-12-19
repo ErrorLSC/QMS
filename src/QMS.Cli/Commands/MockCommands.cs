@@ -39,7 +39,7 @@ internal static class MockCommands
             Command qms = parsed.RootCommandResult.Command;
             int done = qms.Parse(["lake", "import", made.Database, "--config", made.Settings]).Invoke();
             if (done == 0) done = qms.Parse(["run", $"{settings.AsOf:yyyy-MM-dd}", "--config", made.Settings]).Invoke();
-            if (done == 0) Desk(Path.Combine(root, "overrides.db"), new PlanLake(Path.Combine(root, "lake")));
+            if (done == 0) Desk(Path.Combine(root, "overrides.db"));
             if (done == 0) AnsiConsole.MarkupLine($"[green]✔[/] Planned as of {settings.AsOf:yyyy-MM-dd}. Every command takes it with [cyan]--config {Markup.Escape(made.Settings)}[/].");
             return done;
         });
@@ -47,13 +47,12 @@ internal static class MockCommands
     }
 
     /// <summary>What planners would have set up: which code is the floor, and who may approve a flight.</summary>
-    private static void Desk(string overrides, PlanLake lake)
+    private static void Desk(string overrides)
     {
         foreach (string warehouse in MockDatabase.Mapped) new BinCodes(overrides).Mark(warehouse, [MockDatabase.FloorCode], BinCodes.Floor, "mock");
-        DecisionStore decisions = new(overrides);
-        FlightApprovals approvals = new(new Worklist(lake, decisions), decisions);
+        Approvers approvals = new(overrides);
         approvals.Save("team.lead@example.com", "Robin Example", "Supply team lead", 500_000);
-        approvals.Save("director@example.com", "Sam Example", "Director", 5_000_000);
+        approvals.Save("director@example.com", "Sam Example", "Director", 5_000_000, releases: true);
     }
 
     private static int Refuse(string why)

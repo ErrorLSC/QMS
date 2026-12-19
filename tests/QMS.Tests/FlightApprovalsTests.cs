@@ -21,6 +21,7 @@ public sealed class FlightApprovalsTests : IDisposable
     private string Planners => Path.Combine(_root, "overrides.db");
     private PlanLake Lake => new(Path.Combine(_root, "lake"));
     private FlightApprovals Approvals => _page.Services.GetRequiredService<FlightApprovals>();
+    private Approvers People => _page.Services.GetRequiredService<Approvers>();
     private BuyerOrders Buyers => _page.Services.GetRequiredService<BuyerOrders>();
 
     public FlightApprovalsTests()
@@ -67,18 +68,18 @@ public sealed class FlightApprovalsTests : IDisposable
     [Fact]
     public void There_is_one_approver_to_start_with_and_others_are_added_changed_and_retired()
     {
-        Approver first = Assert.Single(Approvals.Approvers());
+        Approver first = Assert.Single(People.All());
         Assert.Equal(("LSC", "lsc@example.com", "Sales Manager", (long)int.MaxValue), (first.Name, first.Email, first.Title, first.AmountLimit));
 
-        Approvals.Save("b@example.com", "Bee", "Line Manager", 50_000);
-        Assert.Equal(60_000, Approvals.Save("B@Example.com", "Bee", "Line Manager", 60_000).AmountLimit); // the same person
-        Assert.Equal(["Bee", "LSC"], Approvals.Approvers().Select(a => a.Name));
-        Assert.True(Approvals.Retire("b@example.com"));
-        Assert.False(Approvals.Retire("b@example.com"));
-        Assert.Equal(["LSC"], Approvals.Approvers().Select(a => a.Name));
-        Assert.Throws<ArgumentException>(() => Approvals.Retire("nobody@example.com"));
-        Assert.Throws<ArgumentException>(() => Approvals.Save("no address", "x", "y", 1));
-        Assert.Throws<ArgumentException>(() => Approvals.Save("c@example.com", "x", "y", -1));
+        People.Save("b@example.com", "Bee", "Line Manager", 50_000);
+        Assert.Equal(60_000, People.Save("B@Example.com", "Bee", "Line Manager", 60_000).AmountLimit); // the same person
+        Assert.Equal(["Bee", "LSC"], People.All().Select(a => a.Name));
+        Assert.True(People.Retire("b@example.com"));
+        Assert.False(People.Retire("b@example.com"));
+        Assert.Equal(["LSC"], People.All().Select(a => a.Name));
+        Assert.Throws<ArgumentException>(() => People.Retire("nobody@example.com"));
+        Assert.Throws<ArgumentException>(() => People.Save("no address", "x", "y", 1));
+        Assert.Throws<ArgumentException>(() => People.Save("c@example.com", "x", "y", -1));
     }
 
     [Fact]
@@ -113,10 +114,10 @@ public sealed class FlightApprovalsTests : IDisposable
     [Fact]
     public void Nobody_approves_above_their_limit_nor_once_retired_nor_tomorrow()
     {
-        Approver small = Approvals.Save("small@example.com", "Small", "Team Lead", 69_999);
+        Approver small = People.Save("small@example.com", "Small", "Team Lead", 69_999);
         Assert.Contains("may approve up to 69,999 yen, and this is 70,000", Record(FlightApprovals.Approved, approver: small.Id).Message);
         Assert.Null(Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal); // 60,000
-        Approvals.Retire("small@example.com");
+        People.Retire("small@example.com");
         Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal);
         Assert.Equal("Small", Row().Answer!.ApproverName); // what they approved stays
         Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, on: Today.AddDays(1)).Refusal);
@@ -188,7 +189,7 @@ public sealed class FlightApprovalsTests : IDisposable
     {
         Publish(5, Tube); // 70,000 and 60,000
         PlanLineKey tube = new(Friday, "tube", "2", "w", "Air");
-        Approver small = Approvals.Save("small@example.com", "Small", "Team Lead", 100_000);
+        Approver small = People.Save("small@example.com", "Small", "Team Lead", 100_000);
         (IReadOnlyList<FlightAnswer> Answers, DecisionRefusal? Refusal, string? Message) All(string state, long approver, params AskedFlight[] flights) =>
             Approvals.RecordAll(new(Friday, flights, state, approver, Today, "Re: both"), null, "planner");
 

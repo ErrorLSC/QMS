@@ -1,0 +1,90 @@
+@page "/release"
+@inject PlannerDesk Desk
+
+<PageTitle>Plan release · QMS</PageTitle>
+
+<section class="head">
+    <h1>Plan release</h1>
+    <p class="quiet">A plan made of an order history in doubt is not published, as orders would be placed on it, until someone entitled to has approved it.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (!_read)
+{
+    <p class="quiet">Looking whether the order history is whole…</p>
+}
+else if (_plan == null)
+{
+    <p>No plan waits to be published.</p>
+}
+else if (_plan.Case.Doubts.Count == 0)
+{
+    <p>The plan of @Day waits, and nothing is in doubt of its history: <code>qms lake publish @Day</code>.</p>
+}
+else
+{
+    <section class="head">
+        <h2>The plan of @Day</h2>
+        <span class="state @Style">@(_plan.Case.State switch { Approval.Approved => "approved", Approval.Asked => "held, asked", Approval.Declined => "held, declined", _ => "held" })</span>
+    </section>
+    @foreach (DemandAlert doubt in _plan.Case.Doubts)
+    {
+        <p class="notice bad doubt">@DemandAlerts.Say(doubt)</p>
+    }
+    <div class="split opened">
+        <section class="release">
+            <div class="grid">
+                <table>
+                    <thead><tr><th></th><th class="num">This plan</th><th class="num">@(_plan.Before is DateOnly b ? $"Published, {b:yyyy-MM-dd}" : "Published before")</th></tr></thead>
+                    <tbody>
+                        <tr><td>Lines ordered now</td><td class="num">@_plan.Size.Lines.ToString("N0")</td><td class="num">@_plan.Earlier?.Lines.ToString("N0")</td></tr>
+                        <tr><td>Their worth, yen</td><td class="num">@_plan.Size.Ordered.ToString("N0")</td><td class="num">@_plan.Earlier?.Ordered.ToString("N0")</td></tr>
+                        <tr><td>Forecast of four weeks, yen</td><td class="num">@_plan.Size.Forecast.ToString("N0")</td><td class="num">@_plan.Earlier?.Forecast.ToString("N0")</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <h3>What to do</h3>
+            <ol>
+                <li>Find out whether the import lost orders. If it did, import them again and run the plan again: <code>qms lake import</code>, <code>qms run @Day</code>. It is looked at anew.</li>
+                <li>If the orders are right (holidays, a customer gone), ask an approver and record what they answered.</li>
+                <li>Once approved: <code>qms lake publish @Day</code>. Other data than these are another question.</li>
+            </ol>
+        </section>
+        <aside class="detail" aria-label="The approval">
+            @if (_plan.Case.Answer is ApprovalAnswer last)
+            {
+                <p class="why">@last.State: @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). Recorded by @last.RecordedBy.@(_plan.Case.Earlier ? " That was about other data: ask again." : "")</p>
+            }
+            <AnswerForm Approvers="_approvers" Subject="@ReleaseLetter.Subject(_plan)" Letter="to => ReleaseLetter.Body(_plan, to, Environment.UserName)" Asked="_plan.Case.Answer?.ApproverId" State="@_plan.Case.State"
+                        Approve="Approved: it may be published" Busy="_busy" OnAnswer="Answer" />
+        </aside>
+    </div>
+}
+
+@code {
+    private PlanWaiting? _plan;
+    private List<Approver> _approvers = [];
+    private bool _read, _busy;
+    private string? _refused;
+
+    private string Day => _plan!.Case.Day.ToString("yyyy-MM-dd");
+
+    private string Style => _plan!.Case.State switch { Approval.Approved => OrderState.Approved, Approval.Asked => OrderState.Changed, _ => OrderState.Rejected };
+
+    protected override async Task OnInitializedAsync()
+    {
+        (_approvers, _plan) = await Task.Run(() => (Desk.Releasers(), Desk.NextPlan()));
+        _read = true;
+    }
+
+    private async Task Answer((string State, long Approver, DateOnly On, string? Note) a)
+    {
+        if (_busy) return;
+        _busy = true;
+        ReleaseCase seen = _plan!.Case;
+        try { (_refused, _plan) = await Task.Run(() => (Desk.Release(seen, a.State, a.Approver, a.On, a.Note), Desk.NextPlan())); }
+        finally { _busy = false; }
+    }
+}
