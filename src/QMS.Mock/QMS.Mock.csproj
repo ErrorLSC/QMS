@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <EmbeddedResource Include="bins.csv" LogicalName="bins.csv" />
+    <EmbeddedResource Include="mock.toml" LogicalName="mock.toml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../QMS.Core/QMS.Core.csproj" />
+  </ItemGroup>
+
+</Project>

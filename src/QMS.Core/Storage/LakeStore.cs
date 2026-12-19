@@ -1,7 +1,9 @@
 using Polars.CSharp;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
+using QMS.Core.Eta;
 using QMS.Core.Fcl;
+using QMS.Core.LeadTime;
 using QMS.Core.Planning;
 using static Polars.CSharp.Polars;
 
@@ -26,9 +28,19 @@ namespace QMS.Core.Storage;
 /// </remarks>
 public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asOf, string branch = PlanLake.Draft) : ITableStore
 {
-    /// <summary>The columns of the tables the chain adds, which the warehouse never had.</summary>
+    /// <summary>The columns of the tables the chain writes, for a lake that has none yet: a warehouse may bring the older ones, or not.</summary>
     private static readonly IReadOnlyDictionary<string, Func<DataFrame>> Added = new Dictionary<string, Func<DataFrame>>
     {
+        [DemandTypeTable.Name] = () => DataFrame.From<DemandClass>([]),
+        [ForecastTable.Name] = () => DataFrame.From<ItemForecast>([]),
+        [SafetyTable.Name] = () => DataFrame.From<ItemSafety>([]),
+        [LeadTimeTables.Transport] = () => DataFrame.From<TransportStats>([]),
+        [LeadTimeTables.Prepare] = () => DataFrame.From<PrepareStats>([]),
+        [LeadTimeTables.Preferences] = () => DataFrame.From<TransportPreference>([]),
+        [LeadTimeTables.Behaviors] = () => DataFrame.From<DeliveryBehavior>([]),
+        [LeadTimeTables.Profiles] = () => DataFrame.From<BatchProfile>([]),
+        [LeadTimeTables.Smart] = () => DataFrame.From<SmartLeadTime>([]),
+        [EtaTable.Name] = () => DataFrame.From<EtaRow>([]),
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
         [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
@@ -101,6 +113,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
             using DataFrame added = PlanLake.Conform(delta.New, existing, table);
             using DataFrame all = DataFrame.Concat([updated, added]);
             Write(table, all);
+            if (logTable is not null && !Lake.Has(logTable)) Lake.Make(logTable, delta.Log);
             if (logTable is not null && !delta.Log.IsEmpty) Lake.AppendDraft(logTable, delta.Log, Branch);
             return delta;
         }

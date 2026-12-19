@@ -21,6 +21,7 @@
     <ProjectReference Include="../../src/QMS.Cli/QMS.Cli.csproj" />
     <ProjectReference Include="../../src/QMS.Api/QMS.Api.csproj" />
     <ProjectReference Include="../../src/QMS.Web/QMS.Web.csproj" />
+    <ProjectReference Include="../../src/QMS.Mock/QMS.Mock.csproj" />
   </ItemGroup>
 
 </Project>

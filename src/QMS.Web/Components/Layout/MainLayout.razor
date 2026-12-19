@@ -1,7 +1,12 @@
 @inherits LayoutComponentBase
+@inject IConfiguration Settings
 
 <header class="top">
     <strong>QMS</strong>
+    @if (Settings["Qms:Environment"] is { Length: > 0 } environment)
+    {
+        <span class="environment">@environment</span>
+    }
     <nav><NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="flights">Flights</NavLink><NavLink href="loading">Loading</NavLink><NavLink href="rtf">RTF</NavLink><NavLink href="warehouse">Warehouse</NavLink></nav>
     <span class="who">@Environment.UserName</span>
 </header>

@@ -47,6 +47,17 @@ The planners' pages (`src/QMS.Web`, Blazor on the server) read the lake with the
 
 The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) and their decisions (`GET`/`POST /api/decisions`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file.
 
+### A test environment
+
+No data of your own? `qms mock` makes an invented business: two years of it (2025-01-01 to 2026-12-31), imported into a lake of its own and planned, in under a minute.
+
+```
+dotnet run --project src/QMS.Cli -- mock data/mock
+dotnet run --project src/QMS.Web --launch-profile test
+```
+
+The pages then open on http://localhost:5081, marked as test data, with their own lake and planners' file; every command takes the environment with `--config data/mock/qms.toml`. Items, names, vendors, customers and orders are made up from a seed (`--seed`, `--scale`, `--as-of`), and the generator (`src/QMS.Mock`) reads no real data. Only the bins' places are real: the coordinates of a warehouse since sold, without its codes. It has everything the pages and steps look for (each demand type and plan exception, goods that never fly, boxes to fill, replaced items, kits, returns), and what the ERP would not give: STOCK_LEDGER, every movement of the stock.
+
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 
 ## Layout
@@ -62,6 +73,7 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Changes`, `Storage` | comparing tables, the lake (Iceberg) and the chain's store on it, reading the SQLite warehouse |
 | `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
 | `src/QMS.Cli` | the `qms` command |
+| `src/QMS.Mock` | the invented business of the test environment |
 | `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |
 | `src/QMS.Web` | the planners' pages (Blazor): orders to decide on |
 | `tests/QMS.Tests` | unit tests, and tests against the stored results of the Python version |

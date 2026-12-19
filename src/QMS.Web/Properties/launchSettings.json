@@ -4,7 +4,20 @@
       "commandName": "Project",
       "launchBrowser": true,
       "applicationUrl": "http://localhost:5080",
-      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    "test": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "applicationUrl": "http://localhost:5081",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Qms__Lake": "../../data/mock/lake",
+        "Qms__Overrides": "../../data/mock/overrides.db",
+        "Qms__Environment": "Test data"
+      }
     }
   }
 }

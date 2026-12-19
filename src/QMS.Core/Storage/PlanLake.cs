@@ -237,6 +237,13 @@ public sealed class PlanLake(string root, bool review = false)
         day.WriteIceberg(location, IcebergSaveMode.Overwrite, overwriteWhere: Col(Day) == Lit(asOf), branch: branch);
     }
 
+    /// <summary>Makes a table not kept by day (a log), by the columns of <paramref name="shape"/>, without rows.</summary>
+    internal void Make(string table, DataFrame shape)
+    {
+        using DataFrame none = shape.Slice(0, 0);
+        none.WriteIceberg(Location(table));
+    }
+
     /// <summary>Appends <paramref name="rows"/> to a table not kept by day (a log), in the draft (or another <paramref name="branch"/>), cast to its columns.</summary>
     public void AppendDraft(string table, DataFrame rows, string branch = Draft)
     {

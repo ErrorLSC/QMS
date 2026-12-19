@@ -124,14 +124,20 @@ public sealed class LakeStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_table_the_chain_adds_is_made_by_its_rows_and_one_never_seeded_is_refused()
+    public void The_chains_tables_need_no_seed_and_the_warehouses_must_have_been_imported()
     {
-        LakeStore store = new(new PlanLake(_root), new Warehouse(), July18);
+        PlanLake lake = new(_root);
+        LakeStore store = new(lake, new LakeWarehouse(lake), July18);
 
-        using (DataFrame none = store.Read(MrpTable.Name)) Assert.Equal(0, none.Height);
+        foreach (PlanTable table in PlanTables.All)
+            using (DataFrame none = store.Read(table.Name))
+            {
+                Assert.Equal(0, none.Height);
+                Assert.Empty(table.Key.Except(none.Columns));
+            }
         using DataFrame orders = DataFrame.From<SmartOrder>([]);
         store.Overwrite(MrpTable.Name, orders);
-        Assert.Contains("qms lake import", Assert.Throws<InvalidOperationException>(() => store.Read(ForecastTable.Name)).Message);
+        Assert.Contains("qms lake import", Assert.Throws<InvalidOperationException>(() => store.Read("IIM")).Message);
     }
 
     /// <summary>On the real warehouse: every row changed and changed back leaves the table as it was, each change logged.</summary>

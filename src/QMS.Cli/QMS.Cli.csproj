@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../QMS.Core/QMS.Core.csproj" />
+    <ProjectReference Include="../QMS.Mock/QMS.Mock.csproj" />
   </ItemGroup>
 
 </Project>
