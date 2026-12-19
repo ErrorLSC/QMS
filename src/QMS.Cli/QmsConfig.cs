@@ -157,6 +157,18 @@ public sealed record RtfConfig(bool? Planned)
     public RtfParams ToParams() => new(Planned ?? new RtfParams().Planned);
 }
 
+/// <summary>[netting]: the order supply serves the classes of demand in, where it is short (<c>priority</c>: each class once). mrp takes it.</summary>
+public sealed record NettingConfig(IReadOnlyList<string>? Priority)
+{
+    public NettingParams ToParams()
+    {
+        if (Priority == null) return new();
+        if (!Priority.Order(StringComparer.Ordinal).SequenceEqual(QMS.Core.Demand.Netting.Classes.Order(StringComparer.Ordinal)))
+            throw new InvalidDataException($"netting.priority names each class of demand once ({string.Join(", ", QMS.Core.Demand.Netting.Classes)}), not {string.Join(", ", Priority)}.");
+        return new() { Priority = Priority };
+    }
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -174,7 +186,7 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
     ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
-    RtfConfig? Rtf = null)
+    RtfConfig? Rtf = null, NettingConfig? Netting = null)
 {
     /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
     public string? OverridesPath =>
@@ -191,6 +203,9 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
 
     /// <summary>MRP's settings of the file; without [mrp], the code's defaults.</summary>
     public MrpParams MrpParams => Mrp?.ToParams() ?? new();
+
+    /// <summary>The netting's settings of the file; without [netting], the code's defaults.</summary>
+    public NettingParams NettingParams => Netting?.ToParams() ?? new();
 
     /// <summary>The return to forecast's settings of the file; without [rtf], the code's defaults.</summary>
     public RtfParams RtfParams => Rtf?.ToParams() ?? new();
@@ -224,7 +239,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "rtf", "lake", "calendar", "overrides");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -271,6 +286,13 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"));
             mrp.ToParams(); // checked as the file is read
         }
+        NettingConfig? netting = null;
+        if (Table(root, "netting") is TomlTable nt)
+        {
+            Known(nt, "netting.", "priority");
+            netting = new(Texts(nt, "priority"));
+            netting.ToParams(); // checked as the file is read
+        }
         RtfConfig? rtf = null;
         if (Table(root, "rtf") is TomlTable rt)
         {
@@ -300,7 +322,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

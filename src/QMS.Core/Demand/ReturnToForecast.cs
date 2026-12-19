@@ -127,10 +127,10 @@ public static class ReturnToForecast
     public static DataFrame Firm(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<Eta.EtaRow> etas, IQueryable<DemandLine> lines,
         IQueryable<Replacement> replacements, IQueryable<ItemCost> costs, DateOnly asOf, int horizon, IReadOnlyList<NettedDemand> netted,
-        IReadOnlyDictionary<(string, string), long?> leads)
+        IReadOnlyDictionary<(string, string), long?> leads, NettingParams? netting = null)
     {
         using DataFrame pegs = Pegging.ByPriority(
-            net, safeties, stock, etas, Array.Empty<SmartOrder>().AsPolarsQueryable(), lines, replacements, asOf, netted, leads);
+            net, safeties, stock, etas, Array.Empty<SmartOrder>().AsPolarsQueryable(), lines, replacements, asOf, netted, leads, netting);
         return Of(pegs.AsQueryable<Peg>(), net, Array.Empty<ItemLead>().AsPolarsQueryable(), costs, asOf, horizon).ToDataFrame();
     }
 

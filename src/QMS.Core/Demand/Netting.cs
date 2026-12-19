@@ -22,6 +22,17 @@ public sealed record Commitment(string ITEMNUM, string Warehouse, DateOnly WeekS
 /// </summary>
 public sealed record NettedDemand(string ITEMNUM, string Warehouse, string DemandKind, string DemandRef, int Step, string DemandClass, double Quantity);
 
+/// <summary>The order supply serves the classes of demand in, where it is short.</summary>
+public sealed record NettingParams
+{
+    /// <summary>
+    /// Every class once, the first served first. By default what was committed before, then the customers' orders, foreseen
+    /// or not, and the new forecast last: in spare parts an order in hand does not wait for one that may come. Where
+    /// stable plans matter more, the unforeseen orders go last.
+    /// </summary>
+    public IReadOnlyList<string> Priority { get; init; } = [Netting.ComOrder, Netting.ComFcst, Netting.NewOrder, Netting.UnfOrder, Netting.NewFcst];
+}
+
 /// <summary>
 /// Netting, its second step: the demand left by forecast consumption (<see cref="ForecastConsumption"/>, the first) told
 /// apart by what the plan before committed (its <see cref="ReturnToForecast"/>), in five classes, which pegging serves by
@@ -55,8 +66,9 @@ public static class Netting
     /// <summary>The classes: orders committed before, new within the forecast, unforecast; forecast committed before, new.</summary>
     public const string ComOrder = "COM_ORDER", NewOrder = "NEW_ORDER", UnfOrder = "UNF_ORDER", ComFcst = "COM_FCST", NewFcst = "NEW_FCST";
 
-    /// <summary>The classes in the order supply serves them.</summary>
-    public static readonly IReadOnlyList<string> Priority = [ComOrder, ComFcst, NewOrder, NewFcst, UnfOrder];
+
+    /// <summary>Every class.</summary>
+    public static readonly IReadOnlyList<string> Classes = [ComOrder, NewOrder, UnfOrder, ComFcst, NewFcst];
 
     /// <summary>A quantity in whole millionths, what plans are kept to.</summary>
     internal static long Millionths(double quantity) => (long)Math.Round(quantity * 1e6);

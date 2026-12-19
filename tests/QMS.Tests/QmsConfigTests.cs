@@ -99,6 +99,19 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
+    public void Netting_serves_an_order_in_hand_before_new_forecast_unless_told_otherwise()
+    {
+        string[] normal = ["COM_ORDER", "COM_FCST", "NEW_ORDER", "UNF_ORDER", "NEW_FCST"], last = ["COM_ORDER", "COM_FCST", "NEW_ORDER", "NEW_FCST", "UNF_ORDER"];
+        Assert.Equal(normal, QmsConfig.Parse("").NettingParams.Priority);
+        Assert.Equal(normal, QmsConfig.Parse(Sample).NettingParams.Priority);
+        static string Toml(IEnumerable<string> classes) => $"[netting]\npriority = [{string.Join(", ", classes.Select(c => $"\"{c}\""))}]\n";
+        Assert.Equal(last, QmsConfig.Parse(Toml(last)).NettingParams.Priority);
+        // A class left out, twice, or unknown.
+        foreach (string[] wrong in new string[][] { last[..4], [.. last, "UNF_ORDER"], [.. last[..4], "OLD_ORDER"] })
+            Assert.Contains("netting.priority", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse(Toml(wrong))).Message);
+    }
+
+    [Fact]
     public void The_return_to_forecast_counts_planned_orders_unless_told_not_to()
     {
         Assert.True(QmsConfig.Parse("").RtfParams.Planned);

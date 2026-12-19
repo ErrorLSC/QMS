@@ -90,15 +90,19 @@ public sealed class NettingTests : IDisposable
     public void What_was_committed_to_a_replaced_item_is_its_replacements() =>
         Assert.Equal(["W2 O0 F5 N5 R3: 0 0 0 | 3 2"], Net([], [(2, 5)], [(2, 3)], [new("old", "a", "1", "Y")], "old").Netted.Weeks.Select(Show));
 
+    /// <summary>The unforeseen orders last.</summary>
+    private static readonly NettingParams UnforeseenLast = new() { Priority = [Netting.ComOrder, Netting.ComFcst, Netting.NewOrder, Netting.NewFcst, Netting.UnfOrder] };
+
     private static List<string> Pegs(
-        OrderLine[] orders, (int, double)[] forecast, (int, double)[] before, double onHand, (DateOnly Day, double Quantity)[] lines, long? lead, double safety = 0)
+        OrderLine[] orders, (int, double)[] forecast, (int, double)[] before, double onHand, (DateOnly Day, double Quantity)[] lines, long? lead, double safety = 0,
+        NettingParams? netting = null)
     {
         var (net, netted) = Net(orders, forecast, before);
         EtaRow[] etas = [.. lines.Select((l, i) => new EtaRow("a", "1", $"PO{i + 1}", "10", "v1", "Vessel", l.Quantity, l.Day, "", null, null, null, 1, "Y", "N"))];
         using DataFrame pegs = Pegging.ByPriority(
             net, new ItemSafety[] { new("a", "1", 0.85, safety, safety, AsOf) }.AsPolarsQueryable(), new OnHand[] { new("a", "1", onHand, onHand) }.AsPolarsQueryable(),
             etas.AsPolarsQueryable(), Array.Empty<SmartOrder>().AsPolarsQueryable(), History, Array.Empty<Replacement>().AsPolarsQueryable(), AsOf, netted.Demand,
-            new Dictionary<(string, string), long?> { [("a", "1")] = lead });
+            new Dictionary<(string, string), long?> { [("a", "1")] = lead }, netting);
         return [.. pegs.AsQueryable<Peg>().ToList().Where(p => p.DemandKind != "").Select(p => FormattableString.Invariant(
             $"{p.DemandKind} {p.DemandRef} <- {p.SupplyKind} {p.SupplyRef} {p.Quantity}{(p.DaysLate > 0 ? $" late {p.DaysLate}" : "")}")).Order(StringComparer.Ordinal)];
     }
@@ -111,6 +115,15 @@ public sealed class NettingTests : IDisposable
         Assert.Equal(["forecast W02 <- on_hand  5", "order o|1 <- po_line PO1|10 4 late 23"], Pegs(order, [(2, 5)], [(2, 5)], 5, [(Week(4), 4)], 60));
         // Not needed within the lead time, the forecast can still be bought: the order has the stock.
         Assert.Equal(["forecast W02 <- on_hand  1", "forecast W02 <- po_line PO1|10 4 late 14", "order o|1 <- on_hand  4"], Pegs(order, [(2, 5)], [(2, 5)], 5, [(Week(4), 4)], 7));
+    }
+
+    [Fact]
+    public void An_order_never_foreseen_goes_before_new_forecast_unless_the_priority_says_otherwise()
+    {
+        // 5 on hand for an unforeseen order of 4 and week 2's forecast of 5, nothing committed before: by default the order has it.
+        List<string> Unforeseen(NettingParams? netting) => Pegs([Order("1", new(2025, 7, 19), 4)], [(2, 5)], [], 5, [(Week(4), 4)], 60, netting: netting);
+        Assert.Equal(["forecast W02 <- on_hand  1", "forecast W02 <- po_line PO1|10 4 late 14", "order o|1 <- on_hand  4"], Unforeseen(null));
+        Assert.Equal(["forecast W02 <- on_hand  5", "order o|1 <- po_line PO1|10 4 late 23"], Unforeseen(UnforeseenLast));
     }
 
     [Fact]
@@ -129,7 +142,7 @@ public sealed class NettingTests : IDisposable
         // The forecast 0.2 a week: the order of 1 in week 3 consumes weeks 1 to 3 and 0.4 of it is unforeseen, which waits for the later PO line.
         Assert.Equal(
             ["forecast W04 <- po_line PO1|10 0.2", "forecast W05 <- po_line PO1|10 0.2", "order o|1 <- po_line PO1|10 0.6", "order o|1 <- po_line PO2|10 0.4 late 70"],
-            Pegs([Order("1", Week(3), 1)], [.. Enumerable.Range(1, 5).Select(s => (s, 0.2))], [], 0, [(Week(2), 1), (Week(13), 3)], 87));
+            Pegs([Order("1", Week(3), 1)], [.. Enumerable.Range(1, 5).Select(s => (s, 0.2))], [], 0, [(Week(2), 1), (Week(13), 3)], 87, netting: UnforeseenLast));
     }
 
     [Fact]

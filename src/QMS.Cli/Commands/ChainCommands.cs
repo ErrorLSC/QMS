@@ -37,7 +37,7 @@ internal static class ChainCommands
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES); the demand by what the plan before committed (DEMAND_NETTING); which supply meets which demand (PEGGING); what supply commits to the forecast, week by week (RETURN_TO_FORECAST).", (db, asOf, config) =>
         {
-            MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules, config.RtfParams);
+            MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules, config.RtfParams, config.NettingParams);
             return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes"),
                 Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks")];
         }),

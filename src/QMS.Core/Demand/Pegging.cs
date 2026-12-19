@@ -98,7 +98,7 @@ public static class Pegging
     /// <para>
     /// An item whose demand within its lead time is all met in time by date (<see cref="Of"/>) keeps those pegs: there is
     /// nothing to choose. Of the others, each demand is promised a day, one after another: the allocated block, then the
-    /// classes by <see cref="Netting.Priority"/>, earliest needed first, then the demand beyond the lead time, which a later
+    /// classes by <see cref="NettingParams.Priority"/>, earliest needed first, then the demand beyond the lead time, which a later
     /// order can still buy in time and so holds nothing back. A demand is promised the day it is needed as far as the
     /// supply there by then is not wanted for what was promised before it, the rest the first later day supply allows.
     /// The promises are all kept by serving the demand in their order, which the same columnar matching does.
@@ -113,7 +113,7 @@ public static class Pegging
     public static DataFrame ByPriority(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IReadOnlyList<NettedDemand> netted,
-        IReadOnlyDictionary<(string, string), long?> leads)
+        IReadOnlyDictionary<(string, string), long?> leads, NettingParams? netting = null)
     {
         Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf);
         DataFrame byDate = Match(Intervals(sides.Demand), Intervals(sides.Supply)).ToDataFrame();
@@ -137,7 +137,7 @@ public static class Pegging
             ILookup<(string, string), Element> supplies = supply.ToLookup(e => (e.ITEMNUM, e.Warehouse));
             ILookup<(string, string, string, string), NettedDemand> classes = netted.ToLookup(n => (n.ITEMNUM, n.Warehouse, n.DemandKind, n.DemandRef));
 
-            string[] ranks = [.. Netting.Priority];
+            string[] ranks = [.. (netting ?? new()).Priority];
             List<Promise> promises = [];
             foreach (var item in demand.GroupBy(e => (e.ITEMNUM, e.Warehouse)))
             {

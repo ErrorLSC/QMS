@@ -33,7 +33,7 @@ public static class MrpTable
     /// <param name="cargo">Which goods may never fly (none if null).</param>
     public static MrpRun Update(
         ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null,
-        RtfParams? rtfSettings = null)
+        RtfParams? rtfSettings = null, NettingParams? netting = null)
     {
         RtfParams rtf = rtfSettings ?? new();
         int horizon = (forecastSettings ?? new()).HorizonWeeks;
@@ -68,7 +68,7 @@ public static class MrpTable
             using DataFrame leadRows = SmartMrp.PlannedLeads(wanted, SmartMrp.Masters(data)).ToDataFrame();
             Dictionary<(string, string), long?> leads = leadRows.AsQueryable<ItemLead>().ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
             using DataFrame pegRows = Pegging.ByPriority(
-                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads);
+                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads, netting);
             List<Peg> pegs = pegRows.AsQueryable<Peg>().ToList();
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);
@@ -76,7 +76,7 @@ public static class MrpTable
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
-                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads);
+                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads, netting);
             using DataFrame nettedRows = DataFrame.From<NettedWeek>(netted.Weeks);
             using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. unreturnedSymptoms]);
             using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. unreturnedCauses]);

@@ -119,6 +119,13 @@ round_up_pieces = true
 # 0 only to keep the stock from running out. The safety stock still decides when and how much is ordered.
 bridge_to = 1.0
 
+[netting]
+# Who supply serves first where it does not meet all that is needed within the lead time (mrp: DEMAND_NETTING, PEGGING),
+# each class of demand once. COM_ORDER, COM_FCST: orders and forecast the plan before committed to; NEW_ORDER: orders new
+# since, within the forecast; UNF_ORDER: orders nobody foresaw; NEW_FCST: forecast new since. By default an order in hand
+# goes before a forecast not committed yet; where stable plans matter more, put UNF_ORDER last.
+priority = ["COM_ORDER", "COM_FCST", "NEW_ORDER", "UNF_ORDER", "NEW_FCST"]
+
 [rtf]
 # The return to forecast (RETURN_TO_FORECAST, written by mrp): what supply commits to each forecast week. true counts
 # the orders MRP plans now and those a later run places in time (needed beyond the lead time); false only the supply
