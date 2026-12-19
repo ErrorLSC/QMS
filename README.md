@@ -2,6 +2,16 @@
 
 QMS is a supply planning system for a spare parts business. From order history, stock, open purchase orders and deliveries, it works out what each item's demand looks like, forecasts it, sets safety stock, measures lead times, predicts when open orders will arrive, and decides what to order next, from which vendor and by which transport mode.
 
+![The warehouse week by week: its bins in three dimensions, what came in and went out, and what the plan brings](docs/images/warehouse.png)
+
+*The warehouse week by week: what came in and went out, and how the bins fill and empty as the plan goes.*
+
+![The loading page: a vendor's sailings, how full each is and what it costs, and the instruction to the vendor](docs/images/loading.png)
+
+*The sailings: how full each is and what it costs, and the loading instruction to the vendor.*
+
+Both show the invented business of the [test environment](#a-test-environment), which one command makes.
+
 ## The origin and showcase of Polars.NET
 
 [Polars.NET](https://github.com/ErrorLSC/Polars.NET) grew out of QMS, and QMS is where it is tried on real work. QMS began as a Python and pandas project; it has been rewritten in C# on .NET 11 with Polars.NET.
