@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using System.CommandLine;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
@@ -18,6 +19,12 @@ internal static class ReleaseCommands
     internal static bool Held(LakeStore store, QmsConfig file)
     {
         ReleaseCase found = Cli.Spin("Looking whether the order history is whole…", () => new PlanReleases(file.OverridesPath).Of(store));
+        return Refused(found);
+    }
+
+    /// <summary>Says what is in doubt of a plan, and whether it is held for it.</summary>
+    internal static bool Refused(ReleaseCase found)
+    {
         if (found.Doubts.Count == 0) return false;
         Say(found);
         if (!found.Held) return false;

@@ -8,6 +8,7 @@
     <PackageReference Include="Polars.NET" Version="1.2.0" />
     <PackageReference Include="Polars.NET.ML" Version="1.2.0" />
     <PackageReference Include="Polars.NET.Native.linux-x64" Version="1.2.0" />
+    <PackageReference Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
 
 </Project>

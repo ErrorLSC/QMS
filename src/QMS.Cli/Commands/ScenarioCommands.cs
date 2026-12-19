@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using System.CommandLine;
 using System.Globalization;
 using Polars.CSharp;
@@ -253,15 +254,9 @@ internal static class ScenarioCommands
             [which], [], (parsed, file, lake, store) =>
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-                if (scenario.State == ScenarioStore.Discarded) throw new InvalidOperationException($"Scenario {scenario.Name} is discarded.");
-                scenario = store.Running(scenario.Id);
-                List<ScenarioOverlay> overlays = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
-                var (run, begun) = ScenarioLake.Begin(
-                    lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate, Stores.Standing(file), store.Priorities(scenario.Id),
-                    Stores.Produced(file), Stores.Inactive(file));
-                Cli.Note($"{scenario.Name}: {overlays.Count} cells, as of {begun.BaseDay:yyyy-MM-dd} (the newest published day), on branch {scenario.Branch}.");
-                ChainCommands.Show(ChainCommands.RunSteps(ChainCommands.Chain(file), run, file));
-                store.Ran(scenario.Id, scenario.ChangedAt, begun);
+                List<Written> written = ChainCommands.Told(told => ScenarioRuns.Run(file, lake, store, scenario.Id, Environment.UserName,
+                    (s, cells, run) => Cli.Note($"{s.Name}: {cells} cells, as of {run.BaseDay:yyyy-MM-dd} (the newest published day), on branch {s.Branch}."), told));
+                ChainCommands.Show(written);
                 AnsiConsole.MarkupLine($"[green]✔[/] Run kept on {scenario.Branch}: qms scenario diff {scenario.Id} compares it with what is published.");
                 return 0;
             });
@@ -299,7 +294,7 @@ internal static class ScenarioCommands
                     AnsiConsole.Write(shown);
                 }
 
-                List<KpiComparison> kpis = Cli.Spin("The figures…", () => Kpis(lake, scenario, store, run.BaseDay));
+                List<KpiComparison> kpis = Cli.Spin("The figures…", () => ScenarioRuns.Figures(lake, store, scenario, run.BaseDay));
                 Table figures = Cli.Table($"Figures as of {run.BaseDay:yyyy-MM-dd}", "Figure", "Part", "Published", "Scenario", "Change");
                 figures.Columns[1].LeftAligned();
                 foreach (KpiComparison k in kpis)
@@ -311,16 +306,6 @@ internal static class ScenarioCommands
             });
 
         static string Count(long n, string colour) => n == 0 ? "[grey]0[/]" : $"[{colour}]{n:N0}[/]";
-    }
-
-    /// <summary>Main's figures and the scenario's of its day, the scenario's weights overlaid.</summary>
-    internal static List<KpiComparison> Kpis(PlanLake lake, Scenario scenario, ScenarioStore store, DateOnly day)
-    {
-        LakeWarehouse warehouse = new(lake);
-        ScenarioWarehouse laid = new(warehouse, [.. store.Overlays(scenario.Id).Select(o => o.Overlay)]);
-        return ScenarioKpis.Compare(
-            ScenarioKpis.Of(lake, day, PlanLake.Main, warehouse, warehouse),
-            ScenarioKpis.Of(lake, day, scenario.Branch, laid, warehouse));
     }
 
     private static Command Publish()
@@ -337,17 +322,16 @@ internal static class ScenarioCommands
             {
                 int days = parsed.GetValue(validDays);
                 if (days < 1) throw new ArgumentException($"--valid-days is {days}: an override is valid a day at least.");
-                var (scenario, run) = store.Publishable(Find(store, parsed.GetRequiredValue(which)).Id);
-                List<ScenarioOverlay> cells = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
-                if (ReleaseCommands.Held(Stores.Open(file, run.BaseDay, scenario.Branch), file)) return 1;
-                List<string> moved = ScenarioLake.Publish(lake, scenario, run);
-                store.Published(scenario.Id, run, moved.Count, Environment.UserName);
-                AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {run.BaseDay:yyyy-MM-dd} (tag {PlanLake.Tag(run.BaseDay)}): "
+                long id = Find(store, parsed.GetRequiredValue(which)).Id;
+                ScenarioPublication done = Cli.Spin("Looking whether the order history is whole, and publishing…", () => ScenarioRuns.Publish(file, lake, store, id, days, Environment.UserName));
+                if (ReleaseCommands.Refused(done.Release)) return 1;
+                (Scenario scenario, DateOnly day, IReadOnlyList<string> moved) = (done.Scenario, done.Day, done.Moved);
+                AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {day:yyyy-MM-dd} (tag {PlanLake.Tag(day)}): "
                     + $"{moved.Count} tables moved.");
                 Cli.Note("Decisions taken on the plan of that day before are stale now (the worklist shows them so). The draft starts from the new plan.");
 
                 // Its master-data cells go to the ERP as change requests: the plans to come read the ERP's values only.
-                List<ChangeRequest> requests = new ChangeRequests(store.Path).Raise(scenario.Id, cells, new LakeWarehouse(lake), Environment.UserName);
+                IReadOnlyList<ChangeRequest> requests = done.Requests;
                 if (requests.Count > 0)
                 {
                     Table shown = Cli.Table($"Change requests for the ERP ({requests.Count(r => r.State == ChangeRequests.Pending)} pending)", "Id", "Cell", "ERP now", "Requested", "State");
@@ -358,7 +342,7 @@ internal static class ScenarioCommands
                     Cli.Note("Until the ERP holds them, later runs plan without them and say so: qms request export for the mass update; qms lake import settles them.");
                 }
                 // Its cells that compete with the measured come before it in production for a while.
-                List<ProductionOverride> overrides = new ProductionOverrides(store.Path).Make(scenario.Id, cells, run.BaseDay, days, Environment.UserName);
+                IReadOnlyList<ProductionOverride> overrides = done.Overrides;
                 if (overrides.Count > 0)
                 {
                     Table shown = Cli.Table("Production overrides (before the measured, then the statistics again)", "Id", "Cell", "Value", "Valid");
@@ -369,7 +353,7 @@ internal static class ScenarioCommands
                     Cli.Note("Runs as of those days take them, saying so (LeadTimeSource); qms override end <id> ends one early.");
                 }
                 // Its route priorities too, before those fed in and the planners'.
-                List<ProductionPriority> priorities = new ProductionOverrides(store.Path).MakePriorities(scenario.Id, store.Priorities(scenario.Id), run.BaseDay, days, Environment.UserName);
+                IReadOnlyList<ProductionPriority> priorities = done.Priorities;
                 if (priorities.Count > 0)
                 {
                     Table shown = Cli.Table("Route priorities in production (before all others, then as before)", "Id", "Priority", "Routes", "Valid");

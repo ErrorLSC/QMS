@@ -6,7 +6,7 @@ using QMS.Core.Planning;
 using Tomlyn;
 using Tomlyn.Model;
 
-namespace QMS.Cli;
+namespace QMS.Core.Runs;
 
 /// <summary>[consolidation]: how `qms consolidate` (and `run` after mrp) consolidates; a key left out takes the code's default.</summary>
 public sealed record ConsolidationConfig(string? Hub, double? BoxPrice, double? Domestic, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);

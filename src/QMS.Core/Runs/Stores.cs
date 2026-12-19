@@ -1,12 +1,12 @@
 using QMS.Core.Storage;
 
-namespace QMS.Cli;
+namespace QMS.Core.Runs;
 
-/// <summary>A command needs a store (the lake, the planners' file), and the settings name none.</summary>
-internal sealed class NoStoreException(string message) : Exception(message);
+/// <summary>A run needs a store (the lake, the planners' file), and the settings name none.</summary>
+public sealed class NoStoreException(string message) : Exception(message);
 
-/// <summary>Where a command reads and writes: the settings' lake.</summary>
-internal static class Stores
+/// <summary>Where a run reads and writes: the settings' lake, and what of the planners' file it takes into account.</summary>
+public static class Stores
 {
     /// <summary>
     /// The lake of the settings' [lake] path, a run as of <paramref name="asOf"/> reading its tables as of that day and
@@ -51,29 +51,4 @@ internal static class Stores
     /// <summary>The route priorities published scenarios left valid on a day (the manual tier), from the planners' file; none without one.</summary>
     public static Func<DateOnly, IReadOnlyList<QMS.Core.Route.RoutePriority>> Produced(QmsConfig config) => day =>
         config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).PrioritiesOn(day) : [];
-
-    /// <summary>Warns of the production overrides valid on <paramref name="asOf"/> that end within a week: the statistics take over then.</summary>
-    public static void WarnEnding(QmsConfig config, DateOnly asOf)
-    {
-        if (config.OverridesPath is not string path || !File.Exists(path)) return;
-        QMS.Core.Scenarios.ProductionOverrides kept = new(path);
-        foreach (QMS.Core.Scenarios.ProductionPriority p in kept.Priorities().Where(p => p.ValidOn(asOf) && p.EndedOn == null && p.Until <= asOf.AddDays(QMS.Core.Scenarios.ProductionOverrides.WarnDays)))
-            Spectre.Console.AnsiConsole.MarkupLine(
-                $"[yellow]Route priority {p.Id} ({p.Priority.Priority} of {Spectre.Console.Markup.Escape(string.Join(" ", new[] { p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode }.Select(k => k ?? "*")))}, scenario {Spectre.Console.Markup.Escape(p.Scenario)}) ends {p.Until:yyyy-MM-dd}.[/]");
-        foreach (QMS.Core.Scenarios.ProductionOverride o in kept.Ending(asOf))
-            Spectre.Console.AnsiConsole.MarkupLine(
-                $"[yellow]Override {o.Id} ({Spectre.Console.Markup.Escape(o.Cell.Cell)} = {Spectre.Console.Markup.Escape(o.Cell.Value)}, scenario {Spectre.Console.Markup.Escape(o.Scenario)}) ends {o.Until:yyyy-MM-dd}: the measured days take over then.[/]");
-    }
-
-    /// <summary>
-    /// Warns of the change requests published scenarios left that the ERP has not taken yet: the plan runs on the ERP's
-    /// master data only, so those cells are not in it. Nothing without a planners' file.
-    /// </summary>
-    public static void WarnPending(QmsConfig config)
-    {
-        if (config.OverridesPath is not string path || !File.Exists(path)) return;
-        foreach (var (scenario, count) in new QMS.Core.Scenarios.ChangeRequests(path).PendingByScenario())
-            Spectre.Console.AnsiConsole.MarkupLine(
-                $"[yellow]Scenario {Spectre.Console.Markup.Escape(scenario)}: {count} master-data {(count == 1 ? "change" : "changes")} not yet in the ERP: this plan does not have {(count == 1 ? "it" : "them")} (qms request list).[/]");
-    }
 }

@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using System.CommandLine;
 using System.CommandLine.Help;
 using System.CommandLine.Invocation;
@@ -12,7 +13,7 @@ RootCommand root = [with("Supply planning for spare parts: demand, forecast, saf
 foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake()).Append(ScenarioCommands.Scenario()).Append(ReasonCommands.Reason()).Append(CauseCommands.Cause()).Append(PriorityCommands.Priority()).Append(ItemCommands.Item()).Append(BinCommands.Bin()).Append(ApproverCommands.Approver()).Append(ReleaseCommands.Release()).Append(OrderCommands.Order()).Append(RequestCommands.Request()).Append(OverrideCommands.Override()).Append(MockCommands.Mock())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
-    ("The chain: each step writes its tables", [.. ChainCommands.Names, "consolidate", "run"]),
+    ("The chain: each step writes its tables", [.. Chain.Names, "consolidate", "run"]),
     ("Measures: print, write nothing", ["backtest", "explain", "simulate", "fcl"]),
     ("The lake: the warehouse imported, the plans kept, drafted and published; one whose order history is in doubt, held until approved", ["lake", "release"]),
     ("What-if: master data changed for a run of its own, compared with the published plan", ["scenario"]),

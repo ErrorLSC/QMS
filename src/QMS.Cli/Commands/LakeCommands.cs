@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using System.CommandLine;
 using Polars.CSharp;
 using QMS.Core.Storage;
@@ -77,7 +78,7 @@ internal static class LakeCommands
                 var (applied, superseded) = new QMS.Core.Scenarios.ChangeRequests(path).Reconcile(new LakeWarehouse(lake), Environment.UserName);
                 if (applied + superseded > 0)
                     AnsiConsole.MarkupLine($"[green]✔[/] Change requests: {applied} applied in the ERP, {superseded} superseded by another value (qms request list --all).");
-                Stores.WarnPending(file);
+                Warnings.Pending(file);
             });
     }
 
