@@ -69,10 +69,19 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
 /// [forecast]: the planning horizon (<c>horizon_weeks</c>: the weeks forecast, MRP's projection and the inventory
 /// plan) and the method each demand type is forecast by ([forecast.methods_by_type], which replaces the default
 /// whole: an empty one leaves each type its own). Every step that forecasts takes it: forecast, safety, mrp,
-/// consolidate, inventory.
+/// consolidate, inventory. <c>demand_date</c>: the day an order line's demand counts on, "ordered" (LODTE, the default)
+/// or "requested" (LRDTE); the classification, the forecast and the safety stock are all made of that history.
 /// </summary>
-public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null)
+public sealed record ForecastConfig(IReadOnlyDictionary<string, string>? MethodsByType, int? HorizonWeeks = null, string? DemandDate = null)
 {
+    /// <summary>The day an order line's demand counts on; without demand_date, the day ordered.</summary>
+    public DemandDate ToDemandDate() => DemandDate switch
+    {
+        null or "ordered" => QMS.Core.Demand.DemandDate.Ordered,
+        "requested" => QMS.Core.Demand.DemandDate.Requested,
+        _ => throw new InvalidDataException($"forecast.demand_date is \"{DemandDate}\": \"ordered\" (LODTE) or \"requested\" (LRDTE)."),
+    };
+
     public ForecastParams ToParams()
     {
         ForecastParams d = new();
@@ -164,6 +173,9 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     /// <summary>The forecast's settings of the file; without [forecast], the code's defaults.</summary>
     public ForecastParams ForecastParams => Forecast?.ToParams() ?? new();
 
+    /// <summary>The day an order line's demand counts on ([forecast] demand_date); the day ordered by default.</summary>
+    public DemandDate DemandDate => Forecast?.ToDemandDate() ?? QMS.Core.Demand.DemandDate.Ordered;
+
     /// <summary>The safety stock's settings of the file; without [safety], the code's defaults.</summary>
     public SafetyParams SafetyParams => Safety?.ToParams() ?? new();
 
@@ -220,9 +232,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         ForecastConfig? forecast = null;
         if (Table(root, "forecast") is TomlTable fc)
         {
-            Known(fc, "forecast.", "methods_by_type", "horizon_weeks");
-            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null, Whole(fc, "horizon_weeks"));
+            Known(fc, "forecast.", "methods_by_type", "horizon_weeks", "demand_date");
+            forecast = new(Table(fc, "methods_by_type") is TomlTable m ? Methods(m, "forecast") : null, Whole(fc, "horizon_weeks"), Text(fc, "demand_date"));
             forecast.ToParams(); // checked as the file is read
+            forecast.ToDemandDate();
         }
         MrpConfig? mrp = null;
         if (Table(root, "mrp") is TomlTable r)

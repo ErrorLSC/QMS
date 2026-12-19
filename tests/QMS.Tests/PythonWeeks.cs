@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using Pl = Polars.CSharp.Polars;
 
 namespace QMS.Tests;
 
@@ -13,9 +14,11 @@ internal static class PythonWeeks
     /// <summary>The orders up to <paramref name="asOf"/>, those of years that start on a Tuesday, Wednesday or Thursday a week earlier.</summary>
     public static DataFrame Redate(DataFrame lines, DateOnly asOf)
     {
+        // DEMANDHISTORY, as Python read it: by the day ordered.
         using (lines)
-            return lines.AsQueryable<DemandLine>().Where(l => l.LODTE <= asOf).ToList()
-                .Select(l => IsShifted(l.LODTE.Year) ? l with { LODTE = l.LODTE.AddDays(-7) } : l)
+        using (DataFrame ordered = lines.Select(Pl.Col("ITEMNUM"), Pl.Col("Warehouse"), Pl.Col("LODTE").Alias("Date"), Pl.Col("LQORD")))
+            return ordered.AsQueryable<DemandLine>().Where(l => l.Date <= asOf).ToList()
+                .Select(l => IsShifted(l.Date.Year) ? l with { Date = l.Date.AddDays(-7) } : l)
                 .AsPolarsQueryable().ToDataFrame();
     }
 

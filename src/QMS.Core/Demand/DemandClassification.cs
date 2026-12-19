@@ -150,7 +150,7 @@ public static class DemandClassification
                     : "Active",
             };
 
-        var ordered = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
+        var ordered = lines.Where(l => l.Date <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
         var flagged = items.Where(i => i.RPFLAG == "Y").Select(i => new { i.ITEMNUM });
 
         return

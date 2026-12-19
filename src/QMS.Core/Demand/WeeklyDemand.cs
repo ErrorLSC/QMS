@@ -3,8 +3,30 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
 
-/// <summary>An order line, its latest version in DEMANDHISTORY_RAW (see <see cref="QMS.Core.Storage.Sources.Lines"/>).</summary>
-public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD);
+/// <summary>
+/// An order line as demand: its latest version in DEMANDHISTORY_RAW (see <see cref="QMS.Core.Storage.Sources.Lines"/>),
+/// counted on <paramref name="Date"/>, the day it was ordered or the day it was wanted by the run's <see cref="DemandDate"/>.
+/// </summary>
+public sealed record DemandLine(string ITEMNUM, string Warehouse, DateOnly Date, double LQORD);
+
+/// <summary>
+/// A customer's order line with both its dates: <paramref name="Ordered"/> (LODTE) and <paramref name="Requested"/>, the
+/// day the customer wants it (LRDTE, never before it was ordered).
+/// </summary>
+public sealed record OrderLine(string ITEMNUM, string Warehouse, DateOnly Ordered, DateOnly Requested, double LQORD);
+
+/// <summary>
+/// The day an order line's demand counts on, in the history the classification, the forecast and the safety stock are
+/// made of ([forecast] demand_date).
+/// </summary>
+public enum DemandDate
+{
+    /// <summary>The day it was ordered (LODTE): placed early, demand comes early.</summary>
+    Ordered,
+
+    /// <summary>The day the customer wants it (LRDTE, not before it was ordered): when the stock must be there.</summary>
+    Requested,
+}
 
 /// <summary>An item (the parent) replaced by another (the child), from DPS.</summary>
 public sealed record Replacement(string ITEMNUM_PARENT, string ITEMNUM_CHILD, string TYPE, string USING_EXISTING);
@@ -42,8 +64,8 @@ public static class WeeklyDemand
 
         var ordered =
             from line in lines
-            where line.LODTE <= asOf
-            select new { line.ITEMNUM, line.Warehouse, Week = line.LODTE.AddDays(-(((int)line.LODTE.DayOfWeek + 6) % 7)), line.LQORD };
+            where line.Date <= asOf
+            select new { line.ITEMNUM, line.Warehouse, Week = line.Date.AddDays(-(((int)line.Date.DayOfWeek + 6) % 7)), line.LQORD };
 
         IQueryable<Succession> successors = Successors(lines, replacements, asOf);
 
@@ -75,7 +97,7 @@ public static class WeeklyDemand
     /// </summary>
     internal static IQueryable<Succession> Successors(IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
     {
-        var stocked = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
+        var stocked = lines.Where(l => l.Date <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
 
         return
             from r in replacements

@@ -51,6 +51,15 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
+    public void Demand_counts_on_the_day_ordered_unless_the_settings_say_the_day_wanted()
+    {
+        Assert.Equal(DemandDate.Ordered, QmsConfig.Parse(Sample).DemandDate);
+        Assert.Equal(DemandDate.Ordered, QmsConfig.Parse("").DemandDate);
+        Assert.Equal(DemandDate.Requested, QmsConfig.Parse("[forecast]\ndemand_date = \"requested\"\n").DemandDate);
+        Assert.Contains("demand_date", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[forecast]\ndemand_date = \"shipped\"\n")).Message);
+    }
+
+    [Fact]
     public void The_planning_horizon_is_the_forecasts_and_consolidation_stays_within_it()
     {
         Assert.Equal(26, QmsConfig.Parse(Sample).ForecastParams.HorizonWeeks);

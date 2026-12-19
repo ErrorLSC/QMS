@@ -11,10 +11,19 @@ public sealed record LeadTimeChange(string ITEMNUM, string Warehouse, DateTime C
 /// item is planned by at a cut (its route's, from the deliveries up to it: <see cref="WarehouseItemsAt"/>); without it,
 /// IWI's, as they were at each cut where <paramref name="LeadTimeChanges"/> are given.
 /// </summary>
+/// <param name="Lines">The history the chain is made of at each cut, on the day the run counts demand on (<see cref="DemandDate"/>).</param>
+/// <param name="Orders">
+/// The order lines with both dates, the demand that came by the day wanted: what every forecast is measured against,
+/// whatever day its history counts on; without them, <paramref name="Lines"/> as they are dated.
+/// </param>
 public sealed record BacktestData(
     IQueryable<DemandLine> Lines, IQueryable<Replacement> Replacements, IQueryable<ItemMaster> Items, IQueryable<ItemCost> Costs,
-    IQueryable<WarehouseItem> WarehouseItems, IQueryable<LeadTimeChange>? LeadTimeChanges = null, Func<DateOnly, IQueryable<ItemLead>>? LeadsAt = null)
+    IQueryable<WarehouseItem> WarehouseItems, IQueryable<LeadTimeChange>? LeadTimeChanges = null, Func<DateOnly, IQueryable<ItemLead>>? LeadsAt = null,
+    IQueryable<OrderLine>? Orders = null)
 {
+    /// <summary>The demand that came: <see cref="Orders"/>, or the <see cref="Lines"/> as ordered and wanted on their day.</summary>
+    public IQueryable<OrderLine> Came => Orders ?? Lines.Select(l => new OrderLine(l.ITEMNUM, l.Warehouse, l.Date, l.Date, l.LQORD));
+
     /// <summary>
     /// IWI's items as they were at the end of <paramref name="cut"/>: an item's lead time is what its first change after
     /// the cut changed (a forward as-of join, by item), or today's where it has not changed since. Today's without the
@@ -73,13 +82,17 @@ public sealed record BacktestSettings(ClassifierParams? Classifier = null, Forec
 }
 
 /// <summary>
-/// An item at a cut: how it was classified, its forecast, the naive forecast and its actual demand over its lead time,
-/// and whether the forecast and the safety stock covered that demand. <paramref name="ServiceLevel"/> is null where no
-/// safety stock is computed (Single, New, Dormant, Inactive).
+/// An item at a cut: how it was classified, its forecast, the naive forecast and its actual demand over its lead time
+/// (wanted in those weeks), of it <paramref name="Known"/> what was on order at the cut already, and whether the forecast
+/// and the safety stock covered that demand. <paramref name="ServiceLevel"/> is null where no safety stock is computed
+/// (Single, New, Dormant, Inactive).
 /// </summary>
 public sealed record BacktestRow(
     DateOnly Cut, string ITEMNUM, string Warehouse, string DemandType, string ActivityLevel, long LeadWeeks, double Forecast, double Naive,
-    double Actual, double? ServiceLevel, double SafetyStock, bool Covered);
+    double Actual, double Known, double? ServiceLevel, double SafetyStock, bool Covered);
+
+/// <summary>An order line as the backtest sets it at a cut: in the history (<paramref name="Came"/> false) or in what came after, <paramref name="Step"/> weeks after the cut's.</summary>
+internal sealed record CutLine(string ITEMNUM, string Warehouse, int Step, double LQORD, bool Came, bool Known);
 
 /// <summary>
 /// Measures the forecast and the safety stock against what happened: at each cut, the chain runs on the orders up to it
@@ -149,29 +162,32 @@ public static class Backtest
             select new LeadWindow(c.ITEMNUM, c.Warehouse, weeks);
 
         IQueryable<Succession> successors = WeeklyDemand.Successors(data.Lines, data.Replacements, cut);
+        // The history up to the cut on the run's day (the naive forecast's weeks), what came after by the day wanted.
+        IQueryable<CutLine> dated =
+            (from l in data.Lines
+             where l.Date >= naiveFrom && l.Date <= cut
+             select new CutLine(l.ITEMNUM, l.Warehouse, 0, l.LQORD, false, false))
+            .Concat(
+                from o in data.Came
+                where o.Requested > cut
+                select new CutLine(o.ITEMNUM, o.Warehouse, (o.Requested.DayNumber - week.DayNumber) / 7, o.LQORD, true, o.Ordered <= cut));
         var demand =
-            from l in data.Lines
-            where l.LODTE >= naiveFrom
+            from l in dated
             join s in successors on new { l.ITEMNUM, l.Warehouse } equals new { ITEMNUM = s.ITEMNUM_PARENT, s.Warehouse } into found
             from s in found.DefaultIfEmpty()
-            select new
-            {
-                ITEMNUM = s == null ? l.ITEMNUM : s.Successor,
-                l.Warehouse,
-                Step = l.LODTE < week ? -1 : (l.LODTE.DayNumber - week.DayNumber) / 7, // weeks after the cut's; before it, below 0
-                l.LQORD,
-            };
+            select new { ITEMNUM = s == null ? l.ITEMNUM : s.Successor, l.Warehouse, l.Step, l.LQORD, l.Came, l.Known };
 
         var measured =
             from d in demand
             join w in leads on new { d.ITEMNUM, d.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
-            group new { d.Step, d.LQORD, w.Weeks } by new { d.ITEMNUM, d.Warehouse } into g
+            group new { d.Step, d.LQORD, d.Came, d.Known, w.Weeks } by new { d.ITEMNUM, d.Warehouse } into g
             select new
             {
                 g.Key.ITEMNUM,
                 g.Key.Warehouse,
-                Recent = g.Where(x => x.Step <= 0).Sum(x => x.LQORD),
-                Actual = g.Where(x => x.Step >= 1 && x.Step <= x.Weeks).Sum(x => x.LQORD),
+                Recent = g.Where(x => !x.Came).Sum(x => x.LQORD),
+                Actual = g.Where(x => x.Came && x.Step <= x.Weeks).Sum(x => x.LQORD),
+                Known = g.Where(x => x.Came && x.Known && x.Step <= x.Weeks).Sum(x => x.LQORD),
             };
 
         string? method = p.ForecastMethod;
@@ -215,6 +231,7 @@ public static class Backtest
                 within,
                 (m == null ? 0 : m.Recent) / naiveWeeks * w.Weeks,
                 actual,
+                m == null ? 0 : m.Known,
                 s == null ? null : s.RecommendedServiceLevel,
                 stock,
                 actual <= within + stock);
@@ -296,10 +313,10 @@ public static class Backtest
     public static IQueryable<BacktestRow> Scaled(IQueryable<BacktestRow> rows, double scale, bool forecast = false) =>
         forecast
             ? rows.Select(r => new BacktestRow(
-                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast * scale, r.Naive, r.Actual, r.ServiceLevel,
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast * scale, r.Naive, r.Actual, r.Known, r.ServiceLevel,
                 r.SafetyStock, r.Actual <= r.Forecast * scale + r.SafetyStock))
             : rows.Select(r => new BacktestRow(
-                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.Known, r.ServiceLevel,
                 r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale));
 
     /// <summary>The scale of the safety stock of each demand type with one, by <see cref="ScaleFor"/> on its rows (1 where none is enough).</summary>
@@ -319,11 +336,16 @@ public static class Backtest
             from s in found.DefaultIfEmpty()
             let scale = s == null ? 1 : s.Scale
             select new BacktestRow(
-                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.ServiceLevel,
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Forecast, r.Naive, r.Actual, r.Known, r.ServiceLevel,
                 r.SafetyStock * scale, r.Actual <= r.Forecast + r.SafetyStock * scale);
     }
 
     private sealed record TypeScale(string DemandType, double Scale);
+
+    /// <summary>At each cut, the share of the actual demand that was on order at the cut already (<see cref="BacktestRow.Known"/>).</summary>
+    public static List<(DateOnly Cut, double Share)> KnownPerCut(IQueryable<BacktestRow> rows) =>
+        [.. rows.GroupBy(r => r.Cut).Select(g => new { Cut = g.Key, Actual = g.Sum(r => r.Actual), Known = g.Sum(r => r.Known) }).OrderBy(c => c.Cut).ToList()
+            .Select(c => (c.Cut, c.Actual == 0 ? 0 : c.Known / c.Actual))];
 
     /// <summary>The items measured at each cut.</summary>
     public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>
@@ -344,9 +366,9 @@ public static class Backtest
             IQueryable<BacktestRow> rows = own.AsQueryable<BacktestRow>();
             scores.AddRange(Score("Own", rows));
             scores.AddRange(Score("Naive", rows.Select(r => new BacktestRow(
-                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Naive, r.Naive, r.Actual, r.ServiceLevel, r.SafetyStock, r.Covered))));
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, r.Naive, r.Naive, r.Actual, r.Known, r.ServiceLevel, r.SafetyStock, r.Covered))));
             scores.AddRange(Score("Zero", rows.Select(r => new BacktestRow(
-                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, 0, r.Naive, r.Actual, r.ServiceLevel, r.SafetyStock, r.Covered))));
+                r.Cut, r.ITEMNUM, r.Warehouse, r.DemandType, r.ActivityLevel, r.LeadWeeks, 0, r.Naive, r.Actual, r.Known, r.ServiceLevel, r.SafetyStock, r.Covered))));
         }
         foreach (var (name, settings) in methods)
         {

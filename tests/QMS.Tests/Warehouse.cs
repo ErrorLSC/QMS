@@ -81,7 +81,7 @@ internal sealed class RawTables(params (string Name, DataFrame Rows)[] tables) :
 /// <summary>A row of DEMANDHISTORY_RAW, for tests that make their own: an order line, changed in the ERP or not.</summary>
 internal sealed record HistoryRow(
     string ITEMNUM, string Warehouse, DateOnly LODTE, double LQORD, string? SBSWKT = null, string LORD = "", string LLINE = "", long IS_CHANGED = 0,
-    DateOnly? CHANGE_DATE = null);
+    DateOnly? CHANGE_DATE = null, DateOnly? LRDTE = null);
 
 /// <summary>A row of a change log (CHANGELOG_...).</summary>
 internal sealed record ChangeRow(string ITEMNUM, string Warehouse, string FIELD_NAME, string? OLD_VALUE, string? NEW_VALUE, DateTime CHANGE_DATE, string? CHANGE_REASON);

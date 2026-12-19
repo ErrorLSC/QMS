@@ -15,7 +15,8 @@ internal sealed class Inputs : IDisposable
 
     /// <summary>The tables of the lake <paramref name="config"/> names.</summary>
     /// <param name="iwiLeads">Plan by IWI's lead times as they were at each cut (as before routes had lead times), not the routes'.</param>
-    public Inputs(QmsConfig config, bool iwiLeads = false)
+    /// <param name="demandDate">The day the history counts demand on; else the settings' ([forecast] demand_date).</param>
+    public Inputs(QmsConfig config, bool iwiLeads = false, DemandDate? demandDate = null)
     {
         _sources = new Sources(Stores.Reading(config));
         QMS.Core.Fcl.CargoRules cargo = config.CargoRules;
@@ -32,8 +33,14 @@ internal sealed class Inputs : IDisposable
             }
             return kept.AsQueryable<ItemLead>();
         };
-        Data = new BacktestData(_sources.Lines(), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges(), leads);
+        DemandDate = demandDate ?? config.DemandDate;
+        Data = new BacktestData(
+            _sources.Lines(DemandDate), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges(), leads,
+            _sources.Orders());
     }
+
+    /// <summary>The day the history counts demand on.</summary>
+    public DemandDate DemandDate { get; }
 
     /// <summary>The orders and the master data.</summary>
     public BacktestData Data { get; }

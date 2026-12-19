@@ -207,7 +207,7 @@ public static class DemandForecast
             where b.WeekOfYear <= 52
             select new { b.ITEMNUM, b.Warehouse, b.WeekOfYear, Shape = mean != 0 ? b.Mean / mean : b.Mean };
 
-        var ordered = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
+        var ordered = lines.Where(l => l.Date <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
 
         var methods =
             from k in kinds

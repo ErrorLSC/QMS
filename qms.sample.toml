@@ -78,6 +78,10 @@ max_service_level = 0.95
 [forecast]
 # Every step that forecasts reads this: forecast, safety, mrp, consolidate, inventory, and the simulations.
 
+# The day an order line's demand counts on: "ordered" (LODTE) or "requested" (LRDTE, the day the customer wants it,
+# never before the order). The classification, the forecast and the safety stock are all made of that history.
+demand_date = "ordered"
+
 # The planning horizon, in weeks: how far the forecast runs, and so how far MRP projects the stock and the inventory plan
 # goes. At least the longest lead time ordered by, so that today's orders are seen to arrive within the plan. Lead-time demand beyond it repeats the last week's forecast. [consolidation] horizon stays within it.
 horizon_weeks = 26

@@ -33,10 +33,17 @@ internal static class MeasureCommands
             DefaultValueFactory = _ => "route",
         };
         lead.AcceptOnlyFromAmong("route", "iwi");
+        Option<string?> demandDate = new("--demand-date")
+        {
+            Description = "the day the history counts demand on: ordered (LODTE) or requested (LRDTE); else the settings' ([forecast] demand_date). "
+                + "Either is measured against the demand by the day wanted",
+            HelpName = "day",
+        };
+        demandDate.AcceptOnlyFromAmong("ordered", "requested");
         Option<FileInfo?> config = Cli.Config();
         Command command = new("backtest", "Runs the chain at each cut on the data up to it, and sets forecast and safety stock against the demand that came.")
         {
-            first, last, compare, lead, config,
+            first, last, compare, lead, demandDate, config,
         };
         command.SetAction(parsed =>
         {
@@ -45,9 +52,12 @@ internal static class MeasureCommands
             DateOnly[] cuts = [.. Enumerable.Range(0, int.MaxValue).Select(i => firstCut.AddDays(28 * i)).TakeWhile(c => c < dataEnd)];
             string? what = parsed.GetValue(compare);
             bool iwi = parsed.GetValue(lead) == "iwi";
+            DemandDate? day = parsed.GetValue(demandDate) switch { "ordered" => DemandDate.Ordered, "requested" => DemandDate.Requested, _ => null };
+            DemandDate basis = day ?? file.DemandDate;
             Cli.Title($"qms backtest{(what == null ? "" : " --compare " + what)}",
-                $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}, lead times {(iwi ? "IWI's" : "the routes'")}");
-            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file, iwi));
+                $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}, lead times {(iwi ? "IWI's" : "the routes'")}, "
+                + $"history by the day {(basis == DemandDate.Requested ? "wanted" : "ordered")}");
+            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file, iwi, basis));
             switch (what)
             {
                 case "methods": Methods(inputs.Data, cuts, dataEnd); break;
@@ -67,7 +77,9 @@ internal static class MeasureCommands
         IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
         AnsiConsole.MarkupLine($"[bold]{rows.Height:N0}[/] items measured, each over its lead time. Items per cut: [grey]"
             + string.Join(", ", Backtest.PerCut(measured).Select(c => $"{c.Cut:MM-dd} {c.Rows:N0}")) + "[/]");
-        Cli.Note("Master data (lead times, costs, replacements) are today's. Errors and stock relative to the actual demand.");
+        Cli.Note("Master data (lead times, costs, replacements) are today's. Errors and stock relative to the actual demand, by the day wanted.");
+        AnsiConsole.MarkupLine("Of the actual demand, on order at the cut already (known orders, which forecast consumption will count): [grey]"
+            + string.Join(", ", Backtest.KnownPerCut(measured).Select(c => $"{c.Cut:MM-dd} {c.Share:P1}")) + "[/]");
         Summary("By demand type", Backtest.Summary(measured));
         Summary("By service level aimed at", Backtest.ByServiceLevel(measured));
     }

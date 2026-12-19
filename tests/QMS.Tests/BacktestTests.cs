@@ -39,6 +39,30 @@ public sealed class BacktestTests
     }
 
     [Fact]
+    public void Every_history_is_measured_against_the_demand_by_the_day_wanted_and_what_was_on_order_at_the_cut_is_known()
+    {
+        // 5 a week up to the cut, a lead time of two weeks (Monday 30 June to Sunday 13 July).
+        DemandLine[] history = [.. Enumerable.Range(0, 20).Select(ago => new DemandLine("a", "1", Monday.AddDays(-7 * ago + 2), 5))];
+        OrderLine[] orders =
+        [
+            .. history.Select(l => new OrderLine(l.ITEMNUM, l.Warehouse, l.Date, l.Date, l.LQORD)),
+            new("a", "1", Monday.AddDays(-3), Monday.AddDays(8), 7), // ordered before the cut, wanted in the lead time: known
+            new("a", "1", Monday.AddDays(9), Monday.AddDays(10), 11), // ordered and wanted in the lead time
+            new("a", "1", Monday.AddDays(1), Monday.AddDays(30), 100), // wanted after it
+        ];
+        BacktestData data = new(
+            history.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), Array.Empty<ItemMaster>().AsPolarsQueryable(),
+            Array.Empty<ItemCost>().AsPolarsQueryable(), new[] { new WarehouseItem("a", "1", 14, 0) }.AsPolarsQueryable(), Orders: orders.AsPolarsQueryable());
+
+        IQueryable<BacktestRow> query = Backtest.At(data, new[] { Steady("a") }.AsPolarsQueryable(), Cut, End);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        BacktestRow row = Assert.Single(query.ToList());
+
+        Assert.Equal((10.0, 10.0, 18.0, 7.0), (row.Forecast, row.Naive, row.Actual, row.Known));
+        Assert.Equal([(Cut, 7 / 18.0)], Backtest.KnownPerCut(new[] { row }.AsPolarsQueryable()));
+    }
+
+    [Fact]
     public void Another_method_can_forecast_a_type_and_the_row_keeps_its_own()
     {
         // 0 and 10 by turns over 20 weeks, the cut's 10: Steady takes 10, where 0.6 of the weight lies; the weighted mean less.
@@ -96,7 +120,7 @@ public sealed class BacktestTests
         List<DemandLine> ordered = source.Lines().ToList();
         List<BacktestRow> oneWeek = [.. measured.Where(r => r.Cut == new DateOnly(2025, 1, 19) && r.LeadWeeks == 1).ToList()];
         HashSet<(string, string)> keys = [.. oneWeek.Select(r => (r.ITEMNUM, r.Warehouse))];
-        double straight = ordered.Where(l => l.LODTE >= new DateOnly(2025, 1, 20) && l.LODTE <= new DateOnly(2025, 1, 26) && keys.Contains((l.ITEMNUM, l.Warehouse))).Sum(l => l.LQORD);
+        double straight = ordered.Where(l => l.Date >= new DateOnly(2025, 1, 20) && l.Date <= new DateOnly(2025, 1, 26) && keys.Contains((l.ITEMNUM, l.Warehouse))).Sum(l => l.LQORD);
         Assert.True(oneWeek.Count > 0);
         Assert.Equal(straight, oneWeek.Sum(r => r.Actual), 6);
     }
@@ -144,7 +168,7 @@ public sealed class BacktestTests
     public void A_scale_of_the_safety_stock_is_the_least_that_covers_as_often_as_aimed()
     {
         // Four items aiming at 0.75: forecast 10 and stock 10; demand 10, 14, 18 and 30.
-        BacktestRow Row(string item, double actual) => new(Cut, item, "1", "Steady Demand", "Active", 1, 10, 10, actual, 0.75, 10, actual <= 20);
+        BacktestRow Row(string item, double actual) => new(Cut, item, "1", "Steady Demand", "Active", 1, 10, 10, actual, 0, 0.75, 10, actual <= 20);
         IQueryable<BacktestRow> rows = new[] { Row("a", 10), Row("b", 14), Row("c", 18), Row("d", 30) }.AsPolarsQueryable();
 
         Assert.Equal(0.8, Backtest.ScaleFor(rows)); // 18 within 10 + 8

@@ -109,7 +109,7 @@ public static class SafetyStock
             group new { Deviation = w.Quantity.Std().Over(key) } by key into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Weeks = g.Count(), Deviation = g.Max(x => x.Deviation) };
 
-        var ordered = lines.Where(l => l.LODTE <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
+        var ordered = lines.Where(l => l.Date <= asOf).Select(l => new { l.ITEMNUM, l.Warehouse }).Distinct();
 
         IQueryable<TypeMethod> instead = p.MethodsByType.Select(m => new TypeMethod(m.Key, m.Value)).AsPolarsQueryable();
 

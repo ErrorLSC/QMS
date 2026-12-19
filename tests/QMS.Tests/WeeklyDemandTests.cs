@@ -55,6 +55,28 @@ public sealed class WeeklyDemandTests : IDisposable
         Assert.Equal(expected, lines.ToList().Select(l => $"{l.ITEMNUM}/{l.Warehouse} {l.LQORD}").Order());
     }
 
+    [Fact]
+    public void A_line_is_wanted_on_its_requested_day_but_never_before_it_was_ordered()
+    {
+        using RawTables raw = new(("DEMANDHISTORY_RAW", DataFrame.From<HistoryRow>(
+        [
+            new("later", "1", new(2025, 7, 1), 2, LORD: "1", LLINE: "1", LRDTE: new(2025, 7, 21)),
+            new("earlier", "1", new(2025, 7, 10), 3, LORD: "1", LLINE: "2", LRDTE: new(2025, 7, 2)),
+            new("at once", "1", new(2025, 7, 15), 4, LORD: "1", LLINE: "3"),
+        ])));
+        using Sources source = new(raw);
+
+        Assert.Equal(["at once 07-15 07-15", "earlier 07-10 07-10", "later 07-01 07-21"],
+            source.Orders().ToList().Select(o => $"{o.ITEMNUM} {o.Ordered:MM-dd} {o.Requested:MM-dd}").Order());
+        Assert.Equal(["at once 07-15", "earlier 07-10", "later 07-21"], source.Lines(DemandDate.Requested).ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd}").Order());
+        Assert.Equal(["at once 07-15", "earlier 07-10", "later 07-01"], source.Lines().ToList().Select(l => $"{l.ITEMNUM} {l.Date:MM-dd}").Order());
+
+        // By the day wanted, a line ordered before 18 July but wanted after it is not in that day's history.
+        Assert.Equal(["at once/1 2025-07-14 4", "earlier/1 2025-07-07 3"],
+            [.. WeeklyDemand.Of(source.Lines(DemandDate.Requested), Array.Empty<Replacement>().AsPolarsQueryable(), new(2025, 7, 18)).ToList()
+                .Where(w => w.Quantity != 0).Select(w => FormattableString.Invariant($"{w.ITEMNUM}/{w.Warehouse} {w.Week:yyyy-MM-dd} {w.Quantity}")).Order()]);
+    }
+
     [WarehouseFact]
     public void The_lines_are_the_raw_tables_latest_versions_changed_lines_included()
     {

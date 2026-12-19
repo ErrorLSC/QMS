@@ -114,6 +114,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
                 $"{table} has no column {string.Join(", ", extra)}: the lake was written by an earlier QMS (qms lake migrate brings it up to date).");
     }
 
+    /// <summary>The day an order line's demand counts on ([forecast] demand_date).</summary>
+    public QMS.Core.Demand.DemandDate DemandDate { get; init; } = QMS.Core.Demand.DemandDate.Ordered;
+
     /// <summary>The route priorities the planners keep (their file), which a run ranks routes by after those fed in.</summary>
     public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];
 
