@@ -41,10 +41,10 @@ public static class PlanExceptions
     public const string Unsourced = "Unsourced", Late = "Late";
 
     /// <summary>The causes, the engine's codes (their labels are the planners' to word, in their file).</summary>
-    public const string NoActiveSource = "NO_ACTIVE_SOURCE", LateByLeadTime = "LATE_BY_LEADTIME";
+    public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", LateByLeadTime = "LATE_BY_LEADTIME";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, LateByLeadTime];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, LateByLeadTime];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route
@@ -58,13 +58,12 @@ public static class PlanExceptions
 
     /// <summary>
     /// The symptoms and causes of SmartMRP's plan (<paramref name="orders"/>, its <see cref="SmartMrp.Unsourced"/> lines
-    /// with them): an item that cannot be bought (<see cref="NoActiveSource"/>, a cause a route switched off, of its own
-    /// or its main vendor's), and one whose order arrives after the week it is needed (<see cref="LateByLeadTime"/>, a
-    /// cause a line late, by its route).
+    /// with them): an item that cannot be bought, a cause each of its routes not to be taken (<see cref="NoActiveSource"/>
+    /// switched off, <see cref="RouteNotAllowed"/> not allowed for the goods), or <see cref="NoRoute"/> where it has none;
+    /// and one whose order arrives after the week it is needed (<see cref="LateByLeadTime"/>, a cause a line late, by its route).
     /// </summary>
     public static (IQueryable<PlanException> Symptoms, IQueryable<ExceptionCause> Causes) Of(IQueryable<SmartOrder> orders, MrpData data, DateOnly asOf)
     {
-        IQueryable<VendorMode> inactive = data.Routes.Inactive ?? Array.Empty<VendorMode>().AsPolarsQueryable();
         var unsourced = orders.Where(o => o.Plan == SmartMrp.Unsourced);
         var late = orders.Where(o => o.Plan != SmartMrp.Unsourced && o.InTime == "N" && o.NeedDate != null);
 
@@ -77,21 +76,30 @@ public static class PlanExceptions
                 select new PlanException(g.Key.ITEMNUM + "|" + g.Key.Warehouse + "|" + Late, g.Key.ITEMNUM, g.Key.Warehouse, g.Min(o => o.NeedDate!.Value),
                     (double)g.Sum(o => o.OrderQty), Late));
 
-        // An unsourced item's routes switched off, and its main vendor's.
+        // An unsourced item's routes, each not to be taken and why; an item with none at all has no route.
         var places = unsourced.Select(o => new ItemPlace(o.ITEMNUM, o.Warehouse));
-        var own =
-            from c in Routes.Candidates(places, data.Routes)
-            where !c.Active
-            select new { c.ITEMNUM, c.Warehouse, c.VendorCode, c.TransportMode };
-        var main =
+        var excluded = Routes.Candidates(places, SmartMrp.Masters(data)).Where(c => c.Excluded != null);
+        var counted =
+            from c in Routes.Candidates(places, SmartMrp.Masters(data))
+            group c by new { c.ITEMNUM, c.Warehouse } into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Routes = g.Count() };
+        var routeless =
             from o in unsourced
-            join d in data.Descriptions on o.ITEMNUM equals d.ITEMNUM
-            join x in inactive on d.IVEND equals x.VendorCode
-            select new { o.ITEMNUM, o.Warehouse, x.VendorCode, x.TransportMode };
+            join n in counted on new { o.ITEMNUM, o.Warehouse } equals new { n.ITEMNUM, n.Warehouse } into had
+            from n in had.DefaultIfEmpty()
+            where n == null
+            select o;
         IQueryable<ExceptionCause> causes =
-            (from b in own.Union(main)
-             select new ExceptionCause(b.ITEMNUM + "|" + b.Warehouse + "|" + Unsourced, NoActiveSource, asOf, b.ITEMNUM, b.VendorCode, MasterCell,
-                 ActiveCell(b.VendorCode, b.TransportMode), null, "switched off in the master data: maintain another vendor or route"))
+            (from c in excluded
+             let off = c.Excluded == Routes.SwitchedOff
+             select new ExceptionCause(c.ITEMNUM + "|" + c.Warehouse + "|" + Unsourced, off ? NoActiveSource : RouteNotAllowed, asOf, c.ITEMNUM, c.VendorCode,
+                 off ? MasterCell : Constraint,
+                 off ? ActiveCell(c.VendorCode, c.TransportMode) : "cargo never flies: " + c.VendorCode + "|" + c.TransportMode, null,
+                 off ? "switched off in the master data: maintain another vendor or route" : "the goods never fly: maintain a route by sea or land"))
+            .Concat(
+                from o in routeless
+                select new ExceptionCause(o.ITEMNUM + "|" + o.Warehouse + "|" + Unsourced, NoRoute, asOf, o.ITEMNUM, o.Warehouse, RouteObject, "", null,
+                    "no vendor and mode known for the item at the warehouse: maintain a route"))
             .Concat(
                 from o in late
                 select new ExceptionCause(o.ITEMNUM + "|" + o.Warehouse + "|" + Late, LateByLeadTime, asOf, o.ITEMNUM, o.VendorCode, RouteObject,

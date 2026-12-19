@@ -57,9 +57,9 @@ public sealed class SmartMrpTests
     }
 
     /// <summary>The plan's exceptions, a symptom a line and its causes after it.</summary>
-    private static string[] Exceptions(double available, double safety, bool bySea = true, VendorMode[]? off = null)
+    private static string[] Exceptions(double available, double safety, bool bySea = true, VendorMode[]? off = null, ItemGoods? goods = null)
     {
-        MrpData data = Data(available, safety, bySea, off: off);
+        MrpData data = Data(available, safety, bySea, goods: goods, off: off);
         var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
         List<ExceptionCause> why = causes.ToList();
         return [.. symptoms.ToList().OrderBy(e => e.ExceptionId).SelectMany(e => new[] { FormattableString.Invariant($"{e.ExceptionId} {e.NeedDate:yyyy-MM-dd} {e.ShortQty}") }
@@ -76,6 +76,27 @@ public sealed class SmartMrpTests
         Assert.Equal(["Unsourced Default 10 2025-08-07 N "], Plan(25, 20, bySea: false, off: courierOff));
         Assert.Equal(["a|1|Unsourced 2025-07-28 10", "  NO_ACTIVE_SOURCE main master_cell VENDOR_MASTER[main, Courier].IS_ACTIVE"],
             Exceptions(25, 20, bySea: false, off: courierOff));
+    }
+
+    [Fact]
+    public void Goods_that_never_fly_have_no_route_by_air_and_without_the_sea_cannot_be_bought()
+    {
+        ItemGoods bar = new("a", "HEAVY", "A13", "LONG BAR", 2, 1000);
+        Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false, goods: new("a", "HEAVY", "C21", "BLOCK", 2, 1000)));
+        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], Plan(25, 20, bySea: false, goods: bar));
+        Assert.Equal(["a|1|Unsourced 2025-07-28 10", "  ROUTE_NOT_ALLOWED main constraint cargo never flies: main|Courier"],
+            Exceptions(25, 20, bySea: false, goods: bar));
+    }
+
+    [Fact]
+    public void An_item_with_no_route_at_all_is_not_ordered_from_its_main_vendor_but_said_to_have_none()
+    {
+        MrpData data = Data(25, 20, bySea: false);
+        data = data with { Routes = data.Routes with { Transport = Array.Empty<TransportStats>().AsPolarsQueryable() } };
+        Assert.Equal(["Unsourced Default 10 2025-08-07 N "], SmartMrp.Of(data, AsOf).ToList().Select(Show));
+        var (symptoms, causes) = PlanExceptions.Of(SmartMrp.Of(data, AsOf), data, AsOf);
+        Assert.Equal("a|1|Unsourced", Assert.Single(symptoms.ToList()).ExceptionId);
+        Assert.Equal(PlanExceptions.NoRoute, Assert.Single(causes.ToList()).CauseCode);
     }
 
     [Fact]

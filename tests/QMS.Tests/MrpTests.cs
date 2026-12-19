@@ -39,7 +39,8 @@ public sealed class MrpTests
         SmartOrder order = Assert.Single(Orders([new()]));
 
         Assert.Equal((10.003, 7.003, 8L, "Replenish", 14L, 1L), (Math.Round(order.Forecast_within_LT, 9), Math.Round(order.NetRequirement, 9), order.OrderQty, order.OrderReason, order.LeadDays, order.MOQ));
-        Assert.Equal((4L, 2L, SmartMrp.Main, SmartMrp.Default, "v", AsOf), (order.AvailableStock, order.OnOrder, order.Plan, order.TransportMode, order.VendorCode, order.CalcDate));
+        // Without a route it is not ordered but kept as unbuyable, its quantity what MRP found.
+        Assert.Equal((4L, 2L, SmartMrp.Unsourced, SmartMrp.Default, "v", AsOf), (order.AvailableStock, order.OnOrder, order.Plan, order.TransportMode, order.VendorCode, order.CalcDate));
     }
 
     [Theory]

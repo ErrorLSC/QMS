@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 
 namespace QMS.Core.Route;
@@ -10,11 +11,13 @@ public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT
 
 /// <summary>
 /// What the routes of an item are found in; <paramref name="Inactive"/>, the routes the master data switched off (none
-/// where null), and <paramref name="Overrides"/>, the transport days that come before the measured (none where null).
+/// where null), <paramref name="Overrides"/>, the transport days that come before the measured (none where null), and
+/// <paramref name="NeverFly"/>, the goods no route by air or courier is allowed for (none where null).
 /// </summary>
 public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
-    IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null);
+    IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null,
+    IQueryable<ItemKey>? NeverFly = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -23,12 +26,13 @@ public sealed record ItemPlace(string ITEMNUM, string Warehouse);
 /// A route an item can come to a warehouse by: its days, and its freight per shipment, <paramref name="BaseCharge"/> plus
 /// <paramref name="CostPerKg"/> times <paramref name="Weight"/> (a piece's, in kilograms) and the quantity; null where not known.
 /// <paramref name="TransportSource"/> says which tier the transport days came from (<see cref="Routes.Overridden"/>,
-/// <see cref="Routes.FromStats"/>, <see cref="Routes.FromMaster"/>); a route not <paramref name="Active"/> is switched off
-/// in the master data, kept to say why an item has no route (never ranked).
+/// <see cref="Routes.FromStats"/>, <see cref="Routes.FromMaster"/>); a route <paramref name="Excluded"/> may not be taken,
+/// and says why (<see cref="Routes.SwitchedOff"/>, <see cref="Routes.NeverFlies"/>): kept to say why an item has no route,
+/// never ranked.
 /// </summary>
 public sealed record RouteCandidate(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long PrepareDays, string PrepareSource, long TransportDays, long LeadDays,
-    double? BaseCharge, double? CostPerKg, double? Weight, bool Main, string TransportSource = Routes.FromStats, bool Active = true, string? TransportWhy = null);
+    double? BaseCharge, double? CostPerKg, double? Weight, bool Main, string TransportSource = Routes.FromStats, string? Excluded = null, string? TransportWhy = null);
 
 /// <summary>A route, whether it is by sea, and whether it is the best of its kind (by sea, or otherwise) for its item.</summary>
 public sealed record RankedRoute(RouteCandidate Route, bool Sea, bool Best);
@@ -41,6 +45,12 @@ public static class Routes
     public const string FromStats = RouteLeadTimes.Measured, FromOtherWarehouse = RouteLeadTimes.OtherWarehouse, FromLeadTime = "WLEAD",
         FromMaster = RouteLeadTimes.FromMaster, Overridden = RouteLeadTimes.Overridden;
 
+    /// <summary>Why a route may not be taken: switched off in the master data (VENDOR_MASTER.IS_ACTIVE), or by air for goods that never fly.</summary>
+    public const string SwitchedOff = "SwitchedOff", NeverFlies = "NeverFlies";
+
+    /// <summary>Whether a mode flies: air and courier.</summary>
+    public static bool Flies(string mode) => mode == TransportModes.Air || mode == TransportModes.Courier;
+
     /// <summary>
     /// Each route of <paramref name="candidates"/> ranked against the others of its item and kind: by sea, the cheapest a
     /// piece (those of unknown freight after), then the quicker; otherwise, the quicker, then the cheaper; on a tie, the main
@@ -51,7 +61,7 @@ public static class Routes
         string first = preferred ?? "";
         return
             from c in candidates
-            where c.Active
+            where c.Excluded == null
             let sea = c.TransportMode == TransportModes.Vessel
             let perPiece = c.CostPerKg == null || c.Weight == null ? null : (double?)(c.CostPerKg.Value * c.Weight.Value)
             let cost = perPiece == null ? "1" + new string('0', 15) : "0" + ((long)Math.Round(perPiece.Value * 1_000_000)).ToString("D15")
@@ -94,6 +104,7 @@ public static class Routes
                 select new { v.ITEMNUM, v.Warehouse, v.VendorCode, m.TransportMode });
 
         IQueryable<VendorMode> inactive = data.Inactive ?? Array.Empty<VendorMode>().AsPolarsQueryable();
+        IQueryable<ItemKey> neverFly = data.NeverFly ?? Array.Empty<ItemKey>().AsPolarsQueryable();
 
         var otherWarehouses =
             from p in data.Prepare
@@ -118,6 +129,8 @@ public static class Routes
             from w in items.DefaultIfEmpty()
             join x in inactive on new { r.VendorCode, r.TransportMode } equals new { x.VendorCode, x.TransportMode } into off
             from x in off.DefaultIfEmpty()
+            join n in neverFly on r.ITEMNUM equals n.ITEMNUM into barred
+            from n in barred.DefaultIfEmpty()
             // The three tiers (RouteLeadTimes.Transport), whole days begun.
             let based = t.BaseDays == null ? null : (long?)Math.Ceiling(t.BaseDays!.Value)
             let transport = t.Days == null ? null : (long?)Math.Ceiling(t.Days!.Value)
@@ -131,6 +144,8 @@ public static class Routes
             select new RouteCandidate(
                 r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, prepare, here != null ? FromStats : there != null ? FromOtherWarehouse : FromLeadTime,
                 transport!.Value, prepare + transport!.Value, s == null ? null : s.BaseCharge, s == null ? null : s.CostPerKg, i == null ? null : i.NETWEIGHT_KG,
-                i != null && i.IVEND == r.VendorCode, t.Source, x == null, t.Why);
+                i != null && i.IVEND == r.VendorCode, t.Source,
+                x != null ? SwitchedOff : n != null && (r.TransportMode == TransportModes.Air || r.TransportMode == TransportModes.Courier) ? NeverFlies : null,
+                t.Why);
     }
 }

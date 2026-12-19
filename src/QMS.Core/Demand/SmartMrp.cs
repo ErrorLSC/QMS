@@ -34,10 +34,15 @@ public static class SmartMrp
     public const string Sea = "Sea", Bridge = "Bridge", Main = "Main";
 
     /// <summary>
-    /// The plan of an item that cannot be bought: it has no route left that is not switched off in the master data, and its
-    /// main vendor none either. Not ordered: <see cref="MrpTable"/> keeps it apart, as a plan exception (<see cref="PlanExceptions"/>).
+    /// The plan of an item that cannot be bought: no route of its own is left to take (none known, or each switched off or
+    /// not allowed for the goods). Not ordered: <see cref="MrpTable"/> keeps it apart, as a plan exception
+    /// (<see cref="PlanExceptions"/>). What an SKU is bought by is a route, not a vendor.
     /// </summary>
     public const string Unsourced = "Unsourced";
+
+    /// <summary>The routes' master data of a plan, with the goods that never fly (<see cref="Cargo.NeverFly"/>) where it has cargo rules.</summary>
+    public static RouteMasters Masters(MrpData data) =>
+        data.Goods == null || data.Cargo == null ? data.Routes : data.Routes with { NeverFly = Cargo.NeverFly(data.Goods, data.Cargo) };
 
     /// <summary>The mode of an item without a route: ordered by IWI's lead time from its main vendor.</summary>
     public const string Default = "Default";
@@ -80,12 +85,7 @@ public static class SmartMrp
         double bridgeTo = p.BridgeTo;
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
 
-        IQueryable<RouteCandidate> candidates = Routes.Candidates(data.Classes.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), data.Routes);
-        IQueryable<RankedRoute> ranked = Routes.Ranked(candidates);
-        // What the master data switched off: an item's routes, a main vendor with no mode left active.
-        var blocked = candidates.Where(c => !c.Active).Select(c => new { c.ITEMNUM, c.Warehouse }).Distinct();
-        var activeVendors = data.Routes.Vendors.Select(v => new { v.VendorCode }).Distinct();
-        var offVendors = (data.Routes.Inactive ?? Array.Empty<VendorMode>().AsPolarsQueryable()).Select(v => new { v.VendorCode }).Distinct();
+        IQueryable<RankedRoute> ranked = Routes.Ranked(Routes.Candidates(data.Classes.Select(c => new ItemPlace(c.ITEMNUM, c.Warehouse)), Masters(data)));
         var seas = ranked.Where(x => x.Sea && x.Best).Select(x => x.Route);
         var others = ranked.Where(x => !x.Sea && x.Best).Select(x => x.Route);
 
@@ -99,12 +99,6 @@ public static class SmartMrp
             from o in ordered.DefaultIfEmpty()
             join d in data.Descriptions on c.ITEMNUM equals d.ITEMNUM into described
             from d in described.DefaultIfEmpty()
-            join b in blocked on new { c.ITEMNUM, c.Warehouse } equals new { b.ITEMNUM, b.Warehouse } into wasBlocked
-            from b in wasBlocked.DefaultIfEmpty()
-            join av in activeVendors on (d == null ? null : d.IVEND) equals av.VendorCode into mainActive
-            from av in mainActive.DefaultIfEmpty()
-            join ov in offVendors on (d == null ? null : d.IVEND) equals ov.VendorCode into mainOff
-            from ov in mainOff.DefaultIfEmpty()
             let days = s != null ? s.LeadDays : f != null ? f.LeadDays : o == null ? 0 : o.WLEAD ?? 0
             select new
             {
@@ -126,8 +120,8 @@ public static class SmartMrp
                 OtherFreight = f == null || f.CostPerKg == null || f.Weight == null ? null : (double?)(f.CostPerKg!.Value * f.Weight!.Value),
                 OtherBase = f == null ? null : f.BaseCharge,
                 OtherSource = f == null ? "lead WLEAD (no route)" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")"),
-                // No route left, and the main vendor not to be ordered from by its lead time either, because the master data switched it off.
-                Unsourced = s == null && f == null && av == null && (b != null || ov != null),
+                // No route to take: not ordered (from the main vendor by IWI's lead time, as before), but said why.
+                Unsourced = s == null && f == null,
             };
 
         IQueryable<OrderLead> leads = planned.Select(x => new OrderLead(x.ITEMNUM, x.Warehouse, x.Days, x.Weeks, x.Mode));

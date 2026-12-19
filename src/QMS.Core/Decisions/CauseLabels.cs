@@ -29,6 +29,10 @@ public sealed class CauseLabels
     {
         [PlanExceptions.NoActiveSource] = ("No active source: every route of the item is switched off in the master data",
             "Maintain another vendor or route for the item (or switch one back on) in the system of record."),
+        [PlanExceptions.RouteNotAllowed] = ("Route not allowed: the goods may not go by it (they never fly)",
+            "Maintain a route by sea or land for the item."),
+        [PlanExceptions.NoRoute] = ("No route: no vendor and mode is known for the item at the warehouse",
+            "Maintain a vendor and route for the item in the system of record."),
         [PlanExceptions.LateByLeadTime] = ("Late by lead time: ordered now, it arrives after the week it is needed",
             "Expedite, take another route, or bridge from stock elsewhere."),
     };
