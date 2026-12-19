@@ -258,7 +258,7 @@ internal static class ScenarioCommands
                 List<ScenarioOverlay> overlays = [.. store.Overlays(scenario.Id).Select(o => o.Overlay)];
                 var (run, begun) = ScenarioLake.Begin(
                     lake, scenario, overlays, Environment.UserName, Stores.Planners(file), file.DemandDate, Stores.Standing(file), store.Priorities(scenario.Id),
-                    Stores.Produced(file));
+                    Stores.Produced(file), Stores.Inactive(file));
                 Cli.Note($"{scenario.Name}: {overlays.Count} cells, as of {begun.BaseDay:yyyy-MM-dd} (the newest published day), on branch {scenario.Branch}.");
                 ChainCommands.Show(ChainCommands.RunSteps(ChainCommands.Chain(file), run, file));
                 store.Ran(scenario.Id, scenario.ChangedAt, begun);

@@ -15,7 +15,8 @@ public sealed class OverridesFile
     public static readonly IReadOnlyList<string> Migrations = [DecisionStore.Schema, ScenarioStore.Schema, DecisionStore.ReasonSchema, CauseLabels.Schema, QMS.Core.Route.RoutePriorities.Schema,
         Scenarios.ScenarioStore.PublishSchema, Scenarios.ChangeRequests.Schema,
         Scenarios.ProductionOverrides.Schema, Scenarios.ProductionOverrides.PrioritySchema,
-        BuyerOrders.Schema, DecisionStore.DueOnlySchema, FlightApprovals.Schema];
+        BuyerOrders.Schema, DecisionStore.DueOnlySchema, FlightApprovals.Schema,
+        FlightApprovals.BatchSchema, InactiveItems.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

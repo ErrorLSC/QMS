@@ -25,7 +25,7 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">These goods do not fly as a rule. An exception is ordered only once someone entitled to has approved it.</p>
+        <p class="quiet">These goods do not fly as a rule. An exception is ordered only once someone entitled to has approved it. Choose several to ask for them in one e-mail.</p>
     </section>
     @if (_refused != null)
     {
@@ -37,16 +37,17 @@ else
     }
     else
     {
-        <div class="split @(_open == null ? "" : "opened")">
+        <div class="split @(_open == null && _chosen.Count == 0 ? "" : "opened")">
             <div class="grid">
                 <table>
-                    <thead><tr><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">Amount, yen</th><th>Here by air</th><th>Waiting</th><th class="num">Sooner for</th><th>Approval</th></tr></thead>
+                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_rows.Count > 0 && _chosen.Count == _rows.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">Amount, yen</th><th>Here by air</th><th>Waiting</th><th class="num">Sooner for</th><th>Approval</th></tr></thead>
                     <tbody>
                         @foreach (FlightCase c in _rows)
                         {
                             BlockedFlight f = c.Row.Flight;
                             <tr @key="Key(c)" class="@(_open != null && Key(c) == Key(_open) ? "current" : null)">
-                                <td><button type="button" class="item" @onclick="() => _open = c"><b>@f.ITEMNUM</b><span>@f.ITEMDESC</span></button></td>
+                                <td class="pick"><input type="checkbox" aria-label="@($"Choose {f.ITEMNUM} {f.Warehouse}")" checked="@_chosen.Contains(Key(c))" @onchange="e => Choose(c, e.Value is true)" /></td>
+                                <td><button type="button" class="item" @onclick="() => { _open = c; _chosen.Clear(); }"><b>@f.ITEMNUM</b><span>@f.ITEMDESC</span></button></td>
                                 <td>@f.Warehouse</td>
                                 <td>@f.VendorCode, @f.TransportMode</td>
                                 <td class="num"><b>@f.OrderQty.ToString("N0")</b></td>
@@ -61,7 +62,11 @@ else
                     </tbody>
                 </table>
             </div>
-            @if (_open != null)
+            @if (_chosen.Count > 0)
+            {
+                <FlightBatch Flights="Chosen()" Approvers="_approvers" Busy="_busy" OnAnswer="AnswerAll" OnClose="_chosen.Clear" />
+            }
+            else if (_open != null)
             {
                 <FlightDetail @key="_open" Case="_open" Approvers="_approvers" Reasons="_reasons" Busy="_busy" OnAnswer="Answer" OnDrop="Drop" OnClose="() => _open = null" Day="_day" />
             }
@@ -78,6 +83,7 @@ else
     private List<FlightCase>? _rows;
     private List<Approver> _approvers = [];
     private List<Reason> _reasons = [];
+    private readonly HashSet<PlanLineKey> _chosen = [];
     private FlightCase? _open;
     private string? _failure, _refused;
     private bool _busy, _gone;
@@ -94,7 +100,28 @@ else
         if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"{Plan} is no day: yyyy-MM-dd."; return; }
         if (_rows != null && day == _day) return;
         (_approvers, _reasons, _open, _day) = (await Task.Run(Desk.Approvers), await Task.Run(Desk.Reasons), null, day);
+        _chosen.Clear();
         await Read();
+    }
+
+    private List<FlightCase> Chosen() => [.. _rows!.Where(c => _chosen.Contains(Key(c)))];
+
+    private void Choose(FlightCase c, bool chosen)
+    {
+        if (chosen) _chosen.Add(Key(c));
+        else _chosen.Remove(Key(c));
+    }
+
+    private void ChooseAll(bool all)
+    {
+        _chosen.Clear();
+        if (all) _chosen.UnionWith(_rows!.Select(Key));
+    }
+
+    private Task AnswerAll((string State, long Approver, DateOnly On, string? Note) answer)
+    {
+        BatchRequest request = new(_day, [.. Chosen().Select(c => new AskedFlight(Key(c), c.Row.Flight.OrderQty))], answer.State, answer.Approver, answer.On, answer.Note);
+        return Do(() => Desk.Answer(request, _version));
     }
 
     private async Task Read()
@@ -102,6 +129,7 @@ else
         if (await Task.Run(() => Desk.Flights(_day)) is not var (version, cases)) { _failure = $"No plan of {_day:yyyy-MM-dd} is published."; return; }
         if (_gone) return;
         (_failure, _version, _rows) = (null, version, cases);
+        _chosen.IntersectWith(cases.Select(Key));
         if (_open != null) _open = cases.FirstOrDefault(c => Key(c) == Key(_open));
     }
 

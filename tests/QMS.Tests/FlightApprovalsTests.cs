@@ -39,13 +39,14 @@ public sealed class FlightApprovalsTests : IDisposable
     }
 
     /// <summary>The goods of 5 pieces cost 50,000 and fly for 20,000: 70,000 to approve.</summary>
-    private void Publish(long quantity = 5)
+    private void Publish(long quantity = 5, params BlockedFlight[] more)
     {
         SmartOrder order = new("other", "1", "v", "Vessel", "Sea", 9, 60, Friday.AddDays(60), null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, "SEAL", "P", Friday);
         using DataFrame orders = DataFrame.From<SmartOrder>([order]);
         using DataFrame proposed = ProposedOrders.FromMrp(new[] { order }.AsPolarsQueryable(), Array.Empty<ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
-        using DataFrame flights = DataFrame.From<BlockedFlight>([new(
-            "rod", "1", "v", "Air", "Bridge", quantity, 11, Friday.AddDays(11), Friday, "N", 20_000, "Single Demand", "Dormant", -5, 7, 0, 0, 1, "TAPERED ROD", "P", Friday, 3, 12, 10_000)]);
+        BlockedFlight rod = new(
+            "rod", "1", "v", "Air", "Bridge", quantity, 11, Friday.AddDays(11), Friday, "N", 20_000, "Single Demand", "Dormant", -5, 7, 0, 0, 1, "TAPERED ROD", "P", Friday, 3, 12, 10_000);
+        using DataFrame flights = DataFrame.From<BlockedFlight>([rod, .. more]);
         using DataFrame pegs = DataFrame.From<Peg>(
         [
             new("rod", "1", Pegging.Order, "77|2", new(2025, 7, 21), Pegging.PoLine, "PO1|1", "v", new(2025, 10, 5), 4, 76), new("rod", "1", Pegging.Safety, "", Friday, "", "", "", null, 1, null),
@@ -124,7 +125,7 @@ public sealed class FlightApprovalsTests : IDisposable
         // The file holds the limit itself, and keeps what was answered.
         using SqliteConnection connection = new OverridesFile(Planners).Open();
         Assert.Contains("CHECK", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection,
-            "INSERT INTO flight_answer SELECT NULL, plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, 70000, approver_id, approver_name, approver_email, approver_title, approver_limit, answered_on, note, decision_id, recorded_by, recorded_at FROM flight_answer")).Message);
+            "INSERT INTO flight_answer SELECT NULL, plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, 70000, approver_id, approver_name, approver_email, approver_title, approver_limit, answered_on, note, decision_id, recorded_by, recorded_at, NULL, NULL FROM flight_answer")).Message);
         Assert.Contains("append-only", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection, "DELETE FROM flight_answer")).Message);
     }
 
@@ -177,5 +178,56 @@ public sealed class FlightApprovalsTests : IDisposable
         Button("Approved:").Click();
         page.WaitForAssertion(() => Assert.Contains("5 approved by LSC", page.Find("tbody").TextContent));
         Assert.Equal("Re: yes, go ahead", Row().Answer!.Note);
+    }
+
+    private static readonly BlockedFlight Tube = new(
+        "tube", "2", "w", "Air", "Bridge", 2, 11, Friday.AddDays(11), Friday, "N", null, "Single Demand", "Dormant", -2, 0, 0, 0, 1, "LONG TUBE", "P", Friday, 0, 20, 30_000);
+
+    [Fact]
+    public void Several_flights_are_asked_for_and_answered_together_within_the_approvers_limit_on_all_of_them()
+    {
+        Publish(5, Tube); // 70,000 and 60,000
+        PlanLineKey tube = new(Friday, "tube", "2", "w", "Air");
+        Approver small = Approvals.Save("small@example.com", "Small", "Team Lead", 100_000);
+        (IReadOnlyList<FlightAnswer> Answers, DecisionRefusal? Refusal, string? Message) All(string state, long approver, params AskedFlight[] flights) =>
+            Approvals.RecordAll(new(Friday, flights, state, approver, Today, "Re: both"), null, "planner");
+
+        // Each within the limit, not both: an amount is not split under it.
+        var refused = All(FlightApprovals.Approved, small.Id, new(Rod, 5), new(tube, 2));
+        Assert.Contains("may approve up to 100,000 yen, and this is 130,000", refused.Message);
+        Assert.Equal(DecisionRefusal.Invalid, All(FlightApprovals.Approved, 1, new(Rod, 5), new(Rod, 5)).Refusal);
+        Assert.Equal(DecisionRefusal.NoSuchLine, All(FlightApprovals.Approved, 1, new(Rod, 5), new(tube with { Warehouse = "9" }, 2)).Refusal);
+        Assert.Equal(DecisionRefusal.Invalid, All(FlightApprovals.Approved, 1).Refusal);
+        Assert.Empty(Approvals.Answers(Friday)); // all or none
+
+        Assert.Equal(2, All(FlightApprovals.Approved, 1, new(Rod, 5), new(tube, 2)).Answers.Count);
+        Assert.All(Approvals.Of(Friday)!, r => Assert.Equal(FlightApprovals.Approved, r.State));
+        Assert.Equal(2, Buyers.Open(Friday)!.Value.Lines.Count);
+        using SqliteConnection connection = new OverridesFile(Planners).Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT count(DISTINCT batch_id) || ' ' || min(batch_amount) || ' ' || max(batch_amount) FROM flight_answer";
+        Assert.Equal("1 130000 130000", command.ExecuteScalar());
+        Assert.Contains("CHECK", Assert.Throws<SqliteException>(() => OverridesFile.Execute(connection,
+            "INSERT INTO flight_answer SELECT NULL, plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, amount, approver_id, approver_name, approver_email, approver_title, 100000, answered_on, note, decision_id, recorded_by, recorded_at, batch_id, batch_amount FROM flight_answer")).Message);
+    }
+
+    [Fact]
+    public void The_page_asks_for_those_chosen_in_one_letter()
+    {
+        Publish(5, Tube);
+        IRenderedComponent<PlanFlights> page = _page.Render<PlanFlights>();
+        page.WaitForElement("[aria-label='Choose all']").Change(true);
+        string letter = page.WaitForElement("textarea").GetAttribute("value")!;
+        Assert.Contains("From vendor v by air:\n- rod TAPERED ROD, warehouse 1: 5 pcs, 60 kg, 70,000 yen, here 2025-07-29 (sooner for 4, else 2025-10-05)", letter);
+        Assert.Contains("From vendor w by air:\n- tube LONG TUBE, warehouse 2: 2 pcs, 40 kg, at least 60,000 yen, here 2025-07-29 (no sooner than what is on its way)", letter);
+        Assert.Contains("Together: 100 kg packed, at least 130,000 yen, goods at standard cost and air freight where we know it.", letter);
+
+        page.Find("[aria-label='Choose tube 2']").Change(false); // only the rod: its own letter
+        page.WaitForAssertion(() => Assert.Contains("As a rule rod (TAPERED ROD) does not go by air", page.Find("textarea").GetAttribute("value")));
+        page.Find("[aria-label='Choose all']").Change(true);
+        page.WaitForElement("input[type=text]").Input("Re: both, fine");
+        page.FindAll("button").Single(b => b.TextContent.StartsWith("Approved: order all 2")).Click();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".state.approved").Count));
+        Assert.All(Approvals.Of(Friday)!, r => Assert.Equal("Re: both, fine", r.Answer!.Note));
     }
 }

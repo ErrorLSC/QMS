@@ -168,6 +168,7 @@ internal static class ChainCommands
                 ? $"No settings file: consolidate does not run (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
             LakeStore store = Stores.Open(file, day);
+            if (store.Inactive.Count > 0) Cli.Note($"{store.Inactive.Count} inactive items are left out (qms item list).");
             Show(RunSteps(steps, store, file));
             Finish(store);
             Stores.WarnPending(file);

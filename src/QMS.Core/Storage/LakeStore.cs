@@ -61,7 +61,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
 
     public DataFrame Read(string table, params string[] columns)
     {
-        if (!Kept(table)) return warehouse.Read(table, columns);
+        if (!Kept(table)) return Raw(table, columns);
         DataFrame rows = Current(table);
         if (columns.Length == 0) return rows;
         using (rows) return rows.Select(columns);
@@ -71,7 +71,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
 
     public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules)
     {
-        using DataFrame existing = Current(table);
+        using DataFrame existing = Current(table, inactive: true); // what was planned of items inactive since counts as removed
         Migrated(table, existing, rows);
         TableReplacement replaced;
         using (TableDelta delta = TableDelta.Between(existing, rows, rules, default, ""))
@@ -123,6 +123,28 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     /// <summary>The day an order line's demand counts on ([forecast] demand_date).</summary>
     public QMS.Core.Demand.DemandDate DemandDate { get; init; } = QMS.Core.Demand.DemandDate.Requested;
 
+    /// <summary>The items planning leaves out (the planners' file): the run reads no row of them, raw or kept; none by default.</summary>
+    public IReadOnlyList<QMS.Core.Decisions.InactiveItem> Inactive { get; init; } = [];
+
+    /// <summary>The raw tables that count an item's stock, demand, orders and deliveries in a warehouse.</summary>
+    private static readonly string[] Counted = ["DEMANDHISTORY_RAW", "IWI", "STKOH_IWI_AVAIL", "PO_INTRANSIT_RAW", "PO_DELIVERY_HISTORY_RAW"];
+
+    /// <summary>A raw table without the inactive items' rows: its key is read too, to find them by, where the read did not ask for it.</summary>
+    private DataFrame Raw(string table, string[] columns)
+    {
+        if (Inactive.Count == 0 || !Counted.Contains(table)) return warehouse.Read(table, columns);
+        DataFrame rows = Planned(warehouse.Read(table, columns.Length == 0 ? [] : [.. columns.Union(["ITEMNUM", "Warehouse"])]));
+        if (columns.Length == 0 || rows.Columns.SequenceEqual(columns)) return rows;
+        using (rows) return rows.Select(columns);
+    }
+
+    /// <summary>The rows of items that are planned; a table without items as it is.</summary>
+    private DataFrame Planned(DataFrame rows)
+    {
+        if (Inactive.Count == 0 || !rows.Columns.Contains("ITEMNUM") || !rows.Columns.Contains("Warehouse")) return rows;
+        using (rows) return QMS.Core.Decisions.InactiveItems.Without(rows, Inactive);
+    }
+
     /// <summary>The route priorities the planners keep (their file), which a run ranks routes by after those fed in.</summary>
     public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];
 
@@ -168,10 +190,11 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     }
 
     public DataFrame? Previous(string table) =>
-        Lake.Has(table) && Lake.LatestDay(table, AsOf.AddDays(-1), PlanLake.Main) is DateOnly day ? Lake.ReadDay(table, day, PlanLake.Main) : null;
+        Lake.Has(table) && Lake.LatestDay(table, AsOf.AddDays(-1), PlanLake.Main) is DateOnly day ? Planned(Lake.ReadDay(table, day, PlanLake.Main)) : null;
 
     /// <summary>The table as the run reads it: a log whole, any other on the newest day at or before the as-of.</summary>
-    private DataFrame Current(string table)
+    /// <param name="inactive">The rows of the inactive items too (<see cref="Inactive"/>).</param>
+    private DataFrame Current(string table, bool inactive = false)
     {
         if (!Lake.Has(table))
         {
@@ -182,7 +205,8 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         if (PlanTables.Logs.Contains(table)) return Lake.ReadAll(table, reference);
         DateOnly? day = Lake.LatestDay(table, AsOf, reference);
         _read.TryAdd(table, day);
-        return day is DateOnly d ? Lake.ReadDay(table, d, reference) : Lake.Shape(table);
+        DataFrame rows = day is DateOnly d ? Lake.ReadDay(table, d, reference) : Lake.Shape(table);
+        return inactive ? rows : Planned(rows);
     }
 
     /// <summary>

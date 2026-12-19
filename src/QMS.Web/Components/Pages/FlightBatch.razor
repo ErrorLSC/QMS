@@ -1,0 +1,73 @@
+<aside class="detail" aria-label="Flights chosen">
+    <header>
+        <div><h2>@Flights.Count @(Flights.Count == 1 ? "flight" : "flights") in one request</h2><p>@(Flights.Any(c => c.Row.Flight.Freight == null) ? "At least " : "")¥@Together.ToString("N0") together, @Flights.Sum(c => c.Row.Flight.UnitKg * c.Row.Flight.OrderQty).ToString("N0") kg</p></div>
+        <button type="button" class="plain" aria-label="Clear" @onclick="OnClose">✕</button>
+    </header>
+    <section class="decide">
+        <label class="wide">Approver, by what it comes to together
+            <select @bind="_approver" @bind:after="OnParametersSet">
+                @foreach (Approver a in Approvers)
+                {
+                    <option value="@a.Id" disabled="@(a.AmountLimit < Together)">@a.Name, @a.Title (up to ¥@a.AmountLimit.ToString("N0"))</option>
+                }
+            </select>
+        </label>
+    </section>
+    @if (Who == null)
+    {
+        <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver: qms approver save." : $"Nobody chosen may approve ¥{Together:N0} together: choose fewer, or someone who may.")</p>
+    }
+    else
+    {
+        <section class="letter">
+            <h3>The e-mail to @Who.Name</h3>
+            <textarea rows="16" aria-label="E-mail" @bind="_body" @bind:event="oninput"></textarea>
+            <div class="bulk">
+                <a class="button" href="@(Long ? FlightLetter.Mail(Who.Email, FlightLetter.Subject(Flights), "") : FlightLetter.Mail(Who.Email, FlightLetter.Subject(Flights), _body))">Open in my mail</a>
+                <button type="button" disabled="@Busy" @onclick="() => Answer(FlightApprovals.Asked)">I have asked</button>
+            </div>
+            @if (Long)
+            {
+                <p class="quiet">Too long for a link: the mail opens with its subject, copy the text above into it.</p>
+            }
+        </section>
+        <section class="decide">
+            <h3 class="wide">The answer</h3>
+            <p class="quiet wide">For all that are chosen. Where only some may go, leave those chosen, record it, then choose the others.</p>
+            <label>On <input type="date" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind="_on" /></label>
+            <label class="wide">What they wrote <input type="text" @bind="_note" @bind:event="oninput" placeholder="Or the e-mail's subject, to find it again" /></label>
+            <button type="button" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(_note))" @onclick="() => Answer(FlightApprovals.Approved)">Approved: order all @Flights.Count by air</button>
+            <button type="button" disabled="@Busy" @onclick="() => Answer(FlightApprovals.Declined)">All declined</button>
+        </section>
+    }
+</aside>
+
+@code {
+    /// <summary>What a mail link may hold: some programs cut it at about two thousand characters.</summary>
+    private const int LinkLimit = 1_900;
+
+    [Parameter, EditorRequired] public List<FlightCase> Flights { get; set; } = [];
+    [Parameter, EditorRequired] public List<Approver> Approvers { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<(string State, long Approver, DateOnly On, string? Note)> OnAnswer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private long _approver;
+    private string _body = "", _written = "";
+    private string? _note;
+    private DateOnly _on = DateOnly.FromDateTime(DateTime.Today);
+
+    private long Together => FlightLetter.Together(Flights);
+    private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _approver && a.AmountLimit >= Together);
+    private bool Long => Who != null && FlightLetter.Mail(Who.Email, FlightLetter.Subject(Flights), _body).Length > LinkLimit;
+
+    protected override void OnParametersSet()
+    {
+        if (Who == null) _approver = Approvers.FirstOrDefault(a => a.AmountLimit >= Together)?.Id ?? 0;
+        // Written anew when other flights are chosen or another approver; what the planner changed stays until then.
+        string letter = Who is Approver to ? FlightLetter.Body(Flights, to.Name, Environment.UserName) : "";
+        if (letter != _written) _body = _written = letter;
+    }
+
+    private Task Answer(string state) => OnAnswer.InvokeAsync((state, _approver, state == FlightApprovals.Asked ? DateOnly.FromDateTime(DateTime.Today) : _on, _note));
+}

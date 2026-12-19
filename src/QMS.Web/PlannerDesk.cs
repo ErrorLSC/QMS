@@ -128,6 +128,9 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>Records an approver asked, or their answer; what is wrong with it, else null.</summary>
     public string? Answer(AnswerRequest answer, long seen) => Told(answer.Line.PlanDate, approvals.Record(answer, seen, Environment.UserName).Message);
 
+    /// <summary>Records one request or answer for several flights; what is wrong with it, else null.</summary>
+    public string? Answer(BatchRequest answer, long seen) => Told(answer.Day, approvals.RecordAll(answer, seen, Environment.UserName).Message);
+
     /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
     public string? Drop(PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(line, reason, note, seen, Environment.UserName).Message);
 

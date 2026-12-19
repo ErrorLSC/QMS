@@ -27,7 +27,8 @@ public static class ScenarioLake
     public static (LakeStore Store, ScenarioRun Run) Begin(
         PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy, IReadOnlyList<Route.RoutePriority>? planners = null,
         Demand.DemandDate demandDate = Demand.DemandDate.Requested, Func<DateOnly, IReadOnlyList<ScenarioOverlay>>? standing = null,
-        IReadOnlyList<Route.RoutePriority>? priorities = null, Func<DateOnly, IReadOnlyList<Route.RoutePriority>>? produced = null)
+        IReadOnlyList<Route.RoutePriority>? priorities = null, Func<DateOnly, IReadOnlyList<Route.RoutePriority>>? produced = null,
+        IReadOnlyList<Decisions.InactiveItem>? inactive = null)
     {
         string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
         if (stale.Length > 0)
@@ -39,7 +40,7 @@ public static class ScenarioLake
         foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
         LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) 
         {
-            Planners = planners ?? [], DemandDate = demandDate, Standing = standing?.Invoke(day) ?? [],
+            Planners = planners ?? [], Inactive = inactive ?? [], DemandDate = demandDate, Standing = standing?.Invoke(day) ?? [],
             // The scenario's own priorities, then those published scenarios left in production for the matches it does not set.
             Manual = [.. priorities ?? [], .. (produced?.Invoke(day) ?? []).Where(p => !(priorities ?? []).Any(o => Same(o, p)))],
         };
