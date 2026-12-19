@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Bins;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
@@ -58,7 +59,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, LoadingAgreements loadings, InactiveItems inactive)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -180,6 +181,16 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     {
         loadings.Release(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!)), Environment.UserName);
         Changed?.Invoke(day);
+    }
+
+    /// <summary>The warehouses whose bins have known places.</summary>
+    public List<string> BinWarehouses() => lake.Has("ILM") ? BinMap.Warehouses(new LakeWarehouse(lake)) : [];
+
+    /// <summary>A warehouse's bins, their stock as last imported and the orders to the newest day planned, the items planning leaves out aside.</summary>
+    public BinMap Bins(string warehouse)
+    {
+        DateOnly day = Days() is [DateOnly newest, ..] ? newest : DateOnly.FromDateTime(DateTime.Today);
+        return BinMap.Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() }, warehouse, day);
     }
 
     /// <summary>The day's return to forecast; null where its plan kept none.</summary>

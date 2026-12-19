@@ -1,0 +1,23 @@
+<table class="pegs">
+    <thead><tr><th>Item</th><th>Bin</th>@if (Height != null) { <th class="num">Up</th> }<th class="num">Picks</th></tr></thead>
+    <tbody>
+        @foreach (PickedItem i in Items)
+        {
+            <tr>
+                <td><button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(i.ITEMNUM)"><b>@i.ITEMNUM</b><span>@i.IDESC</span></button></td>
+                <td>@(i.WLOC ?? "–")</td>
+                @if (Height != null)
+                {
+                    <td class="num">@Height(i).ToString("0.0") m</td>
+                }
+                <td class="num">@i.Picks.ToString("N0")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<PickedItem> Items { get; set; } = [];
+    [Parameter] public Func<PickedItem, double>? Height { get; set; }
+    [Parameter] public EventCallback<string> OnChoose { get; set; }
+}

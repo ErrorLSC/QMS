@@ -1,0 +1,360 @@
+@page "/warehouse"
+@implements IAsyncDisposable
+@inject PlannerDesk Desk
+@inject IJSRuntime Script
+
+<PageTitle>Warehouse · QMS</PageTitle>
+
+@if (_map == null)
+{
+    <p class="quiet">@(_none ?? "Reading the warehouse…")</p>
+}
+else
+{
+    <section class="head">
+        <h1>Warehouse @_map.Warehouse</h1>
+        @if (_warehouses.Count > 1)
+        {
+            <label>Show
+                <select value="@_map.Warehouse" @onchange="e => Read((string)e.Value!)">
+                    @foreach (string w in _warehouses)
+                    {
+                        <option value="@w">@w</option>
+                    }
+                </select>
+            </label>
+        }
+        <p class="quiet">@_map.Bins.Count.ToString("N0") bins in @_places.Count.ToString("N0") places; orders to @_map.Day.ToString("yyyy-MM-dd").</p>
+    </section>
+    <section class="filters">
+        <div class="states" role="group" aria-label="Show">
+            @foreach (var (view, name) in Views)
+            {
+                <button type="button" class="@(_view == view ? "on" : "")" aria-pressed="@(_view == view ? "true" : "false")" @onclick="() => Show(view)">@name</button>
+            }
+        </div>
+        <input type="search" placeholder="Item, description or bin" aria-label="Item, description or bin" value="@_text" @onchange="e => Search(e.Value?.ToString())" />
+        @if (_lit.Count > 0 || _asked != null)
+        {
+            <span role="status">@_asked</span>
+            <button type="button" class="small" @onclick="Clear">Show all</button>
+        }
+        <span class="turns">
+            <button type="button" class="small" @onclick="() => Turn(0, Math.PI / 2)">From above</button>
+            <button type="button" class="small" @onclick="() => Turn(0, 0.12)">From the front</button>
+            <button type="button" class="small" @onclick="() => Turn(-0.6, 0.65)">Aslant</button>
+        </span>
+    </section>
+    <div class="split opened">
+        <div class="scene">
+            <canvas @ref="_canvas" tabindex="0" role="img" aria-label="The bins in three dimensions, coloured by what is chosen above. The lists beside say the same in words. Arrow keys turn it."></canvas>
+            <div class="bin-tip" hidden></div>
+            <div class="scale">
+                @for (int i = 0; i < Scale.Length; i++)
+                {
+                    <span class="key"><i style="background: var(--bin-@i)"></i>@Scale[i]</span>
+                }
+            </div>
+            <p class="quiet">Drag to turn, scroll to come closer, click a place to see what it holds. Heights are drawn double.</p>
+        </div>
+        <aside class="detail" aria-label="What is shown">
+            @if (_place is int at)
+            {
+                <header>
+                    <div><h2>@(string.Join(", ", _places[at].Bins.Take(3)))@(_places[at].Bins.Count > 3 ? $" and {_places[at].Bins.Count - 3} more" : "")</h2><p>@_places[at].X.ToString("0.0") × @_places[at].Y.ToString("0.0") m, @_places[at].Z.ToString("0.0") m up</p></div>
+                    <button type="button" class="plain" aria-label="Close" @onclick="Clear">✕</button>
+                </header>
+                <section>
+                    <h3>In stock, @Yen(_stockAt[at].Sum(s => s.STOCKVAL))</h3>
+                    @if (!_stockAt[at].Any())
+                    {
+                        <p class="quiet">Empty.</p>
+                    }
+                    else
+                    {
+                        <table class="pegs">
+                            <thead><tr><th>Bin</th><th>Item</th><th class="num">Qty</th><th class="num">Yen</th></tr></thead>
+                            <tbody>
+                                @foreach (BinStock s in _stockAt[at].OrderByDescending(s => s.STOCKVAL))
+                                {
+                                    <tr><td>@s.LOCATION</td><td><b>@s.ITEMNUM</b><span class="sub">@s.ITEMDESC</span></td><td class="num">@s.QTYOH.ToString("N0")</td><td class="num">@s.STOCKVAL.ToString("N0")</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </section>
+                <section>
+                    <h3>Picked from here, last @BinMap.PickMonths months</h3>
+                    @if (!_homeAt[at].Any())
+                    {
+                        <p class="quiet">No item at home here was ordered.</p>
+                    }
+                    else
+                    {
+                        <ItemPicks Items="_homeAt[at].ToList()" OnChoose="Item" />
+                    }
+                </section>
+            }
+            else if (_view == Stock)
+            {
+                <header><div><h2>@Yen(_map.Stock.Sum(s => s.STOCKVAL)) in stock</h2><p>@_map.Stock.Select(s => s.ITEMNUM).Distinct().Count().ToString("N0") items, at standard cost</p></div></header>
+                <p>@_map.Bins.Count(b => !_used.Contains(b.WLOC)).ToString("N0") of the bins hold nothing.</p>
+                <section>
+                    <h3>The dearest places</h3>
+                    <table class="pegs">
+                        <thead><tr><th>Bins</th><th class="num">Items</th><th class="num">Yen</th></tr></thead>
+                        <tbody>
+                            @foreach (int p in Enumerable.Range(0, _places.Count).OrderByDescending(p => _stockAt[p].Sum(s => s.STOCKVAL)).Take(15))
+                            {
+                                <tr><td><button type="button" class="item" @onclick="() => Choose(p)"><b>@_places[p].Bins[0]@(_places[p].Bins.Count > 1 ? $" +{_places[p].Bins.Count - 1}" : "")</b></button></td><td class="num">@_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()</td><td class="num">@_stockAt[p].Sum(s => s.STOCKVAL).ToString("N0")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </section>
+            }
+            else if (_view == Picks)
+            {
+                <header><div><h2>@_map.Items.Sum(i => i.Picks).ToString("N0") picks</h2><p>order lines of the last @BinMap.PickMonths months</p></div></header>
+                <p>@_map.Items.Count(i => i.Class == "A").ToString("N0") items (A) make 80% of them, of @_map.Items.Count.ToString("N0"). @_map.Items.Where(i => i.WLOC == null).Sum(i => i.Picks).ToString("N0") picks are of items with no home bin on the map.</p>
+                <section>
+                    <h3>Picked often, stored above @Reach.ToString("0.0", CultureInfo.InvariantCulture) m</h3>
+                    @if (High().Count == 0)
+                    {
+                        <p class="quiet">None: what is picked often is within reach.</p>
+                    }
+                    else
+                    {
+                        <ItemPicks Items="High()" Height="i => _places[_at[i.WLOC!]].Z" OnChoose="Item" />
+                    }
+                </section>
+                <section>
+                    <h3>Picked most</h3>
+                    <ItemPicks Items="_map.Items.Take(15).ToList()" OnChoose="Item" />
+                </section>
+            }
+            else
+            {
+                <header><div><h2>@_groups.Count groups ordered together</h2><p>items on @BinMap.PairOrders orders or more together in @BinMap.PairMonths months</p></div></header>
+                <section>
+                    <h3>Ordered together, stored apart</h3>
+                    <table class="pegs">
+                        <thead><tr><th>Items</th><th class="num">Orders</th><th class="num">Apart</th></tr></thead>
+                        <tbody>
+                            @foreach (ItemPair p in _map.Pairs.Where(p => p.Metres >= Far).Take(_whole ? 60 : 12))
+                            {
+                                <tr><td><button type="button" class="item" @onclick="() => Pair(p)"><b>@p.A, @p.B</b><span>@Name(p.A); @Name(p.B)</span></button></td><td class="num">@p.Orders</td><td class="num">@p.Metres?.ToString("0.0") m</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (!_whole && _map.Pairs.Count(p => p.Metres >= Far) > 12)
+                    {
+                        <button type="button" class="plain" @onclick="() => _whole = true">More</button>
+                    }
+                </section>
+                <section>
+                    <h3>The groups</h3>
+                    <table class="pegs">
+                        <thead><tr><th>Group</th><th class="num">Items</th><th class="num">Picks</th><th class="num">Spread</th></tr></thead>
+                        <tbody>
+                            @foreach (ItemGroup g in _groups.Take(20))
+                            {
+                                <tr class="@(_group == g.Id ? "current" : null)"><td><button type="button" class="item" @onclick="() => Group(g)"><b>@(g.Id + 1)</b><span>@g.Name</span></button></td><td class="num">@g.Items.Count</td><td class="num">@g.Items.Sum(i => i.Picks).ToString("N0")</td><td class="num">@g.Spread.ToString("0.0") m</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    <p class="quiet">Spread: how far its items lie from their middle, on average.</p>
+                </section>
+            }
+        </aside>
+    </div>
+}
+
+@code {
+    private sealed record Place(double X, double Y, double Z, IReadOnlyList<string> Bins);
+
+    private sealed record ItemGroup(int Id, string Name, IReadOnlyList<PickedItem> Items, double Spread);
+
+    private const string Stock = "stock", Picks = "picks", Together = "together";
+
+    /// <summary>Metres: above this nobody picks without a step or a truck; from this on two bins are far apart.</summary>
+    private const double Reach = 1.7, Far = 5;
+
+    private static readonly (string, string)[] Views = [(Stock, "Stock value"), (Picks, "Picks"), (Together, "Ordered together")];
+
+    private BinMap? _map;
+    private List<string> _warehouses = [];
+    private List<Place> _places = [];
+    private Dictionary<string, int> _at = [];
+    private HashSet<string> _used = [];
+    private ILookup<int, BinStock> _stockAt = Array.Empty<BinStock>().ToLookup(_ => 0);
+    private ILookup<int, PickedItem> _homeAt = Array.Empty<PickedItem>().ToLookup(_ => 0);
+    private Dictionary<string, PickedItem> _items = [];
+    private List<ItemGroup> _groups = [];
+    private string _view = Stock;
+    private string? _text, _asked, _none;
+    private int? _place, _group;
+    private bool _whole, _paint, _gone;
+    private List<int> _lit = [];
+    private List<int[]> _lines = [];
+
+    private ElementReference _canvas;
+    private IJSObjectReference? _module, _scene;
+    private DotNetObjectReference<PlanBins>? _me;
+
+    private string[] Scale => _view == Stock ? ["nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"]
+        : _view == Picks ? ["none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"] : ["in no group", "in a group"];
+
+    private static int Level(double value, params double[] steps) => value <= 0 ? 0 : 1 + steps.Count(s => value > s);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _warehouses = await Task.Run(Desk.BinWarehouses);
+        if (_warehouses.Count == 0) { _none = "No warehouse has bins with known places (ILM)."; return; }
+        await Read(_warehouses[0]);
+    }
+
+    private async Task Read(string warehouse)
+    {
+        BinMap map = await Task.Run(() => Desk.Bins(warehouse));
+        if (_gone) return;
+        // Bins of a drawer share a place: one box for all.
+        _places = [.. map.Bins.GroupBy(b => (b.X, b.Y, b.Z)).Select(g => new Place(g.Key.X, g.Key.Y, g.Key.Z, [.. g.Select(b => b.WLOC)]))];
+        _at = _places.SelectMany((p, i) => p.Bins.Select(b => (b, i))).ToDictionary(x => x.b, x => x.i);
+        _used = [.. map.Stock.Select(s => s.LOCATION)];
+        _stockAt = map.Stock.ToLookup(s => _at[s.LOCATION]);
+        _homeAt = map.Items.Where(i => i.WLOC != null).ToLookup(i => _at[i.WLOC!]);
+        _items = map.Items.ToDictionary(i => i.ITEMNUM);
+        _groups =
+        [
+            .. from i in map.Items
+               where i.Group != null
+               group i by i.Group!.Value into g
+               orderby g.Key
+               let items = g.ToList()
+               let spots = items.Where(i => i.WLOC != null).Select(i => _places[_at[i.WLOC!]]).ToList()
+               let x = spots.Select(p => p.X).DefaultIfEmpty().Average()
+               let y = spots.Select(p => p.Y).DefaultIfEmpty().Average()
+               select new ItemGroup(g.Key, string.Join(", ", items.Take(3).Select(i => i.IDESC ?? i.ITEMNUM)), items,
+                   spots.Select(p => Math.Sqrt((p.X - x) * (p.X - x) + (p.Y - y) * (p.Y - y))).DefaultIfEmpty().Average()),
+        ];
+        await Drop();
+        if (_gone) return;
+        _map = map;
+        Clear();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_map == null || !_paint || _gone) return;
+        _paint = false;
+        try
+        {
+            _module ??= await Script.InvokeAsync<IJSObjectReference>("import", "./" + Assets["bins.js"]);
+            _me ??= DotNetObjectReference.Create(this);
+            _scene ??= await _module.InvokeAsync<IJSObjectReference>("create", _canvas, _places.Select(p => new[] { p.X, p.Y, p.Z }), _me);
+            await _scene.InvokeVoidAsync("paint", Enumerable.Range(0, _places.Count).Select(Colour), Enumerable.Range(0, _places.Count).Select(Label), _lit, _lines);
+        }
+        catch (JSDisconnectedException) { } // the browser is gone, and the scene with it
+    }
+
+    private int Colour(int p) =>
+        _view == Stock ? Level(_stockAt[p].Sum(s => s.STOCKVAL), 50e3, 200e3, 500e3, 1e6) : _view == Picks ? Level(_homeAt[p].Sum(i => i.Picks), 4, 14, 29, 99)
+        : _homeAt[p].Any(i => i.Group != null) ? 1 : 0;
+
+    private string Label(int p)
+    {
+        string bins = _places[p].Bins.Count == 1 ? _places[p].Bins[0] : $"{_places[p].Bins[0]} and {_places[p].Bins.Count - 1} more";
+        return bins + ": " + (_view == Stock ? (_stockAt[p].Any() ? $"{_stockAt[p].Select(s => s.ITEMNUM).Distinct().Count()} items, {Yen(_stockAt[p].Sum(s => s.STOCKVAL))}" : "empty")
+            : _view == Picks ? $"{_homeAt[p].Sum(i => i.Picks)} picks of {_homeAt[p].Count()} items"
+            : string.Join(", ", _homeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")));
+    }
+
+    private void Show(string view) { _view = view; Clear(); }
+
+    private void Clear()
+    {
+        (_place, _group, _asked, _text) = (null, null, null, null);
+        Light([]);
+    }
+
+    private void Light(IEnumerable<int> places, params int[][] lines) => (_lit, _lines, _paint) = ([.. places.Distinct()], [.. lines], true);
+
+    [JSInvokable]
+    public void Choose(int place)
+    {
+        if (place < 0 || place >= _places.Count) return;
+        (_place, _group, _asked) = (place, null, null);
+        Light([place]);
+        StateHasChanged();
+    }
+
+    /// <summary>Where an item is: its home bin, and every bin it lies in.</summary>
+    private IEnumerable<int> Of(string item) => _map!.Stock.Where(s => s.ITEMNUM == item).Select(s => _at[s.LOCATION])
+        .Concat(_items.TryGetValue(item, out PickedItem? i) && i.WLOC != null ? [_at[i.WLOC]] : []);
+
+    private void Item(string item)
+    {
+        (_place, _group) = (null, null);
+        Light(Of(item));
+        _asked = $"{item}: {_lit.Count} place{(_lit.Count == 1 ? "" : "s")}";
+    }
+
+    private void Pair(ItemPair pair)
+    {
+        (_place, _group) = (null, null);
+        int a = _at[_items[pair.A].WLOC!], b = _at[_items[pair.B].WLOC!];
+        Light([a, b], [a, b]);
+        _asked = $"{pair.A} in {_items[pair.A].WLOC}, {pair.B} in {_items[pair.B].WLOC}: {pair.Metres:0.0} m apart";
+    }
+
+    private void Group(ItemGroup group)
+    {
+        (_place, _group) = (null, group.Id);
+        Light(group.Items.Where(i => i.WLOC != null).Select(i => _at[i.WLOC!]));
+        _asked = $"Group {group.Id + 1}: {group.Items.Count} items in {_lit.Count} places";
+    }
+
+    private void Search(string? text)
+    {
+        string wanted = text?.Trim() ?? "";
+        if (wanted.Length == 0) { Clear(); return; }
+        (_text, _place, _group) = (wanted, null, null);
+        bool Has(string? s) => s?.Contains(wanted, StringComparison.OrdinalIgnoreCase) == true;
+        Light(_map!.Stock.Where(s => Has(s.ITEMNUM) || Has(s.ITEMDESC)).Select(s => _at[s.LOCATION])
+            .Concat(_map.Items.Where(i => i.WLOC != null && (Has(i.ITEMNUM) || Has(i.IDESC))).Select(i => _at[i.WLOC!]))
+            .Concat(_map.Bins.Where(b => b.WLOC.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)).Select(b => _at[b.WLOC])));
+        _asked = _lit.Count == 0 ? $"Nothing here is called {wanted}." : $"{wanted}: {_lit.Count} place{(_lit.Count == 1 ? "" : "s")}";
+        if (_lit.Count == 1) _place = _lit[0];
+    }
+
+    private List<PickedItem> High() => [.. _map!.Items.Where(i => i.Class == "A" && i.WLOC != null && _places[_at[i.WLOC]].Z > Reach).Take(12)];
+
+    private string Name(string item) => _items.GetValueOrDefault(item)?.IDESC ?? "";
+
+    private async Task Turn(double yaw, double pitch)
+    {
+        try { if (_scene != null) await _scene.InvokeVoidAsync("view", yaw, pitch); }
+        catch (JSDisconnectedException) { }
+    }
+
+    private async Task Drop()
+    {
+        try
+        {
+            if (_scene != null) { await _scene.InvokeVoidAsync("dispose"); await _scene.DisposeAsync(); }
+        }
+        catch (JSDisconnectedException) { }
+        _scene = null;
+    }
+
+    private static string Yen(double yen) => yen >= 1e6 ? $"¥{yen / 1e6:N1} M" : $"¥{yen:N0}";
+
+    public async ValueTask DisposeAsync()
+    {
+        _gone = true;
+        await Drop();
+        try { if (_module != null) await _module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+        _me?.Dispose();
+    }
+}

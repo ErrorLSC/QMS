@@ -1,0 +1,119 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Storage;
+
+namespace QMS.Core.Bins;
+
+/// <summary>A bin of a warehouse (ILM) and where it is, in metres.</summary>
+public sealed record Bin(string Warehouse, string WLOC, double X, double Y, double Z);
+
+/// <summary>An item's home bin (IWI.WLOC), where it is picked from.</summary>
+public sealed record HomeBin(string ITEMNUM, string WLOC, double X, double Y, double Z);
+
+/// <summary>What lies in a bin (STKOH).</summary>
+public sealed record BinStock(string LOCATION, string ITEMNUM, string? ITEMDESC, double QTYOH, double STOCKVAL);
+
+/// <summary>An item picked: its home bin (IWI.WLOC; null where it has none on the map), the order lines it was picked for, and its class by them.</summary>
+/// <param name="Class">A: the items that make up the first 80 in 100 of the picks; B: to 95; C: the rest.</param>
+/// <param name="Group">The items it is ordered with (<see cref="Communities"/>), the largest group 0; null: in none.</param>
+public sealed record PickedItem(string ITEMNUM, string? IDESC, string? WLOC, long Picks, string Class, int? Group);
+
+/// <summary>Two items on the same orders, how often, and the metres between their home bins on the floor (null: one has none).</summary>
+public sealed record ItemPair(string A, string B, long Orders, double? Metres);
+
+/// <summary>
+/// A warehouse by its bins: what lies in each, how often each item is picked, and which items are ordered together, for
+/// the stock to be seen where it is and what goes together to be put together.
+/// </summary>
+/// <remarks>
+/// A pick is an order line of a positive quantity (<see cref="Sources.Orders"/>: no kit receipts, a changed line once) of
+/// the <see cref="PickMonths"/> months to the day; a pair counts the orders of the <see cref="PairMonths"/> months that
+/// hold both items, from <see cref="PairOrders"/> on.
+/// </remarks>
+public sealed record BinMap(DateOnly Day, string Warehouse, IReadOnlyList<Bin> Bins, IReadOnlyList<BinStock> Stock, IReadOnlyList<PickedItem> Items, IReadOnlyList<ItemPair> Pairs)
+{
+    public const int PickMonths = 6, PairMonths = 12, PairOrders = 5;
+
+    private sealed record Home(string ITEMNUM, string Warehouse, string? WLOC);
+
+    private sealed record Located(string Warehouse, string LOCATION, string ITEMNUM, string? ITEMDESC, double? QTYOH, double? STOCKVAL);
+
+    /// <summary>An item on an order.</summary>
+    public sealed record OnOrder(string Order, string ITEMNUM);
+
+    public sealed record Together(string A, string B, long Orders);
+
+    public sealed record Picks(string ITEMNUM, string? IDESC, string? WLOC, long Count);
+
+    /// <summary>The warehouses with bins of known places.</summary>
+    public static List<string> Warehouses(ITableStore store)
+    {
+        using DataFrame bins = store.Read("ILM", "Warehouse", "WLOC", "X", "Y", "Z");
+        return [.. bins.AsQueryable<Bin>().Select(b => b.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal)];
+    }
+
+    public static BinMap Of(ITableStore store, string warehouse, DateOnly day)
+    {
+        using Sources source = new(store);
+        IQueryable<Bin> places = source.Table("ILM", "Warehouse", "WLOC", "X", "Y", "Z").AsQueryable<Bin>().Where(b => b.Warehouse == warehouse);
+        List<Bin> bins = places.OrderBy(b => b.WLOC).ToList();
+        List<BinStock> stock = (
+            from s in source.Table("STKOH", "Warehouse", "LOCATION", "ITEMNUM", "ITEMDESC", "QTYOH", "STOCKVAL").AsQueryable<Located>()
+            where s.Warehouse == warehouse && s.QTYOH > 0
+            join b in places on s.LOCATION equals b.WLOC
+            orderby s.LOCATION, s.ITEMNUM
+            select new BinStock(s.LOCATION, s.ITEMNUM, s.ITEMDESC, s.QTYOH ?? 0, s.STOCKVAL ?? 0)).ToList();
+
+        IQueryable<OrderLine> lines = source.Orders().Where(l => l.Warehouse == warehouse && l.LQORD > 0 && l.Ordered <= day);
+        IQueryable<HomeBin> home =
+            from h in source.Table("IWI", "ITEMNUM", "Warehouse", "WLOC").AsQueryable<Home>()
+            where h.Warehouse == warehouse
+            join b in places on h.WLOC equals b.WLOC
+            select new HomeBin(h.ITEMNUM, b.WLOC, b.X, b.Y, b.Z);
+        List<Picks> picks = Picked(lines.Where(l => l.Ordered > day.AddMonths(-PickMonths)), home, source.Descriptions()).ToList();
+
+        // Read twice by the join: materialized once.
+        using DataFrame onOrders = lines.Where(l => l.Ordered > day.AddMonths(-PairMonths)).Select(l => new OnOrder(l.LORD, l.ITEMNUM)).Distinct().ToDataFrame();
+        // Each pair comes both ways round: one is kept.
+        List<Together> together = [.. Pairings(onOrders.AsQueryable<OnOrder>()).ToList().Where(p => string.CompareOrdinal(p.A, p.B) < 0)];
+        Dictionary<string, int> groups = Communities.Of(together.Select(p => (p.A, p.B, (double)p.Orders)));
+        Dictionary<string, HomeBin> at = home.ToList().DistinctBy(h => h.ITEMNUM).ToDictionary(h => h.ITEMNUM);
+
+        List<PickedItem> items = [];
+        double all = picks.Sum(p => p.Count), before = 0; // a running share: a sequence
+        foreach (Picks p in picks)
+        {
+            items.Add(new(p.ITEMNUM, p.IDESC, p.WLOC, p.Count, before < 0.8 * all ? "A" : before < 0.95 * all ? "B" : "C", groups.TryGetValue(p.ITEMNUM, out int g) ? g : null));
+            before += p.Count;
+        }
+        return new(day, warehouse, bins, stock, items,
+        [
+            .. from p in together
+               let metres = at.TryGetValue(p.A, out HomeBin? a) && at.TryGetValue(p.B, out HomeBin? b) ? Math.Round(Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y)), 1) : (double?)null
+               orderby p.Orders * (metres ?? 0) descending, p.Orders descending, p.A, p.B
+               select new ItemPair(p.A, p.B, p.Orders, metres),
+        ]);
+    }
+
+    /// <summary>The items of the order lines, the most picked first.</summary>
+    public static IQueryable<Picks> Picked(IQueryable<OrderLine> lines, IQueryable<HomeBin> home, IQueryable<ItemDescription> names) =>
+        from l in lines
+        group l by l.ITEMNUM into g
+        select new { ITEMNUM = g.Key, Count = g.LongCount() } into p
+        join h in home on p.ITEMNUM equals h.ITEMNUM into homes
+        from h in homes.DefaultIfEmpty()
+        join n in names on p.ITEMNUM equals n.ITEMNUM into named
+        from n in named.DefaultIfEmpty()
+        orderby p.Count descending, p.ITEMNUM
+        select new Picks(p.ITEMNUM, n == null ? null : n.IDESC, h == null ? null : h.WLOC, p.Count);
+
+    /// <summary>The items on the same order, both ways round, on <see cref="PairOrders"/> orders or more.</summary>
+    public static IQueryable<Together> Pairings(IQueryable<OnOrder> lines) =>
+        from a in lines
+        join b in lines on a.Order equals b.Order
+        where a.ITEMNUM != b.ITEMNUM
+        group a by new { A = a.ITEMNUM, B = b.ITEMNUM } into g
+        where g.LongCount() >= PairOrders
+        select new Together(g.Key.A, g.Key.B, g.LongCount());
+}

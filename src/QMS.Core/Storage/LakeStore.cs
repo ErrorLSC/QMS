@@ -128,7 +128,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public IReadOnlyList<QMS.Core.Decisions.InactiveItem> Inactive { get; init; } = [];
 
     /// <summary>The raw tables that count an item's stock, demand, orders and deliveries in a warehouse.</summary>
-    private static readonly string[] Counted = ["DEMANDHISTORY_RAW", "IWI", "STKOH_IWI_AVAIL", "PO_INTRANSIT_RAW", "PO_DELIVERY_HISTORY_RAW"];
+    private static readonly string[] Counted = ["DEMANDHISTORY_RAW", "IWI", "STKOH", "STKOH_IWI_AVAIL", "PO_INTRANSIT_RAW", "PO_DELIVERY_HISTORY_RAW"];
 
     /// <summary>A raw table without the inactive items' rows: its key is read too, to find them by, where the read did not ask for it.</summary>
     private DataFrame Raw(string table, string[] columns)

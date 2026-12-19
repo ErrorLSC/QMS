@@ -31,6 +31,7 @@ public sealed class Web
         services.AddSingleton<Worklist>();
         services.AddSingleton(s => new BuyerOrders(s.GetRequiredService<Worklist>(), overrides));
         services.AddSingleton(_ => new LoadingAgreements(overrides));
+        services.AddSingleton(_ => new InactiveItems(overrides));
         services.AddSingleton<FlightApprovals>();
         services.AddSingleton<PlannerDesk>();
     }

@@ -1,0 +1,132 @@
+using Bunit;
+using Microsoft.Data.Sqlite;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Bins;
+using QMS.Core.Decisions;
+using QMS.Core.Demand;
+using QMS.Core.Storage;
+using QMS.Web.Components.Pages;
+
+namespace QMS.Tests;
+
+/// <summary>The warehouse by its bins: stock, picks and what is ordered together.</summary>
+public sealed class BinMapTests : IDisposable
+{
+    private sealed record Location(string Warehouse, string WLOC, double X, double Y, double Z);
+
+    private sealed record Held(string Warehouse, string LOCATION, string ITEMNUM, string? ITEMDESC, double? QTYOH, double? STOCKVAL);
+
+    private sealed record Home(string ITEMNUM, string Warehouse, string? WLOC);
+
+    private sealed record Master(string ITEMNUM, string? IDESC, string? IVEND, string? VNDNAM, string? CXPPLC);
+
+    private sealed record Line(
+        string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED, DateOnly? CHANGE_DATE);
+
+    private static readonly DateOnly Friday = new(2025, 7, 18);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), $"qms-bins-{Guid.NewGuid():N}");
+
+    public BinMapTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    /// <summary>
+    /// a and b on six orders together, 13 m apart (5 and 12); b up at 2.4 m; c alone, twice, its home bin unknown; a kit's receipt, an
+    /// order of a year and a half ago and one after the day count for nothing. Bins D1 and D2 are one place.
+    /// </summary>
+    private static (string Name, DataFrame Rows)[] Tables()
+    {
+        static Line Of(string order, string item, DateOnly day, double quantity = 1, string? type = null) => new(order, item, item, "5", day, day, quantity, type, 0, null);
+        Line[] lines =
+        [
+            .. Enumerable.Range(1, 6).SelectMany(i => new[] { Of($"o{i}", "a", Friday.AddDays(-i)), Of($"o{i}", "b", Friday.AddDays(-i)) }), Of("s1", "a", Friday), Of("s2", "c", Friday), Of("s3", "c", Friday),
+            Of("k", "c", Friday, -1, "ASX"), Of("old", "c", Friday.AddMonths(-18)), Of("next", "c", Friday.AddDays(1)),
+        ];
+        return
+        [
+            ("ILM", DataFrame.From<Location>([new("5", "A1", 1, 1, 0.5), new("5", "B1", 6, 13, 2.4), new("5", "D1", 3, 3, 1), new("5", "D2", 3, 3, 1)])),
+            ("STKOH", DataFrame.From<Held>([new("5", "A1", "a", "SEAL", 5, 500_000), new("5", "D2", "c", "BOLT", 2, 20), new("5", "D1", "b", "NUT", 0, 0), new("5", "ELSEWHERE", "a", "SEAL", 9, 9), new("6", "A1", "a", "SEAL", 9, 9)])),
+            ("IWI", DataFrame.From<Home>([new("a", "5", "A1"), new("b", "5", "B1"), new("c", "5", "ELSEWHERE"), new("a", "6", "B1")])),
+            ("IIM", DataFrame.From<Master>([new("a", "SEAL", null, null, null), new("b", "NUT", null, null, null), new("c", "BOLT", null, null, null)])),
+            ("DEMANDHISTORY_RAW", DataFrame.From<Line>(lines)),
+        ];
+    }
+
+    [Fact]
+    public void A_warehouse_shows_its_stock_its_picks_and_what_is_ordered_together()
+    {
+        using RawTables raw = new(Tables());
+        Assert.Equal(["5"], BinMap.Warehouses(raw));
+        BinMap map = BinMap.Of(raw, "5", Friday);
+        Assert.Equal(["A1", "B1", "D1", "D2"], map.Bins.Select(b => b.WLOC));
+        Assert.Equal([new BinStock("A1", "a", "SEAL", 5, 500_000), new BinStock("D2", "c", "BOLT", 2, 20)], map.Stock);
+        // 15 picks: a makes 7 and b 6, the first 80 in 100; c the rest.
+        Assert.Equal([new PickedItem("a", "SEAL", "A1", 7, "A", 0), new PickedItem("b", "NUT", "B1", 6, "A", 0), new PickedItem("c", "BOLT", null, 2, "B", null)], map.Items);
+        Assert.Equal([new ItemPair("a", "b", 6, 13)], map.Pairs);
+    }
+
+    [Fact]
+    public void Its_queries_run_in_the_engine()
+    {
+        using DataFrame orders = DataFrame.From<BinMap.OnOrder>([new("1", "a"), new("1", "b")]);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", BinMap.Pairings(orders.AsQueryable<BinMap.OnOrder>()).Explain());
+        using DataFrame lines = DataFrame.From<OrderLine>([new("a", "5", Friday, Friday, 1, "1", "1")]), home = DataFrame.From<HomeBin>([]), names = DataFrame.From<ItemDescription>([]);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]",
+            BinMap.Picked(lines.AsQueryable<OrderLine>(), home.AsQueryable<HomeBin>(), names.AsQueryable<ItemDescription>()).Explain());
+    }
+
+    [Fact]
+    public void Communities_are_the_nodes_more_tied_to_each_other_than_to_the_rest()
+    {
+        // Two rings of four and one of three, each tied to the next by one weak edge.
+        static IEnumerable<(string, string, double)> Ring(string name, int n) => from i in Enumerable.Range(0, n) from j in Enumerable.Range(i + 1, n - i - 1) select ($"{name}{i}", $"{name}{j}", 5.0);
+        List<(string, string, double)> edges = [.. Ring("z", 4), .. Ring("a", 4), .. Ring("m", 3), ("z0", "a0", 1), ("a1", "m0", 1)];
+        Dictionary<string, int> found = Communities.Of(edges);
+        Assert.Equal(["a0 a1 a2 a3", "z0 z1 z2 z3", "m0 m1 m2"], found.GroupBy(x => x.Value).OrderBy(g => g.Key).Select(g => string.Join(" ", g.Select(x => x.Key).Order())));
+        Assert.Equal(found, Communities.Of(edges.AsEnumerable().Reverse().Select(e => (e.Item2, e.Item1, e.Item3))));
+        Assert.Empty(Communities.Of([]));
+    }
+
+    [Fact]
+    public void The_page_lights_what_is_asked_for_and_leaves_out_the_inactive()
+    {
+        string planners = Path.Combine(_root, "overrides.db");
+        using BunitContext page = new();
+        Web.Web.AddDesk(page.Services, Path.Combine(_root, "lake"), planners);
+        page.JSInterop.Mode = JSRuntimeMode.Loose;
+        BunitJSModuleInterop script = page.JSInterop.SetupModule(_ => true);
+        script.Mode = JSRuntimeMode.Loose;
+        PlanLake lake = new(Path.Combine(_root, "lake"));
+        foreach (var (name, rows) in Tables())
+            using (rows)
+            {
+                lake.Seed(name, rows, byDay: false);
+                if (name == "IIM") lake.Write(MrpTable.Name, rows, Friday); // gives the days there are
+            }
+        new InactiveItems(planners).Set(["c"], null, "direct", "planner");
+
+        IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
+        shown.WaitForElement("canvas");
+        Assert.Contains("4 bins in 3 places", shown.Markup);
+        Assert.Contains("3 of the bins hold nothing", shown.Markup); // what D2 holds is not planned
+
+        shown.FindAll("button").Single(b => b.TextContent == "Picks").Click();
+        shown.WaitForAssertion(() => Assert.Contains("Picked often, stored above 1.7 m", shown.Markup));
+        Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
+        shown.FindAll("button").Single(b => b.TextContent == "Ordered together").Click();
+        shown.WaitForAssertion(() => Assert.Contains("1 groups ordered together", shown.Markup));
+        shown.FindAll("button.item").First(b => b.TextContent.StartsWith("a, b")).Click();
+        shown.WaitForAssertion(() => Assert.Contains("a in A1, b in B1: 13.0 m apart", shown.Markup));
+
+        shown.Find("input[type=search]").Change("seal");
+        shown.WaitForAssertion(() => Assert.Contains("SEAL", shown.Find("aside").TextContent)); // one place: opened
+        shown.Find("input[type=search]").Change("nothing such");
+        shown.WaitForAssertion(() => Assert.Contains("Nothing here is called nothing such.", shown.Markup));
+    }
+}

@@ -5,6 +5,8 @@
   --warn: light-dark(#8a4b00, #eeb163); --warn-bg: light-dark(#fdf1dd, #372a15); --bad: light-dark(#a32020, #f19a90); --bad-bg: light-dark(#fbe7e4, #3c1f1c);
   --good-bg: light-dark(#e0f1ea, #1b362d); --pick: light-dark(#eaf4f0, #22302b);
   --late: light-dark(#2a78d6, #3987e5); --short: light-dark(#eb6834, #d95926);
+  --bin-0: light-dark(#d9dcd7, #3b4240); --bin-1: light-dark(#84b9f3, #1757ac); --bin-2: light-dark(#519ced, #2370cd); --bin-3: light-dark(#257de0, #519ced);
+  --bin-4: light-dark(#1b64be, #84b9f3); --bin-5: light-dark(#0f4a96, #cce3fd); --bin-on: light-dark(#eb6834, #f47230);
   font: 14px/1.45 system-ui, "Noto Sans", sans-serif;
 }
 * { box-sizing: border-box; }
@@ -78,3 +80,8 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .columns button > i { width: 60%; max-width: 24px; flex: none; min-height: 1px; box-sizing: border-box; } .columns button > i:last-of-type { border-radius: 4px 4px 0 0; } .columns .faded > i { opacity: .35; }
 .columns .week { position: absolute; top: 100%; margin-top: 4px; color: var(--soft); font-size: 12px; }
 .tip { display: none; position: absolute; z-index: 2; left: 100%; top: 0; padding: 8px 10px; white-space: nowrap; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); pointer-events: none; } .tip.left { left: auto; right: 100%; } .columns button:is(:hover, :focus-visible) .tip { display: grid; }
+.turns { margin-left: auto; display: flex; gap: 6px; }
+.scene { position: sticky; top: 12px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px 12px; }
+.scene canvas { display: block; width: 100%; height: max(420px, calc(100vh - 250px)); touch-action: none; cursor: grab; }
+.scale { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 4px; }
+.bin-tip { position: absolute; padding: 6px 10px; white-space: nowrap; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; box-shadow: 0 2px 8px rgb(0 0 0 / .15); pointer-events: none; } .bin-tip[hidden] { display: none; }
