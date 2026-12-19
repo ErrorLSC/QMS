@@ -28,7 +28,7 @@ public static class ScenarioLake
             ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
         Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
         foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
-        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays), day, scenario.Branch);
+        LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch);
         return (store, new ScenarioRun(day, snapshots, runBy, DateTime.UtcNow));
     }
 

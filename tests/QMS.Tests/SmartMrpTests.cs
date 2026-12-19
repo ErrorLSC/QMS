@@ -19,7 +19,7 @@ public sealed class SmartMrpTests
     /// </summary>
     private static MrpData Data(
         double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, CargoRules? cargo = null,
-        VendorMode[]? off = null, VendorLeadTime[]? overrides = null)
+        VendorMode[]? off = null, TransportOverride[]? overrides = null)
     {
         TransportStats[] transport = [Stats("Courier", 3, 500), .. bySea ? [Stats("Vessel", 40, 10)] : Array.Empty<TransportStats>()];
         return new(
@@ -48,7 +48,7 @@ public sealed class SmartMrpTests
     /// </summary>
     private static string[] Plan(
         double available, double safety, bool bySea = true, EtaRow[]? etas = null, double onOrder = 0, ItemGoods? goods = null, MrpParams? settings = null,
-        CargoRules? cargo = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks, VendorMode[]? off = null, VendorLeadTime[]? overrides = null)
+        CargoRules? cargo = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks, VendorMode[]? off = null, TransportOverride[]? overrides = null)
     {
         MrpData data = Data(available, safety, bySea, etas, onOrder, goods, cargo, off, overrides);
         IQueryable<SmartOrder> query = SmartMrp.Of(data, AsOf, settings, horizonWeeks);
@@ -94,7 +94,7 @@ public sealed class SmartMrpTests
         // The sea's 40 days measured: 20 short before it comes, 10 fly. Overridden by 20 (10 to prepare, 20 on the way, 5
         // weeks in place of 8): the sea comes in time, 5 weeks of 5 less 20, nothing flies.
         Assert.Equal(["Bridge Courier 10 2025-07-31 Y 10100", "Sea Vessel 10 2025-09-06 N 300"], Plan(20, 0));
-        Assert.Equal(["Sea Vessel 5 2025-08-17 Y 200"], Plan(20, 0, overrides: [new("main", "Vessel", 20)]));
+        Assert.Equal(["Sea Vessel 5 2025-08-17 Y 200"], Plan(20, 0, overrides: [new("main", "Vessel", 20, "test")]));
     }
 
     [Fact]

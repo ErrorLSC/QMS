@@ -1,5 +1,7 @@
 using Polars.CSharp;
+using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.LeadTime;
 using QMS.Core.Planning;
 using static Polars.CSharp.Polars;
 
@@ -22,7 +24,25 @@ public static class LakeMigration
     public const string EtaWeek = "ETA_Week";
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
-    public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) => [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake)];
+    public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake)];
+
+    /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>
+    public const string LeadTimeSource = "LeadTimeSource";
+
+    /// <summary>
+    /// SMART_MRP_ORDERS, PO_ETA_RECOMMENDATION and ITEM_SMART_LEADTIME with <see cref="LeadTimeSource"/>, last: where the
+    /// days of each row came from (an override says which scenario, and why). The rows kept before have none.
+    /// </summary>
+    private static IEnumerable<LakeMigrated> LeadTimeSources(PlanLake lake)
+    {
+        foreach (string table in new[] { MrpTable.Name, EtaTable.Name, LeadTimeTables.Smart })
+        {
+            if (!lake.Has(table) || Columns(lake, table).Contains(LeadTimeSource)) continue;
+            Iceberg.AddColumns(lake.Location(table), [new(LeadTimeSource, DataType.String)]);
+            yield return new(table, $"added {LeadTimeSource} (empty for the days kept before)");
+        }
+    }
 
     /// <summary>
     /// PLAN_CALENDAR with each day's week and month, in place on each branch, its one Partial flag split into theirs. The

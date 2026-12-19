@@ -334,6 +334,6 @@ public sealed class ScenarioTests : IDisposable
         Assert.True(kpis.Single(k => k.Kpi == ScenarioKpis.ProjectedValue && k.Part.StartsWith("week 8", StringComparison.Ordinal)) is { } week8 && week8.Scenario > week8.Main);
         KpiComparison safety = kpis.Single(k => k.Kpi == ScenarioKpis.SafetyValue);
         Assert.True(safety.Main > 0);
-        Assert.Equal(safety.Main, safety.Scenario);
+        Assert.Equal(safety.Main, safety.Scenario, 1e-6); // sums in no particular order differ in the last bits
     }
 }

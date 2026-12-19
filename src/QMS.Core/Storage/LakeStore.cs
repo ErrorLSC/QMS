@@ -66,6 +66,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules)
     {
         using DataFrame existing = Current(table);
+        Migrated(table, existing, rows);
         TableReplacement replaced;
         using (TableDelta delta = TableDelta.Between(existing, rows, rules, default, ""))
         {
@@ -80,6 +81,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     public TableDelta Update(string table, DataFrame incoming, DeltaRules rules, DateTime changedAt, string changeReason, string? logTable = null)
     {
         using DataFrame existing = Current(table);
+        Migrated(table, existing, incoming);
         TableDelta delta = TableDelta.Between(existing, incoming, rules, changedAt, changeReason);
         try
         {
@@ -102,6 +104,15 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     }
 
     public void Overwrite(string table, DataFrame rows) => Write(table, rows);
+
+    /// <summary>Refuses rows with columns the table lacks: the lake was written by an earlier QMS.</summary>
+    private static void Migrated(string table, DataFrame existing, DataFrame rows)
+    {
+        string[] extra = [.. rows.Columns.Except(existing.Columns)];
+        if (extra.Length > 0)
+            throw new InvalidOperationException(
+                $"{table} has no column {string.Join(", ", extra)}: the lake was written by an earlier QMS (qms lake migrate brings it up to date).");
+    }
 
     /// <summary>The warehouse's overrides: a scenario's cells that come before what is measured.</summary>
     public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides => warehouse.Overrides;

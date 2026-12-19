@@ -109,7 +109,7 @@ public sealed class EtaTests : IDisposable
             if (!byKey.TryGetValue((e.ITEMNUM, e.Warehouse, e.PONUM, e.POLINE), out EtaRow? c)) { differing.Add($"{e}\n  gone"); continue; }
             int days = c.ETA_Date.DayNumber - e.ETA_Date.DayNumber;
             if (days > 0) later++;
-            if (days < 0 || days > 1 + (c.ETA_Flag.StartsWith(Etas.Tail) ? c.BatchIndex : 0) || c with { ETA_Date = e.ETA_Date, ETA_Overdue = e.ETA_Overdue } != e) differing.Add($"{e}\n  {c}");
+            if (days < 0 || days > 1 + (c.ETA_Flag.StartsWith(Etas.Tail) ? c.BatchIndex : 0) || c with { ETA_Date = e.ETA_Date, ETA_Overdue = e.ETA_Overdue, LeadTimeSource = e.LeadTimeSource } != e) differing.Add($"{e}\n  {c}");
         }
         Assert.True(differing.Count == 0 && computed.Count == expected.Count,
             $"{computed.Count} computed, {expected.Count} stored, {differing.Count} differ:\n" + string.Join("\n", differing.Take(12)));

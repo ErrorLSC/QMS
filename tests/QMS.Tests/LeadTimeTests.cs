@@ -71,9 +71,9 @@ public sealed class LeadTimeTests : IDisposable
         Assert.Equal(
             [
                 // No transport time at all: left out ("bare").
-                new("none", "1", "v", "Vessel", 30, 30, 30, 30, 0, 0, null, 30, null, "FALLBACK_WLEAD", 3, null, AsOf),
-                new("smart", "1", "v", "Air", 10, 10, 12.5, 19, 11, 4, 5, 7.5, 3, "SMART", 0, "Y", AsOf),
-                new("static", "1", "v", "Vessel", 34, 33, 35, 39, 4.5, 0, 5, 30, 6, "SEMI_SMART_STATIC", 1, null, AsOf),
+                new("none", "1", "v", "Vessel", 30, 30, 30, 30, 0, 0, null, 30, null, "FALLBACK_WLEAD", 3, null, AsOf, "prepare None, transport VendorMaster"),
+                new("smart", "1", "v", "Air", 10, 10, 12.5, 19, 11, 4, 5, 7.5, 3, "SMART", 0, "Y", AsOf, "prepare Stats, transport Stats"),
+                new("static", "1", "v", "Vessel", 34, 33, 35, 39, 4.5, 0, 5, 30, 6, "SEMI_SMART_STATIC", 1, null, AsOf, "prepare Stats, transport VendorMaster"),
             ],
             found);
     }

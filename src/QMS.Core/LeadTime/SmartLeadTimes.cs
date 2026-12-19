@@ -9,7 +9,7 @@ namespace QMS.Core.LeadTime;
 public sealed record SmartLeadTime(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, double? MeanLeadTime, double? ModeLeadTime, double? Q60LeadTime,
     double? Q90LeadTime, double? ExpSmoothedLeadTime, double? LeadTimeStd, double? Q60PrepDays, double? Q60TransportLeadTime, long? SampleCount,
-    string Source, long TransportFallbackLevel, string? AirFlag, DateOnly LastUpdated);
+    string Source, long TransportFallbackLevel, string? AirFlag, DateOnly LastUpdated, string? LeadTimeSource = null);
 
 public static class SmartLeadTimes
 {
@@ -29,8 +29,9 @@ public static class SmartLeadTimes
     /// </remarks>
     public static IQueryable<SmartLeadTime> Of(
         IQueryable<TransportPreference> preferences, IQueryable<PrepareStats> prepare, IQueryable<TransportStats> transport,
-        IQueryable<VendorLeadTime> vendors, DateOnly asOf)
+        IQueryable<VendorLeadTime> vendors, DateOnly asOf, IQueryable<TransportOverride>? overrides = null)
     {
+        IQueryable<TransportOverride> manual = overrides ?? Array.Empty<TransportOverride>().AsPolarsQueryable();
         var joined =
             from f in preferences
             join p in prepare on new { f.ITEMNUM, f.Warehouse, f.VendorCode } equals new { p.ITEMNUM, p.Warehouse, p.VendorCode } into prepared
@@ -39,6 +40,10 @@ public static class SmartLeadTimes
             from t in shipped.DefaultIfEmpty()
             join v in vendors on new { f.VendorCode, f.TransportMode } equals new { v.VendorCode, v.TransportMode } into set
             from v in set.DefaultIfEmpty()
+            join o in manual on new { f.VendorCode, f.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
+            from o in overridden.DefaultIfEmpty()
+            // A manual override is kept to: it stands for every measure of the transport.
+            let overriding = o == null ? null : (double?)o.TransportLeadTimeDays
             let setDays = v == null ? null : (double?)v.TransportLeadTimeDays
             let q60Prep = p == null ? null : p.Q60PrepDays
             let q60Measured = t == null ? null : t.Q60TransportLeadTime
@@ -50,10 +55,12 @@ public static class SmartLeadTimes
                 f.TransportMode,
                 Prep = p,
                 Q60Prep = q60Prep,
-                Mean = (t == null ? null : t.MeanTransportLeadTime) ?? setDays,
-                Usual = (t == null ? null : t.ModeTransportLeadTime) ?? setDays,
-                Q60 = q60Measured ?? setDays,
-                Q90 = (t == null ? null : t.Q90TransportLeadTime) ?? setDays,
+                Mean = overriding ?? (t == null ? null : t.MeanTransportLeadTime) ?? setDays,
+                Usual = overriding ?? (t == null ? null : t.ModeTransportLeadTime) ?? setDays,
+                Q60 = overriding ?? q60Measured ?? setDays,
+                Q90 = overriding ?? (t == null ? null : t.Q90TransportLeadTime) ?? setDays,
+                Described = "prepare " + (q60Prep != null ? RouteLeadTimes.Measured : RouteLeadTimes.None) + ", transport "
+                    + (o != null ? RouteLeadTimes.Overridden + " (" + o.Why + ")" : q60Measured != null ? RouteLeadTimes.Measured : setDays != null ? RouteLeadTimes.FromMaster : RouteLeadTimes.None),
                 Smoothed = t == null ? null : t.SmoothedTransportLeadTime,
                 Deviation = t == null ? null : t.TransportLeadTimeStd,
                 Shipments = t == null ? null : t.SampleCount,
@@ -82,6 +89,7 @@ public static class SmartLeadTimes
                 j.Level == 0 ? "SMART" : j.Level == 1 ? "SEMI_SMART_STATIC" : j.Level == 2 ? "MISSING_TRANSPORT" : "FALLBACK_WLEAD",
                 j.Level,
                 j.TransportMode.ToUpper() == "AIR" ? "Y" : null,
-                asOf);
+                asOf,
+                j.Described);
     }
 }

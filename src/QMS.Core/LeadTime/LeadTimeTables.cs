@@ -67,7 +67,7 @@ public static class LeadTimeTables
             using DataFrame profiles = DeliveryBehaviors.Profiles(behaved.AsQueryable<DeliveryBehavior>(), asOf).ToDataFrame();
 
             using DataFrame smart = SmartLeadTimes.Of(
-                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), stats, source.Vendors(activeOnly: false), asOf).ToDataFrame();
+                preferred.AsQueryable<TransportPreference>(), prepared.AsQueryable<PrepareStats>(), stats, source.Vendors(activeOnly: false), asOf, source.TransportOverrides()).ToDataFrame();
 
             using DataFrame transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf).ToDataFrame();
 

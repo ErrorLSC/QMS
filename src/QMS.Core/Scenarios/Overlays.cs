@@ -180,12 +180,16 @@ public static class Overlays
 /// The warehouse's raw tables with a scenario's overlays laid over them (<see cref="Overlays.Apply"/>): what a scenario's
 /// run reads in place of the master data. Read only, as the warehouse is.
 /// </summary>
-public sealed class ScenarioWarehouse(ITableStore warehouse, IReadOnlyList<ScenarioOverlay> overlays) : ITableStore
+public sealed class ScenarioWarehouse(ITableStore warehouse, IReadOnlyList<ScenarioOverlay> overlays, string? scenario = null) : ITableStore
 {
     public IReadOnlyList<ScenarioOverlay> Overlays { get; } = overlays;
 
-    /// <summary>The overlays that come before what is measured (<see cref="Scenarios.Overlays.Overriding"/>); the master data keep their value for them.</summary>
-    public IReadOnlyList<ScenarioOverlay> Overrides { get; } = [.. overlays.Where(Scenarios.Overlays.Overrides)];
+    /// <summary>
+    /// The overlays that come before what is measured (<see cref="Scenarios.Overlays.Overriding"/>), each noted with why:
+    /// <c>scenario 'name': its note</c>, so that what follows from it says so. The master data keep their value for them.
+    /// </summary>
+    public IReadOnlyList<ScenarioOverlay> Overrides { get; } =
+        [.. overlays.Where(Scenarios.Overlays.Overrides).Select(o => o with { Note = $"scenario '{scenario ?? "?"}'" + (string.IsNullOrWhiteSpace(o.Note) ? "" : $": {o.Note.Trim()}") })];
 
     public DataFrame Read(string table, params string[] columns)
     {

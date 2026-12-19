@@ -56,11 +56,12 @@ public sealed class Sources(ITableStore store) : IDisposable
     /// The transport days that come before the measured ones (the store's <see cref="ITableStore.Overrides"/>, a
     /// scenario's): none in production.
     /// </summary>
-    public IQueryable<VendorLeadTime> TransportOverrides() =>
-        Keep(DataFrame.From<VendorLeadTime>([.. store.Overrides
+    public IQueryable<TransportOverride> TransportOverrides() =>
+        Keep(DataFrame.From<TransportOverride>([.. store.Overrides
             .Where(o => o.Table == "VENDOR_MASTER" && o.Column == "TransportLeadTimeDays")
-            .Select(o => new VendorLeadTime(o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture)))]))
-        .AsQueryable<VendorLeadTime>();
+            .Select(o => new TransportOverride(
+                o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override"))]))
+        .AsQueryable<TransportOverride>();
 
     /// <summary>Each vendor's code under its group's global code, once (VENDOR_MASTER).</summary>
     public IQueryable<VendorGlobalCode> VendorCodes() => Table("VENDOR_MASTER", "VendorCode", "GlobalCode").AsQueryable<VendorGlobalCode>().Distinct();

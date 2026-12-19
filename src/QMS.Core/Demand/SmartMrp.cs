@@ -17,7 +17,8 @@ namespace QMS.Core.Demand;
 public sealed record SmartOrder(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string Plan, long OrderQty, long LeadDays, DateOnly ArrivalDate,
     DateOnly? NeedDate, string InTime, double? Freight, string? OrderReason, string DemandType, string ActivityLevel, long AvailableStock, long OnOrder,
-    double SafetyStock, double Forecast_within_LT, double NetRequirement, long MOQ, string? ITEMDESC, string? CXPPLC, DateOnly CalcDate);
+    double SafetyStock, double Forecast_within_LT, double NetRequirement, long MOQ, string? ITEMDESC, string? CXPPLC, DateOnly CalcDate,
+    string? LeadTimeSource = null);
 
 /// <summary>What the smart MRP plans from; without <paramref name="Goods"/> and <paramref name="Cargo"/>, no item is barred from flying.</summary>
 public sealed record MrpData(
@@ -118,11 +119,13 @@ public static class SmartMrp
                 SeaLead = s == null ? 0 : s.LeadDays,
                 SeaFreight = s == null || s.CostPerKg == null || s.Weight == null ? null : (double?)(s.CostPerKg!.Value * s.Weight!.Value),
                 SeaBase = s == null ? null : s.BaseCharge,
+                SeaSource = s == null ? null : "prepare " + s.PrepareSource + ", transport " + s.TransportSource + (s.TransportWhy == null ? "" : " (" + s.TransportWhy + ")"),
                 OtherVendor = f != null ? f.VendorCode : d == null ? null : d.IVEND,
                 OtherMode = f != null ? f.TransportMode : Default,
                 OtherLead = f != null ? f.LeadDays : o == null ? 0 : o.WLEAD ?? 0,
                 OtherFreight = f == null || f.CostPerKg == null || f.Weight == null ? null : (double?)(f.CostPerKg!.Value * f.Weight!.Value),
                 OtherBase = f == null ? null : f.BaseCharge,
+                OtherSource = f == null ? "lead WLEAD (no route)" : "prepare " + f.PrepareSource + ", transport " + f.TransportSource + (f.TransportWhy == null ? "" : " (" + f.TransportWhy + ")"),
                 // No route left, and the main vendor not to be ordered from by its lead time either, because the master data switched it off.
                 Unsourced = s == null && f == null && av == null && (b != null || ov != null),
             };
@@ -213,7 +216,7 @@ public static class SmartMrp
         var lines =
             (from s in split
              where s.x.HasSea && s.Rest > 0
-             select new { s.o, s.Need, Vendor = s.x.SeaVendor!, Mode = TransportModes.Vessel, Plan = Sea, Quantity = s.Rest, Lead = s.x.SeaLead, PerPiece = s.x.SeaFreight, Base = s.x.SeaBase })
+             select new { s.o, s.Need, Vendor = s.x.SeaVendor!, Mode = TransportModes.Vessel, Plan = Sea, Quantity = s.Rest, Lead = s.x.SeaLead, PerPiece = s.x.SeaFreight, Base = s.x.SeaBase, Source = s.x.SeaSource })
             .Concat(
                 from s in split
                 where s.Bridge > 0 || !s.x.HasSea && s.o.RecommendedQty > 0
@@ -228,6 +231,7 @@ public static class SmartMrp
                     Lead = s.x.OtherLead,
                     PerPiece = s.x.OtherFreight,
                     Base = s.x.OtherBase,
+                    Source = (string?)s.x.OtherSource,
                 });
 
         return
@@ -239,6 +243,6 @@ public static class SmartMrp
                 l.Need == null || arrival < l.Need.Value.AddDays(7) ? "Y" : "N",
                 l.PerPiece == null ? null : (double?)((l.Base ?? 0) + l.PerPiece.Value * l.Quantity),
                 l.o.OrderReason ?? (l.Plan == Bridge ? "Bridge" : null), l.o.DemandType, l.o.ActivityLevel, l.o.AvailableStock, l.o.InTransitStock,
-                l.o.FinalSafetyStock, l.o.Forecast_within_LT, l.o.NetRequirement, l.o.MOQ, l.o.ITEMDESC, l.o.CXPPLC, asOf);
+                l.o.FinalSafetyStock, l.o.Forecast_within_LT, l.o.NetRequirement, l.o.MOQ, l.o.ITEMDESC, l.o.CXPPLC, asOf, l.Source);
     }
 }

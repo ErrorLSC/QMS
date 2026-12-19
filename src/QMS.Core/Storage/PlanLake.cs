@@ -288,7 +288,8 @@ public sealed class PlanLake(string root, bool review = false)
     public static DataFrame Conform(DataFrame rows, DataFrame columns, string table)
     {
         string[] extra = [.. rows.Columns.Except(columns.Columns)];
-        if (extra.Length > 0) throw new ArgumentException($"{table} has no column {string.Join(", ", extra)}.", nameof(rows));
+        if (extra.Length > 0)
+            throw new ArgumentException($"{table} has no column {string.Join(", ", extra)}: the lake was written by an earlier QMS (qms lake migrate brings it up to date).", nameof(rows));
         using PolarsSchema schema = columns.Schema;
         return rows.Select([.. columns.Columns.Select(c => (IntoExprColumn)(rows.Columns.Contains(c) ? Col(c).Cast(schema[c]) : Lit((string?)null).Cast(schema[c]).Alias(c)))]);
     }

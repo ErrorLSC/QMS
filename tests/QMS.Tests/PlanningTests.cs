@@ -171,7 +171,7 @@ public sealed class LakeMigrationTests : IDisposable
 
         IReadOnlyList<LakeMigrated> done = LakeMigration.Run(published);
 
-        Assert.Equal([EtaTable.Name, LakeMigration.VirtualStock, InventoryPlan.Name], done.Select(m => m.Table));
+        Assert.Equal([EtaTable.Name, LakeMigration.VirtualStock, InventoryPlan.Name, EtaTable.Name], done.Select(m => m.Table)); // the last: its LeadTimeSource
         Assert.False(published.Has(LakeMigration.VirtualStock));
         using (DataFrame eta = published.ReadDay(EtaTable.Name, july18, PlanLake.Main))
             Assert.DoesNotContain(LakeMigration.EtaWeek, eta.Columns);

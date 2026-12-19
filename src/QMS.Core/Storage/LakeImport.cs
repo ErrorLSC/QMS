@@ -95,6 +95,8 @@ public static class LakeImport
             foreach (var (table, _, _) in written.Where(w => w.Reference == Branch))
                 Iceberg.DropBranch(lake.Location(table.Name), Branch, ifExists: true);
         }
+        // The chain's tables seeded as the warehouse held them, in this QMS's shape (its columns added since).
+        if (written.Any(w => w.Done == Seeded)) LakeMigration.Run(lake);
         return [.. done.OrderBy(d => d.Name, StringComparer.Ordinal)];
     }
 }
