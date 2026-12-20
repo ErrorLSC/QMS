@@ -201,6 +201,9 @@ public sealed class DemandForecastTests : IDisposable
         Assert.All(found.Where(f => f.ITEMNUM != "next"), f => Assert.Equal(("[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]", 0.0, AsOf), (f.ForecastSeriesJSON, f.Forecast_monthly, f.ForecastDate)));
     }
 
+    /// <summary>The columns Python kept.</summary>
+    private sealed record StoredForecast(string ITEMNUM, string Warehouse, double Forecast_monthly, DateOnly ForecastDate, string ForecastModel, string ForecastSeriesJSON);
+
     /// <summary>
     /// The rows the Python version stored, computed again from the orders as it dated them and from the classification it
     /// stored: every row of an item with orders, whenever it was last written. Steady demand was drawn at random, so its
@@ -218,7 +221,8 @@ public sealed class DemandForecastTests : IDisposable
         IQueryable<ItemForecast> query = DemandForecast.Of(lines.AsQueryable<DemandLine>(), replacements.AsQueryable<Replacement>(), kinds.AsQueryable<DemandKind>(), asOf, AsPython.Forecast);
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         Dictionary<(string, string), ItemForecast> computed = query.ToList().ToDictionary(f => (f.ITEMNUM, f.Warehouse));
-        List<ItemForecast> expected = stored.AsQueryable<ItemForecast>().ToList();
+        List<ItemForecast> expected = [.. stored.AsQueryable<StoredForecast>().ToList()
+            .Select(s => new ItemForecast(s.ITEMNUM, s.Warehouse, s.Forecast_monthly, s.ForecastDate, s.ForecastModel, s.ForecastSeriesJSON))];
 
         // Rows are never deleted: 55 are of items whose orders are gone since. They stay as they are.
         Assert.Equal(55, expected.Count(e => !computed.ContainsKey((e.ITEMNUM, e.Warehouse))));

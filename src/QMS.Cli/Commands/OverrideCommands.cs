@@ -28,9 +28,10 @@ internal static class OverrideCommands
             DateOnly? day = parsed.GetValue(on);
             List<ProductionOverride> shown = [.. kept.List().Where(o => day is not DateOnly d || o.ValidOn(d))];
             List<ProductionPriority> ranked = [.. kept.Priorities().Where(p => day is not DateOnly d || p.ValidOn(d))];
-            if (shown.Count == 0 && ranked.Count == 0)
+            List<ProductionForecast> foreseen = [.. kept.Forecasts().Where(f => day is not DateOnly d || f.ValidOn(d))];
+            if (shown.Count == 0 && ranked.Count == 0 && foreseen.Count == 0)
             {
-                Cli.Note("No production overrides: a published scenario leaves them for its transport days, prepare days and route priorities (qms scenario publish).");
+                Cli.Note("No production overrides: a published scenario leaves them for its transport days, prepare days, route priorities and forecasts (qms scenario publish).");
                 return 0;
             }
             if (ranked.Count > 0)
@@ -41,6 +42,14 @@ internal static class OverrideCommands
                         Markup.Escape(string.Join(" ", new[] { p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode }.Select(k => k ?? "*"))),
                         $"{p.From:yyyy-MM-dd} to {p.Until:yyyy-MM-dd}", p.EndedOn is DateOnly ended ? $"{ended:yyyy-MM-dd} {Markup.Escape(p.EndNote ?? "")}" : "[grey]-[/]");
                 AnsiConsole.Write(priorities);
+            }
+            if (foreseen.Count > 0)
+            {
+                Table forecasts = Cli.Table("Forecasts in place of the statistical (end with --forecast)", "Id", "Scenario", "Item", "Warehouse", "Months", "A month", "Why", "Ended");
+                foreach (ProductionForecast f in foreseen)
+                    forecasts.AddRow($"{f.Id}", Markup.Escape(f.Scenario), Markup.Escape(f.Forecast.ITEMNUM), Markup.Escape(f.Forecast.Warehouse), $"{f.Forecast.From:yyyy-MM} to {f.Forecast.To:yyyy-MM}",
+                        $"{f.Forecast.Quantity:N0}", Markup.Escape(f.Note), f.EndedOn is DateOnly ended ? $"{ended:yyyy-MM-dd} {Markup.Escape(f.EndNote ?? "")}" : "[grey]-[/]");
+                AnsiConsole.Write(forecasts);
             }
             if (shown.Count == 0) return 0;
             Table table = Cli.Table(null, "Id", "Scenario", "Cell", "Value", "Valid", "Ended");
@@ -61,10 +70,11 @@ internal static class OverrideCommands
         Option<string?> note = new("--note") { Description = "why it ends early, by this or by --reason" };
         Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for end)", HelpName = "code" };
         Option<bool> priority = new("--priority") { Description = "the id is a route priority's, not a transport or prepare override's" };
+        Option<bool> forecast = new("--forecast") { Description = "the id is a forecast's" };
         Option<FileInfo?> config = Cli.Config();
         Command command = new("end", "Ends a production override early, saying why: runs as of that day and after take the measured days (or the priorities as before) again.")
         {
-            id, on, reason, note, priority, config,
+            id, on, reason, note, priority, forecast, config,
         };
         command.SetAction(parsed =>
         {
@@ -75,6 +85,7 @@ internal static class OverrideCommands
                 if (parsed.GetValue(priority))
                     kept.EndPriority(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName,
                         new InputReasons(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config)))).Say(InputReasons.End, parsed.GetValue(reason), parsed.GetValue(note)) ?? "");
+                else if (parsed.GetValue(forecast)) kept.EndForecast(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName, parsed.GetValue(note), parsed.GetValue(reason));
                 else kept.End(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName, parsed.GetValue(note), parsed.GetValue(reason));
                 AnsiConsole.MarkupLine($"[green]✔[/] Override {parsed.GetValue(id)} ends {parsed.GetValue(on):yyyy-MM-dd}.");
                 return 0;

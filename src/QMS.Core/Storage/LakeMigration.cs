@@ -26,7 +26,18 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake)];
+
+    /// <summary>ITEM_FORECAST with the statistical forecast beside what the planners adjusted, and why, last; the days kept before have none.</summary>
+    private static IEnumerable<LakeMigrated> ForecastStatistic(PlanLake lake)
+    {
+        if (!lake.Has(ForecastTable.Name) || Columns(lake, ForecastTable.Name).Contains(nameof(ItemForecast.AdjustedWhy))) yield break;
+        Iceberg.AddColumns(lake.Location(ForecastTable.Name),
+        [
+            new(nameof(ItemForecast.Statistic_monthly), DataType.Float64), new(nameof(ItemForecast.StatisticSeriesJSON), DataType.String), new(nameof(ItemForecast.AdjustedWhy), DataType.String),
+        ]);
+        yield return new(ForecastTable.Name, "added the statistical forecast beside an adjusted one, and why (empty for the days kept before)");
+    }
 
     /// <summary>PLANNED_TRANSFERS with the trucks by their size and what each line goes by, last; the days kept before have none.</summary>
     private static IEnumerable<LakeMigrated> TransferTrucks(PlanLake lake)

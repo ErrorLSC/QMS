@@ -9,13 +9,16 @@ namespace QMS.Core.Demand;
 /// </summary>
 /// <remarks>
 /// Not here: the backtest and the simulations, which try the statistical methods on the past (<see cref="DemandForecast.Weeks"/>).
-/// Nor, as yet, the safety stock of burst demand, a share of the statistical forecast: whether it is to follow a forecast the
-/// planners change is open.
+/// Nor the safety stock of burst demand, a share of the statistical forecast: it does not follow what the planners change.
 /// </remarks>
 public static class PlannedForecast
 {
-    /// <summary>The forecast of every classified item (ITEM_DEMAND_TYPE) week by week, the known orders not yet taken off.</summary>
+    /// <summary>The forecast of every classified item week by week, the known orders not yet taken off: the statistical one with the planners' adjustments in it.</summary>
     public static IQueryable<ForecastWeek> Weeks(Sources source, DateOnly asOf, ForecastParams? settings = null) =>
+        ForecastAdjustments.Apply(Statistical(source, asOf, settings), source.ForecastAdjustments, asOf, (settings ?? new()).HorizonWeeks);
+
+    /// <summary>The statistical forecast of every classified item (ITEM_DEMAND_TYPE), whatever the planners say.</summary>
+    public static IQueryable<ForecastWeek> Statistical(Sources source, DateOnly asOf, ForecastParams? settings = null) =>
         DemandForecast.Weeks(
             source.Lines(), source.Replacements(), source.Table(DemandTypeTable.Name, "ITEMNUM", "Warehouse", "DemandType", "ActivityLevel").AsQueryable<DemandKind>(),
             asOf, settings);

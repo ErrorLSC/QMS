@@ -16,7 +16,7 @@ internal static class ScenarioCommands
 {
     public static Command Scenario() => new("scenario", "What-if scenarios: master-data cells (IWI, IIM weight, VENDOR_MASTER, a vendor's prepare days) changed for a run of their own, compared with the published plan.")
     {
-        Create(), Set(), Unset(), Import(), Prioritize(), Unprioritize(), Show(), List(), Run(), Diff(), Publish(), Discard(),
+        Create(), Set(), Unset(), Import(), Prioritize(), Unprioritize(), Forecast(), Unforecast(), Show(), List(), Run(), Diff(), Publish(), Discard(),
     };
 
     private static Argument<string> Which() => new("scenario") { Description = "the scenario's id or name" };
@@ -181,6 +181,50 @@ internal static class ScenarioCommands
             });
     }
 
+    private static Option<DateOnly> Month(string name, string description) => new(name)
+    {
+        Description = description, HelpName = "yyyy-MM", Required = true,
+        CustomParser = result =>
+        {
+            if (DateOnly.TryParseExact(result.Tokens[0].Value + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly month)) return month;
+            result.AddError($"{name}: '{result.Tokens[0].Value}' is not a month written yyyy-MM.");
+            return default;
+        },
+    };
+
+    private static Command Forecast()
+    {
+        Argument<string> which = Which();
+        Argument<double> pieces = new("pieces") { Description = "how many a month, in each of the months" };
+        Option<string> item = new("--item") { Description = "the item", HelpName = "ITEMNUM", Required = true }, warehouse = new("--warehouse") { Description = "the warehouse", Required = true };
+        Option<DateOnly> from = Month("--from", "the first month"), to = Month("--to", "the last month");
+        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for forecast)", HelpName = "code" }, note = new("--note") { Description = "why, by this or by --reason" };
+        return On("forecast", "Sets the planner's own forecast of an item in the scenario, pieces a month, in place of the statistical one (the same months again: the new one). The scenario goes back to draft.",
+            [which, pieces], [item, warehouse, from, to, reason, note], (parsed, _, lake, store) =>
+            {
+                Scenario scenario = Find(store, parsed.GetRequiredValue(which));
+                store.SetForecast(scenario.Id, parsed.GetRequiredValue(item), parsed.GetRequiredValue(warehouse), parsed.GetValue(from), parsed.GetValue(to), parsed.GetValue(pieces),
+                    parsed.GetValue(note), Environment.UserName, parsed.GetValue(reason), lake);
+                AnsiConsole.MarkupLine($"[green]✔[/] {parsed.GetValue(pieces)} a month, {parsed.GetValue(from):yyyy-MM} to {parsed.GetValue(to):yyyy-MM}, set in {Markup.Escape(scenario.Name)}.");
+                return 0;
+            });
+    }
+
+    private static Command Unforecast()
+    {
+        Argument<string> which = Which();
+        Option<string> item = new("--item") { Description = "the item", HelpName = "ITEMNUM", Required = true }, warehouse = new("--warehouse") { Description = "the warehouse", Required = true };
+        Option<DateOnly> from = Month("--from", "the first month"), to = Month("--to", "the last month");
+        return On("unforecast", "Takes the planner's own forecast of those months out of the scenario: the statistical one again. The scenario goes back to draft.",
+            [which], [item, warehouse, from, to], (parsed, _, _, store) =>
+            {
+                Scenario scenario = Find(store, parsed.GetRequiredValue(which));
+                bool removed = store.UnsetForecast(scenario.Id, parsed.GetRequiredValue(item), parsed.GetRequiredValue(warehouse), parsed.GetValue(from), parsed.GetValue(to));
+                AnsiConsole.MarkupLine(removed ? "[green]✔[/] forecast taken out." : $"[yellow]{Markup.Escape(scenario.Name)} had no forecast of those months.[/]");
+                return 0;
+            });
+    }
+
     private static Command Show()
     {
         Argument<string> which = Which();
@@ -202,6 +246,13 @@ internal static class ScenarioCommands
                 foreach (QMS.Core.Route.RoutePriority p in priorities)
                     ranked.AddRow($"{p.Priority}", Markup.Escape(p.ITEMNUM ?? "*"), Markup.Escape(p.Warehouse ?? "*"), Markup.Escape(p.VendorCode ?? "*"), Markup.Escape(p.TransportMode ?? "*"), Markup.Escape(p.Why ?? ""));
                 AnsiConsole.Write(ranked);
+            }
+            if (store.Forecasts(scenario.Id) is { Count: > 0 } forecasts)
+            {
+                Table own = Cli.Table($"{forecasts.Count} forecasts in place of the statistical", "Item", "Warehouse", "Months", "A month", "Why");
+                foreach (QMS.Core.Demand.ForecastAdjustment f in forecasts)
+                    own.AddRow(Markup.Escape(f.ITEMNUM), Markup.Escape(f.Warehouse), $"{f.From:yyyy-MM} to {f.To:yyyy-MM}", $"{f.Quantity:N0}", Markup.Escape(f.Why));
+                AnsiConsole.Write(own);
             }
             RunNote(lake, store.LastRun(scenario.Id));
             return 0;
@@ -365,6 +416,8 @@ internal static class ScenarioCommands
                     AnsiConsole.Write(shown);
                     Cli.Note("qms override end <id> --priority ends one early.");
                 }
+                if (done.Forecasts.Count > 0)
+                    Cli.Note($"{done.Forecasts.Count} forecasts of its own stay in production until their last month is over: qms override list; qms override end <id> --forecast ends one early.");
                 return 0;
             });
     }

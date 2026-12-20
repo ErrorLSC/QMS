@@ -29,7 +29,7 @@ public sealed record KpiComparison(string Kpi, string Part, double Main, double 
 /// </remarks>
 public static class ScenarioKpis
 {
-    public const string OrderValue = "Order value", OrderKg = "Order kg", Boxes = "Boxes", Freight = "Freight", SafetyValue = "Safety stock value",
+    public const string ForecastValue = "Forecast value, 4 weeks", OrderValue = "Order value", OrderKg = "Order kg", Boxes = "Boxes", Freight = "Freight", SafetyValue = "Safety stock value",
         ProjectedValue = "Projected stock value", All = "all", Now = "now", Horizon = "horizon";
 
     /// <summary>The weeks on at whose end the stock is projected: the end of the plan calendar's 4th and 8th week.</summary>
@@ -40,6 +40,8 @@ public static class ScenarioKpis
     private sealed record Shipped(string VendorCode, long ShipWeek, long? WeekBoxes, double? WeekFreight, long OrderWeek);
 
     private sealed record Loaded(string VendorCode, long? ShipWeek, long? WeekBoxes, double? WeekFreight);
+
+    private sealed record Foreseen(string ITEMNUM, double Forecast_monthly);
 
     private sealed record Safety(string ITEMNUM, string Warehouse, double FinalSafetyStock);
 
@@ -68,6 +70,16 @@ public static class ScenarioKpis
         List<KpiRow> rows = [];
         using DataFrame costFrame = costs.Read("IIM", "ITEMNUM", "ISCST");
         IQueryable<ItemCost> cost = costFrame.AsQueryable<ItemCost>();
+
+        if (lake.Has(ForecastTable.Name))
+        {
+            using DataFrame forecastFrame = Day(ForecastTable.Name, "ITEMNUM", "Forecast_monthly");
+            rows.Add(new(ForecastValue, All,
+                (from f in forecastFrame.AsQueryable<Foreseen>()
+                 join c in cost on f.ITEMNUM equals c.ITEMNUM into cs
+                 from c in cs.DefaultIfEmpty()
+                 select f.Forecast_monthly * (c.ISCST ?? 0)).Sum()));
+        }
 
         if (lake.Has(MrpTable.Name))
         {

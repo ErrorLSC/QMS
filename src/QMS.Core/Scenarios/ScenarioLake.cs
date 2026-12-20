@@ -28,7 +28,8 @@ public static class ScenarioLake
         PlanLake lake, Scenario scenario, IReadOnlyList<ScenarioOverlay> overlays, string runBy, IReadOnlyList<Route.RoutePriority>? planners = null,
         Demand.DemandDate demandDate = Demand.DemandDate.Requested, Func<DateOnly, IReadOnlyList<ScenarioOverlay>>? standing = null,
         IReadOnlyList<Route.RoutePriority>? priorities = null, Func<DateOnly, IReadOnlyList<Route.RoutePriority>>? produced = null,
-        IReadOnlyList<Decisions.InactiveItem>? inactive = null)
+        IReadOnlyList<Decisions.InactiveItem>? inactive = null, IReadOnlyList<ForecastAdjustment>? forecasts = null,
+        Func<DateOnly, IReadOnlyList<ForecastAdjustment>>? adjusted = null)
     {
         string[] stale = [.. overlays.Where(o => Overlays.Of(o.Table) is not OverlayTable t || !t.Columns.Contains(o.Column)).Select(o => o.Cell)];
         if (stale.Length > 0)
@@ -41,6 +42,8 @@ public static class ScenarioLake
         LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) 
         {
             Planners = planners ?? [], Inactive = inactive ?? [], DemandDate = demandDate, Standing = standing?.Invoke(day) ?? [],
+            // Its own forecasts before those published scenarios left: of a month both cover, its own counts.
+            ForecastAdjustments = [.. forecasts ?? [], .. adjusted?.Invoke(day) ?? []],
             // The scenario's own priorities, then those published scenarios left in production for the matches it does not set.
             Manual = [.. priorities ?? [], .. (produced?.Invoke(day) ?? []).Where(p => !(priorities ?? []).Any(o => Same(o, p)))],
         };

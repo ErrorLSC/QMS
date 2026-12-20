@@ -9,9 +9,13 @@ namespace QMS.Core.Demand;
 /// <summary>How an item's demand is classified, from ITEM_DEMAND_TYPE, as far as the forecast needs it.</summary>
 public sealed record DemandKind(string ITEMNUM, string Warehouse, string DemandType, string ActivityLevel);
 
-/// <summary>A row of ITEM_FORECAST: the demand of the weeks after the as-of date's, as text, and of the first four together.</summary>
+/// <summary>
+/// A row of ITEM_FORECAST: the demand of the weeks after the as-of date's, as text, and of the first four together. Where the
+/// planners adjusted it (<see cref="ForecastAdjustments"/>), the statistical forecast beside it, and why; null where not.
+/// </summary>
 public sealed record ItemForecast(
-    string ITEMNUM, string Warehouse, double Forecast_monthly, DateOnly ForecastDate, string ForecastModel, string ForecastSeriesJSON);
+    string ITEMNUM, string Warehouse, double Forecast_monthly, DateOnly ForecastDate, string ForecastModel, string ForecastSeriesJSON,
+    double? Statistic_monthly = null, string? StatisticSeriesJSON = null, string? AdjustedWhy = null);
 
 /// <summary>
 /// The forecast of an item for the week <paramref name="Step"/> weeks after the as-of date's; <paramref name="Quantity"/> is
@@ -148,7 +152,8 @@ public static class DemandForecast
                 Math.Round(g.Where(v => v.Step <= 4).Sum(v => v.Value) * 100) / 100,
                 asOf,
                 g.Key.ForecastModel,
-                "[" + string.Join(", ", g.OrderBy(v => v.Step).Select(v => v.Text)) + "]");
+                "[" + string.Join(", ", g.OrderBy(v => v.Step).Select(v => v.Text)) + "]",
+                null, null, null);
     }
 
     /// <summary>The forecast of <see cref="Of"/>, week by week and unrounded.</summary>

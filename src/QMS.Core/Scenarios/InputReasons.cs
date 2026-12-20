@@ -11,10 +11,10 @@ namespace QMS.Core.Scenarios;
 /// </summary>
 public sealed class InputReasons(string path)
 {
-    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, a route priority, ending an override early, withdrawing a change asked of the ERP.</summary>
-    public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", End = "end", Withdraw = "withdraw";
+    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, a route priority, a forecast of the planner's own, ending an override early, withdrawing a change asked of the ERP.</summary>
+    public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", Forecast = "forecast", End = "end", Withdraw = "withdraw";
 
-    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, End, Withdraw];
+    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, Forecast, End, Withdraw];
 
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 

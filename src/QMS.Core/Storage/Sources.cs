@@ -165,6 +165,9 @@ public sealed class Sources(ITableStore store) : IDisposable
             .Select(o => new PrepareOverride(o.VendorCode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override", o.ITEMNUM))]))
         .AsQueryable<PrepareOverride>();
 
+    /// <summary>The planners' forecasts of the store (<see cref="ITableStore.ForecastAdjustments"/>).</summary>
+    public IReadOnlyList<ForecastAdjustment> ForecastAdjustments => store.ForecastAdjustments;
+
     /// <summary>The route priorities of the store (<see cref="ITableStore.Priorities"/>).</summary>
     public IQueryable<RoutePriority> Priorities() => Keep(DataFrame.From<RoutePriority>([.. store.Priorities])).AsQueryable<RoutePriority>();
 

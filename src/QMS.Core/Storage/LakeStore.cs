@@ -213,6 +213,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
                     rows.GetValue<string?>(i, "TransportMode"), priority, QMS.Core.Route.RoutePriorities.External, "fed in");
     }
 
+    /// <summary>The planners' forecasts: a scenario's own, then those published scenarios left in production; none by default.</summary>
+    public IReadOnlyList<ForecastAdjustment> ForecastAdjustments { get; init; } = [];
+
     /// <summary>
     /// The production overrides valid on the run's day (<see cref="QMS.Core.Scenarios.ProductionOverrides.ValidOn"/>), from
     /// published scenarios; none by default.

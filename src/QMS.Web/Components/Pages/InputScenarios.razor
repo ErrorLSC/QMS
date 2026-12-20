@@ -75,7 +75,7 @@ else
                 </header>
                 @if (_done is { Held: false } done)
                 {
-                    <p class="notice good" role="status">Published as the plan of @Day(done.Day).@(done.Overrides.Count + done.Priorities.Count > 0 ? $" {done.Overrides.Count + done.Priorities.Count} {(done.Overrides.Count + done.Priorities.Count == 1 ? "entry stays" : "entries stay")} in production until {Day(done.Overrides.Select(o => o.Until).Concat(done.Priorities.Select(p => p.Until)).Max())}." : "")@if (done.Requests.Count(r => r.State == ChangeRequests.Pending) is > 0 and int asked) { <text> @asked to change <a href="requests">in the ERP</a>: later plans have them once it does.</text> }</p>
+                    <p class="notice good" role="status">Published as the plan of @Day(done.Day).@(done.Overrides.Count + done.Priorities.Count > 0 ? $" {done.Overrides.Count + done.Priorities.Count} {(done.Overrides.Count + done.Priorities.Count == 1 ? "entry stays" : "entries stay")} in production until {Day(done.Overrides.Select(o => o.Until).Concat(done.Priorities.Select(p => p.Until)).Max())}." : "")@(done.Forecasts.Count > 0 ? $" {done.Forecasts.Count} {(done.Forecasts.Count == 1 ? "forecast stays" : "forecasts stay")} until {(done.Forecasts.Count == 1 ? "its" : "their")} last month is over." : "")@if (done.Requests.Count(r => r.State == ChangeRequests.Pending) is > 0 and int asked) { <text> @asked to change <a href="requests">in the ERP</a>: later plans have them once it does.</text> }</p>
                 }
                 else if (_done is { Held: true } held)
                 {
@@ -89,7 +89,7 @@ else
                 }
                 <section class="sheet">
                     <h3>What it enters</h3>
-                    @if (book.Cells.Count == 0 && book.Priorities.Count == 0)
+                    @if (book.Entries == 0)
                     {
                         <p class="quiet">Nothing yet.</p>
                     }
@@ -106,6 +106,12 @@ else
                                             <td class="num">@if (open) { <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove {InputKinds.Name(c.Overlay)} of {InputKinds.Subject(c.Overlay)}")" @onclick="() => Change(() => Desk.Remove(book.Scenario.Id, c.Overlay))">Remove</button> }</td>
                                         </tr>
                                     }
+                                    @foreach (ForecastAdjustment f in book.Forecasts)
+                                    {
+                                        string of = $"item {f.ITEMNUM}, warehouse {f.Warehouse}, {InputKinds.Months(f.From, f.To)}";
+                                        <tr><td>Forecast</td><td>@of</td><td class="num"><b>@f.Quantity.ToString("#,0.##") pieces a month</b></td><td class="wrap">@f.Why</td>
+                                            <td class="num">@if (open) { <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove forecast of {of}")" @onclick="() => Change(() => Desk.Remove(book.Scenario.Id, f))">Remove</button> }</td></tr>
+                                    }
                                     @foreach (QMS.Core.Route.RoutePriority p in book.Priorities)
                                     {
                                         <tr><td>Route priority</td><td>@InputKinds.Subject(p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode)</td><td class="num"><b>@p.Priority</b></td><td class="wrap">@p.Why</td>
@@ -117,7 +123,7 @@ else
                     }
                     @if (open)
                     {
-                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" OnAdd="cell => Change(() => Desk.Set(book.Scenario.Id, cell))" />
+                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" OutlookOf="Desk.Outlook" OnAdd="(cell, from, to) => Change(() => Desk.Set(book.Scenario.Id, cell, from, to))" />
                     }
                 </section>
                 @if (open)
@@ -125,7 +131,7 @@ else
                     <section class="sheet">
                         <div class="head">
                             <h3>Against the published plan</h3>
-                            <button type="button" class="@(book.Figures == null ? "primary" : "")" disabled="@(_busy || running || _day == null || book.Cells.Count + book.Priorities.Count == 0)" @onclick="Run">@(book.Run == null ? "Try it" : "Try it again")</button>
+                            <button type="button" class="@(book.Figures == null ? "primary" : "")" disabled="@(_busy || running || _day == null || book.Entries == 0)" @onclick="Run">@(book.Run == null ? "Try it" : "Try it again")</button>
                         </div>
                         @if (_day == null)
                         {
@@ -160,7 +166,7 @@ else
                 {
                     <form class="sheet" @onsubmit="Publish">
                         <h3>Publish it</h3>
-                        <p class="quiet">It becomes the plan of @Day(book.Run!.BaseDay) for everyone. Orders decided on the plan before are to be looked at again.@(book.Cells.Any(c => !Overlays.Overrides(c.Overlay)) ? " What changes master data goes to the ERP as a request: later plans have it once the ERP does." : "")</p>
+                        <p class="quiet">It becomes the plan of @Day(book.Run!.BaseDay) for everyone. Orders decided on the plan before are to be looked at again.@(book.Cells.Any(c => !Overlays.Overrides(c.Overlay)) ? " What changes master data goes to the ERP as a request: later plans have it once the ERP does." : "")@(book.Forecasts.Count > 0 ? " Later plans keep to its forecasts until their last month is over." : "")</p>
                         <div class="entry">
                             @if (book.Lasts)
                             {

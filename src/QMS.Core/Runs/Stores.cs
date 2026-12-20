@@ -19,7 +19,7 @@ public static class Stores
             throw new NoStoreException(config.Source == null
                 ? $"No settings file: QMS keeps its tables in a lake, named by [lake] path (copy qms.sample.toml to {QmsConfig.DefaultFile})."
                 : $"{config.Source} has no [lake] path: QMS keeps its tables in a lake.");
-        return new LakeStore(lake, new LakeWarehouse(lake), asOf, branch) { Planners = Planners(config), Inactive = Inactive(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf), Manual = Produced(config)(asOf) };
+        return new LakeStore(lake, new LakeWarehouse(lake), asOf, branch) { Planners = Planners(config), Inactive = Inactive(config), DemandDate = config.DemandDate, Standing = Standing(config)(asOf), Manual = Produced(config)(asOf), ForecastAdjustments = Adjusted(config)(asOf) };
     }
 
     /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>
@@ -47,6 +47,10 @@ public static class Stores
     /// <summary>The production overrides valid on a day, from the planners' file; none without one.</summary>
     public static Func<DateOnly, IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay>> Standing(QmsConfig config) => day =>
         config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ValidOn(day) : [];
+
+    /// <summary>The planners' own forecasts published scenarios left for the runs of a day, from the planners' file; none without one.</summary>
+    public static Func<DateOnly, IReadOnlyList<QMS.Core.Demand.ForecastAdjustment>> Adjusted(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ForecastsOn(day) : [];
 
     /// <summary>The route priorities published scenarios left valid on a day (the manual tier), from the planners' file; none without one.</summary>
     public static Func<DateOnly, IReadOnlyList<QMS.Core.Route.RoutePriority>> Produced(QmsConfig config) => day =>

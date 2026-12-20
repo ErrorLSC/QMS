@@ -6,12 +6,12 @@ namespace QMS.Core.Runs;
 
 /// <summary>
 /// What publishing a scenario did: <paramref name="Release"/> what is in doubt of its order history, the plan held and
-/// nothing done where <see cref="Held"/>; else the tables moved, the change requests raised for the ERP, and the overrides
-/// and route priorities left in production for a while.
+/// nothing done where <see cref="Held"/>; else the tables moved, the change requests raised for the ERP, and the overrides,
+/// route priorities and forecasts left in production for a while.
 /// </summary>
 public sealed record ScenarioPublication(
     Scenario Scenario, DateOnly Day, ReleaseCase Release, IReadOnlyList<string> Moved, IReadOnlyList<ChangeRequest> Requests,
-    IReadOnlyList<ProductionOverride> Overrides, IReadOnlyList<ProductionPriority> Priorities)
+    IReadOnlyList<ProductionOverride> Overrides, IReadOnlyList<ProductionPriority> Priorities, IReadOnlyList<ProductionForecast> Forecasts)
 {
     public bool Held => Release.Held;
 }
@@ -30,7 +30,8 @@ public static class ScenarioRuns
         scenario = store.Running(id);
         List<ScenarioOverlay> overlays = [.. store.Overlays(id).Select(o => o.Overlay)];
         var (run, start) = ScenarioLake.Begin(
-            lake, scenario, overlays, by, Stores.Planners(file), file.DemandDate, Stores.Standing(file), store.Priorities(id), Stores.Produced(file), Stores.Inactive(file));
+            lake, scenario, overlays, by, Stores.Planners(file), file.DemandDate, Stores.Standing(file), store.Priorities(id), Stores.Produced(file), Stores.Inactive(file),
+            store.Forecasts(id), Stores.Adjusted(file));
         begun?.Invoke(scenario, overlays.Count, start);
         List<Written> written = Chain.Run(Chain.Of(file), run, file, told);
         store.Ran(id, scenario.ChangedAt, start);
@@ -49,13 +50,14 @@ public static class ScenarioRuns
         var (scenario, run) = store.Publishable(id);
         List<ScenarioOverlay> cells = [.. store.Overlays(id).Select(o => o.Overlay)];
         ReleaseCase release = new PlanReleases(file.OverridesPath).Of(Stores.Open(file, run.BaseDay, scenario.Branch));
-        if (release.Held) return new(scenario, run.BaseDay, release, [], [], [], []);
+        if (release.Held) return new(scenario, run.BaseDay, release, [], [], [], [], []);
         List<string> moved = ScenarioLake.Publish(lake, scenario, run);
         store.Published(id, run, moved.Count, by);
         ProductionOverrides production = new(store.Path);
         return new(
             scenario, run.BaseDay, release, moved, new ChangeRequests(store.Path).Raise(id, cells, new LakeWarehouse(lake), by),
-            production.Make(id, cells, run.BaseDay, days, by), production.MakePriorities(id, store.Priorities(id), run.BaseDay, days, by));
+            production.Make(id, cells, run.BaseDay, days, by), production.MakePriorities(id, store.Priorities(id), run.BaseDay, days, by),
+            production.MakeForecasts(id, run.BaseDay, by));
     }
 
     /// <summary>Main's figures and the scenario's of <paramref name="day"/>, the scenario's weights overlaid.</summary>

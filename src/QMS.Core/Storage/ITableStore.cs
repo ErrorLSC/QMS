@@ -48,6 +48,9 @@ public interface ITableStore
     /// <summary>The table as last published at or before the run's day, that day's own plan too if it was published already; null where there is none.</summary>
     DataFrame? Published(string table) => null;
 
+    /// <summary>The planners' forecasts in place of the statistical one, those that count first (<see cref="Demand.ForecastAdjustments"/>); none by default.</summary>
+    IReadOnlyList<Demand.ForecastAdjustment> ForecastAdjustments => [];
+
     /// <summary>The route priorities a run ranks routes by (<see cref="Route.RoutePriorities"/>): fed in and kept by the planners; none by default.</summary>
     IReadOnlyList<Route.RoutePriority> Priorities => [];
 
