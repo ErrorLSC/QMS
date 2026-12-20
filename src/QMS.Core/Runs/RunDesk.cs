@@ -257,7 +257,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
     }
 
     /// <summary>Takes the turn, and does the work in the background: what it returns is its result in words.</summary>
-    private (LakeJob? Started, string? Refusal) Start(string kind, string subject, Person by, DateOnly? day, long? scenario, Func<LakeWork, QmsConfig, string?> work)
+    internal (LakeJob? Started, string? Refusal) Start(string kind, string subject, Person by, DateOnly? day, long? scenario, Func<LakeWork, QmsConfig, string?> work)
     {
         LakeWork? begun = null;
         QmsConfig? file = null;
@@ -289,7 +289,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
 
     private static bool Expected(Exception e) => e is ArgumentException or InvalidOperationException or InvalidDataException or NoStoreException;
 
-    private static string? Try(Action work)
+    internal static string? Try(Action work)
     {
         try { work(); return null; }
         catch (Exception e) when (Expected(e)) { return Said(e); }

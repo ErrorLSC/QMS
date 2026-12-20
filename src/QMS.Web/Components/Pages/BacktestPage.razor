@@ -1,0 +1,303 @@
+@page "/backtest"
+@inject BacktestDesk Desk
+@inject RunDesk Runs
+@inject Session Me
+
+<PageTitle>Backtest · QMS</PageTitle>
+
+<section class="head">
+    <h1>Backtest</h1>
+    <p class="quiet">Repeats the planning calculation at past cutoff dates, using only the orders known at the time, and compares forecast and safety stock with the demand that followed.</p>
+</section>
+<JobWatch OnChange="Turned" />
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_failed != null)
+{
+    <p class="notice bad">The last backtest failed: @_failed</p>
+}
+@if (_runs == null)
+{
+    <p class="quiet">Loading backtests…</p>
+}
+else
+{
+    <section class="sheet">
+        <h3>New backtest</h3>
+        @if (!Me.May(Right.Backtest))
+        {
+            <p class="quiet">Running a backtest requires the Manager role.</p>
+        }
+        else if (_range is not BacktestRange range)
+        {
+            <p class="quiet">The imported order history is too short for a backtest.</p>
+        }
+        else
+        {
+            <form class="entry" @onsubmit="Run">
+                <label>Analysis
+                    <select @bind="_analysis" aria-label="Analysis">
+                        @foreach (string kind in BacktestStudy.Kinds)
+                        {
+                            <option value="@kind">@BacktestDesk.Named(kind)</option>
+                        }
+                    </select>
+                </label>
+                <label>Last cutoff date <input type="date" step="7" min="@Iso(range.Earliest)" max="@Iso(range.Latest)" @bind="_last" aria-label="Last cutoff date" /></label>
+                <label>Cutoff dates <input type="number" min="@BacktestStudy.LeastCuts(_analysis)" max="@BacktestDesk.MostCuts" @bind="_cutoffs" aria-label="Cutoff dates" /></label>
+                <button type="submit" class="primary" disabled="@(_busy || _now != null || _last == null || _cutoffs == null)">Run backtest</button>
+            </form>
+            <p class="quiet">@Purpose(_analysis)</p>
+            <p class="quiet">
+                Cutoff dates are Sundays, @BacktestRange.Step weeks apart; the data allow @Iso(range.Earliest) to @Iso(range.Latest). A backtest of @BacktestDesk.UsualCuts cutoff dates usually takes one to three minutes.
+                Data imports, planning runs, simulations and publications cannot start until it is complete.
+            </p>
+        }
+    </section>
+    @if (_runs.Count == 0)
+    {
+        <p>No backtest has been run yet.</p>
+    }
+    else if (_shown is not BacktestResult shown)
+    {
+        <p class="quiet">Loading the results…</p>
+    }
+    else
+    {
+        <section class="sheet" aria-label="Results">
+            <h3>@BacktestDesk.Named(shown.Run.Analysis), @Iso(shown.Run.FirstCutoff) to @Iso(shown.Run.LastCutoff)</h3>
+            <p class="quiet">@(shown.Run.Cutoffs == 1 ? "1 cutoff date" : $"{shown.Run.Cutoffs} cutoff dates"), order data up to @Iso(shown.Run.DataDay). Run by @shown.Run.By at @At(shown.Run.At).</p>
+            @if (shown.Report.Safety is SafetyComparison safety)
+            {
+                <p>
+                    Each policy is evaluated on the cutoff dates from @Iso(safety.Split). The adjustment factor is the smallest multiple of the safety stock that reaches the target on the earlier cutoff dates.
+                    Factors relate to the unadjusted formula; the settings at the time of the run used a factor of @shown.Basis.SafetyFactor.ToString("0.00").
+                </p>
+                <div class="filters">
+                    <label>Demand type
+                        <select @bind="_group" aria-label="Demand type">
+                            @foreach (PolicyCover c in safety.Policies[0].Late)
+                            {
+                                <option value="@c.Group">@(c.Group == "All" ? "All types" : c.Group)</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+                <div class="grid">
+                    <table aria-label="Policies">
+                        <thead>
+                            <tr>
+                                <th>Policy</th><th class="num">Items evaluated</th><th class="num">Target</th><th class="num">Coverage</th><th class="num">Supply / demand</th>
+                                <th class="num">Adjustment factor</th><th class="num">Coverage, adjusted</th><th class="num">Supply / demand, adjusted</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (SafetyPolicy p in safety.Policies)
+                            {
+                                PolicyCover late = p.Late.First(l => l.Group == _group);
+                                bool few = late.Rows < BacktestTable.Few;
+                                // All types: one factor for every type; a type: its own.
+                                bool all = _group == "All";
+                                Cover adjusted = all ? late.OneFactor : late.TypeFactors;
+                                double? factor = all ? p.Factor : p.TypeFactors.TryGetValue(_group, out double f) ? f : null;
+                                <tr @key="p.Name" class="@(few ? "quiet" : null)">
+                                    <td class="wrap">@if (p.Name == BacktestStudy.InForce) { <b>@p.Name</b> } else { @p.Name }<span class="sub">@p.Note</span></td>
+                                    <td class="num">@late.Rows.ToString("N0")</td><td class="num">@Share(late.Target, 1)</td>
+                                    <td class="num"><span class="@Missed(late.AsIs, late, few)">@Share(late.AsIs.Covered, 1)</span></td><td class="num">@Share(late.AsIs.Supply)</td>
+                                    <td class="num">@(factor is double k ? $"× {k:0.00}" : "–")</td>
+                                    <td class="num"><span class="@Missed(adjusted, late, few)">@Share(adjusted.Covered, 1)</span></td><td class="num">@Share(adjusted.Supply)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <h3>Supply required for the same coverage</h3>
+                <div class="grid">
+                    <table aria-label="Supply required for the same coverage">
+                        <thead><tr><th>Policy</th>@foreach (CoverPrice c in safety.Policies[0].Prices) { <th class="num">@(c.Group == "All" ? "All types" : c.Group.Replace(" Demand", "")), @c.Coverage.ToString("0%")</th> }</tr></thead>
+                        <tbody>
+                            @foreach (SafetyPolicy p in safety.Policies)
+                            {
+                                <tr @key="p.Name"><td>@if (p.Name == BacktestStudy.InForce) { <b>@p.Name</b> } else { @p.Name }</td>@foreach (CoverPrice c in p.Prices) { <td class="num">@Share(c.Supply)</td> }</tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="quiet">Supply is forecast plus safety stock, relative to actual demand. For the same coverage, less supply is better.</p>
+            }
+            else if (shown.Report.Parts is [BacktestPart before, BacktestPart after])
+            {
+                <p>Plans are calculated with the forecast after consumption: the remaining forecast plus the orders already known at the cutoff date (@shown.Basis.ConsumeBackwardWeeks weeks backward, @shown.Basis.ConsumeForwardWeeks forward).</p>
+                <div class="grid">
+                    <table aria-label="Forecast consumption">
+                        <thead>
+                            <tr>
+                                <th>Demand type</th><th class="num">Items evaluated</th><th class="num">Forecast error before</th><th class="num">After</th><th class="num">Bias before</th><th class="num">After</th>
+                                <th class="num">Coverage before</th><th class="num">After</th><th class="num">Target</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (BacktestSummary b in before.Types)
+                            {
+                                BacktestSummary a = after.Types.First(x => x.Group == b.Group);
+                                <tr @key="b.Group" class="@(b.Rows < BacktestTable.Few ? "quiet" : null)">
+                                    <td>@(b.Group == "All" ? "All items" : b.Group)</td><td class="num">@b.Rows.ToString("N0")</td><td class="num">@Share(b.Wape)</td><td class="num">@Share(a.Wape)</td>
+                                    <td class="num">@BacktestTable.Signed(b.Bias)</td><td class="num">@BacktestTable.Signed(a.Bias)</td><td class="num">@Share(b.Coverage, 1)</td><td class="num">@Share(a.Coverage, 1)</td><td class="num">@Share(b.TargetService, 1)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else if (shown.Report.Parts is [BacktestPart part])
+            {
+                @if (part.Types.FirstOrDefault(t => t.Group == "All") is BacktestSummary all)
+                {
+                    <div class="tiles">
+                        <div><span>Forecast error</span><b>@Share(all.Wape)</b><small>Naive forecast: @Share(all.NaiveWape)</small></div>
+                        <div><span>Bias</span><b>@BacktestTable.Signed(all.Bias)</b><small>@(all.Bias < 0 ? "Forecast below demand" : "Forecast above demand")</small></div>
+                        <div><span>Coverage</span><b>@Share(all.Coverage, 1)</b><small>Target: @Share(all.TargetService, 1)</small></div>
+                        <div><span>Items evaluated</span><b>@all.Rows.ToString("N0")</b><small>@all.Stocked.ToString("N0") with safety stock</small></div>
+                    </div>
+                }
+                else
+                {
+                    <p>No items could be evaluated at these cutoff dates.</p>
+                }
+                <BacktestTable Title="Demand type" Lines="part.Types" />
+                <div class="grid">
+                    <table aria-label="Cutoff date">
+                        <thead>
+                            <tr>
+                                <th>Cutoff date</th><th class="num">Items evaluated</th><th class="num">Forecast error</th><th class="num">Naive error</th><th class="num">With safety stock</th><th class="num">Coverage</th><th class="num">Target</th>
+                                <th class="num">Already on order</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (BacktestCut c in part.Cuts)
+                            {
+                                <tr @key="c.Cut" class="@(c.Rows < BacktestTable.Few ? "quiet" : null)">
+                                    <td>@Iso(c.Cut)</td><td class="num">@c.Rows.ToString("N0")</td><td class="num"><span class="@(c.Rows >= BacktestTable.Few && c.Wape > c.NaiveWape ? "late" : null)">@Share(c.Wape)</span></td><td class="num">@Share(c.NaiveWape)</td>
+                                    <td class="num">@c.Stocked.ToString("N0")</td><td class="num"><span class="@(c.Stocked >= BacktestTable.Few && c.Coverage < c.TargetService ? "late" : null)">@Share(c.Coverage, 1)</span></td><td class="num">@Share(c.TargetService, 1)</td>
+                                    <td class="num">@Share(c.Known, 1)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <details>
+                    <summary>By target service level</summary>
+                    <BacktestTable Title="Target service level" Lines="part.Levels" />
+                </details>
+            }
+            <details>
+                <summary>Settings used</summary>
+                <p class="quiet">
+                    Demand by @shown.Basis.DemandDate date. Target service level @Share(shown.Basis.MinServiceLevel) to @Share(shown.Basis.MaxServiceLevel), safety stock factor @shown.Basis.SafetyFactor.ToString("0.00").
+                    Forecast methods: @Methods(shown.Basis.ForecastMethods). Safety stock formulas: @Methods(shown.Basis.SafetyFormulas).
+                </p>
+            </details>
+        </section>
+        <section class="sheet">
+            <h3>How to read the results</h3>
+            <p class="quiet">
+                Forecast error is the sum of absolute deviations over each item's lead time, relative to actual demand. The naive forecast is the average of the previous 13 weeks. Coverage is the share of items whose demand during the lead time
+                did not exceed forecast plus safety stock. Values in red miss the target or are less accurate than the naive forecast. Groups of fewer than @BacktestTable.Few items are shown in grey and are not conclusive.
+            </p>
+            <p class="quiet">
+                Limitations: costs, replacements and other master data are those of today, not of the cutoff date. An item is evaluated only if its lead time ends within the data, so the latest cutoff dates contain few items with mainly short lead times.
+                Early cutoff dates have few recorded deliveries, so few items have a lead time and a safety stock to evaluate. Planner forecasts, and the safety stock shared between warehouses, are not included.
+            </p>
+            <p class="quiet">Results describe one period of the past. Before a setting is changed, compare a new draft with the published plan.</p>
+        </section>
+        <section class="sheet">
+            <h3>History</h3>
+            <div class="grid">
+                <table aria-label="History">
+                    <thead><tr><th>Analysis</th><th>Cutoff dates</th><th class="num">Number</th><th>Data up to</th><th>Run by</th><th>Completed</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (BacktestRun r in _runs)
+                        {
+                            <tr @key="r.Id" class="@(r.Id == shown.Run.Id ? "current" : null)">
+                                <td>@BacktestDesk.Named(r.Analysis)</td><td>@Iso(r.FirstCutoff) to @Iso(r.LastCutoff)</td><td class="num">@r.Cutoffs</td><td>@Iso(r.DataDay)</td><td>@r.By</td><td>@At(r.At)</td>
+                                <td><button type="button" class="small" disabled="@(r.Id == shown.Run.Id)" @onclick="() => Show(r.Id)">Show</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private List<BacktestRun>? _runs;
+    private BacktestResult? _shown;
+    private BacktestRange? _range;
+    private LakeJob? _now;
+    private string? _refused, _failed;
+    private string _analysis = BacktestStudy.Plan, _group = "All";
+    private DateOnly? _last;
+    private int? _cutoffs;
+    private bool _busy;
+    private int _turn;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Turned(LakeJob? now)
+    {
+        _now = now;
+        await Read();
+    }
+
+    /// <summary>Reads the list; a backtest newer than those listed is shown.</summary>
+    private async Task Read()
+    {
+        int turn = ++_turn;
+        long? newest = _runs?.FirstOrDefault()?.Id, open = _shown?.Run.Id;
+        var read = await Task.Run(() =>
+        {
+            List<BacktestRun> runs = Desk.List();
+            long? show = runs.FirstOrDefault()?.Id is long latest && latest != newest ? latest : open;
+            return (Runs: runs, Range: Desk.Range(), Last: Runs.Last(LakeJobs.Backtest), Shown: show is long id ? Desk.Find(id) : null);
+        });
+        if (turn != _turn) return; // another reading began since
+        (_runs, _range, _shown, _failed) = (read.Runs, read.Range, read.Shown, read.Last?.Failure);
+        _last ??= _range?.Latest;
+        _cutoffs ??= _range is BacktestRange r ? Math.Min(BacktestDesk.UsualCuts, r.CutsTo(r.Latest)) : null;
+    }
+
+    private async Task Show(long id)
+    {
+        int turn = ++_turn;
+        BacktestResult? found = await Task.Run(() => Desk.Find(id));
+        if (turn == _turn) _shown = found;
+    }
+
+    private async Task Run()
+    {
+        if (_busy) return;
+        (_busy, _refused) = (true, null);
+        try { _refused = await Task.Run(() => Desk.Run(Me.Now, _analysis, _cutoffs, _last).Refusal); }
+        finally { _busy = false; }
+    }
+
+    private static string Purpose(string analysis) => analysis switch
+    {
+        BacktestStudy.Consumption => "Compares the forecast before and after consumption by the orders known at the cutoff date.",
+        BacktestStudy.Safety => "Compares the current forecast methods and safety stock formulas with alternatives, by coverage and the supply it requires.",
+        _ => "Evaluates forecast accuracy and safety stock coverage with the current settings.",
+    };
+
+    private static string? Missed(Cover cover, PolicyCover of, bool few) => !few && cover.Covered < of.Target ? "late" : null;
+
+    private static string Methods(Dictionary<string, string> methods) => methods.Count == 0 ? "each type's own" : string.Join(", ", methods.Select(m => $"{m.Key}: {m.Value}")) + "; other types: their own";
+
+    private static string Share(double? value, int places = 0) => BacktestTable.Share(value, places);
+
+    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd");
+
+    private static string At(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+}

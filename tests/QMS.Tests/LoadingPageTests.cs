@@ -117,7 +117,7 @@ public sealed class LoadingPageTests : IDisposable
         Again();
         page.WaitForAssertion(() => Assert.Contains("No cheaper schedule", page.Markup), TimeSpan.FromSeconds(20));
         page.FindAll(".sailing")[1].Click();
-        page.Find("select[aria-label='Week bit PO-2 sails']").Change("0"); // a shipment the plan would save
+        page.WaitForElement("select[aria-label='Week bit PO-2 sails']").Change("0"); // a shipment the plan would save
         page.FindAll(".sailing")[0].Click();
         Again();
         page.WaitForAssertion(() => Assert.Contains("No cheaper schedule", page.Markup), TimeSpan.FromSeconds(20));

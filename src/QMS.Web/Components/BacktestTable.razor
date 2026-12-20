@@ -1,0 +1,34 @@
+@* A backtest's measures by group: the forecast against the naive one, and the coverage against its target. *@
+<div class="grid">
+    <table aria-label="@Title">
+        <thead>
+            <tr>
+                <th>@Title</th><th class="num">Items evaluated</th><th class="num">Demand</th><th class="num">Forecast error</th><th class="num">Naive error</th><th class="num">Bias</th>
+                <th class="num">With safety stock</th><th class="num">Coverage</th><th class="num">Target</th><th class="num">Stock / demand</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (BacktestSummary s in Lines)
+            {
+                <tr @key="s.Group" class="@(s.Rows < Few ? "quiet" : null)">
+                    <td>@(s.Group == "All" ? "All items" : s.Group)</td><td class="num">@s.Rows.ToString("N0")</td><td class="num">@s.Actual.ToString("N0")</td>
+                    <td class="num"><span class="@(s.Rows >= Few && s.Wape > s.NaiveWape ? "late" : null)">@Share(s.Wape)</span></td><td class="num">@Share(s.NaiveWape)</td><td class="num">@Signed(s.Bias)</td>
+                    <td class="num">@s.Stocked.ToString("N0")</td><td class="num"><span class="@(s.Stocked >= Few && s.Coverage < s.TargetService ? "late" : null)">@Share(s.Coverage, 1)</span></td><td class="num">@Share(s.TargetService, 1)</td>
+                    <td class="num">@(s.Stocked == 0 ? "–" : Share(s.StockToDemand))</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    /// <summary>Fewer items than this say nothing: they are shown in grey, and not marked.</summary>
+    public const int Few = 30;
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<BacktestSummary> Lines { get; set; } = [];
+
+    public static string Share(double? value, int places = 0) => value is double v ? v.ToString(places == 0 ? "#,0%" : "#,0.0%") : "–";
+
+    public static string Signed(double? value) => value is double v ? v.ToString("+#,0%;−#,0%;0%") : "–";
+}

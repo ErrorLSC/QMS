@@ -252,13 +252,15 @@ public static class Backtest
     }
 
     /// <summary>The items measured at each of <paramref name="cuts"/>, one cut after another.</summary>
-    public static DataFrame Run(BacktestData data, IEnumerable<DateOnly> cuts, DateOnly dataEnd, BacktestSettings? settings = null)
+    /// <param name="beginning">Told of each cut as it begins.</param>
+    public static DataFrame Run(BacktestData data, IEnumerable<DateOnly> cuts, DateOnly dataEnd, BacktestSettings? settings = null, Action<DateOnly>? beginning = null)
     {
         List<DataFrame> parts = [];
         try
         {
             foreach (DateOnly cut in cuts)
             {
+                beginning?.Invoke(cut);
                 using DataFrame classes = DemandClassification.Of(data.Lines, data.Replacements, data.Items, cut, settings?.Classifier).ToDataFrame();
                 IQueryable<DemandClass> classified = classes.AsQueryable<DemandClass>();
                 using DataFrame? learnt = settings?.ForecastMethod != MlForecast.Method ? null
@@ -356,14 +358,23 @@ public static class Backtest
 
     private sealed record TypeScale(string DemandType, double Scale);
 
-    /// <summary>At each cut, the share of the actual demand that was on order at the cut already (<see cref="BacktestRow.Known"/>).</summary>
-    public static List<(DateOnly Cut, double Share)> KnownPerCut(IQueryable<BacktestRow> rows) =>
-        [.. rows.GroupBy(r => r.Cut).Select(g => new { Cut = g.Key, Actual = g.Sum(r => r.Actual), Known = g.Sum(r => r.Known) }).OrderBy(c => c.Cut).ToList()
-            .Select(c => (c.Cut, c.Actual == 0 ? 0 : c.Known / c.Actual))];
-
-    /// <summary>The items measured at each cut.</summary>
-    public static List<(DateOnly Cut, long Rows)> PerCut(IQueryable<BacktestRow> rows) =>
-        [.. rows.GroupBy(r => r.Cut).Select(g => new { Cut = g.Key, Rows = (long)g.Count() }).OrderBy(c => c.Cut).ToList().Select(c => (c.Cut, c.Rows))];
+    /// <summary>The same measures at each cut, and the share of the demand on order by then: whether they hold over time.</summary>
+    public static IQueryable<BacktestCut> ByCut(IQueryable<BacktestRow> rows) =>
+        from r in rows
+        group r by r.Cut into g
+        let actual = g.Sum(r => r.Actual)
+        let stocked = g.Where(r => r.ServiceLevel != null)
+        orderby g.Key
+        select new BacktestCut(
+            g.Key,
+            g.Count(),
+            actual,
+            actual > 0 ? g.Sum(r => Math.Abs(r.Forecast - r.Actual)) / actual : null,
+            actual > 0 ? g.Sum(r => Math.Abs(r.Naive - r.Actual)) / actual : null,
+            stocked.Count(),
+            stocked.Average(r => (double?)(r.Covered ? 1 : 0)),
+            stocked.Average(r => r.ServiceLevel),
+            actual > 0 ? g.Sum(r => r.Known) / actual : null);
 
     /// <summary>
     /// The forecast methods compared on every item, by its own demand type, Dormant and Inactive items apart: the WAPE and
@@ -443,6 +454,10 @@ public static class Backtest
 public sealed record BacktestSummary(
     string Group, long Rows, double Actual, double? Wape, double? Bias, double? NaiveWape, long Stocked, double? Coverage, double? TargetService,
     double? StockToDemand);
+
+/// <summary>The measures of one cut, as <see cref="BacktestSummary"/> has them; <paramref name="Known"/> is the share of the demand on order at the cut already.</summary>
+public sealed record BacktestCut(
+    DateOnly Cut, long Rows, double Actual, double? Wape, double? NaiveWape, long Stocked, double? Coverage, double? TargetService, double? Known);
 
 /// <summary>A forecast method's WAPE and bias on the items of a group.</summary>
 public sealed record MethodScore(string Method, string Group, long Rows, double Actual, double? Wape, double? Bias);

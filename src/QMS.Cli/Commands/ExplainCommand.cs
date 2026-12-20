@@ -25,7 +25,7 @@ internal static class ExplainCommand
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             DateOnly at = parsed.GetValue(cut), dataEnd = parsed.GetValue(last);
             Cli.Title("qms explain", $"trained at {at:yyyy-MM-dd}, tested to {dataEnd:yyyy-MM-dd}");
-            using Inputs inputs = Cli.Spin("Reading the orders…", () => new Inputs(file));
+            using PastInputs inputs = Cli.Spin("Reading the orders…", () => new PastInputs(file));
             MlExplanation explained = Cli.Spin("Training at the cut and shuffling each feature…",
                 () => MlForecast.Explain(inputs.Data.Lines, inputs.Data.Replacements, inputs.Data.Costs, at, dataEnd));
             ShowExplanation(explained);

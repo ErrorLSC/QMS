@@ -46,6 +46,8 @@ The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot size
 
 The chain run again at past cuts against the demand that followed, to compare forecast methods (an ML.NET model among them, fed through `Polars.NET.ML`) and safety-stock policies; shipping and consolidation policies played again week by week.
 
+Three of the questions are on the Backtest page, under BI: how far off the plan's own forecast was and how often its safety stock was enough, by demand type and by cut; what consuming the forecast by the known orders adds; and what other safety-stock policies would have covered, and at what stock. A manager starts it, in the background; what it found is kept, with the settings it was made with, for everyone to see. It changes no setting: what did best over one stretch of the past may have done so by chance.
+
 ## Inventory plan
 
 The ETAs coming in and the forecast going out over the planning horizon (26 weeks by default), kept by partial week (a week, beginning on any day, cut where a calendar month ends) so that weeks and months both add up from it. The statistics stay weekly; a week is shared by the buckets its days fall in, and a week or month the plan holds only part of (begun before the as-of, or cut by the horizon) is marked incomplete.

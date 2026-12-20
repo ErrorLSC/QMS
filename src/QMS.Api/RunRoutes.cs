@@ -8,6 +8,9 @@ namespace QMS.Api;
 /// <summary>The day to plan as of.</summary>
 public sealed record RunPost(DateOnly? AsOf);
 
+/// <summary>The analysis (<see cref="QMS.Core.Demand.BacktestStudy.Kinds"/>), how many cutoff dates, and the last of them, a Sunday; left out, as many and as late as usual.</summary>
+public sealed record BacktestPost(string? Analysis, int? Cutoffs = null, DateOnly? LastCutoff = null);
+
 /// <summary>The run whose draft was looked at (the draft's <c>run.id</c>; null where it has none): another since is not published unseen.</summary>
 public sealed record DraftPublish(long? Run);
 
@@ -15,7 +18,7 @@ public sealed record DraftPublish(long? Run);
 public sealed record ScenarioPublish(int? Days = null, DateTime? RunAt = null);
 
 /// <summary>
-/// The import, the planning run and its draft, and the scenarios' runs (<see cref="RunDesk"/>). The long ones are begun
+/// The import, the planning run and its draft, the scenarios' runs (<see cref="RunDesk"/>) and the backtests (<see cref="BacktestDesk"/>). The long ones are begun
 /// (202, the job to follow at <c>/api/jobs/{id}</c>) and go on in the background; what cannot be done now is a 409 that says why.
 /// </summary>
 internal static class RunRoutes
@@ -29,6 +32,13 @@ internal static class RunRoutes
         app.MapPost("/api/imports", (RunDesk desk, ClaimsPrincipal user) => Begun(desk.Import(TokenSignIn.Of(user)))).Takes(Right.Import);
         app.MapPost("/api/runs", (RunPost post, RunDesk desk, ClaimsPrincipal user) =>
             post.AsOf is DateOnly day ? Begun(desk.Run(TokenSignIn.Of(user), day)) : Results.Problem("The field 'asOf' (yyyy-MM-dd) is required.", statusCode: 400)).Takes(Right.Run);
+        // What was found is for everyone; a run is a job like the others, its result there once the job is over (?job= its id).
+        app.MapGet("/api/backtests", (long? job, BacktestDesk desk) => Results.Ok(desk.List().Where(b => job == null || b.Job == job)));
+        app.MapGet("/api/backtests/{id:long}", (long id, BacktestDesk desk) => desk.Find(id) is BacktestResult found ? Results.Ok(found) : Results.Problem($"Backtest {id} does not exist.", statusCode: 404));
+        app.MapPost("/api/backtests", (BacktestPost post, BacktestDesk desk, ClaimsPrincipal user) =>
+            post.Analysis is string analysis && QMS.Core.Demand.BacktestStudy.Kinds.Contains(analysis)
+                ? Begun(desk.Run(TokenSignIn.Of(user), analysis, post.Cutoffs, post.LastCutoff))
+                : Results.Problem($"The field 'analysis' is required: {string.Join(", ", QMS.Core.Demand.BacktestStudy.Kinds)}.", statusCode: 400)).Takes(Right.Backtest);
         app.MapGet("/api/draft", (RunDesk desk) => desk.Review() is DraftReview review ? Results.Ok(review) : Results.Problem("No draft is awaiting publication.", statusCode: 404));
         app.MapPost("/api/draft/publish", (DraftPublish post, RunDesk desk, ClaimsPrincipal user) =>
         {

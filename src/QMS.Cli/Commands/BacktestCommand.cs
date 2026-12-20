@@ -57,41 +57,42 @@ internal static class BacktestCommand
             Cli.Title($"qms backtest{(what == null ? "" : " --compare " + what)}",
                 $"{cuts.Length} cuts, {cuts[0]:yyyy-MM-dd} to {cuts[^1]:yyyy-MM-dd}, data to {dataEnd:yyyy-MM-dd}, lead times {(iwi ? "IWI's" : "the routes'")}, "
                 + $"history by the day {(basis == DemandDate.Requested ? "wanted" : "ordered")}");
-            using Inputs inputs = Cli.Spin("Reading the orders and master data…", () => new Inputs(file, iwi, basis));
+            using PastInputs inputs = Cli.Spin("Reading the orders and master data…", () => new PastInputs(file, iwi, basis));
             switch (what)
             {
                 case "methods": Methods(inputs.Data, cuts, dataEnd); break;
                 case "ml": Learnt(inputs.Data, cuts, dataEnd); break;
-                case "safety": Safety(inputs.Data, cuts, dataEnd); break;
+                case "safety": Safety(inputs.Data, cuts, dataEnd, file); break;
                 case "trended": Trended(inputs.Data, cuts, dataEnd); break;
-                case "netting": Netting(inputs.Data, cuts, dataEnd, file.ForecastParams); break;
-                default: Chain(inputs.Data, cuts, dataEnd); break;
+                case "netting": Netting(inputs.Data, cuts, dataEnd, file); break;
+                default: Chain(inputs.Data, cuts, dataEnd, file); break;
             }
             return 0;
         });
         return command;
     }
 
-    private static void Chain(BacktestData data, DateOnly[] cuts, DateOnly dataEnd)
+    /// <summary>A study, its progress shown: the same the pages and the API make.</summary>
+    private static BacktestReport Study(string kind, BacktestData data, DateOnly[] cuts, DateOnly dataEnd, QmsConfig file) =>
+        AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start($"{cuts.Length} cuts…", status =>
+            BacktestStudy.Of(kind, data, cuts, dataEnd, file.ForecastParams, file.SafetyParams, (what, cut) => status.Status(Markup.Escape($"{what}, {cut:yyyy-MM-dd}…"))));
+
+    private static void Chain(BacktestData data, DateOnly[] cuts, DateOnly dataEnd, QmsConfig file)
     {
-        using DataFrame rows = Cli.Spin($"The chain at {cuts.Length} cuts…", () => Backtest.Run(data, cuts, dataEnd));
-        IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-        AnsiConsole.MarkupLine($"[bold]{rows.Height:N0}[/] items measured, each over its lead time. Items per cut: [grey]"
-            + string.Join(", ", Backtest.PerCut(measured).Select(c => $"{c.Cut:MM-dd} {c.Rows:N0}")) + "[/]");
+        BacktestPart part = Study(BacktestStudy.Plan, data, cuts, dataEnd, file).Parts[0];
+        AnsiConsole.MarkupLine($"[bold]{part.Cuts.Sum(c => c.Rows):N0}[/] items measured, each over its lead time. Items per cut: [grey]"
+            + string.Join(", ", part.Cuts.Select(c => $"{c.Cut:MM-dd} {c.Rows:N0}")) + "[/]");
         Cli.Note("Master data (lead times, costs, replacements) are today's. Errors and stock relative to the actual demand, by the day wanted.");
         AnsiConsole.MarkupLine("Of the actual demand, on order at the cut already (known orders, which forecast consumption will count): [grey]"
-            + string.Join(", ", Backtest.KnownPerCut(measured).Select(c => $"{c.Cut:MM-dd} {c.Share:P1}")) + "[/]");
-        Summary("By demand type", Backtest.Summary(measured));
-        Summary("By service level aimed at", Backtest.ByServiceLevel(measured));
+            + string.Join(", ", part.Cuts.Select(c => $"{c.Cut:MM-dd} {c.Known ?? 0:P1}")) + "[/]");
+        Summary("By demand type", part.Types);
+        Summary("By service level aimed at", part.Levels);
     }
 
-    private static void Netting(BacktestData data, DateOnly[] cuts, DateOnly dataEnd, ForecastParams forecast)
+    private static void Netting(BacktestData data, DateOnly[] cuts, DateOnly dataEnd, QmsConfig file)
     {
-        foreach (var (name, consume) in new[] { ("The forecast as it is", false), ("Consumed by the known orders", true) })
-        {
-            using DataFrame rows = Cli.Spin($"{name}, {cuts.Length} cuts…", () => Backtest.Run(data, cuts, dataEnd, new() { Forecast = forecast, ConsumeForecast = consume }));
-            Summary(name, Backtest.Summary(rows.AsQueryable<BacktestRow>()));
-        }
+        foreach (BacktestPart part in Study(BacktestStudy.Consumption, data, cuts, dataEnd, file).Parts) Summary(part.Name, part.Types);
+        ForecastParams forecast = file.ForecastParams;
         Cli.Note($"Consumed: what is planned over the lead time is the net forecast and the orders known at the cut wanted in it; "
             + $"{forecast.ConsumeBackwardWeeks} weeks back, {forecast.ConsumeForwardWeeks} forward"
             + (forecast.ConsumeOutlierShare is double share ? $", at most {share:P0} of a week by one order." : ", no limit to one order."));
@@ -172,43 +173,52 @@ internal static class BacktestCommand
         Cli.Note("Green: the row's best (WAPE the least, bias the nearest 0).");
     }
 
-    private static void Safety(BacktestData data, DateOnly[] cuts, DateOnly dataEnd)
+    /// <summary>Forecast mixes by type, each with the formula's safety stock scaled: fitted on the early cuts, judged on the late.</summary>
+    private static void Safety(BacktestData data, DateOnly[] cuts, DateOnly dataEnd, QmsConfig file)
     {
-        // Forecast mixes by type, each with the formula's safety stock scaled: fitted on the early cuts, judged on the late.
-        const string steady = "Steady Demand", intermittent = "Intermittent Demand", mean = DemandForecast.WeightedMean;
-        ForecastParams own = new() { MethodsByType = new Dictionary<string, string>() };
-        SafetyParams formula = new() { Scale = 1 }; // measured from the formula as it is, whatever the default scale
-        SafetyParams sizes = formula with { MethodsByType = new Dictionary<string, string> { ["Trended Demand"] = steady } }; // intermittent stock by its own formula
-        SafetyParams python = formula with { MethodsByType = new Dictionary<string, string>() }; // each type its own formula
-        (string Name, string Note, BacktestSettings Settings)[] mixes =
-        [
-            ("Own", "each type's own (as Python)", new() { Forecast = own, Safety = python }),
-            ("#20", "all active types the weighted mean", new() { MethodsByType = new[] { steady, intermittent, "Seasonal Demand", "Trended Demand", "Burst Demand" }.ToDictionary(t => t, _ => mean), Forecast = own, Safety = python }),
-            ("S", "steady and trended the weighted mean (trended stock by steady's formula), the rest their own (intermittent: Croston, stock by the demands' sizes); the default before W", new() { Safety = sizes }),
-            ("W", "as S, intermittent stock by steady's formula too, the deviation of the weeks; the default", new() { Safety = formula }),
-            ("W+TSB", "as W, intermittent TSB (beta 0.1)", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Safety = formula }),
-            ("W+TSB.2", "as W+TSB, beta 0.2", new() { MethodsByType = new Dictionary<string, string> { [intermittent] = DemandForecast.Tsb }, Forecast = new() { TsbBeta = 0.2 }, Safety = formula }),
-        ];
-        DateOnly split = cuts[cuts.Length / 2];
-        List<(string Name, DataFrame Rows, Dictionary<string, double> Scales, DataFrame Scaled, double One, DataFrame ScaledOnce)> runs = [];
-        try
+        SafetyComparison found = Study(BacktestStudy.Safety, data, cuts, dataEnd, file).Safety!;
+        static string Short(string type) => type.Replace(" Demand", "");
+        AnsiConsole.Write(new Panel(new Markup(
+                $"{cuts.Length} cuts from {cuts[0]:yyyy-MM-dd}; the safety stock of each type scaled by the least factor that meets its aim on the "
+                + $"[bold]early[/] cuts (to {cuts[cuts.Length / 2 - 1]:yyyy-MM-dd}), judged on the [bold]late[/] ones (from {found.Split:yyyy-MM-dd}).\n"
+                + string.Join("\n", found.Policies.Select(p => $"[bold]{p.Name}[/]: {Markup.Escape(p.Note)}")) + "\n"
+                + "Items with a safety stock. [bold]Covered[/]: the demand over the lead time stayed within forecast and stock, against the [bold]aim[/], "
+                + "their mean service level. [bold]F+S[/]: forecast and stock against that demand: what the cover costs."))
+            .Header("[bold cyan] Forecast and safety stock: what the backtest says [/]").Border(BoxBorder.Rounded));
+        SafetyPolicy now = found.Policies.Single(p => p.Name == BacktestStudy.InForce);
+        Cli.Note($"{now.Name}, one scale fitted on all {cuts.Length} cuts: ×{now.AllCutsFactor:0.00} (the settings: ×{file.SafetyParams.Scale:0.00})");
+        Cli.Note("By the routes' lead times, an early cut judges few items: those whose deliveries had begun. Judge the scales with --lead iwi too.");
+
+        Table scales = Cli.Table("Scales fitted on the early cuts", ["Mix", "One for all", .. BacktestStudy.Types.Select(Short)]);
+        foreach (SafetyPolicy p in found.Policies)
+            scales.AddRow([p.Name, $"×{p.Factor:0.00}", .. BacktestStudy.Types.Select(t => p.TypeFactors.TryGetValue(t, out double k) ? $"×{k:0.00}" : "-")]);
+        AnsiConsole.Write(scales);
+
+        foreach (string group in found.Policies[0].Late.Select(l => l.Group))
         {
-            foreach (var (name, note, settings) in mixes)
+            Table table = Cli.Table($"{group}, late cuts", "Mix", "Aim");
+            foreach (string what in new[] { "unscaled", "one scale", "by type" })
+                foreach (string column in new[] { "covered", "F+S" })
+                    table.AddColumn(new TableColumn($"[bold]{what}[/]\n{column}").RightAligned());
+            foreach (SafetyPolicy p in found.Policies)
             {
-                DataFrame mixRows = Cli.Spin($"{name}: {note}…", () => Backtest.Run(data, cuts, dataEnd, settings));
-                Dictionary<string, double> scales = Backtest.ScalesByType(mixRows.AsQueryable<BacktestRow>().Where(r => r.Cut < split));
-                double one = Backtest.ScaleFor(mixRows.AsQueryable<BacktestRow>().Where(r => r.Cut < split)) ?? 1;
-                if (name == "W") Cli.Note($"W, one scale fitted on all {cuts.Length} cuts: ×{Backtest.ScaleFor(mixRows.AsQueryable<BacktestRow>()):0.00} (the default: ×{new SafetyParams().Scale:0.00})");
-                runs.Add((name, mixRows, scales, Backtest.ScaledByType(mixRows.AsQueryable<BacktestRow>(), scales).ToDataFrame(),
-                    one, Backtest.Scaled(mixRows.AsQueryable<BacktestRow>(), one).ToDataFrame()));
+                PolicyCover late = p.Late.Single(l => l.Group == group);
+                List<string> cells = [p.Name, $"{late.Target:P1}"];
+                foreach (Cover c in new[] { late.AsIs, late.OneFactor, late.TypeFactors })
+                {
+                    string colour = c.Covered == null ? "grey" : c.Covered >= late.Target ? "green" : c.Covered >= late.Target - 0.03 ? "yellow" : "red";
+                    cells.AddRange([$"[{colour}]{c.Covered:P1}[/]", $"{c.Supply:P0}"]);
+                }
+                table.AddRow([.. cells]);
             }
-            ShowSafety(cuts, split, [.. mixes.Select(m => (m.Name, m.Note))],
-                [.. runs.Select(r => (r.Name, r.Rows.AsQueryable<BacktestRow>(), r.Scales, r.Scaled.AsQueryable<BacktestRow>(), r.One, r.ScaledOnce.AsQueryable<BacktestRow>()))]);
+            AnsiConsole.Write(table);
         }
-        finally
-        {
-            foreach (var run in runs) { run.Rows.Dispose(); run.Scaled.Dispose(); run.ScaledOnce.Dispose(); }
-        }
+
+        // The cost of covering as often, each mix's stock scaled to it on the late cuts: described, not fitted.
+        Table price = Cli.Table("F+S the late cuts needed for a coverage, the stock scaled", "Mix");
+        foreach (CoverPrice c in found.Policies[0].Prices) price.AddColumn(new TableColumn($"[bold]{Short(c.Group)}[/]\n{c.Coverage:P0}").RightAligned());
+        foreach (SafetyPolicy p in found.Policies) price.AddRow([p.Name, .. p.Prices.Select(c => c.Supply == null ? "-" : $"{c.Supply:P0}")]);
+        AnsiConsole.Write(price);
     }
 
     private static void Trended(BacktestData data, DateOnly[] cuts, DateOnly dataEnd)
@@ -258,77 +268,5 @@ internal static class BacktestCommand
             }
         AnsiConsole.Write(table);
         Cli.Note("All cuts together: too few rows to split. F+S at a coverage: the stock scaled until the rows are covered that often (described, not fitted).");
-    }
-
-    private static void ShowSafety(DateOnly[] cuts, DateOnly split, (string Name, string Note)[] mixes,
-        (string Name, IQueryable<BacktestRow> Rows, Dictionary<string, double> Scales, IQueryable<BacktestRow> Scaled, double One, IQueryable<BacktestRow> ScaledOnce)[] runs)
-    {
-        string[] types = ["Intermittent Demand", "Steady Demand", "Seasonal Demand", "Trended Demand"];
-        AnsiConsole.Write(new Panel(new Markup(
-                $"{cuts.Length} cuts from {cuts[0]:yyyy-MM-dd}; the safety stock of each type scaled by the least factor that meets its aim on the "
-                + $"[bold]early[/] cuts (to {cuts[cuts.Length / 2 - 1]:yyyy-MM-dd}), judged on the [bold]late[/] ones (from {split:yyyy-MM-dd}).\n"
-                + string.Join("\n", mixes.Select(m => $"[bold]{m.Name}[/]: {Markup.Escape(m.Note)}")) + "\n"
-                + "Items with a safety stock. [bold]Covered[/]: the demand over the lead time stayed within forecast and stock, against the [bold]aim[/], "
-                + "their mean service level. [bold]F+S[/]: forecast and stock against that demand: what the cover costs."))
-            .Header("[bold cyan] Forecast and safety stock: what the backtest says [/]").Border(BoxBorder.Rounded));
-
-        Cli.Note("By the routes' lead times, an early cut judges few items: those whose deliveries had begun. Judge the scales with --lead iwi too.");
-        Table scales = Cli.Table("Scales fitted on the early cuts", ["Mix", "One for all", .. types.Select(t => t.Replace(" Demand", ""))]);
-        foreach (var run in runs) scales.AddRow([run.Name, $"×{run.One:0.00}", .. types.Select(t => run.Scales.TryGetValue(t, out double k) ? $"×{k:0.00}" : "-")]);
-        AnsiConsole.Write(scales);
-
-        foreach (string kind in (string[])["All", .. types])
-        {
-            Table table = Cli.Table($"{kind}, late cuts", "Mix", "Aim");
-            foreach (string what in new[] { "unscaled", "one scale", "by type" })
-                foreach (string column in new[] { "covered", "F+S" })
-                    table.AddColumn(new TableColumn($"[bold]{what}[/]\n{column}").RightAligned());
-            foreach (var run in runs)
-            {
-                List<string> cells = [run.Name];
-                bool first = true;
-                foreach (IQueryable<BacktestRow> measured in new[] { run.Rows, run.ScaledOnce, run.Scaled })
-                {
-                    var x = (
-                        from r in measured
-                        where r.Cut >= split && r.ServiceLevel != null && (kind == "All" || r.DemandType == kind)
-                        group r by 1 into g
-                        let actual = g.Sum(r => r.Actual)
-                        select new
-                        {
-                            Covered = g.Average(r => r.Covered ? 1.0 : 0.0),
-                            Aim = g.Average(r => r.ServiceLevel!.Value),
-                            Cover = actual > 0 ? (g.Sum(r => r.Forecast) + g.Sum(r => r.SafetyStock)) / actual : (double?)null,
-                        }).ToList().FirstOrDefault();
-                    if (first) cells.Add($"{x?.Aim:P1}");
-                    first = false;
-                    string colour = x == null ? "grey" : x.Covered >= x.Aim ? "green" : x.Covered >= x.Aim - 0.03 ? "yellow" : "red";
-                    cells.AddRange([$"[{colour}]{x?.Covered:P1}[/]", $"{x?.Cover:P0}"]);
-                }
-                table.AddRow([.. cells]);
-            }
-            AnsiConsole.Write(table);
-        }
-
-        // The cost of covering as often, each mix's stock scaled to it on the late cuts: described, not fitted.
-        double[] aims = [0.80, 0.85, 0.90];
-        Table price = Cli.Table("F+S the late cuts needed for a coverage, the stock scaled", "Mix");
-        foreach (string kind in new[] { "All", "Intermittent Demand", "Steady Demand" })
-            foreach (double aim in aims) price.AddColumn(new TableColumn($"[bold]{kind.Replace(" Demand", "")}[/]\n{aim:P0}").RightAligned());
-        foreach (var run in runs)
-        {
-            List<string> cells = [run.Name];
-            foreach (string kind in new[] { "All", "Intermittent Demand", "Steady Demand" })
-                foreach (double aim in aims)
-                {
-                    IQueryable<BacktestRow> late = run.Rows.Where(r => r.Cut >= split && (kind == "All" || r.DemandType == kind));
-                    double? scale = Backtest.ScaleFor(late, aim);
-                    var cost = scale == null ? null : Backtest.Scaled(late, scale.Value).Where(r => r.ServiceLevel != null)
-                        .GroupBy(r => 1).Select(g => new { Cover = (g.Sum(r => r.Forecast) + g.Sum(r => r.SafetyStock)) / g.Sum(r => r.Actual) }).Single();
-                    cells.Add(cost == null ? "-" : $"{cost.Cover:P0}");
-                }
-            price.AddRow([.. cells]);
-        }
-        AnsiConsole.Write(price);
     }
 }

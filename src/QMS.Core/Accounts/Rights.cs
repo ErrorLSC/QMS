@@ -36,6 +36,8 @@ public enum Right
     Priorities,
     /// <summary>To run the planning chain, and to discard the draft it left.</summary>
     Run,
+    /// <summary>To run a backtest; what it found is for everyone to see.</summary>
+    Backtest,
     /// <summary>To keep the lists of reasons, and the words of the exceptions' causes.</summary>
     Reasons,
     /// <summary>To make accounts, give them roles and retire them.</summary>
@@ -69,7 +71,7 @@ public static class Rights
     public static Role Least(Right right) => right switch
     {
         Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items or Right.Bins => Role.Planner,
-        Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Reasons => Role.Manager,
+        Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Backtest or Right.Reasons => Role.Manager,
         Right.Import or Right.Accounts or Right.Approvers => Role.Admin,
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
@@ -87,6 +89,7 @@ public static class Rights
         Right.Publish => "publish plans",
         Right.EndInForce => "end active overrides",
         Right.Run => "run or discard plans",
+        Right.Backtest => "run backtests",
         Right.Import => "import data",
         Right.Accounts => "manage accounts",
         Right.Approvers => "manage approvers",

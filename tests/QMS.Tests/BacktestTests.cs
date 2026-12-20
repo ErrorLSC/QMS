@@ -70,7 +70,10 @@ public sealed class BacktestTests
         BacktestRow row = Assert.Single(query.ToList());
 
         Assert.Equal((10.0, 10.0, 18.0, 7.0), (row.Forecast, row.Naive, row.Actual, row.Known));
-        Assert.Equal([(Cut, 7 / 18.0)], Backtest.KnownPerCut(new[] { row }.AsPolarsQueryable()));
+        IQueryable<BacktestCut> cuts = Backtest.ByCut(new[] { row }.AsPolarsQueryable());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", cuts.Explain());
+        BacktestCut at = Assert.Single(cuts.ToList());
+        Assert.Equal((Cut, 1L, 18.0, 8 / 18.0, 8 / 18.0, 7 / 18.0), (at.Cut, at.Rows, at.Actual, at.Wape, at.NaiveWape, at.Known));
 
         // Consumed by the orders known at the cut: 7 takes week 1's 5 (2 over); 100, wanted in week 4, takes weeks 4, 3 and 2
         // back. Planned over the lead time: the net forecast, nothing, and the known order wanted in it.
@@ -130,7 +133,7 @@ public sealed class BacktestTests
 
         using DataFrame rows = Backtest.Run(data, [new(2025, 1, 19), new(2025, 5, 11)], End);
         IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-        Assert.Equal([(new DateOnly(2025, 1, 19), 5099L), (new DateOnly(2025, 5, 11), 4891L)], Backtest.PerCut(measured));
+        Assert.Equal([(new DateOnly(2025, 1, 19), 5099L), (new DateOnly(2025, 5, 11), 4891L)], Backtest.ByCut(measured).ToList().Select(c => (c.Cut, c.Rows)));
 
         // The actual demand of the first cut's items over one week, straight from the orders.
         List<DemandLine> ordered = source.Lines().ToList();

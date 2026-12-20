@@ -59,7 +59,7 @@ public sealed class RightsTests : IDisposable
                 scenarios.Remove(nobody, 1, (QMS.Core.Route.RoutePriority)null!), scenarios.End(nobody, standing, Friday, "r", null),
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),
-                The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody),
+                The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody), The<QMS.Core.Runs.BacktestDesk>().Run(nobody, "plan").Refusal,
                 The<AccountDesk>().Add(nobody, "x@example.org", "X", Role.Admin, "a long enough one"), The<AccountDesk>().Retire(nobody, "x@example.org"),
             }, r => Assert.Matches("^(You are not authorized|Your session has ended)", r));
         Assert.Empty(The<ScenarioStore>().List());

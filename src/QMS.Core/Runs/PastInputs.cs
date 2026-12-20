@@ -1,15 +1,14 @@
-using QMS.Core.Fcl;
-using QMS.Core.Runs;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Route;
 using QMS.Core.Storage;
 
-namespace QMS.Cli;
+namespace QMS.Core.Runs;
 
 /// <summary>What the backtest, the explanation and the simulation read from the lake, kept until disposed.</summary>
-internal sealed class Inputs : IDisposable
+public sealed class PastInputs : IDisposable
 {
     private readonly Sources _sources;
 
@@ -18,7 +17,7 @@ internal sealed class Inputs : IDisposable
     /// <summary>The tables of the lake <paramref name="config"/> names.</summary>
     /// <param name="iwiLeads">Plan by IWI's lead times as they were at each cut (as before routes had lead times), not the routes'.</param>
     /// <param name="demandDate">The day the history counts demand on; else the settings' ([forecast] demand_date).</param>
-    public Inputs(QmsConfig config, bool iwiLeads = false, DemandDate? demandDate = null)
+    public PastInputs(QmsConfig config, bool iwiLeads = false, DemandDate? demandDate = null)
     {
         _sources = new Sources(Stores.Reading(config));
         CargoRules cargo = config.CargoRules;

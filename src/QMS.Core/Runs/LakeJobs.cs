@@ -3,7 +3,7 @@ using QMS.Core.Decisions;
 
 namespace QMS.Core.Runs;
 
-/// <summary>Something that writes the lake, as it is recorded: what, by whom, how far it is, and how it ended.</summary>
+/// <summary>Something that takes the lake's turn, as it is recorded: what, by whom, how far it is, and how it ended.</summary>
 /// <param name="Kind">One of <see cref="LakeJobs"/>' kinds.</param>
 /// <param name="Subject">What it is of, for people to read: a day, a scenario's name, a file.</param>
 /// <param name="Result">What it did, in words, once it is done.</param>
@@ -29,7 +29,8 @@ public sealed class LakeBusyException(string message) : InvalidOperationExceptio
 /// <param name="overrides">The planners' file; without one jobs take their turn and are not recorded.</param>
 public sealed class LakeJobs(string lake, string? overrides)
 {
-    public const string Import = "import", Plan = "plan", Publish = "publish", Discard = "discard", Scenario = "scenario", PublishScenario = "publish_scenario", DiscardScenario = "discard_scenario", Upkeep = "upkeep";
+    public const string Import = "import", Plan = "plan", Publish = "publish", Discard = "discard", Scenario = "scenario", PublishScenario = "publish_scenario", DiscardScenario = "discard_scenario", Upkeep = "upkeep",
+        Backtest = "backtest"; // writes nothing there, but nothing may be run beside it
 
     public const string Interruption = "The process ended before the job was complete.";
 
@@ -161,6 +162,7 @@ public sealed class LakeJobs(string lake, string? overrides)
         Scenario => $"Simulation of {job.Subject}",
         PublishScenario => $"Publication of scenario {job.Subject}",
         DiscardScenario => $"Discarding scenario {job.Subject}",
+        Backtest => $"Backtest ({job.Subject})",
         _ => $"Maintenance ({job.Subject})",
     };
 
