@@ -45,6 +45,9 @@ public static class ProposedOrders
     /// <summary>Who proposes a line.</summary>
     public const string Mrp = "MRP", Consolidated = "Consolidation";
 
+    /// <summary>The source, and the plan, of an order a planner placed by hand (<see cref="Decisions.ManualOrders"/>): never in the table, among its lines where planners decide.</summary>
+    public const string Manual = "Manual";
+
     /// <summary>SmartMRP's <paramref name="orders"/>, those by sea of the items <paramref name="consolidated"/> marked as replaced.</summary>
     public static IQueryable<ProposedOrder> FromMrp(IQueryable<SmartOrder> orders, IQueryable<ConsolidatedItem> consolidated) =>
         from o in orders

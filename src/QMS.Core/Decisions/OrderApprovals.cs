@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 
 namespace QMS.Core.Decisions;
 
@@ -94,7 +95,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
     /// <summary>
     /// The pieces each line brings that customers wait for: what is owed beyond the stock (available below 0), and beyond
     /// what is on order too but for a bridge, which is flown to be there before it. What is owed of an item counts once,
-    /// for the lines there first, as planned.
+    /// for the lines there first, as planned; for an order placed by hand, what the plan's lines leave.
     /// </summary>
     public static Dictionary<PlanLineKey, long> Waited(IEnumerable<PlannedOrder> lines)
     {
@@ -102,7 +103,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         foreach (var item in lines.GroupBy(l => (l.Line.ITEMNUM, l.Line.Warehouse)))
         {
             long brought = 0;
-            foreach (PlannedOrder l in item.OrderBy(l => l.Plan != SmartMrp.Bridge).ThenBy(l => l.ArrivalDate).ThenBy(l => l.Line.VendorCode, StringComparer.Ordinal).ThenBy(l => l.Line.TransportMode, StringComparer.Ordinal))
+            foreach (PlannedOrder l in item.OrderBy(l => l.Plan == ProposedOrders.Manual).ThenBy(l => l.Plan != SmartMrp.Bridge).ThenBy(l => l.ArrivalDate).ThenBy(l => l.Line.VendorCode, StringComparer.Ordinal).ThenBy(l => l.Line.TransportMode, StringComparer.Ordinal))
             {
                 long owed = Math.Max(-(l.AvailableStock + (l.Plan == SmartMrp.Bridge ? 0 : l.OnOrder)), 0);
                 waited[l.Line] = Math.Max(owed - brought, 0);

@@ -36,6 +36,7 @@ else
                 <a href="flights?plan=@_book.Day.ToString("yyyy-MM-dd")">@_flights flights would help and need an approval</a>
             }
         </p>
+        <button type="button" disabled="@_busy" @onclick="() => (_adding, _open, _asking) = (true, null, null)">Add an order</button>
     </section>
 
     @if (_heldDay is DateOnly held)
@@ -65,9 +66,10 @@ else
         </div>
         <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
         <select aria-label="Source" value="@_source" @onchange="e => { _source = e.Value?.ToString(); Apply(); }">
-            <option value="">MRP and box</option>
+            <option value="">Every source</option>
             <option value="@ProposedOrders.Mrp">MRP</option>
             <option value="@ProposedOrders.Consolidated">Box (consolidation)</option>
+            <option value="@ProposedOrders.Manual">By hand</option>
         </select>
         <select aria-label="Vendor" value="@_vendor" @onchange="e => { _vendor = e.Value?.ToString(); Apply(); }">
             <option value="">All vendors</option>
@@ -111,7 +113,7 @@ else
         <p class="notice bad" role="alert">@_refused</p>
     }
 
-    <div class="split @(_open == null && Asking == null ? "" : "opened")">
+    <div class="split @(_open == null && Asking == null && !_adding ? "" : "opened")">
         <div class="grid">
             <QuickGrid Items="_shown" ItemKey="r => r.Key(_book.Day)" RowClass="RowClass">
                 <TemplateColumn Class="pick">
@@ -119,7 +121,7 @@ else
                     <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
                 </TemplateColumn>
                 <TemplateColumn Title="Item" SortBy="_byItem">
-                    <button type="button" class="item" @onclick="() => (_open, _asking) = (context, null)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
+                    <button type="button" class="item" @onclick="() => (_open, _asking, _adding) = (context, null, false)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
                 </TemplateColumn>
                 <PropertyColumn Property="r => r.Warehouse" Title="Wh" Sortable="true" />
                 <PropertyColumn Property="r => r.VendorCode" Title="Vendor" Sortable="true" />
@@ -128,6 +130,10 @@ else
                     @if (context.Source == ProposedOrders.Consolidated)
                     {
                         <span class="tag box" title="@context.Why">box</span>
+                    }
+                    else if (context.Source == ProposedOrders.Manual)
+                    {
+                        <span class="tag" title="Placed by a planner, not proposed by the plan">by hand</span>
                     }
                     else if (context.Plan == SmartMrp.Bridge)
                     {
@@ -168,6 +174,10 @@ else
         {
             <LargeAsk @key="large.Line" Day="_book.Day" Orders="[large]" Above="_above" Approvers="_approvers" Busy="_busy" OnAnswer="Answer" OnClose="() => _asking = null" />
         }
+        else if (_adding)
+        {
+            <ManualOrderForm Book="_book" Lines="_all" Reasons="_toOrder" Above="_above" Busy="_busy" OnOrder="Place" OnClose="() => _adding = false" />
+        }
         else if (_open != null)
         {
             <OrderDetail @key="_open" Day="_book.Day" Row="_open" Reasons="_reasons" Above="_above" Waited="WaitedFor(_open)" Busy="_busy" OnDecide="r => Decide([r])" OnClose="() => _open = null" />
@@ -190,7 +200,10 @@ else
     private readonly HashSet<PlanLineKey> _chosen = [];
     private OrderRow? _open;
     private string? _state = OrderState.Open, _source, _vendor, _mode, _text, _rejectFor, _said, _refused, _failure;
-    private bool _busy, _gone;
+    private bool _busy, _gone, _adding;
+
+    /// <summary>Of the reasons, those to order more than the plan says.</summary>
+    private List<Reason> _toOrder => [.. _reasons.Where(r => r.Code is not (ReasonCodes.ForecastTooHigh or ReasonCodes.Budget or ReasonCodes.DueOnly))];
 
     private readonly GridSort<OrderRow>
         _byItem = GridSort<OrderRow>.ByAscending(r => r.ITEMNUM), _byMode = GridSort<OrderRow>.ByAscending(r => r.TransportMode).ThenAscending(r => r.Source),
@@ -327,6 +340,26 @@ else
             await Read(book.Day);
             // Decided, and the buyers do not have it yet: ask for it at once.
             if (outcome.Refusal == null) _asking = requests.Count == 1 ? requests[0].Line : null;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Place(ManualOrder order)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            OrderBook book = _book!;
+            DecisionOutcome outcome = await Task.Run(() => Desk.Order(book, order));
+            _refused = outcome.Message;
+            if (outcome.Refusal == null)
+            {
+                // It is shown among the item's lines, and its approval asked for at once where it needs one.
+                _said = $"{order.Line.ITEMNUM} ordered: {order.Quantity:N0} from {order.Line.VendorCode} by {order.Line.TransportMode}.";
+                (_adding, _asking, _state, _source, _vendor, _mode, _text) = (false, order.Line, null, null, null, null, order.Line.ITEMNUM);
+            }
+            await Read(book.Day);
         }
         finally { _busy = false; }
     }

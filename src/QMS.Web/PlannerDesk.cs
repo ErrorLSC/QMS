@@ -60,6 +60,9 @@ public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQt
 /// <summary>A cause of an issue, and what to do about it.</summary>
 public sealed record IssueCause(string Label, string Action, string? Detail);
 
+/// <summary>An item to order by hand, and the warehouses it may be for: those that keep it, or any where none does yet.</summary>
+public sealed record ItemChoice(string ITEMNUM, string? IDESC, IReadOnlyList<(string Code, string? Name)> Warehouses);
+
 /// <summary>An item behind a line: which supply meets which of its demand, and its exceptions.</summary>
 public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue> Issues);
 
@@ -67,7 +70,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, BinCodes codes, BinMeasures measures, QMS.Core.Scenarios.ProductionOverrides production, RunSettings settings)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -149,6 +152,41 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
 
     /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
     public string? Drop(PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(line, reason, note, seen, Environment.UserName).Message);
+
+    private sealed record KeptAt(string ITEMNUM, string Warehouse);
+
+    /// <summary>An item of the item master, to order by hand; null where there is none of that number.</summary>
+    public ItemChoice? Find(string item)
+    {
+        LakeWarehouse masters = new(lake);
+        using DataFrame items = masters.Read("IIM", "ITEMNUM", "IDESC"), kept = masters.Read("IWI", "ITEMNUM", "Warehouse");
+        if (items.AsQueryable<Name>().Where(i => i.ITEMNUM == item).ToList().FirstOrDefault() is not Name found) return null;
+        List<string> at = kept.AsQueryable<KeptAt>().Where(k => k.ITEMNUM == item).Select(k => k.Warehouse).Distinct().ToList();
+        if (at.Count == 0) at = kept.AsQueryable<KeptAt>().Select(k => k.Warehouse).Distinct().ToList();
+        Dictionary<string, string> names = WarehouseNames();
+        return new(item, found.IDESC?.Trim(), [.. at.Order(StringComparer.Ordinal).Select(w => (w, names.GetValueOrDefault(w)))]);
+    }
+
+    /// <summary>The item's figures and routes as the plan of <paramref name="day"/> has them, or why they cannot be told.</summary>
+    public (ItemQuote? Quote, string? Refusal) Quote(DateOnly day, string item, string warehouse)
+    {
+        try
+        {
+            CargoRules cargo = settings.Config().CargoRules;
+            // A branch no table has: what is published is read, whatever waits in the draft.
+            LakeStore published = new(lake, new LakeWarehouse(lake), day, "published-only") { Standing = production.ValidOn(day), Manual = production.PrioritiesOn(day) };
+            return (ManualOrders.Quote(published, day, item, warehouse, cargo), null);
+        }
+        catch (Exception e) when (e is InvalidOperationException or InvalidDataException) { return (null, e.Message); }
+    }
+
+    /// <summary>Places an order by hand on the plan the planner sees.</summary>
+    public DecisionOutcome Order(OrderBook book, ManualOrder order)
+    {
+        DecisionOutcome outcome = worklist.Order(order, book.Version, Environment.UserName);
+        if (outcome.Refusal == null) Changed?.Invoke(book.Day);
+        return outcome;
+    }
 
     /// <summary>Another plan of the day is published now: the pages read it anew.</summary>
     public void Republished(DateOnly day) => Changed?.Invoke(day);

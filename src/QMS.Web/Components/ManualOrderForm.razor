@@ -1,0 +1,147 @@
+@* An order the plan does not propose: an item, where to, by which route, how many and why. *@
+@inject PlannerDesk Desk
+<aside class="detail" aria-label="Add an order">
+    <header>
+        <div><h2>Add an order</h2><p>The plan does not propose it: say why.</p></div>
+        <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
+    </header>
+    <form class="decide" @onsubmit="Find">
+        <label>Item <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" aria-label="Item to order" /></label>
+        <button type="submit" disabled="@(_reading || string.IsNullOrWhiteSpace(_item))">Find</button>
+        @if (_found != null)
+        {
+            <label class="wide">For warehouse
+                <select value="@_warehouse" @onchange="e => Look(e.Value as string)" aria-label="For warehouse">
+                    <option value="">Choose…</option>
+                    @foreach (var (code, name) in _found.Warehouses)
+                    {
+                        <option value="@(code)">@(code) @name</option>
+                    }
+                </select>
+            </label>
+        }
+    </form>
+    @if (_said != null)
+    {
+        <p class="notice bad" role="alert">@_said</p>
+    }
+    @if (_reading)
+    {
+        <p class="quiet">Looking…</p>
+    }
+    @if (_quote is ItemQuote quote)
+    {
+        <p><b>@quote.ITEMNUM</b> @quote.ITEMDESC</p>
+        <dl>
+            <div><dt>Available</dt><dd>@quote.AvailableStock.ToString("N0")</dd></div>
+            <div><dt>On order</dt><dd>@quote.OnOrder.ToString("N0")</dd></div>
+            <div><dt>Safety stock</dt><dd>@quote.SafetyStock.ToString("N1")</dd></div>
+            <div><dt>Forecast, 4 weeks</dt><dd>@quote.FourWeeks.ToString("N1")</dd></div>
+            <div><dt>Minimum order</dt><dd>@quote.MOQ.ToString("N0")@(quote.LotSize > 1 ? $", by {quote.LotSize:N0}" : "")</dd></div>
+            <div><dt>Cost</dt><dd>@(quote.Cost is double c ? $"¥{c:N0}" : "not known")</dd></div>
+        </dl>
+        @if (quote.Routes.Count == 0)
+        {
+            <p class="notice">@(quote.FromWarehouse != null ? $"Warehouse {quote.FromWarehouse} supplies it here: the plan makes the transfer. Order it for warehouse {quote.FromWarehouse}." : "No vendor is known to bring it here.")</p>
+        }
+        else
+        {
+            <form class="decide" @onsubmit="Order">
+                <div class="wide"><table class="pegs routes">
+                    <thead><tr><th>Route</th><th class="num">Days</th><th>Arrives</th></tr></thead>
+                    <tbody>
+                        @foreach (ManualRoute r in quote.Routes)
+                        {
+                            string? bar = Bar(r);
+                            <tr>
+                                <td><label title="@r.LeadTimeSource"><input type="radio" name="route" disabled="@(bar != null)" checked="@(r == _route)" @onchange="() => _route = r" aria-label="@($"{r.VendorCode} by {r.TransportMode}")" /> @r.VendorCode by @r.TransportMode</label>
+                                    <span class="sub">@r.VendorName@(bar == null ? "" : $"{(string.IsNullOrEmpty(r.VendorName) ? "" : ": ")}{bar}")</span></td>
+                                <td class="num">@(r.Excluded == Core.Route.Routes.NoLeadTime ? "–" : r.LeadDays)</td><td>@(r.Excluded == null ? r.ArrivalDate.ToString("yyyy-MM-dd") : "")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table></div>
+                <label>Order <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" aria-label="Pieces" /></label>
+                <span class="quiet">@(quote.Cost is double cost && _quantity > 0 ? $"¥{cost * _quantity.Value:N0}" : "")@(_quantity > 0 && _quantity < quote.MOQ ? $" below the minimum of {quote.MOQ:N0}" : "")</span>
+                <div class="wide"><ReasonPick Reasons="Reasons" @bind-Code="_reason" @bind-Note="_note" /></div>
+                @if (Large)
+                {
+                    <p class="quiet wide">More than ¥@Above.ToString("N0") of replenishment: the buyers have it once someone entitled to has approved it.</p>
+                }
+                <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Large ? $"Request approval for {_quantity:N0}" : _quantity > 0 ? $"Order {_quantity:N0}" : "Order")</button>
+            </form>
+        }
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public OrderBook Book { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<OrderRow> Lines { get; set; } = [];
+
+    /// <summary>The reasons to order what the plan does not.</summary>
+    [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
+
+    /// <summary>The yen above which replenishment needs an approval.</summary>
+    [Parameter] public long Above { get; set; } = long.MaxValue;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<ManualOrder> OnOrder { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string? _item, _warehouse, _reason, _note, _said;
+    private long? _quantity;
+    private bool _reading;
+    private ItemChoice? _found;
+    private ItemQuote? _quote;
+    private ManualRoute? _route;
+
+    /// <summary>The pieces customers wait for that no line of the plan brings: they count in no approval.</summary>
+    private long Waited => _quote is not ItemQuote q ? 0
+        : Math.Max(Math.Max(-(q.AvailableStock + q.OnOrder), 0) - Lines.Where(l => l.ITEMNUM == q.ITEMNUM && l.Warehouse == q.Warehouse && l.Plan != SmartMrp.Transfer).Sum(l => l.OrderQty), 0);
+
+    private bool Large => _quote?.Cost is double cost && _quantity is long n and > 0 && OrderApprovals.Replenishment(n, Waited, cost) > Above;
+
+    private bool Ready => _route != null && _quantity > 0 && ReasonPick.Ready(Reasons, _reason, _note);
+
+    /// <summary>Why a route cannot be taken; null where it can.</summary>
+    private string? Bar(ManualRoute r) =>
+        Lines.FirstOrDefault(l => l.ITEMNUM == _quote!.ITEMNUM && l.Warehouse == _quote.Warehouse && l.VendorCode == r.VendorCode && l.TransportMode == r.TransportMode) is OrderRow line
+            ? $"{line.OrderQty:N0} in the list already, change that line"
+            : r.Excluded switch
+            {
+                null => null, Core.Route.Routes.SwitchedOff => "switched off in the ERP", Core.Route.Routes.NeverFlies => "these goods do not fly", Core.Route.Routes.NoLeadTime => "its days are not known", _ => r.Excluded,
+            };
+
+    private async Task Find()
+    {
+        (_found, _quote, _route, _warehouse, _said) = (null, null, null, null, null);
+        if (_reading || string.IsNullOrWhiteSpace(_item)) return;
+        string item = _item.Trim();
+        _reading = true;
+        try { _found = await Task.Run(() => Desk.Find(item)); }
+        finally { _reading = false; }
+        if (_found == null) _said = $"The item master has no {item}.";
+        else if (_found.Warehouses is [var only]) await Look(only.Code);
+    }
+
+    private async Task Look(string? warehouse)
+    {
+        (_quote, _route, _said, _warehouse) = (null, null, null, warehouse);
+        if (_found == null || string.IsNullOrEmpty(warehouse)) return;
+        string item = _found.ITEMNUM;
+        _reading = true;
+        try
+        {
+            (ItemQuote? quote, string? refusal) = await Task.Run(() => Desk.Quote(Book.Day, item, warehouse));
+            if (_warehouse == warehouse && _found?.ITEMNUM == item) (_quote, _said) = (quote, refusal);
+        }
+        finally { _reading = false; }
+    }
+
+    private Task Order()
+    {
+        if (Busy || !Ready || _quote is not ItemQuote q || _route is not ManualRoute r || Bar(r) != null) return Task.CompletedTask;
+        return OnOrder.InvokeAsync(new(
+            new(Book.Day, q.ITEMNUM, q.Warehouse, r.VendorCode, r.TransportMode), _quantity!.Value, q.ITEMDESC, q.CXPPLC, r.LeadDays, r.ArrivalDate, q.MOQ, q.AvailableStock, q.OnOrder,
+            q.SafetyStock, r.Forecast, q.DemandType, q.ActivityLevel, r.LeadTimeSource, _reason!, _note));
+    }
+}

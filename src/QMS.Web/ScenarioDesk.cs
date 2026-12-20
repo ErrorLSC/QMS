@@ -10,7 +10,18 @@ using QMS.Core.Storage;
 namespace QMS.Web;
 
 /// <summary>The stores the pages work on, and the settings file their runs take: the one the command line reads (Qms:Settings).</summary>
-public sealed record RunSettings(string Lake, string Overrides, string? File);
+public sealed record RunSettings(string Lake, string Overrides, string? File)
+{
+    /// <summary>The settings file's, on the pages' own lake and planners' file.</summary>
+    /// <exception cref="InvalidOperationException">There is none.</exception>
+    public QmsConfig Config()
+    {
+        if (File is not string file || !System.IO.File.Exists(file))
+            throw new InvalidOperationException($"There is no settings file {File ?? "(Qms:Settings)"}: the pages take the same one as the command line.");
+        QmsConfig read = QmsConfig.Load(file);
+        return read with { Lake = new(Lake, read.Lake?.Review), Overrides = new(Overrides) };
+    }
+}
 
 /// <summary>A scenario's run started from a page: how far it is, then when it <paramref name="Ended"/> and why it failed, if it did.</summary>
 public sealed record RunState(long Scenario, string Name, int Step, int Of, string Doing, DateTime Since, DateTime? Ended = null, string? Failure = null);
@@ -172,7 +183,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
             string? failure = null;
             try
             {
-                ScenarioRuns.Run(Config(), lake, scenarios, id, Environment.UserName, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
+                ScenarioRuns.Run(settings.Config(), lake, scenarios, id, Environment.UserName, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
             }
             // Whatever it is, the planner is told: nobody else watches a run in the background.
             catch (Exception e) { failure = Said(e); }
@@ -198,7 +209,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         try
         {
             if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "It was tried again since: look at the new figures first.");
-            refusal = Try(() => done = ScenarioRuns.Publish(Config(), lake, scenarios, id, days, Environment.UserName));
+            refusal = Try(() => done = ScenarioRuns.Publish(settings.Config(), lake, scenarios, id, days, Environment.UserName));
         }
         finally { Leave(); }
         if (done is { Held: false }) desk.Republished(done.Day);
@@ -239,15 +250,6 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, Environment.UserName, reasons.Say(InputReasons.End, reason, note)!);
         else production.End(standing.Id, on, Environment.UserName, note, reason);
     });
-
-    /// <summary>The settings file's, on the pages' own lake and planners' file.</summary>
-    private QmsConfig Config()
-    {
-        if (settings.File is not string file || !File.Exists(file))
-            throw new InvalidOperationException($"There is no settings file {settings.File ?? "(Qms:Settings)"}: a run takes the same one as the command line.");
-        QmsConfig read = QmsConfig.Load(file);
-        return read with { Lake = new(settings.Lake, read.Lake?.Review), Overrides = new(settings.Overrides) };
-    }
 
     private string Busy => Running is { Ended: null } r ? $"{r.Name} is running: one at a time. It takes a few minutes." : "A plan is being published: try again in a moment.";
 

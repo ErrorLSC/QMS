@@ -28,7 +28,7 @@ public sealed record DecisionOutcome(LineDecision? Decision, DecisionRefusal? Re
 
 /// <summary>
 /// The lines planners decide on: a day's published PROPOSED_ORDERS (<see cref="ProposedOrders"/>: SmartMRP's, and the
-/// consolidation's in place of those by sea it replaces) with each line's current decision. Only what is published is
+/// consolidation's in place of those by sea it replaces) and the orders placed by hand on it (<see cref="ManualOrders"/>), with each line's current decision. Only what is published is
 /// decided on, never a draft. A day published before there was such a table has SmartMRP's lines.
 /// </summary>
 /// <remarks>
@@ -39,6 +39,8 @@ public sealed record DecisionOutcome(LineDecision? Decision, DecisionRefusal? Re
 public sealed class Worklist(PlanLake lake, DecisionStore decisions)
 {
     public const string Stale = "Stale";
+
+    private readonly ManualOrders _manual = new(decisions.Path);
 
     /// <summary>The columns of a plan line a decision needs.</summary>
     public sealed record PlanLine(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty);
@@ -64,7 +66,37 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         using DataFrame plan = lake.ReadDay(Table(day), day, PlanLake.Tag(day));
         using DataFrame whole = Whole(plan, ProposedOrders.Mrp);
         Expr live = Col(nameof(ProposedOrder.ReplacedBy)).IsNull();
-        return whole.Filter(replaced ? !live : live);
+        if (replaced) return whole.Filter(!live);
+        DataFrame lines = whole.Filter(live);
+        // What the plan itself has come to propose since takes the place of the order placed by hand.
+        HashSet<PlanLineKey> planned = [];
+        List<ManualOrder> manual = _manual.Of(day);
+        if (manual.Count > 0) planned = [.. lines.AsQueryable<PlanLine>().ToList().Select(l => new PlanLineKey(day, l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))];
+        manual.RemoveAll(o => planned.Contains(o.Line));
+        if (manual.Count == 0) return lines;
+        using (lines)
+        using (PolarsSchema schema = lines.Schema)
+        using (DataFrame rows = DataFrame.From<ProposedOrder>(manual.Select(ManualOrders.AsLine)))
+        using (DataFrame alike = rows.Select([.. lines.Columns.Select(c => (IntoExprColumn)(rows.Columns.Contains(c) ? Col(c) : LitNull()).Cast(schema[c]).Alias(c))]))
+            return DataFrame.Concat([lines, alike]);
+    }
+
+    /// <summary>
+    /// Places an order by hand on the plan version <paramref name="seen"/> (null: whatever is published now): it stands among
+    /// the day's lines, decided at its quantity. Where there is such a line already, that one is to be decided on.
+    /// </summary>
+    public DecisionOutcome Order(ManualOrder order, long? seen, string by)
+    {
+        PlanLineKey key = order.Line;
+        if (Version(key.PlanDate) is not long version) return new(null, DecisionRefusal.NotPublished, $"No plan of {key.PlanDate:yyyy-MM-dd} is published.");
+        if (seen is long s && s != version) return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
+        if (order.Quantity < 1) return new(null, DecisionRefusal.Invalid, "An order is of a piece at least.");
+        if (string.IsNullOrEmpty(order.ReasonCode)) return new(null, DecisionRefusal.Invalid, "The plan does not propose it: say why it is ordered.");
+        using (DataFrame lines = Lines(key.PlanDate))
+            if (Recommended(lines.AsQueryable<PlanLine>(), key).ToList() is [long there, ..])
+                return new(null, DecisionRefusal.Invalid, $"{key.ITEMNUM} from {key.VendorCode} by {key.TransportMode} is in the list already, {there} pieces: change that line.");
+        if (decisions.Check(new(key, order.Quantity, order.ReasonCode, order.Note), order.Quantity) is string broken) return new(null, DecisionRefusal.Invalid, broken);
+        return new(_manual.Insert(order, version, by), null, null);
     }
 
     /// <summary><paramref name="plan"/> with every column of <see cref="ProposedOrder"/>: those it lacks empty, its source <paramref name="source"/> where it says none.</summary>
