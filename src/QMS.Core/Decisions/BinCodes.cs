@@ -46,7 +46,7 @@ public sealed class BinCodes(string path)
     /// <summary>Says what the codes stand for, all or none; null: they are bins after all. What was said of them before ends.</summary>
     public void Mark(string warehouse, IEnumerable<string> codes, string? meaning, string by)
     {
-        if (meaning is not (null or None or Floor)) throw new ArgumentException($"A code stands for {None} or {Floor}, not {meaning}.", nameof(meaning));
+        if (meaning is not (null or None or Floor)) throw new ArgumentException($"The meaning must be {None} or {Floor}, not {meaning}.", nameof(meaning));
         string at = PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);

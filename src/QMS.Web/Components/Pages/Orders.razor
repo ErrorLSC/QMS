@@ -49,7 +49,7 @@ else
     }
     @if (_book.Held.Unapproved.Count > 0)
     {
-        <p class="notice">@_book.Held.Unapproved.Count @(_book.Held.Unapproved.Count == 1 ? "order is" : "orders are") pending approval, @BinWords.Yen(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment, and not yet released to purchasing. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
+        <p class="notice">@_book.Held.Unapproved.Count @(_book.Held.Unapproved.Count == 1 ? "order is" : "orders are") pending approval, @BinWords.Yen(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment, and not yet released to <a href="purchasing">purchasing</a>. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
     }
     @foreach (LightSailing s in _book.Held.Light)
     {

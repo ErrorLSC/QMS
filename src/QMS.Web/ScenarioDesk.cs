@@ -54,7 +54,7 @@ public sealed record Standing(long Id, string Kind, string What, string Subject,
 /// What the Input pages do: scenarios made, given cells, run in the background, published, and what they left in production
 /// ended. One for everyone: a run goes on when its page is left (<see cref="RunDesk"/>).
 /// </summary>
-public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, InactiveItems inactive, RunSettings settings, RunDesk runs)
+public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, RequestDesk requests, InputReasons reasons, PlannerDesk desk, InactiveItems inactive, RunSettings settings, RunDesk runs)
 {
     /// <summary>Scenarios, or what they left in production, changed on this server.</summary>
     public event Action? Changed;
@@ -230,10 +230,24 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     public string? Remove(Person by, long id, RoutePriority p) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
 
     /// <summary>The changes published scenarios ask of the ERP, the oldest first: those it has still to take, or the <paramref name="settled"/> too.</summary>
-    public List<ChangeRequest> Requests(bool settled) => requests.List(state: settled ? null : ChangeRequests.Pending);
+    public List<ChangeRequest> Requests(bool settled) => requests.List(settled);
 
     /// <summary>Asks no longer for a change the ERP has not taken.</summary>
-    public string? Withdraw(Person by, long id, string reason, string? note) => by.Lacks(Right.Requests) ?? Try(() => requests.Withdraw(id, by.Login, note, reason));
+    public string? Withdraw(Person by, long id, string reason, string? note) 
+    {
+        string? refusal = requests.Withdraw(by, id, reason, note);
+        if (refusal == null) Changed?.Invoke();
+        return refusal;
+    }
+
+    /// <summary>Sets the cells of a CSV file (<see cref="OverlayFile"/>), all or none; how many.</summary>
+    public (int Set, string? Refusal) Import(Person by, long id, byte[] file, string name)
+    {
+        if (by.Lacks(Right.Scenarios) is string no) return (0, no);
+        int set = 0;
+        string? refusal = Try(() => set = OverlayFile.Import(scenarios, id, file, name, new LakeWarehouse(lake), by.Login).Set);
+        return (set, refusal);
+    }
 
     /// <summary>The words of a reason, without whose it is, which the pages show apart.</summary>
     private static string? Because(string? why, string whose) => why == null || !why.StartsWith(whose + ": ", StringComparison.Ordinal) ? null : why[(whose.Length + 2)..];

@@ -50,8 +50,8 @@ public sealed class BinMeasures(string path)
     /// <param name="size">Width, depth and height of each, in metres.</param>
     public void Set(string warehouse, IEnumerable<string> codes, string? kind, (double Width, double Depth, double Height)? size, string by)
     {
-        if (kind != null && !Kinds.Contains(kind)) throw new ArgumentException($"A bin is a {string.Join(", ", Kinds)}, not a {kind}.", nameof(kind));
-        if (size is { } s && !(s.Width > 0 && s.Depth > 0 && s.Height > 0)) throw new ArgumentException("A bin measures more than 0 each way.", nameof(size));
+        if (kind != null && !Kinds.Contains(kind)) throw new ArgumentException($"Unknown bin type {kind}. Available: {string.Join(", ", Kinds)}.", nameof(kind));
+        if (size is { } s && !(s.Width > 0 && s.Depth > 0 && s.Height > 0)) throw new ArgumentException("Width, depth and height must be greater than 0.", nameof(size));
         string at = PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);

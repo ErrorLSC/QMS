@@ -70,7 +70,7 @@ dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; } 
 main a { color: var(--act); }
 a.button { display: inline-block; text-decoration: none; background: var(--act); color: var(--on-act); font-weight: 600; border-radius: 5px; padding: 6px 12px; }
 .letter { display: grid; gap: 6px; } textarea { font: inherit; line-height: 1.4; color: inherit; background: var(--sheet); border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; width: 100%; resize: vertical; }
-.head .quiet > * { margin-left: 6px; }
+.head .quiet > :not(:first-child) { margin-left: 6px; }
 .sailings { display: flex; gap: 10px; overflow-x: auto; padding: 2px; }
 .sailing { display: grid; gap: 4px; text-align: left; min-width: 150px; padding: 10px 12px; border-radius: 6px; font-variant-numeric: tabular-nums; } .sailing[aria-pressed=true] { border-color: var(--act); background: var(--pick); box-shadow: inset 0 -3px var(--act); }
 .fill { height: 8px; border-radius: 2px; background: var(--line); overflow: hidden; } .fill i { display: block; height: 100%; background: var(--act); } .fill i.lcl { background: var(--soft); }
@@ -118,10 +118,11 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .desk { display: grid; gap: 16px; align-items: start; } .desk.opened { grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); } .desk > * { min-width: 0; display: grid; gap: 12px; }
 .sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 12px; } .sheet > * { min-width: 0; } .sheet .grid { border-radius: 4px; }
 .entry { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; } .entry label { display: grid; gap: 2px; color: var(--soft); } .entry :is(input, select) { color: var(--ink); } .entry input[type=number] { width: 96px; } .entry input.yen { width: 140px; } .entry input[type=checkbox] { width: 16px; margin: 8px 0; } .entry .grow { flex: 1 1 220px; } .entry .grow :is(input, textarea) { width: 100%; }
-.desk td.wrap { white-space: normal; min-width: 160px; } .desk td input[type=number] { width: 72px; text-align: right; } .desk .grid table { width: 100%; }
+td.wrap { white-space: normal; min-width: 160px; } .desk td input[type=number] { width: 72px; text-align: right; } .desk .grid table { width: 100%; }
 @media (max-width: 1000px) { .desk.opened { grid-template-columns: minmax(0, 1fr); } }
 dialog.ask { border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); color: var(--ink); padding: 18px 20px; width: min(400px, calc(100vw - 32px)); } dialog.ask[open] { display: grid; gap: 14px; } dialog.ask::backdrop { background: rgb(0 0 0 / .4); }
 dialog.ask fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; } dialog.ask legend { color: var(--soft); margin-bottom: 6px; } dialog.ask input[type=radio] { min-height: 0; accent-color: var(--act); }
 /* The routes an order may go by. */
 .decide .routes input[type=radio] { width: 16px; height: 16px; min-height: 0; margin: 0 4px 0 0; padding: 0; vertical-align: -2px; accent-color: var(--act); } .routes .sub { padding-left: 22px; } .routes td { vertical-align: top; } .routes td:last-child { white-space: nowrap; }
 .desk tr.month td, tr.month td { color: var(--soft); background: var(--pick); } tr.month td:first-child { padding-left: 24px; }
+.notice.lines { white-space: pre-line; }

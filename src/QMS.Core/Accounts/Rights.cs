@@ -26,13 +26,17 @@ public enum Right
     Requests,
     /// <summary>To leave items out of planning, and take them back.</summary>
     Items,
+    /// <summary>To say which bin codes are no bins, and how big bins are.</summary>
+    Bins,
     /// <summary>To publish a scenario as the plan.</summary>
     Publish,
     /// <summary>To end early what a scenario left in force.</summary>
     EndInForce,
+    /// <summary>To keep the standing route priorities, which every later plan takes.</summary>
+    Priorities,
     /// <summary>To run the planning chain, and to discard the draft it left.</summary>
     Run,
-    /// <summary>To keep the lists of reasons.</summary>
+    /// <summary>To keep the lists of reasons, and the words of the exceptions' causes.</summary>
     Reasons,
     /// <summary>To make accounts, give them roles and retire them.</summary>
     Accounts,
@@ -64,8 +68,8 @@ public static class Rights
     /// <summary>The least role that has the right.</summary>
     public static Role Least(Right right) => right switch
     {
-        Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items => Role.Planner,
-        Right.Publish or Right.EndInForce or Right.Run or Right.Reasons => Role.Manager,
+        Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items or Right.Bins => Role.Planner,
+        Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Reasons => Role.Manager,
         Right.Import or Right.Accounts or Right.Approvers => Role.Admin,
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
@@ -77,7 +81,9 @@ public static class Rights
         Right.AskApproval => "request approvals or record responses",
         Right.Requests => "withdraw ERP change requests",
         Right.Items => "exclude or reinstate items",
-        Right.Reasons => "manage reason codes",
+        Right.Bins => "manage bin codes and sizes",
+        Right.Reasons => "manage reason codes and exception texts",
+        Right.Priorities => "manage route priorities",
         Right.Publish => "publish plans",
         Right.EndInForce => "end active overrides",
         Right.Run => "run or discard plans",

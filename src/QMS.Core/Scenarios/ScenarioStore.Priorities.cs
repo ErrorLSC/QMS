@@ -1,6 +1,4 @@
 using Microsoft.Data.Sqlite;
-using Polars.CSharp;
-using Polars.CSharp.Linq;
 using QMS.Core.Decisions;
 using QMS.Core.Route;
 using QMS.Core.Storage;
@@ -25,7 +23,7 @@ public sealed partial class ScenarioStore
         if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("A priority is set by someone.", nameof(setBy));
         Open(scenario);
         note = new InputReasons(Path).Say(InputReasons.Priority, reason, note);
-        if (masters != null && Unknown(masters, PlannersSql.Trimmed(item), PlannersSql.Trimmed(warehouse), PlannersSql.Trimmed(vendor), PlannersSql.Trimmed(mode)) is string unknown) throw new ArgumentException(unknown);
+        if (masters != null && RoutePriorities.Unknown(masters, PlannersSql.Trimmed(item), PlannersSql.Trimmed(warehouse), PlannersSql.Trimmed(vendor), PlannersSql.Trimmed(mode)) is string unknown) throw new ArgumentException(unknown);
         Edit(scenario, connection =>
         {
             RemovePriority(connection, scenario, item, warehouse, vendor, mode);
@@ -35,36 +33,6 @@ public sealed partial class ScenarioStore
                 """, [("$id", scenario), .. PlannersSql.Match(item, warehouse, vendor, mode), ("$priority", priority), ("$note", PlannersSql.Trimmed(note)), ("$by", setBy), ("$at", PlannersSql.Now()), ("$reason", reason)]);
             return true;
         });
-    }
-
-    private sealed record KnownItem(string ITEMNUM);
-
-    private sealed record KnownPlace(string ITEMNUM, string Warehouse);
-
-    private sealed record KnownVendor(string VendorCode, string TransportMode);
-
-    /// <summary>What of a match the master data do not have; null where they have it all.</summary>
-    private static string? Unknown(ITableStore masters, string? item, string? warehouse, string? vendor, string? mode)
-    {
-        if (vendor != null || mode != null)
-        {
-            using DataFrame vendors = masters.Read("VENDOR_MASTER", "VendorCode", "TransportMode");
-            if (!vendors.AsQueryable<KnownVendor>().ToList().Any(v => (vendor == null || v.VendorCode == vendor) && (mode == null || v.TransportMode == mode)))
-                return $"VENDOR_MASTER has no {string.Join(" by ", new[] { vendor, mode }.Where(k => k != null))}.";
-        }
-        if (warehouse != null)
-        {
-            using DataFrame places = masters.Read("IWI", "ITEMNUM", "Warehouse");
-            List<KnownPlace> kept = places.AsQueryable<KnownPlace>().Where(p => p.Warehouse == warehouse).ToList();
-            if (kept.Count == 0) return $"Warehouse {warehouse} does not exist.";
-            if (item != null && kept.All(p => p.ITEMNUM != item)) return $"Item {item} is not maintained for warehouse {warehouse}.";
-        }
-        else if (item != null)
-        {
-            using DataFrame items = masters.Read("IIM", "ITEMNUM");
-            if (items.AsQueryable<KnownItem>().Where(i => i.ITEMNUM == item).ToList().Count == 0) return $"Item {item} does not exist in the item master.";
-        }
-        return null;
     }
 
     /// <summary>Takes a route priority out of the scenario. False where it had none for that match; else back to draft.</summary>

@@ -11,12 +11,12 @@ internal static class CauseCommands
     public static Command Cause()
     {
         Option<FileInfo?> listConfig = Cli.Config(), wordConfig = Cli.Config();
-        Command list = new("list", "The causes the engine gives, as worded now.") { listConfig };
+        Command list = new("list", "Lists the exception causes with their descriptions and recommended actions.") { listConfig };
         list.SetAction(parsed =>
         {
             CauseLabels labels = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(listConfig))));
             Cli.Title("qms cause list");
-            Table shown = Cli.Table(null, "Code", "Label", "Action");
+            Table shown = Cli.Table(null, "Code", "Description", "Recommended action");
             shown.Columns[1].LeftAligned();
             shown.Columns[2].LeftAligned();
             foreach (CauseLabel c in labels.All()) shown.AddRow(Markup.Escape(c.Code), Markup.Escape(c.Label), Markup.Escape(c.Action));
@@ -24,17 +24,17 @@ internal static class CauseCommands
             return 0;
         });
 
-        Argument<string> code = new("code") { Description = "the engine's code, e.g. NO_ACTIVE_SOURCE" };
-        Argument<string> label = new("label") { Description = "what it means, as a planner reads it" };
-        Option<string?> action = new("--action") { Description = "what to do about it (else kept)" };
-        Command word = new("word", "Words a cause anew for the planners.") { code, label, action, wordConfig };
+        Argument<string> code = new("code") { Description = "the cause code, e.g. NO_ACTIVE_SOURCE" };
+        Argument<string> label = new("label") { Description = "the description shown to planners" };
+        Option<string?> action = new("--action") { Description = "the recommended action (default: unchanged)" };
+        Command word = new("word", "Changes the description of an exception cause.") { code, label, action, wordConfig };
         word.SetAction(parsed =>
         {
             CauseLabels labels = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(wordConfig))));
             Cli.Title("qms cause word");
             try
             {
-                CauseLabel c = labels.Word(parsed.GetRequiredValue(code), parsed.GetRequiredValue(label), parsed.GetValue(action));
+                CauseLabel c = labels.Word(parsed.GetRequiredValue(code), parsed.GetRequiredValue(label), parsed.GetValue(action), Environment.UserName);
                 AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(c.Code)}: {Markup.Escape(c.Label)} — {Markup.Escape(c.Action)}");
                 return 0;
             }
@@ -44,6 +44,6 @@ internal static class CauseCommands
                 return 1;
             }
         });
-        return new("cause", "The causes of plan exceptions, as worded for the planners: list, word.") { list, word };
+        return new("cause", "Descriptions of plan exception causes: list, change.") { list, word };
     }
 }

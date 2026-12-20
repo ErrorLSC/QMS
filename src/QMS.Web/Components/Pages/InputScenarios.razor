@@ -13,7 +13,7 @@
 <JobWatch OnChange="Turned" />
 @if (_refused != null)
 {
-    <p class="notice bad" role="alert">@_refused</p>
+    <p class="notice bad lines" role="alert">@_refused</p>
 }
 @if (_list == null || _choices == null)
 {
@@ -85,6 +85,10 @@ else
                         }
                     </div>
                 }
+                @if (_imported != null)
+                {
+                    <p class="notice good" role="status">@_imported</p>
+                }
                 <section class="sheet">
                     <h3>Changes</h3>
                     @if (book.Entries == 0)
@@ -130,6 +134,24 @@ else
                     @if (open)
                     {
                         <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" CaseOf="Desk.Case" DraftOf="Desk.Draft" TrialsOf="Desk.Trials" OnForecast="f => Change(() => Desk.Set(Me.Now, book.Scenario.Id, f))" OnAdd="cell => Change(() => Desk.Set(Me.Now, book.Scenario.Id, cell))" />
+                        <details>
+                            <summary>Import changes from a file</summary>
+                            <div class="entry">
+                                <label class="grow">CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="Upload" disabled="@_busy" aria-label="CSV file" /></label>
+                            </div>
+                            <p class="quiet">One change per row, with a header row. Columns: @string.Join(", ", OverlayFile.Columns). Table, Column and Value are required, the key columns depend on the table, and each row requires a reason code or a note. If a row is rejected, nothing is imported. Forecasts and route priorities cannot be imported.</p>
+                            <div class="grid">
+                                <table aria-label="Importable data">
+                                    <thead><tr><th>Table</th><th>Key columns</th><th>Column</th><th>Reason codes</th></tr></thead>
+                                    <tbody>
+                                        @foreach (InputKind k in InputKinds.All.Where(k => Overlays.Of(k.Table) != null))
+                                        {
+                                            <tr><td>@k.Table</td><td>@string.Join(", ", Overlays.Of(k.Table)!.Key.Concat((Overlays.Of(k.Table)!.Optional ?? []).Select(o => o + " (optional)")))</td><td>@k.Column</td><td class="wrap quiet">@string.Join(", ", Desk.Reasons(k.Reasons).Select(r => r.Code))</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
                     }
                 </section>
                 @if (open)
@@ -204,7 +226,7 @@ else
     private DateOnly? _day;
     private LakeJob? _job;
     private string? _failed;
-    private string? _name, _refused;
+    private string? _name, _refused, _imported;
     private int? _days = ProductionOverrides.DefaultDays;
     private bool _busy, _gone;
 
@@ -215,7 +237,7 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (_book != null && _book.Scenario.Id != Scenario) (_done, _refused, _days) = (null, null, ProductionOverrides.DefaultDays);
+        if (_book != null && _book.Scenario.Id != Scenario) (_done, _refused, _imported, _days) = (null, null, null, ProductionOverrides.DefaultDays);
         _choices ??= await Task.Run(Desk.Choices);
         await Read();
     }
@@ -236,6 +258,21 @@ else
         if (!await Change(() => { (made, string? refusal) = Desk.Create(Me.Now, _name!, null); return refusal; })) return;
         _name = null;
         Navigation.NavigateTo(Link(made!.Id));
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        _imported = null;
+        if (e.File.Size > OverlayFile.Most)
+        {
+            _refused = $"{e.File.Name} is too large. The maximum size is {OverlayFile.Most / 1024 / 1024} MB.";
+            return;
+        }
+        using MemoryStream read = new();
+        await using (Stream file = e.File.OpenReadStream(OverlayFile.Most)) await file.CopyToAsync(read);
+        int set = 0;
+        if (await Change(() => { (set, string? refusal) = Desk.Import(Me.Now, _book!.Scenario.Id, read.ToArray(), e.File.Name); return refusal; }))
+            _imported = $"{set:N0} {(set == 1 ? "change was" : "changes were")} imported from {e.File.Name}.";
     }
 
     private Task Run() => Change(() => Desk.Start(Me.Now, _book!.Scenario.Id));

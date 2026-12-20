@@ -121,34 +121,16 @@ internal static class ScenarioCommands
         Argument<string> which = Which();
         Argument<FileInfo> csv = new Argument<FileInfo>("csv")
         {
-            Description = "a CSV with a header: Table, Column, Value, and the key columns ITEMNUM, Warehouse, VendorCode, TransportMode as the table needs; Note if wanted",
+            Description = "a CSV file (UTF-8) with a header: Table, Column, Value, the key columns ITEMNUM, Warehouse, VendorCode, TransportMode as the table requires, and Reason (code) or Note",
         }.AcceptExistingOnly();
-        return On("import", "Sets many cells from a CSV, all or none: every row that breaks a rule is named.", [which, csv], [], (parsed, _, lake, store) =>
+        return On("import", "Imports changes from a CSV file. If a row is rejected, nothing is imported.", [which, csv], [], (parsed, _, lake, store) =>
         {
             Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-            List<ScenarioOverlay> overlays = ReadCsv(parsed.GetRequiredValue(csv).FullName);
-            int added = Cli.Spin($"Checking {overlays.Count:N0} cells against the master data…", () => store.Set(scenario.Id, overlays, new LakeWarehouse(lake), Environment.UserName));
-            AnsiConsole.MarkupLine($"[green]✔[/] {overlays.Count:N0} cells set in {Markup.Escape(scenario.Name)} ({added:N0} new, {overlays.Count - added:N0} set again).");
+            FileInfo file = parsed.GetRequiredValue(csv);
+            var (set, added) = Cli.Spin("Checking the changes against the master data…", () => OverlayFile.Import(store, scenario.Id, File.ReadAllBytes(file.FullName), file.Name, new LakeWarehouse(lake), Environment.UserName));
+            AnsiConsole.MarkupLine($"[green]✔[/] {set:N0} changes imported into {Markup.Escape(scenario.Name)} ({added:N0} new, {set - added:N0} replaced).");
             return 0;
         });
-    }
-
-    /// <summary>The overlays of a CSV, every column read as text; Table, Column and Value must be there, the others may be.</summary>
-    internal static List<ScenarioOverlay> ReadCsv(string path)
-    {
-        using DataFrame rows = DataFrame.ReadCsv(path, inferSchemaLength: 0, tryParseDates: false);
-        string[] needed = ["Table", "Column", "Value"], known = [.. needed, "ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "Note"];
-        string[] missing = [.. needed.Except(rows.Columns)], unknown = [.. rows.Columns.Except(known)];
-        if (missing.Length > 0 || unknown.Length > 0)
-            throw new ArgumentException($"{Path.GetFileName(path)}: " + string.Join("; ",
-                new[] { missing.Length > 0 ? $"no column {string.Join(", ", missing)}" : null, unknown.Length > 0 ? $"no such column as {string.Join(", ", unknown)} ({string.Join(", ", known)})" : null }
-                .Where(m => m != null)) + ".");
-        string? Text(int row, string column) => rows.Columns.Contains(column) && rows.GetValue<string?>(row, column) is string v && v.Trim() != "" ? v.Trim() : null;
-        List<ScenarioOverlay> overlays = [];
-        for (int r = 0; r < rows.Height; r++)
-            overlays.Add(new(Text(r, "Table") ?? "", Text(r, "ITEMNUM"), Text(r, "Warehouse"), Text(r, "VendorCode"), Text(r, "TransportMode"),
-                Text(r, "Column") ?? "", Text(r, "Value") ?? "", Text(r, "Note")));
-        return overlays;
     }
 
     private static Command Prioritize()

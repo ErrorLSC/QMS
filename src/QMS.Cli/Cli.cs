@@ -9,6 +9,16 @@ namespace QMS.Cli;
 /// <summary>The arguments the commands share, and how they are shown.</summary>
 internal static class Cli
 {
+    /// <summary>Who works at the command line: their name on the system. It asks nobody who they are, as whoever can write the files can do everything.</summary>
+    public static QMS.Core.Accounts.Person Someone => new(Environment.UserName, Environment.UserName, QMS.Core.Accounts.Role.Admin);
+
+    /// <summary>Says why something was refused; the exit code.</summary>
+    public static int Refuse(string why)
+    {
+        AnsiConsole.MarkupLine($"[red]✖[/] {Markup.Escape(why)}");
+        return 1;
+    }
+
     /// <summary>A date written yyyy-MM-dd; with <paramref name="sunday"/>, one that ends a week, else the Sunday before is offered.</summary>
     public static Argument<DateOnly> Date(string name, string description, bool sunday = false)
     {

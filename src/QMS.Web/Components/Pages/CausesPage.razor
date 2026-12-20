@@ -1,0 +1,62 @@
+@page "/exception-texts"
+@inject CauseDesk Desk
+@inject Session Me
+
+<PageTitle>Exception texts · QMS</PageTitle>
+
+<section class="head">
+    <h1>Exception texts</h1>
+    <p class="quiet">Descriptions and recommended actions shown to planners for the causes of plan exceptions. The causes themselves are determined by the planning run.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+<div class="grid">
+    <table aria-label="Exception texts">
+        <thead><tr><th>Code</th><th>Description</th><th>Recommended action</th><th></th></tr></thead>
+        <tbody>
+            @foreach (CauseLabel c in _rows)
+            {
+                <tr @key="c.Code" class="@(c.Code == _open ? "current" : null)">
+                    <td class="quiet">@c.Code</td><td class="wrap"><b>@c.Label</b></td><td class="wrap">@c.Action</td>
+                    <td>@if (Me.May(Right.Reasons)) { <button type="button" class="small" aria-label="@($"Edit {c.Code}")" @onclick="() => (_open, _label, _action, _refused, _said) = (c.Code, c.Label, c.Action, null, null)">Edit</button> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (_open != null)
+{
+    <form class="sheet" @onsubmit="Save">
+        <h3>Edit @_open</h3>
+        <div class="entry">
+            <label class="grow">Description <textarea rows="2" @bind="_label" @bind:event="oninput" aria-label="Description"></textarea></label>
+            <label class="grow">Recommended action <textarea rows="2" @bind="_action" @bind:event="oninput" aria-label="Recommended action"></textarea></label>
+            <button type="submit" class="primary" disabled="@string.IsNullOrWhiteSpace(_label)">Save</button>
+            <button type="button" @onclick="() => _open = null">Cancel</button>
+        </div>
+    </form>
+}
+<ChangeHistory Entries="_events" />
+
+@code {
+    private List<CauseLabel> _rows = [];
+    private List<ChangeEntry> _events = [];
+    private string? _open, _label, _action, _refused, _said;
+
+    protected override void OnInitialized() => Read();
+
+    private void Read() => (_rows, _events) = (Desk.List(), Desk.Events(Me.Now).Events);
+
+    private void Save()
+    {
+        _refused = Desk.Save(Me.Now, _open!, _label, _action ?? "").Refusal;
+        if (_refused == null) (_said, _open) = ($"{_open} was saved.", null);
+        Read();
+    }
+}

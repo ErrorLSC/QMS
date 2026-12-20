@@ -1,0 +1,137 @@
+@page "/priorities"
+@using QMS.Core.Route
+@inject PriorityDesk Desk
+@inject ScenarioDesk Scenarios
+@inject Session Me
+
+<PageTitle>Route priorities · QMS</PageTitle>
+
+<section class="head">
+    <h1>Route priorities</h1>
+    <p class="quiet"><span>Permanent priorities for supply routes. They take effect from the next planning run without a simulation. To test a priority first, or to limit it in time, enter it in a <a href="input">scenario</a>.</span></p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_rows == null || _choices == null)
+{
+    <p class="quiet">Loading route priorities…</p>
+}
+else
+{
+    @if (_rows.Count + _fed.Count == 0)
+    {
+        <p>No route priorities are maintained.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Route priorities">
+                <thead><tr><th class="num">Priority</th><th>Applies to</th><th>Reason</th><th>Entered by</th><th>Since</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (RoutePriority p in _fed)
+                    {
+                        <tr><td class="num"><b>@p.Priority</b></td><td>@InputKinds.Subject(p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode)</td><td class="quiet">Maintained in the ERP</td><td>ERP</td><td></td><td></td></tr>
+                    }
+                    @foreach (KeptPriority k in _rows)
+                    {
+                        RoutePriority p = k.Priority;
+                        string subject = InputKinds.Subject(p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode);
+                        <tr @key="k.Id">
+                            <td class="num"><b>@p.Priority</b></td><td>@subject@if (_hidden.Contains(k.Id)) { <span class="sub">Not effective: the ERP priority for the same routes takes precedence.</span> }</td>
+                            <td class="wrap">@k.Note</td><td>@k.SetBy</td><td>@k.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                            <td>@if (Me.May(Right.Priorities)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Remove priority of {subject}")" @onclick="@(() => Do(() => Desk.Remove(Me.Now, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode), $"The priority for {subject} was removed."))">Remove</button> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Me.May(Right.Priorities))
+    {
+        <form class="sheet" @onsubmit="Save">
+            <h3>Set route priority</h3>
+            <div class="entry">
+                <label>Vendor <input type="text" list="vendors" autocomplete="off" @bind="_vendor" @bind:event="oninput" placeholder="Any" aria-label="Vendor" /></label>
+                <datalist id="vendors">
+                    @foreach (VendorChoice v in _choices.Vendors)
+                    {
+                        <option value="@v.Code">@v.Name</option>
+                    }
+                </datalist>
+                <label>Mode
+                    <select @bind="_mode" aria-label="Mode">
+                        <option value="">Any</option>
+                        @foreach (string m in _choices.Vendors.SelectMany(v => v.Modes).Distinct().Order(StringComparer.Ordinal))
+                        {
+                            <option value="@m">@m</option>
+                        }
+                    </select>
+                </label>
+                <label>Item <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="Any" aria-label="Item" /></label>
+                <label>Warehouse
+                    <select @bind="_warehouse" aria-label="Warehouse">
+                        <option value="">Any</option>
+                        @foreach (var (code, name) in _choices.Warehouses)
+                        {
+                            <option value="@(code)">@(code) @name</option>
+                        }
+                    </select>
+                </label>
+                <label>Priority (1 = highest) <input type="number" min="1" step="1" @bind="_priority" @bind:event="oninput" aria-label="Priority" /></label>
+                <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
+                <button type="submit" class="primary" disabled="@(_busy || !Ready)">Save</button>
+            </div>
+            <p class="quiet">An existing priority for the same vendor, mode, item and warehouse is replaced.</p>
+        </form>
+    }
+    <ChangeHistory Entries="_events" />
+}
+
+@code {
+    private List<KeptPriority>? _rows;
+    private IReadOnlyList<RoutePriority> _fed = [];
+    private HashSet<long> _hidden = [];
+    private List<ChangeEntry> _events = [];
+    private List<Reason> _reasons = [];
+    private InputChoices? _choices;
+    private string? _vendor, _mode, _item, _warehouse, _reason, _note, _refused, _said;
+    private long? _priority;
+    private bool _busy;
+
+    private bool Ready => _priority >= 1 && new[] { _vendor, _mode, _item, _warehouse }.Any(k => !string.IsNullOrWhiteSpace(k)) && ReasonPick.Ready(_reasons, _reason, _note);
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        Person me = Me.Now;
+        (_choices, _reasons, _rows, _fed, _hidden, _events) = await Task.Run(() => (_choices ?? Scenarios.Choices(), Scenarios.Reasons(InputReasons.Priority), Desk.List(), Desk.FedIn(), Desk.Hidden(), Desk.Events(me).Events));
+    }
+
+    private async Task Save()
+    {
+        if (!Ready) return;
+        PriorityTerms terms = new(_priority!.Value, _item, _warehouse, _vendor, _mode, _reason, _note);
+        await Do(() => Desk.Set(Me.Now, terms), "The priority was saved and takes effect from the next planning run.");
+        if (_refused == null) (_vendor, _mode, _item, _warehouse, _reason, _note, _priority) = (null, null, null, null, null, null, null);
+    }
+
+    private async Task Do(Func<string?> work, string done)
+    {
+        if (_busy) return;
+        (_busy, _said) = (true, null);
+        try
+        {
+            _refused = await Task.Run(work);
+            if (_refused == null) _said = done;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+}

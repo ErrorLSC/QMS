@@ -194,8 +194,8 @@ public sealed class ScenarioTests : IDisposable
         Assert.Equal(["v 1 planner", "a 3 planner"], all.Select(p => $"{p.VendorCode ?? p.ITEMNUM} {p.Priority} {p.Why}"));
         RoutePriority fedIn = new(null, null, "v", null, 4, RoutePriorities.External);
         Assert.Equal(1, Assert.Single(RoutePriorities.Shadowed([fedIn, .. all])).Priority);
-        Assert.True(kept.Unset("a", "1", null, "Vessel"));
-        Assert.False(kept.Unset("a", "1", null, "Vessel"));
+        Assert.True(kept.Unset("a", "1", null, "Vessel", "planner"));
+        Assert.False(kept.Unset("a", "1", null, "Vessel", "planner"));
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(32, DecisionStore.Version);
+        Assert.Equal(33, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake

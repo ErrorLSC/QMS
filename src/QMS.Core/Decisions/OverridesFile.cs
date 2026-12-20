@@ -23,7 +23,7 @@ public sealed class OverridesFile
         Scenarios.ScenarioStore.ForecastSchema, ManualOrders.Schema, Scenarios.ScenarioStore.BasisSchema,
         Accounts.AccountStore.Schema, Approvers.EventSchema,
         Scenarios.InputReasons.EventSchema, Scenarios.InputReasons.WordingSchema,
-        Runs.LakeJobs.Schema];
+        Runs.LakeJobs.Schema, ChangeLog.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

@@ -1,0 +1,154 @@
+@page "/purchasing"
+@inject PurchasingDesk Desk
+@inject Session Me
+
+<PageTitle>Purchasing · QMS</PageTitle>
+
+<section class="head">
+    <h1>Release to purchasing</h1>
+    @if (_days.Count > 0)
+    {
+        <label>Plan of
+            <select value="@Day(_day)" @onchange="e => Show(DateOnly.ParseExact((string)e.Value!, Format, CultureInfo.InvariantCulture))" aria-label="Plan">
+                @foreach (DateOnly d in _days)
+                {
+                    <option value="@Day(d)">@Day(d)</option>
+                }
+            </select>
+        </label>
+    }
+    <label><input type="checkbox" checked="@_all" @onchange="e => { _all = e.Value is true; return Read(); }" /> Include orders already exported</label>
+    <p class="quiet">Decided orders for purchasing. Each order is exported once; later exports contain only new, changed and cancelled orders.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_done is BuyerExport done)
+{
+    <p class="notice good" role="status">Export @done.Id was created with @done.Lines.Count @(done.Lines.Count == 1 ? "line" : "lines"). <a href="@Link(done.Id, "xlsx")" download>Download Excel file</a></p>
+}
+@if (!_read)
+{
+    <p class="quiet">Loading orders…</p>
+}
+else if (_book == null)
+{
+    <p>No plan has been published yet.</p>
+}
+else
+{
+    @if (_book.Held.Unapproved.Count > 0)
+    {
+        <p class="notice">@_book.Held.Unapproved.Count @(_book.Held.Unapproved.Count == 1 ? "order is" : "orders are") pending approval and not included. <a href="large?plan=@Day(_day)">View large orders</a></p>
+    }
+    @if (_book.Held.Stale > 0)
+    {
+        <p class="notice">@_book.Held.Stale.ToString("N0") @(_book.Held.Stale == 1 ? "decision was" : "decisions were") made on an earlier version of the plan and must be reviewed. <a href="?plan=@Day(_day)">View orders</a></p>
+    }
+    @if (_book.Held.Gone.Count > 0)
+    {
+        <div class="notice">
+            <p>The following orders were exported earlier and are no longer part of the plan. Clarify with purchasing whether they are still required.</p>
+            @foreach (SentLine s in _book.Held.Gone)
+            {
+                <p>@s.ITEMNUM, warehouse @s.Warehouse, @s.VendorCode, @s.TransportMode: @s.Quantity.ToString("N0") pieces</p>
+            }
+        </div>
+    }
+    @if (_book.Lines.Count == 0)
+    {
+        <p>There are no new, changed or cancelled orders since the last export.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Orders for purchasing">
+                <thead><tr><th>Action</th><th>Vendor</th><th>Mode</th><th>Item</th><th>Warehouse</th><th class="num">Quantity</th><th class="num">Previously</th><th class="num">kg</th><th>Arrives</th><th>Decided by</th></tr></thead>
+                <tbody>
+                    @foreach (BuyerLine l in _book.Lines)
+                    {
+                        <tr @key="l.DecisionId"><td>@(l.Action switch { BuyerOrders.New => "New", BuyerOrders.Change => "Change", BuyerOrders.Cancel => "Cancel", _ => "Already exported" })</td><td>@l.VendorCode</td><td>@l.TransportMode</td>
+                            <td><b>@l.ITEMNUM</b><span class="sub">@l.ITEMDESC</span></td><td>@l.Warehouse</td><td class="num"><b>@l.Quantity.ToString("N0")</b></td><td class="num">@(l.SentQty == 0 ? "" : l.SentQty.ToString("N0"))</td>
+                            <td class="num">@l.GrossKg?.ToString("N1")</td><td>@Day(l.ArrivalDate)</td><td class="wrap">@(l.ApprovedBy ?? l.DecidedBy)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <div class="entry">
+        @if (Me.May(Right.Orders))
+        {
+            <button type="button" class="primary" disabled="@(_busy || _book.Lines.All(l => l.Action == BuyerOrders.Sent))" @onclick="Export">Export to purchasing</button>
+        }
+        <span class="quiet">@_book.Held.Undecided.ToString("N0") undecided and @_book.Held.Rejected.ToString("N0") rejected lines are not included.</span>
+    </div>
+    @if (_exports.Count > 0)
+    {
+        <section class="sheet">
+            <h3>Exports of this plan</h3>
+            <div class="grid">
+                <table aria-label="Exports">
+                    <thead><tr><th class="num">No.</th><th>Created</th><th>By</th><th class="num">New</th><th class="num">Changed</th><th class="num">Cancelled</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (ExportRecord x in _exports)
+                        {
+                            <tr @key="x.Id"><td class="num">@x.Id</td><td>@x.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td>@x.By</td><td class="num">@x.New</td><td class="num">@x.Changed</td><td class="num">@x.Cancelled</td>
+                                <td>@if (x.Kept) { <DownloadDialog Title="@($"Export {x.Id}")" Link="kind => Link(x.Id, kind)" /> } else { <span class="quiet">Written to @x.File</span> }</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private const string Format = "yyyy-MM-dd";
+
+    private List<DateOnly> _days = [];
+    private DateOnly _day;
+    private PurchasingBook? _book;
+    private List<ExportRecord> _exports = [];
+    private BuyerExport? _done;
+    private string? _refused;
+    private bool _all, _read, _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _days = await Task.Run(Desk.Days);
+        if (_days.Count > 0) _day = _days[0];
+        await Read();
+    }
+
+    private Task Show(DateOnly day)
+    {
+        (_day, _done, _refused) = (day, null, null);
+        return Read();
+    }
+
+    private async Task Read()
+    {
+        (DateOnly day, bool all) = (_day, _all);
+        var (book, exports) = _days.Count == 0 ? (null, []) : await Task.Run(() => (Desk.Open(day, all), Desk.Exports(day)));
+        if ((day, all) != (_day, _all)) return; // another was asked for since
+        (_book, _exports, _read) = (book, exports, true);
+    }
+
+    private async Task Export()
+    {
+        if (_busy || _book is not PurchasingBook book) return;
+        _busy = true;
+        try
+        {
+            bool all = _all;
+            (_done, _refused) = await Task.Run(() => Desk.Export(Me.Now, book.Day, all, [.. book.Lines.Select(l => l.DecisionId)]));
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private static string Day(DateOnly day) => day.ToString(Format);
+
+    private static string Link(long id, string kind) => $"purchasing/export?id={id}&format={kind}";
+}

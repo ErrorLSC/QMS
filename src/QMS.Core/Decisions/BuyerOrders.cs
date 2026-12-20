@@ -40,6 +40,10 @@ public sealed record SentLine(string ITEMNUM, string Warehouse, string VendorCod
 /// <summary>An export done: its number and the lines in the file.</summary>
 public sealed record BuyerExport(long Id, List<BuyerLine> Lines);
 
+/// <summary>An export as it is kept: of which plan, under what name, by whom, and how many lines it told.</summary>
+/// <param name="Kept">Its lines were kept as told, and can be handed out again.</param>
+public sealed record ExportRecord(long Id, DateOnly Day, string File, string By, DateTime At, long New, long Changed, long Cancelled, bool Kept);
+
 /// <summary>
 /// The orders the planners decided on, for the buyers to place: a day's published lines whose current decision was made on
 /// the plan as it is now, at the quantity decided. Each export is recorded in the planners' file with the quantities it
@@ -152,15 +156,24 @@ public sealed class BuyerOrders(Worklist worklist, string path)
     /// </summary>
     /// <param name="all">The lines the buyers have already too, marked <see cref="Sent"/>.</param>
     /// <exception cref="IOException">The file is there already: an earlier export is not overwritten.</exception>
-    public (BuyerExport? Export, HeldBack Held)? Export(DateOnly day, string file, Action<DataFrame, string> write, string by, bool all = false)
+    public (BuyerExport? Export, HeldBack Held)? Export(DateOnly day, string file, Action<DataFrame, string> write, string by, bool all = false) =>
+        Export(day, Path.GetFullPath(file), write, by, all, null);
+
+    /// <summary>The same without a file: the lines are kept with the record, to be handed out from there (<see cref="Find"/>).</summary>
+    /// <param name="seen">The decisions whoever exports has looked at; null: whatever they are.</param>
+    /// <exception cref="InvalidOperationException">The lines are no longer those seen.</exception>
+    public (BuyerExport? Export, HeldBack Held)? Record(DateOnly day, string by, bool all = false, IReadOnlyCollection<long>? seen = null) =>
+        Export(day, $"orders-{day:yyyy-MM-dd}", null, by, all, seen);
+
+    private (BuyerExport? Export, HeldBack Held)? Export(DateOnly day, string target, Action<DataFrame, string>? write, string by, bool all, IReadOnlyCollection<long>? seen)
     {
-        string target = Path.GetFullPath(file);
         using SqliteConnection connection = _file.Open();
         // Immediate: another export at the same time waits, then finds these lines sent.
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         if (Open(day, all) is not var (lines, held)) return null;
         if (lines.All(l => l.Action == Sent)) return (null, held);
-        if (File.Exists(target)) throw new IOException($"{target} already exists. Existing exports are not overwritten; specify another file name.");
+        if (seen != null && !seen.ToHashSet().SetEquals(lines.Select(l => l.DecisionId))) throw new InvalidOperationException("The orders have changed since. Review them before exporting.");
+        if (write != null && File.Exists(target)) throw new IOException($"{target} already exists. Existing exports are not overwritten; specify another file name.");
 
         using SqliteCommand export = connection.Command("INSERT INTO order_export (plan_date, file, exported_by, exported_at) VALUES ($day, $file, $by, $at) RETURNING id",
             ("$day", PlannersSql.Text(day)), ("$file", target), ("$by", by), ("$at", PlannersSql.Now()));
@@ -169,6 +182,12 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         {
             connection.Run("INSERT INTO order_export_line (export_id, decision_id, action, quantity) VALUES ($export, $decision, $action, $quantity)",
                 ("$export", id), ("$decision", line.DecisionId), ("$action", line.Action), ("$quantity", line.Quantity));
+        }
+        connection.Run("INSERT INTO order_export_content (export_id, lines) VALUES ($export, $lines)", ("$export", id), ("$lines", System.Text.Json.JsonSerializer.Serialize(lines)));
+        if (write == null)
+        {
+            transaction.Commit();
+            return (new(id, lines), held);
         }
         try
         {
@@ -181,6 +200,33 @@ public sealed class BuyerOrders(Worklist worklist, string path)
             throw;
         }
         return (new(id, lines), held);
+    }
+
+    private const string Exported = """
+        SELECT e.id, e.plan_date, e.file, e.exported_by, e.exported_at, count(*) FILTER (WHERE l.action = 'new'), count(*) FILTER (WHERE l.action = 'change'),
+               count(*) FILTER (WHERE l.action = 'cancel'), EXISTS (SELECT 1 FROM order_export_content c WHERE c.export_id = e.id)
+        FROM order_export e LEFT JOIN order_export_line l ON l.export_id = e.id
+        """;
+
+    private static ExportRecord Kept(SqliteDataReader r) =>
+        new(r.GetInt64(0), PlannersSql.Date(r.GetString(1)), Path.GetFileName(r.GetString(2)), r.GetString(3), PlannersSql.Time(r.GetString(4)), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8) == 1);
+
+    /// <summary>The exports, the newest first; of a day's plan, or every one's.</summary>
+    public List<ExportRecord> Exports(DateOnly? day = null)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command(Exported + " WHERE $day IS NULL OR e.plan_date = $day GROUP BY e.id ORDER BY e.id DESC", ("$day", day is DateOnly d ? PlannersSql.Text(d) : null));
+        return command.Rows(Kept);
+    }
+
+    /// <summary>An export and its lines as they were told; null where there is none, or its lines were not kept.</summary>
+    public (ExportRecord Export, List<BuyerLine> Lines)? Find(long id)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand content = connection.Command("SELECT lines FROM order_export_content WHERE export_id = $id", ("$id", id));
+        if (content.ExecuteScalar() is not string lines) return null;
+        using SqliteCommand command = connection.Command(Exported + " WHERE e.id = $id GROUP BY e.id", ("$id", id));
+        return (command.Rows(Kept).Single(), System.Text.Json.JsonSerializer.Deserialize<List<BuyerLine>>(lines)!);
     }
 
     /// <summary>Who approved each flight ordered of the day's plan.</summary>

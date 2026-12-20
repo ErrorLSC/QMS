@@ -216,8 +216,8 @@ public sealed class InputPageTests : IDisposable
         Field(page, "Item").Input("a");
         Field(page, "Warehouse").Change("1");
         page.WaitForAssertion(() => Assert.Contains("<td>Statistical forecast</td>", page.Markup));
-        Assert.Equal(["2025-07*", "2025-08", "2025-09"], page.FindAll("table").Last().QuerySelectorAll("th.num").Take(3).Select(h => h.TextContent));
-        Assert.Equal(["11.0", "31.0", "30.0"], page.FindAll("table").Last().QuerySelectorAll("td.num").Take(3).Select(h => h.TextContent));
+        Assert.Equal(["2025-07*", "2025-08", "2025-09"], page.FindAll("table").Single(t => t.TextContent.Contains("Statistical forecast")).QuerySelectorAll("th.num").Take(3).Select(h => h.TextContent));
+        Assert.Equal(["11.0", "31.0", "30.0"], page.FindAll("table").Single(t => t.TextContent.Contains("Statistical forecast")).QuerySelectorAll("td.num").Take(3).Select(h => h.TextContent));
         Assert.DoesNotContain("Current plan", page.Markup);
 
         Field(page, "Value").Input("80");

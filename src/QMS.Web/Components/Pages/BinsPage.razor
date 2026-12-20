@@ -1,0 +1,175 @@
+@page "/bins"
+@inject BinMasterDesk Desk
+@inject Session Me
+
+<PageTitle>Bin master data · QMS</PageTitle>
+
+<section class="head">
+    <h1>Bin master data</h1>
+    @if (_warehouses != null)
+    {
+        <label>Warehouse
+            <select @bind="_warehouse" aria-label="Warehouse">
+                @foreach (var (code, name) in _warehouses)
+                {
+                    <option value="@(code)">@(name == null ? code : $"{code}, {name}")</option>
+                }
+            </select>
+        </label>
+    }
+    <p class="quiet"><span>Supplements to the ERP bin master: codes that are not storage bins, and measured bin types and sizes. All other bin sizes are estimated from the coordinates. Used by the <a href="warehouse">warehouse view</a>.</span></p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_warehouses == null)
+{
+    <p class="quiet">Loading bin master data…</p>
+}
+else if (_warehouses.Count == 0)
+{
+    <p>No warehouses have been imported yet.</p>
+}
+else
+{
+    <section class="sheet">
+        <h3>Codes that are not storage bins</h3>
+        @if (Codes.Count == 0)
+        {
+            <p class="quiet">All bin codes of this warehouse are treated as storage bins.</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="Codes that are not bins">
+                    <thead><tr><th>Code</th><th>Meaning</th><th>Entered by</th><th>Since</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (BinCode c in Codes)
+                        {
+                            <tr @key="c.Code"><td><b>@c.Code</b></td><td>@(c.Meaning == BinCodes.Floor ? "Floor storage" : "No location")</td><td>@c.SetBy</td><td>@c.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                                <td>@if (Me.May(Right.Bins)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Remove {c.Code}")" @onclick="@(() => Do(() => Desk.Mark(Me.Now, new(c.Warehouse, [c.Code], BinMasterDesk.ABin)), $"{c.Code} is treated as a storage bin again."))">Remove</button> }</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (Me.May(Right.Bins))
+        {
+            <form class="entry" @onsubmit="Mark">
+                <label class="grow">Bin codes (separate with commas) <input type="text" autocomplete="off" @bind="_codes" @bind:event="oninput" aria-label="Bin codes" /></label>
+                <label>Meaning
+                    <select @bind="_meaning" aria-label="Meaning"><option value="@BinCodes.None">No location</option><option value="@BinCodes.Floor">Floor storage</option></select>
+                </label>
+                <button type="submit" disabled="@(_busy || Split(_codes).Length == 0)">Add</button>
+            </form>
+        }
+    </section>
+    <section class="sheet">
+        <h3>Measured bins</h3>
+        @if (Measures.Count == 0)
+        {
+            <p class="quiet">All bin types and sizes of this warehouse are estimated.</p>
+        }
+        else
+        {
+            <p>@Measures.Count.ToString("N0") @(Measures.Count == 1 ? "bin" : "bins") with a maintained type or size.</p>
+            <div class="grid">
+                <table aria-label="Measured bins">
+                    <thead><tr><th>Bin</th><th>Type</th><th class="num">Width × depth × height, cm</th><th>Entered by</th><th>Since</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (BinMeasure m in Measures.Take(Shown))
+                        {
+                            <tr @key="m.Code"><td><b>@m.Code</b></td><td>@(m.Kind == null ? "Estimated" : Name(m.Kind))</td><td class="num">@(m.Width == null ? "Estimated" : $"{m.Width * 100:0.#} × {m.Depth * 100:0.#} × {m.Height * 100:0.#}")</td><td>@m.SetBy</td><td>@m.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                                <td>@if (Me.May(Right.Bins)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Reset {m.Code}")" @onclick="@(() => Do(() => Desk.Measure(Me.Now, new(m.Warehouse, [m.Code])).Refusal, $"{m.Code} is estimated again."))">Reset</button> }</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (Measures.Count > Shown)
+            {
+                <p class="quiet">The first @Shown bins are shown. The complete list can be downloaded from the warehouse view.</p>
+            }
+        }
+        @if (Me.May(Right.Bins))
+        {
+            <form class="entry" @onsubmit="Measure">
+                <label class="grow">Bins (separate with commas; A01* for all bins starting with A01) <input type="text" autocomplete="off" @bind="_bins" @bind:event="oninput" aria-label="Bins" /></label>
+                <label>Type
+                    <select @bind="_kind" aria-label="Type">
+                        <option value="">Estimated</option>
+                        @foreach (string k in BinMeasures.Kinds)
+                        {
+                            <option value="@k">@Name(k)</option>
+                        }
+                    </select>
+                </label>
+                <label>Width, cm <input type="number" min="1" step="any" @bind="_width" @bind:event="oninput" aria-label="Width" /></label>
+                <label>Depth, cm <input type="number" min="1" step="any" @bind="_depth" @bind:event="oninput" aria-label="Depth" /></label>
+                <label>Height, cm <input type="number" min="1" step="any" @bind="_height" @bind:event="oninput" aria-label="Height" /></label>
+                <button type="submit" disabled="@(_busy || Split(_bins).Length == 0 || string.IsNullOrEmpty(_kind) && _width == null)">Save</button>
+            </form>
+            <p class="quiet">Inside dimensions. Existing entries for the same bins are replaced.</p>
+        }
+    </section>
+}
+
+@code {
+    private const int Shown = 200;
+
+    private List<(string Code, string? Name)>? _warehouses;
+    private List<BinCode> _allCodes = [];
+    private List<BinMeasure> _allMeasures = [];
+    private string? _warehouse, _codes, _bins, _kind, _refused, _said;
+    private string _meaning = BinCodes.None;
+    private double? _width, _depth, _height;
+    private bool _busy;
+
+    private List<BinCode> Codes => [.. _allCodes.Where(c => c.Warehouse == _warehouse)];
+
+    private List<BinMeasure> Measures => [.. _allMeasures.Where(m => m.Warehouse == _warehouse)];
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        (_warehouses, _allCodes, _allMeasures) = await Task.Run(() => (_warehouses ?? Desk.Warehouses(), Desk.Codes(), Desk.Measures()));
+        _warehouse ??= _warehouses.FirstOrDefault().Code;
+    }
+
+    private async Task Mark()
+    {
+        BinMeaning terms = new(_warehouse!, Split(_codes), _meaning);
+        await Do(() => Desk.Mark(Me.Now, terms), $"Saved: {string.Join(", ", terms.Codes)}.");
+        if (_refused == null) _codes = null;
+    }
+
+    private async Task Measure()
+    {
+        BinTerms terms = new(_warehouse!, Split(_bins), _kind, _width, _depth, _height);
+        int changed = 0;
+        await Do(() => { (changed, string? refusal) = Desk.Measure(Me.Now, terms); return refusal; }, null);
+        if (_refused == null) (_said, _bins, _kind, _width, _depth, _height) = ($"{changed:N0} {(changed == 1 ? "bin was" : "bins were")} saved.", null, null, null, null, null);
+    }
+
+    private async Task Do(Func<string?> work, string? done)
+    {
+        if (_busy) return;
+        (_busy, _said) = (true, null);
+        try
+        {
+            _refused = await Task.Run(work);
+            if (_refused == null) _said = done;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private static string[] Split(string? text) => (text ?? "").Split([',', ';', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    private static string Name(string kind) => char.ToUpperInvariant(kind[0]) + kind[1..];
+}

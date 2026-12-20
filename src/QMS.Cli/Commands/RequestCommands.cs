@@ -12,7 +12,7 @@ namespace QMS.Cli.Commands;
 /// </summary>
 internal static class RequestCommands
 {
-    public static Command Request() => new("request", "Change requests for the ERP, from published scenarios: list, export for the mass update, withdraw.")
+    public static Command Request() => new("request", "ERP change requests from published scenarios: list, export, withdraw.")
     {
         List(), Export(), Withdraw(),
     };
@@ -28,7 +28,7 @@ internal static class RequestCommands
         Option<bool> all = new("--all") { Description = "every request, not only the pending" };
         Option<string?> state = StateOption();
         Option<FileInfo?> config = Cli.Config();
-        Command command = new("list", "The change requests, oldest first: the pending, or all.") { all, state, config };
+        Command command = new("list", "Lists the change requests, the oldest first.") { all, state, config };
         command.SetAction(parsed =>
         {
             ChangeRequests requests = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config))));
@@ -36,7 +36,7 @@ internal static class RequestCommands
             List<ChangeRequest> shown = requests.List(state: parsed.GetValue(state) ?? (parsed.GetValue(all) ? null : ChangeRequests.Pending));
             if (shown.Count == 0)
             {
-                Cli.Note("No change requests: a published scenario leaves them (qms scenario publish).");
+                Cli.Note("There are no change requests.");
                 return 0;
             }
             Table table = Cli.Table(null, "Id", "Scenario", "Cell", "Before", "Requested", "State", "Found", "Raised");
@@ -52,12 +52,12 @@ internal static class RequestCommands
 
     private static Command Export()
     {
-        Argument<FileInfo> to = new("file") { Description = "where to write: .csv, .json or .xlsx", HelpName = "requests.xlsx" };
+        Argument<FileInfo> to = new("file") { Description = "the file to create: .csv, .json or .xlsx", HelpName = "requests.xlsx" };
         Option<string?> format = FrameFile.Format();
         Option<bool> all = new("--all") { Description = "every request, not only the pending" };
         Option<string?> state = StateOption();
         Option<FileInfo?> config = Cli.Config();
-        Command command = new("export", "Writes the change requests for the ERP's mass update: the pending by default, a row each with the cell's key, its value before and the one requested.")
+        Command command = new("export", "Exports the pending change requests to a file for the ERP mass update, one per row with key, previous value and requested value.")
         {
             to, format, all, state, config,
         };
@@ -79,10 +79,10 @@ internal static class RequestCommands
     private static Command Withdraw()
     {
         Argument<long> id = new("id") { Description = "the request (qms request list)" };
-        Option<string?> note = new("--note") { Description = "why it is not to reach the ERP, by this or by --reason" };
-        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for withdraw)", HelpName = "code" };
+        Option<string?> note = new("--note") { Description = "the reason in words (required without --reason)" };
+        Option<string?> reason = new("--reason") { Description = "a reason code (qms reason list --for withdraw)", HelpName = "code" };
         Option<FileInfo?> config = Cli.Config();
-        Command command = new("withdraw", "Withdraws a pending change request, saying why: the scenario's value is not to reach the ERP after all.") { id, reason, note, config };
+        Command command = new("withdraw", "Withdraws a pending change request.") { id, reason, note, config };
         command.SetAction(parsed =>
         {
             ChangeRequests requests = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config))));

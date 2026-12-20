@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Polars.CSharp;
 using QMS.Core.Accounts;
 using QMS.Core.Decisions;
+using QMS.Core.Route;
 using QMS.Core.Runs;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -38,17 +39,20 @@ public sealed class Web
             desk.Warehouses().Contains(warehouse) ? Table($"bins-{warehouse}", format, () => desk.SizeRows(warehouse)) : Results.NotFound());
         app.MapGet("/warehouse/places/export", (string warehouse, double kg, string format, BinDesk desk) =>
             kg > 0 && desk.Warehouses().Contains(warehouse) ? Table($"places-{warehouse}", format, () => desk.PlaceRows(warehouse, kg)) : Results.NotFound());
-        app.MapGet("/requests/export", (string format, bool? settled, ScenarioDesk desk) => Table("erp-changes", format, () => ChangeRequests.Frame(desk.Requests(settled == true))));
+        app.MapGet("/requests/export", (string format, bool? settled, RequestDesk desk) => Table("erp-changes", format, () => ChangeRequests.Frame(desk.List(settled == true))));
+        // An export as it was recorded: to download it again tells the buyers nothing new.
+        app.MapGet("/purchasing/export", (long id, string format, PurchasingDesk desk) =>
+            desk.Find(id) is var (export, lines) ? Table($"orders-{export.Day:yyyy-MM-dd}-{id}", format, () => PurchasingDesk.Frame(lines), dated: false) : Results.NotFound());
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.Run();
     }
 
     /// <summary>The rows as a file to download in the format asked for (<see cref="ExportFile.Formats"/>); 404 where there is no such format.</summary>
-    private static IResult Table(string name, string format, Func<DataFrame> rows)
+    private static IResult Table(string name, string format, Func<DataFrame> rows, bool dated = true)
     {
         if (ExportFile.Of(format) is not ExportFormat f) return Results.NotFound();
         using DataFrame table = rows();
-        return Results.File(ExportFile.Bytes(table, f.Kind, name), f.ContentType, $"{name}-{DateTime.Today:yyyy-MM-dd}.{f.Kind}");
+        return Results.File(ExportFile.Bytes(table, f.Kind, name), f.ContentType, dated ? $"{name}-{DateTime.Today:yyyy-MM-dd}.{f.Kind}" : $"{name}.{f.Kind}");
     }
 
     /// <summary>What the pages work with: one desk for everyone, so that a decision shows on every open page.</summary>
@@ -75,6 +79,12 @@ public sealed class Web
         services.AddSingleton(_ => new ProductionOverrides(overrides));
         services.AddSingleton(_ => new ChangeRequests(overrides));
         services.AddSingleton(_ => new InputReasons(overrides));
+        services.AddSingleton<RequestDesk>();
+        services.AddSingleton<CauseDesk>();
+        services.AddSingleton(_ => new RoutePriorities(overrides));
+        services.AddSingleton<PriorityDesk>();
+        services.AddSingleton<BinMasterDesk>();
+        services.AddSingleton<PurchasingDesk>();
         services.AddSingleton<ReasonDesk>();
         services.AddSingleton<InactiveDesk>();
         services.AddSingleton(new RunSettings(lake, overrides, settings));

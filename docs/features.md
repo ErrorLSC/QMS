@@ -56,26 +56,29 @@ The items ordered far more, or far less, in the last four weeks than in any four
 
 ## Plans and decisions
 
-Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. `qms order export` writes what they approved for the buyers (Excel, CSV or JSON), each line once, then only what changed or was cancelled.
+Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. What they approved is exported for the buyers (the Purchasing page, or `qms order export`; Excel, CSV or JSON), each line once, then only what changed or was cancelled. An export is kept as it was, to be downloaded again.
 
 ## The planners' pages
 
 `src/QMS.Web` (Blazor on the server) reads the lake with the same LINQ as the chain and records decisions in the planners' file.
 
-- **Input.** Scenarios: entered, tried, published, and what they left in production ended.
+- **Input.** Scenarios: entered one change at a time or from a CSV file, tried, published, and what they left in production ended.
 - **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
 - **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.
+- **Purchasing.** The decided orders the buyers do not have yet, what is held back and why, and the exports made.
 - **Approvals.**
   - *Air freight.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
   - *Large orders.* An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
   - *Plan release.* A plan held because its order history is in doubt.
 - **Demand and forecast accuracy.** The demand alerts, and how the planners' forecasts did.
 - **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
-- **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (`qms bin size` puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (`qms bin mark` says which of the ERP's codes are no bins).
+- **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (the Bin master data page puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (the Bin master data page says which of the ERP's codes are no bins).
 - **Network.** Who sends what to whom, and what leaves for the branches each week.
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
 - **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
 - **Planning run.** The warehouse's data imported, the plan run as of a day, and its draft set against the published plan, in key figures and table by table, before it is published or discarded. One job runs at a time, whoever started it and from where; everyone sees how far it is, and the page keeps the history of them.
 - **Excluded items.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
-- **Reason codes.** The lists planners choose from when they say why, kept by a manager.
+- **Reason codes and exception texts.** The lists planners choose from when they say why, and how the causes of plan exceptions are described to them, kept by a manager.
+- **Route priorities.** The standing ones, which every later run ranks routes by before cost and speed, kept by a manager, with a reason. One fed in from the ERP comes first, and the page says which it overrules.
+- **Bin master data.** The codes that are no bins, and the types and sizes of bins somebody measured.

@@ -72,16 +72,23 @@ public sealed class CauseLabels
         return found;
     }
 
+    /// <summary>What was changed, the newest first.</summary>
+    public List<ChangeEntry> Events() => ChangeLog.Of(_file, ChangeLog.Causes);
+
     /// <summary>Words a cause anew (an action left null keeps its own).</summary>
     /// <exception cref="ArgumentException">The engine gives no such cause, or the label is empty.</exception>
-    public CauseLabel Word(string code, string label, string? action = null)
+    public CauseLabel Word(string code, string label, string? action, string by)
     {
         if (!PlanExceptions.AllCauses.Contains(code))
-            throw new ArgumentException($"The engine gives no cause {code}: {string.Join(", ", PlanExceptions.AllCauses)}.", nameof(code));
-        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A cause has a label.", nameof(label));
+            throw new ArgumentException($"Unknown exception cause {code}. Available: {string.Join(", ", PlanExceptions.AllCauses)}.", nameof(code));
+        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A description is required.", nameof(label));
+        CauseLabel before = All().Single(c => c.Code == code), now = new(code, label.Trim(), action?.Trim() ?? before.Action);
+        if (now == before) return now;
         using SqliteConnection connection = _file.Open();
-        connection.Run("UPDATE exception_cause SET label = $label, action = coalesce($action, action) WHERE code = $code",
-            ("$code", code), ("$label", label.Trim()), ("$action", action?.Trim()));
-        return All().Single(c => c.Code == code);
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        connection.Run("UPDATE exception_cause SET label = $label, action = $action WHERE code = $code", ("$code", code), ("$label", now.Label), ("$action", now.Action));
+        ChangeLog.Note(connection, ChangeLog.Causes, $"{code}: {now.Label}" + (now.Action == "" ? "" : $" ({now.Action})"), by);
+        transaction.Commit();
+        return now;
     }
 }

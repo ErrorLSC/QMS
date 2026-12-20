@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Decisions;
+using QMS.Core.Storage;
 
 namespace QMS.Core.Route;
 
@@ -12,6 +13,9 @@ namespace QMS.Core.Route;
 /// record) or <see cref="RoutePriorities.Internal"/> (kept by the planners), and why.
 /// </summary>
 public sealed record RoutePriority(string? ITEMNUM, string? Warehouse, string? VendorCode, string? TransportMode, long Priority, string Source, string? Why = null);
+
+/// <summary>A priority the planners keep, as it was set.</summary>
+public sealed record KeptPriority(long Id, RoutePriority Priority, string? Note, string SetBy, DateTime SetAt);
 
 /// <summary>The priority a route takes (<see cref="RoutePriorities.Resolve"/>).</summary>
 public sealed record RouteRank(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long Priority, string Source, string? Why);
@@ -52,19 +56,29 @@ public sealed class RoutePriorities
     public RoutePriorities(string path) => _file = new OverridesFile(path);
 
     /// <summary>The planners' priorities, as <see cref="RoutePriority"/> rows of the <see cref="Internal"/> tier.</summary>
-    public List<RoutePriority> All()
+    public List<RoutePriority> All() => [.. Kept().Select(k => k.Priority)];
+
+    /// <summary>The same, with who set each, when and why.</summary>
+    public List<KeptPriority> Kept()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by FROM route_priority ORDER BY priority, id");
-        return command.Rows(r => new RoutePriority(r.TextOrNull(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.GetInt64(4), Internal, r.TextOrNull(5) is string note ? $"{r.GetString(6)}: {note}" : r.GetString(6)));
+        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by, set_at, id FROM route_priority ORDER BY priority, id");
+        return command.Rows(r => new KeptPriority(
+            r.GetInt64(8), new(r.TextOrNull(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.GetInt64(4), Internal, r.TextOrNull(5) is string note ? $"{r.GetString(6)}: {note}" : r.GetString(6)),
+            r.TextOrNull(5), r.GetString(6), PlannersSql.Time(r.GetString(7))));
     }
 
+    /// <summary>What was changed of them, the newest first.</summary>
+    public List<ChangeEntry> Events() => ChangeLog.Of(_file, ChangeLog.Priorities);
+
     /// <summary>Sets the priority of the routes a match names (again: the new priority).</summary>
-    /// <exception cref="ArgumentException">The match names nothing, or the priority is below 1.</exception>
-    public void Set(string? item, string? warehouse, string? vendor, string? mode, long priority, string? note, string setBy)
+    /// <param name="masters">The master data the match has to be of: a name mistyped would match no route, and say nothing.</param>
+    /// <exception cref="ArgumentException">The match names nothing, or nothing there is, or the priority is below 1.</exception>
+    public void Set(string? item, string? warehouse, string? vendor, string? mode, long priority, string? note, string setBy, ITableStore? masters = null)
     {
-        if (new[] { item, warehouse, vendor, mode }.All(string.IsNullOrWhiteSpace)) throw new ArgumentException("A priority names the routes it is of: an item, a warehouse, a vendor or a mode.");
-        if (priority < 1) throw new ArgumentException($"Priorities count from 1 (first), not {priority}.", nameof(priority));
+        if (new[] { item, warehouse, vendor, mode }.All(string.IsNullOrWhiteSpace)) throw new ArgumentException("Specify at least one of item, warehouse, vendor or mode.");
+        if (priority < 1) throw new ArgumentException($"The priority must be 1 (highest) or more, not {priority}.", nameof(priority));
+        if (masters != null && Unknown(masters, PlannersSql.Trimmed(item), PlannersSql.Trimmed(warehouse), PlannersSql.Trimmed(vendor), PlannersSql.Trimmed(mode)) is string unknown) throw new ArgumentException(unknown);
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         Remove(connection, item, warehouse, vendor, mode);
@@ -72,15 +86,17 @@ public sealed class RoutePriorities
             INSERT INTO route_priority (ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by, set_at)
             VALUES ($item, $warehouse, $vendor, $mode, $priority, $note, $by, $at)
             """, [.. PlannersSql.Match(item, warehouse, vendor, mode), ("$priority", priority), ("$note", PlannersSql.Trimmed(note)), ("$by", setBy), ("$at", PlannersSql.Now())]);
+        ChangeLog.Note(connection, ChangeLog.Priorities, $"Priority {priority} set for {Say(item, warehouse, vendor, mode)}{(PlannersSql.Trimmed(note) is string why ? ": " + why : "")}", setBy);
         transaction.Commit();
     }
 
     /// <summary>Removes the priority of a match. False where there was none.</summary>
-    public bool Unset(string? item, string? warehouse, string? vendor, string? mode)
+    public bool Unset(string? item, string? warehouse, string? vendor, string? mode, string by)
     {
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         bool removed = Remove(connection, item, warehouse, vendor, mode);
+        if (removed) ChangeLog.Note(connection, ChangeLog.Priorities, $"Priority removed for {Say(item, warehouse, vendor, mode)}", by);
         transaction.Commit();
         return removed;
     }
@@ -88,6 +104,43 @@ public sealed class RoutePriorities
     private static bool Remove(SqliteConnection connection, string? item, string? warehouse, string? vendor, string? mode) =>
         connection.Run("DELETE FROM route_priority WHERE ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode",
             PlannersSql.Match(item, warehouse, vendor, mode)) > 0;
+
+    /// <summary>The routes a match names, in words.</summary>
+    public static string Say(string? item, string? warehouse, string? vendor, string? mode) => string.Join(", ", new[]
+    {
+        PlannersSql.Trimmed(vendor) is string v ? $"vendor {v}" : null, PlannersSql.Trimmed(mode), PlannersSql.Trimmed(item) is string i ? $"item {i}" : null,
+        PlannersSql.Trimmed(warehouse) is string w ? $"warehouse {w}" : null,
+    }.Where(k => k != null));
+
+    private sealed record KnownItem(string ITEMNUM);
+
+    private sealed record KnownPlace(string ITEMNUM, string Warehouse);
+
+    private sealed record KnownVendor(string VendorCode, string TransportMode);
+
+    /// <summary>What of a match the master data do not have; null where they have it all.</summary>
+    internal static string? Unknown(ITableStore masters, string? item, string? warehouse, string? vendor, string? mode)
+    {
+        if (vendor != null || mode != null)
+        {
+            using DataFrame vendors = masters.Read("VENDOR_MASTER", "VendorCode", "TransportMode");
+            if (!vendors.AsQueryable<KnownVendor>().ToList().Any(v => (vendor == null || v.VendorCode == vendor) && (mode == null || v.TransportMode == mode)))
+                return vendor == null ? $"No vendor delivers by {mode}." : mode == null ? $"Vendor {vendor} does not exist." : $"Vendor {vendor} does not deliver by {mode}.";
+        }
+        if (warehouse != null)
+        {
+            using DataFrame places = masters.Read("IWI", "ITEMNUM", "Warehouse");
+            List<KnownPlace> kept = places.AsQueryable<KnownPlace>().Where(p => p.Warehouse == warehouse).ToList();
+            if (kept.Count == 0) return $"Warehouse {warehouse} does not exist.";
+            if (item != null && kept.All(p => p.ITEMNUM != item)) return $"Item {item} is not maintained for warehouse {warehouse}.";
+        }
+        else if (item != null)
+        {
+            using DataFrame items = masters.Read("IIM", "ITEMNUM");
+            if (items.AsQueryable<KnownItem>().Where(i => i.ITEMNUM == item).ToList().Count == 0) return $"Item {item} does not exist in the item master.";
+        }
+        return null;
+    }
 
     /// <summary>The priorities one of a higher tier for the same routes hides: a manual one hides the others, one fed in the planners'.</summary>
     public static List<RoutePriority> Shadowed(IReadOnlyList<RoutePriority> all) =>

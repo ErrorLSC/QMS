@@ -1,0 +1,21 @@
+@* What was changed, by whom and when, folded away; nothing where there is nothing to show. *@
+@if (Entries.Count > 0)
+{
+    <details>
+        <summary>Change history</summary>
+        <div class="grid">
+            <table aria-label="Change history">
+                <tbody>
+                    @foreach (ChangeEntry e in Entries.Take(100))
+                    {
+                        <tr><td>@e.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td class="wrap">@e.What</td><td>@e.By</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public List<ChangeEntry> Entries { get; set; } = [];
+}
