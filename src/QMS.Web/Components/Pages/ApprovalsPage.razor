@@ -37,7 +37,7 @@ else
                                 <td>@w.Warehouse</td><td class="num">@w.Quantity?.ToString("N0")</td><td class="num">@w.Amount?.ToString("N0")</td><td>@Day(w.Day)</td>
                                 @if (state == Approval.Asked)
                                 {
-                                    <td>@w.Approver@if (Me.Person.Is(w.ApproverEmail)) { <span class="tag box">You</span> }</td><td>@(w.AskedOn is DateOnly on ? Day(on) : "")</td>
+                                    <td>@w.Approver@if (Me.Person.Is(w.ApproverEmail)) { <span class="tag container">You</span> }</td><td>@(w.AskedOn is DateOnly on ? Day(on) : "")</td>
                                 }
                                 <td><a href="@Link(w)">Open</a></td>
                             </tr>

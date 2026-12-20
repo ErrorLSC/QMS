@@ -47,7 +47,7 @@ public sealed class PlanParametersTests
             else if (System.Text.RegularExpressions.Regex.Match(l, "^([a-z_0-9]+) = ") is { Success: true } m) keys.Add($"{section}.{m.Groups[1].Value}");
             if (section.EndsWith(".methods_by_type") || section == "network.trucks") keys.Add(section);
         }
-        Assert.Contains("consolidation.box_price", keys);
+        Assert.Contains("consolidation.container_price", keys);
         string[] places = ["warehouse.path", "lake.path", "lake.review", "overrides.path"];
         Assert.Empty(keys.Distinct().Where(k => !k.StartsWith("network.trucks.")).Except(places).Except(PlanParameters.All.Where(p => !p.Fixed).Select(p => p.Name)));
     }
@@ -55,9 +55,9 @@ public sealed class PlanParametersTests
     [Fact]
     public void Values_are_said_in_their_units()
     {
-        QmsConfig file = QmsConfig.Parse("[consolidation]\nbox_price = 167048\n[safety]\nmin_service_level = 0.875\n[safety.methods_by_type]\n[forecast]\nhorizon_weeks = 30\n[mrp]\nuse_lots = true\n");
-        Assert.Equal(("¥167,048", "87.5%", "30 weeks", "Yes"), (Said("consolidation.box_price", file), Said("safety.min_service_level", file), Said("forecast.horizon_weeks", file), Said("mrp.use_lots", file)));
-        Assert.Equal(("Each type uses its own formula", "No limit", "Price of 7.5 t as LCL"), (Said("safety.methods_by_type", file), Said("cargo.max_air_kg", file), Said("consolidation.box_price", QmsConfig.Empty)));
+        QmsConfig file = QmsConfig.Parse("[consolidation]\ncontainer_price = 167048\n[safety]\nmin_service_level = 0.875\n[safety.methods_by_type]\n[forecast]\nhorizon_weeks = 30\n[mrp]\nuse_lots = true\n");
+        Assert.Equal(("¥167,048", "87.5%", "30 weeks", "Yes"), (Said("consolidation.container_price", file), Said("safety.min_service_level", file), Said("forecast.horizon_weeks", file), Said("mrp.use_lots", file)));
+        Assert.Equal(("Each type uses its own formula", "No limit", "Price of 7.5 t as LCL"), (Said("safety.methods_by_type", file), Said("cargo.max_air_kg", file), Said("consolidation.container_price", QmsConfig.Empty)));
         Assert.Equal(QmsConfig.Empty.Fleet, PlanParameters.Fleet(PlanParameters.Find("network.trucks")!.Of(QmsConfig.Empty)));
     }
 
@@ -88,8 +88,8 @@ public sealed class ParameterDeskTests(MockEnvironment mock) : IClassFixture<Moc
         Assert.True(mock.ExitCode == 0, mock.Output);
         // The settings of the run, then others.
         string settings = Path.Combine(mock.Root, "later.toml"), text = File.ReadAllText(Path.Combine(mock.Root, "qms.toml"));
-        Assert.Contains("box_price = 170000", text);
-        File.WriteAllText(settings, text.Replace("box_price = 170000", "box_price = 250000"));
+        Assert.Contains("container_price = 170000", text);
+        File.WriteAllText(settings, text.Replace("container_price = 170000", "container_price = 250000"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         Someone.AtDesk(_page.Services, Lake, File_, settings, () => Someone.Viewer);
         ParameterDesk desk = _page.Services.GetRequiredService<ParameterDesk>();
@@ -97,12 +97,12 @@ public sealed class ParameterDeskTests(MockEnvironment mock) : IClassFixture<Moc
         ParameterBook book = desk.Open();
         Assert.Equal((Day, true, null), (book.Day!.Value, book.Recorded, book.Refusal));
         ParameterRow price = Assert.Single(book.Rows, p => p.Changed);
-        Assert.Equal(("consolidation.box_price", "¥170,000", "¥250,000"), (price.Name, price.Plan, price.Current));
+        Assert.Equal(("consolidation.container_price", "¥170,000", "¥250,000"), (price.Name, price.Plan, price.Current));
         Assert.All(book.Rows, p => Assert.True(p.Plan != null && p.Differing == null, p.Name)); // the mock runs every step
 
         LoadingRules rules = desk.Loading();
         Assert.NotEmpty(rules.Sea);
-        Assert.All(rules.Sea, c => Assert.Equal(170_000, c.Lane.BoxPrice));
+        Assert.All(rules.Sea, c => Assert.Equal(170_000, c.Lane.ContainerPrice));
         Assert.NotEmpty(rules.Trucks);
         Assert.NotEmpty(rules.Lanes);
 

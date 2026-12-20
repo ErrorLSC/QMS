@@ -53,7 +53,7 @@ else
     }
     @foreach (LightSailing s in _book.Held.Light)
     {
-        <p class="notice">The container from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") is no longer cost-effective: @Tonnes(s.DecidedKg) t decided, @Tonnes(s.PlannedKg) t planned. LCL is cheaper below @Tonnes(s.BoxFromKg) t.</p>
+        <p class="notice">The container from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") is no longer cost-effective: @Tonnes(s.DecidedKg) t decided, @Tonnes(s.PlannedKg) t planned. LCL is cheaper below @Tonnes(s.ContainerFromKg) t.</p>
     }
 
     <section class="filters">
@@ -139,7 +139,7 @@ else
                     @context.TransportMode
                     @if (context.Source == ProposedOrders.Consolidated)
                     {
-                        <span class="tag box" title="@context.Why">container</span>
+                        <span class="tag container" title="@context.Why">container</span>
                     }
                     else if (context.Source == ProposedOrders.Manual)
                     {

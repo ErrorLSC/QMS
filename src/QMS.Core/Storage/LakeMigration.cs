@@ -26,7 +26,44 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake)];
+
+    /// <summary>
+    /// Columns that have another name since, by table. A rename writes no snapshot, so what was decided on a plan stays
+    /// decided; but a tag is read in the columns of its day, so <see cref="PlanLake"/> gives a plan published before, and a
+    /// lake not migrated yet, the names of now (<see cref="Named"/>).
+    /// </summary>
+    private static readonly Dictionary<string, (string Old, string New)[]> Renamed = new()
+    {
+        // A 20GP was a box here; boxes are what stands on the shelves.
+        [Consolidation.Name] = [("WeekBoxes", nameof(ConsolidationLine.WeekContainers))],
+        [Consolidation.OpenName] = [("WeekBoxes", nameof(OpenCargoLine.WeekContainers))],
+        [ProposedOrders.Name] = [("SailingBoxes", nameof(ProposedOrder.SailingContainers)), ("BoxFromKg", nameof(ProposedOrder.ContainerFromKg))],
+        [Loading.Lanes] = [("BoxPrice", nameof(LaneRow.ContainerPrice)), ("BoxKg", nameof(LaneRow.ContainerKg)), ("BoxLitres", nameof(LaneRow.ContainerLitres))],
+    };
+
+    /// <summary>The table's rows as read, its columns by their names of now. Takes <paramref name="rows"/> over.</summary>
+    internal static DataFrame Named(string table, DataFrame rows)
+    {
+        if (!Renamed.TryGetValue(table, out (string Old, string New)[]? names)) return rows;
+        string[] columns = [.. rows.Columns];
+        (string, string)[] old = [.. names.Where(n => columns.Contains(n.Old))];
+        if (old.Length == 0) return rows;
+        using (rows) return rows.Rename(old);
+    }
+
+    private static IEnumerable<LakeMigrated> RenamedColumns(PlanLake lake)
+    {
+        foreach (var (table, names) in Renamed)
+        {
+            if (!lake.Has(table)) continue;
+            string[] columns = Columns(lake, table);
+            (string Old, string New)[] old = [.. names.Where(n => columns.Contains(n.Old))];
+            if (old.Length == 0) continue;
+            Iceberg.AlterTable(lake.Location(table), [.. old.Select(n => IcebergChange.RenameColumn(n.Old, n.New))]);
+            yield return new(table, "renamed " + string.Join(", ", old.Select(n => $"{n.Old} to {n.New}")));
+        }
+    }
 
     /// <summary>ITEM_FORECAST with the statistical forecast beside what the planners adjusted, and why, last; the days kept before have none.</summary>
     private static IEnumerable<LakeMigrated> ForecastStatistic(PlanLake lake)

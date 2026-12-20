@@ -129,7 +129,7 @@ public sealed class OrdersPageTests : IDisposable
     }
 
     [Fact]
-    public void A_box_line_can_be_cut_to_what_is_due_and_the_page_says_when_the_box_no_longer_pays()
+    public void A_container_line_can_be_cut_to_what_is_due_and_the_page_says_when_the_container_no_longer_pays()
     {
         PublishFriday();
         IRenderedComponent<Orders> page = Show();
@@ -148,7 +148,7 @@ public sealed class OrdersPageTests : IDisposable
     }
 
     [Fact]
-    public void A_box_line_with_nothing_due_is_not_called_late_and_can_be_left_for_later()
+    public void A_container_line_with_nothing_due_is_not_called_late_and_can_be_left_for_later()
     {
         Publish(Friday, Order("a", "v", "Vessel", 20, early: 20, source: ProposedOrders.Consolidated), Order("b", "v", "Courier", 5));
         IRenderedComponent<Orders> page = Show();

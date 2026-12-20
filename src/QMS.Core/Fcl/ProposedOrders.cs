@@ -9,18 +9,18 @@ namespace QMS.Core.Fcl;
 /// A row of PROPOSED_ORDERS: a PO line to place now, as <see cref="SmartOrder"/> has it, by SmartMRP
 /// (<see cref="ProposedOrders.Mrp"/>) or by the consolidation (<see cref="ProposedOrders.Consolidated"/>).
 /// </summary>
-/// <param name="DueQty">What is due now; the rest, <paramref name="EarlyQty"/>, is due in coming weeks and comes now to fill a box.</param>
+/// <param name="DueQty">What is due now; the rest, <paramref name="EarlyQty"/>, is due in coming weeks and comes now to fill a container.</param>
 /// <param name="ShipWeekStart">The week a consolidated line is to sail in, the Monday; the vendor confirms it.</param>
 /// <param name="UnitKg">A piece's gross kilograms, of a consolidated line.</param>
-/// <param name="SailingKg">All that is to sail with it: its vendor's open PO lines and what is ordered in coming weeks too; with its boxes and freight.</param>
-/// <param name="BoxFromKg">The least the sailing weighs for its boxes to cost less than LCL; null where it has none.</param>
+/// <param name="SailingKg">All that is to sail with it: its vendor's open PO lines and what is ordered in coming weeks too; with its containers and freight.</param>
+/// <param name="ContainerFromKg">The least the sailing weighs for its containers to cost less than LCL; null where it has none.</param>
 /// <param name="Why">A consolidated line in words.</param>
 /// <param name="ReplacedBy">A line of SmartMRP's by sea whose item the consolidation orders: by what. Not to be ordered; null for the others.</param>
 public sealed record ProposedOrder(
     string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string Source, string Plan, long OrderQty, long LeadDays, DateOnly ArrivalDate,
     DateOnly? NeedDate, string InTime, double? Freight, string? OrderReason, string DemandType, string ActivityLevel, long AvailableStock, long OnOrder,
     double SafetyStock, double Forecast_within_LT, double NetRequirement, long MOQ, string? ITEMDESC, string? CXPPLC, DateOnly CalcDate, string? LeadTimeSource,
-    long DueQty, long EarlyQty, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, long? SailingBoxes, double? SailingFreight, double? BoxFromKg,
+    long DueQty, long EarlyQty, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, long? SailingContainers, double? SailingFreight, double? ContainerFromKg,
     string? Why, string? ReplacedBy);
 
 /// <summary>An item the consolidation orders, now or in a coming week, and how it says so.</summary>
@@ -100,14 +100,14 @@ public static class ProposedOrders
                    g.Sum(l => l.OrderQty), i.SeaLead, arrives, need, need == null || arrives <= need ? "Y" : "N", null, figure.OrderReason, figure.DemandType,
                    figure.ActivityLevel, figure.AvailableStock, figure.InTransitStock, figure.FinalSafetyStock, figure.Forecast_within_LT, figure.NetRequirement,
                    i.Moq, figure.ITEMDESC, figure.CXPPLC, asOf, null, due, early.Sum(l => l.OrderQty), first.ShipWeekStart, i.GrossKg, first.WeekKg,
-                   first.WeekBoxes, first.WeekFreight, lanes.TryGetValue(i.VendorCode, out Lane? lane) ? BoxFrom(lane, first.WeekBoxes) : null,
+                   first.WeekContainers, first.WeekFreight, lanes.TryGetValue(i.VendorCode, out Lane? lane) ? ContainerFrom(lane, first.WeekContainers) : null,
                    Why(plan, first, due, early), null),
         ];
     }
 
-    /// <summary>The kilograms from which the last of <paramref name="boxes"/> costs less than sending what is in it by LCL.</summary>
-    public static double? BoxFrom(Lane lane, long? boxes) =>
-        boxes is long n && n > 0 && lane.LclPerTon > 0 ? (n - 1) * lane.BoxKg + Math.Max(lane.BoxPrice - lane.LclBase, 0) / lane.LclPerTon * 1000 : null;
+    /// <summary>The kilograms from which the last of <paramref name="containers"/> costs less than sending what is in it by LCL.</summary>
+    public static double? ContainerFrom(Lane lane, long? containers) =>
+        containers is long n && n > 0 && lane.LclPerTon > 0 ? (n - 1) * lane.ContainerKg + Math.Max(lane.ContainerPrice - lane.LclBase, 0) / lane.LclPerTon * 1000 : null;
 
     private static string Why(ConsolidationPlan plan, ConsolidationLine line, long due, List<ConsolidationLine> early)
     {
@@ -121,7 +121,7 @@ public static class ProposedOrders
             ahead = string.Create(CultureInfo.InvariantCulture, $", {early.Sum(l => l.OrderQty)} advanced (due {weeks}) to share freight costs, not due to a shortage");
         }
         string sailing = line.WeekKg is not double kg ? "" : string.Create(CultureInfo.InvariantCulture,
-            $": {kg / 1000:0.0} t with {open / 1000:0.0} t already on order, {(line.WeekBoxes > 0 ? $"{line.WeekBoxes} container{(line.WeekBoxes == 1 ? "" : "s")}" : "LCL")}, {line.WeekFreight:#,0} yen");
+            $": {kg / 1000:0.0} t with {open / 1000:0.0} t already on order, {(line.WeekContainers > 0 ? $"{line.WeekContainers} container{(line.WeekContainers == 1 ? "" : "s")}" : "LCL")}, {line.WeekFreight:#,0} yen");
         return string.Create(CultureInfo.InvariantCulture, $"{due} due now{ahead}; sailing in the week of {line.ShipWeekStart:yyyy-MM-dd}{sailing}");
     }
 }

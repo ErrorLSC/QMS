@@ -18,7 +18,7 @@ public sealed record KpiComparison(string Kpi, string Part, double Main, double 
 
 /// <summary>
 /// The figures a scenario is judged by against the published plan, both of one day: what is ordered (yen at the item's
-/// cost, by plan; kilograms by mode), what the consolidation ships (boxes, freight), the safety stock's value, and the
+/// cost, by plan; kilograms by mode), what the consolidation ships (containers, freight), the safety stock's value, and the
 /// stock projected some weeks on.
 /// </summary>
 /// <remarks>
@@ -29,7 +29,7 @@ public sealed record KpiComparison(string Kpi, string Part, double Main, double 
 /// </remarks>
 public static class ScenarioKpis
 {
-    public const string ForecastValue = "Forecast value, 4 weeks", OrderValue = "Order value", OrderKg = "Order kg", Boxes = "Containers", Freight = "Freight", SafetyValue = "Safety stock value",
+    public const string ForecastValue = "Forecast value, 4 weeks", OrderValue = "Order value", OrderKg = "Order kg", Containers = "Containers", Freight = "Freight", SafetyValue = "Safety stock value",
         ProjectedValue = "Projected stock value", All = "all", Now = "now", Horizon = "horizon";
 
     /// <summary>The weeks on at whose end the stock is projected: the end of the plan calendar's 4th and 8th week.</summary>
@@ -37,9 +37,9 @@ public static class ScenarioKpis
 
     private sealed record OrderLine(string ITEMNUM, string Warehouse, string TransportMode, string Plan, long OrderQty, DateOnly ArrivalDate);
 
-    private sealed record Shipped(string VendorCode, long ShipWeek, long? WeekBoxes, double? WeekFreight, long OrderWeek);
+    private sealed record Shipped(string VendorCode, long ShipWeek, long? WeekContainers, double? WeekFreight, long OrderWeek);
 
-    private sealed record Loaded(string VendorCode, long? ShipWeek, long? WeekBoxes, double? WeekFreight);
+    private sealed record Loaded(string VendorCode, long? ShipWeek, long? WeekContainers, double? WeekFreight);
 
     private sealed record Foreseen(string ITEMNUM, double Forecast_monthly);
 
@@ -112,19 +112,19 @@ public static class ScenarioKpis
 
         if (lake.Has(Consolidation.Name))
         {
-            using DataFrame shippedFrame = Day(Consolidation.Name, "VendorCode", "ShipWeek", "WeekBoxes", "WeekFreight", "OrderWeek");
+            using DataFrame shippedFrame = Day(Consolidation.Name, "VendorCode", "ShipWeek", "WeekContainers", "WeekFreight", "OrderWeek");
             List<Shipped> lines = shippedFrame.AsQueryable<Shipped>().Distinct().ToList();
             if (lake.Has(Consolidation.OpenName))
             {
-                using DataFrame loadedFrame = Day(Consolidation.OpenName, "VendorCode", "ShipWeek", "WeekBoxes", "WeekFreight");
+                using DataFrame loadedFrame = Day(Consolidation.OpenName, "VendorCode", "ShipWeek", "WeekContainers", "WeekFreight");
                 lines.AddRange(loadedFrame.AsQueryable<Loaded>().Where(l => l.ShipWeek != null).Distinct().ToList()
-                    .Select(l => new Shipped(l.VendorCode, l.ShipWeek!.Value, l.WeekBoxes, l.WeekFreight, l.ShipWeek.Value)));
+                    .Select(l => new Shipped(l.VendorCode, l.ShipWeek!.Value, l.WeekContainers, l.WeekFreight, l.ShipWeek.Value)));
             }
-            // A sailing's boxes and freight are its vendor's, the same in each of its lines: once a vendor and week. Now: what
+            // A sailing's containers and freight are its vendor's, the same in each of its lines: once a vendor and week. Now: what
             // is ordered or loaded now sails in it.
-            var weeks = lines.GroupBy(l => (l.VendorCode, l.ShipWeek)).Select(g => (g.First().WeekBoxes, g.First().WeekFreight, Now: g.Any(l => l.OrderWeek == 0))).ToList();
-            rows.Add(new(Boxes, Now, weeks.Where(w => w.Now).Sum(w => w.WeekBoxes ?? 0)));
-            rows.Add(new(Boxes, Horizon, weeks.Sum(w => w.WeekBoxes ?? 0)));
+            var weeks = lines.GroupBy(l => (l.VendorCode, l.ShipWeek)).Select(g => (g.First().WeekContainers, g.First().WeekFreight, Now: g.Any(l => l.OrderWeek == 0))).ToList();
+            rows.Add(new(Containers, Now, weeks.Where(w => w.Now).Sum(w => w.WeekContainers ?? 0)));
+            rows.Add(new(Containers, Horizon, weeks.Sum(w => w.WeekContainers ?? 0)));
             rows.Add(new(Freight, Now, weeks.Where(w => w.Now).Sum(w => w.WeekFreight ?? 0)));
             rows.Add(new(Freight, Horizon, weeks.Sum(w => w.WeekFreight ?? 0)));
         }

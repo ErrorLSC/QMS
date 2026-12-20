@@ -8,10 +8,10 @@ namespace QMS.Core.Fcl;
 /// for the days kept before they were.
 /// </summary>
 public sealed record LaneRow(
-    string VendorCode, double LclBase, double LclPerTon, double BoxPrice, long BoxKg, long BoxLitres, double Domestic, DateOnly CalcDate,
+    string VendorCode, double LclBase, double LclPerTon, double ContainerPrice, long ContainerKg, long ContainerLitres, double Domestic, DateOnly CalcDate,
     double? StoragePerM3Week = null, double? CapitalPerYear = null, long? MaxEarlyWeeks = null, long? MaxWait = null, long? Sailings = null)
 {
-    public Lane ToLane() => new(LclBase, LclPerTon, BoxPrice, BoxKg, BoxLitres, Domestic);
+    public Lane ToLane() => new(LclBase, LclPerTon, ContainerPrice, ContainerKg, ContainerLitres, Domestic);
 }
 
 /// <summary>
@@ -27,9 +27,9 @@ public sealed record LoadLine(
     int Ready, int? InTime, int? Planned, string State);
 
 /// <summary>What sails in a week, and what it costs.</summary>
-/// <param name="LclKg">The revenue kilograms by LCL: all of them without a box, else what the boxes do not hold.</param>
-/// <param name="Fill">The fuller of weight and volume, as a share of its boxes; of one box where all goes LCL.</param>
-public sealed record Sailing(int Week, DateOnly Start, int Boxes, long Kg, long Litres, long LclKg, double Freight, double Fill);
+/// <param name="LclKg">The revenue kilograms by LCL: all of them without a container, else what the containers do not hold.</param>
+/// <param name="Fill">The fuller of weight and volume, as a share of its containers; of one container where all goes LCL.</param>
+public sealed record Sailing(int Week, DateOnly Start, int Containers, long Kg, long Litres, long LclKg, double Freight, double Fill);
 
 /// <summary>
 /// The sailings of a consolidation, loaded otherwise than planned: the vendor says what is ready and the planner what goes,
@@ -127,9 +127,9 @@ public static class Loading
            let kg = g.Sum(l => (long)Math.Round(l.Kg))
            let litres = g.Sum(l => (long)Math.Round(l.Litres))
            let split = LotSizing.Split(lane, kg, litres)
-           let boxes = Math.Max(split.Boxes, 1)
+           let containers = Math.Max(split.Containers, 1)
            select new Sailing(
-               g.Key, Monday(asOf, g.Key), split.Boxes, kg, litres, split.Revenue, LotSizing.WeekCost(lane, kg, litres) / 100.0,
-               Math.Max((double)kg / (boxes * lane.BoxKg), (double)litres / (boxes * lane.BoxLitres))),
+               g.Key, Monday(asOf, g.Key), split.Containers, kg, litres, split.Revenue, LotSizing.WeekCost(lane, kg, litres) / 100.0,
+               Math.Max((double)kg / (containers * lane.ContainerKg), (double)litres / (containers * lane.ContainerLitres))),
     ];
 }

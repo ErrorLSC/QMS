@@ -40,9 +40,9 @@ public sealed class ConsolidationTests
     }
 
     [Fact]
-    public void Lines_due_later_come_now_to_fill_a_box_and_say_so()
+    public void Lines_due_later_come_now_to_fill_a_container_and_say_so()
     {
-        // Two items, 3 t a week together: a box at a cheap price draws the coming weeks into this one.
+        // Two items, 3 t a week together: a container at a cheap price draws the coming weeks into this one.
         Dictionary<string, Lane> lanes = new() { ["v"] = new(12_000, 40_000, 100_000, Domestic: 35_000) };
         SeaPlanItem[] items = [Item("a", 25, 25, 18), Item("b", 25, 25, 12)];
 
@@ -50,7 +50,7 @@ public sealed class ConsolidationTests
 
         Assert.Contains(lines, l => l.Plan == Consolidation.Pulled && l.ShipWeek == 0);
         ConsolidationLine now = lines.First(l => l.ShipWeek == 0);
-        Assert.True(now.WeekBoxes >= 1, $"{now}");
+        Assert.True(now.WeekContainers >= 1, $"{now}");
         Assert.All(lines.Where(l => l.ShipWeek == 0), l => Assert.Equal((now.WeekKg, now.WeekFreight), (l.WeekKg, l.WeekFreight)));
         Assert.All(lines, l => Assert.Equal(l.ShipWeek < l.DueWeek ? Consolidation.Pulled : Consolidation.Due, l.Plan));
         Assert.All(lines, l => Assert.Equal(new DateOnly(2025, 7, 14).AddDays(7 * (int)l.ShipWeek), l.ShipWeekStart));
@@ -61,12 +61,12 @@ public sealed class ConsolidationTests
     {
         List<ConsolidationLine> lines = Consolidation.Plan([Item("a", 25, 25, 10, vendor: "unknown")], new Dictionary<string, Lane>(), AsOf, 4);
 
-        Assert.All(lines, l => Assert.Equal((l.DueWeek, Consolidation.Due, (long?)null), (l.ShipWeek, l.Plan, l.WeekBoxes)));
+        Assert.All(lines, l => Assert.Equal((l.DueWeek, Consolidation.Due, (long?)null), (l.ShipWeek, l.Plan, l.WeekContainers)));
     }
 
     private static readonly DateOnly Monday = new(2025, 7, 14);
 
-    // A box at 100,000 pays from 2.2 t of LCL at 40,000 a ton and 12,000 a shipment; 35,000 a shipment to clear it.
+    // A container at 100,000 pays from 2.2 t of LCL at 40,000 a ton and 12,000 a shipment; 35,000 a shipment to clear it.
     private static readonly Dictionary<string, Lane> Lanes = new() { ["v"] = new(12_000, 40_000, 100_000, Domestic: 35_000) };
 
     private static OpenCargo Open(string line, double kg, int ready, int? needed = null, double? sea = 21, int late = 0) => new(
@@ -75,9 +75,9 @@ public sealed class ConsolidationTests
     private static string Show(OpenCargoLine o) => $"{o.POLINE} {o.State} {o.ShipWeek}";
 
     [Fact]
-    public void What_is_on_order_already_fills_the_box_before_lines_due_later_do()
+    public void What_is_on_order_already_fills_the_container_before_lines_due_later_do()
     {
-        // 1 t is due a week. Alone, it draws the coming weeks in; with 17 t waiting to be loaded, the box is full, and one
+        // 1 t is due a week. Alone, it draws the coming weeks in; with 17 t waiting to be loaded, the container is full, and one
         // for the coming weeks is as cheap next week (nothing to clear here: a shipment less would save that).
         SeaPlanItem[] items = [Item("a", 40, 10, 10)];
         Dictionary<string, Lane> Lanes = new() { ["v"] = new(12_000, 40_000, 100_000) };
@@ -90,12 +90,12 @@ public sealed class ConsolidationTests
         ConsolidationPlan plan = Consolidation.Plan(items, [Open("1", 17_000, 0)], Lanes, AsOf, new ConsolidationSettings());
         OpenCargoLine loaded = Assert.Single(plan.Open);
         ConsolidationLine now = Assert.Single(plan.Lines, l => l.OrderWeek == 0);
-        Assert.Equal(("1 Load 0", 18_000.0, 1L), (Show(loaded), loaded.WeekKg!.Value, loaded.WeekBoxes!.Value));
+        Assert.Equal(("1 Load 0", 18_000.0, 1L), (Show(loaded), loaded.WeekKg!.Value, loaded.WeekContainers!.Value));
         Assert.Equal((loaded.WeekKg, loaded.WeekFreight), (now.WeekKg, now.WeekFreight)); // one sailing
     }
 
     [Fact]
-    public void Goods_ready_wait_for_a_fuller_box_but_not_past_their_need_nor_the_weeks_allowed()
+    public void Goods_ready_wait_for_a_fuller_container_but_not_past_their_need_nor_the_weeks_allowed()
     {
         // 1 t ready now, 6 t ready in week 2: together they save a shipment and its clearing.
         List<string> Loads(OpenCargo first, int wait = 2) =>
@@ -117,7 +117,7 @@ public sealed class ConsolidationTests
     }
 
     [Fact]
-    public void A_line_sails_when_the_vendor_has_it_ready_so_a_slow_one_is_ordered_before_a_fast_one_for_the_same_box()
+    public void A_line_sails_when_the_vendor_has_it_ready_so_a_slow_one_is_ordered_before_a_fast_one_for_the_same_container()
     {
         // Each needs 3 t in week 4; the slow one takes 4 weeks to be ready, the fast none.
         SeaPlanItem Due(string name, int ready) => Item(name, 0, 0, 0, safety: 0) with { NowQty = 30, ReadyWeeks = ready };
@@ -155,7 +155,7 @@ public sealed class ConsolidationTests
         Assert.Equal(("a", "v", "Vessel", ProposedOrders.Consolidated, now, 10L, now - 10), (line.ITEMNUM, line.VendorCode, line.TransportMode, line.Source, line.OrderQty, line.DueQty, line.EarlyQty));
         Assert.True(line.EarlyQty > 0 && line.ReplacedBy == null);
         Assert.Equal((AsOf.AddDays(21), AsOf.AddDays(10), "N", "ROD"), (line.ArrivalDate, line.NeedDate, line.InTime, line.ITEMDESC));
-        Assert.Equal((Monday, 100.0, 1L, 2_200.0), (line.ShipWeekStart, line.UnitKg, line.SailingBoxes, line.BoxFromKg!.Value));
+        Assert.Equal((Monday, 100.0, 1L, 2_200.0), (line.ShipWeekStart, line.UnitKg, line.SailingContainers, line.ContainerFromKg!.Value));
         Assert.StartsWith($"10 due now, {now - 10} advanced (due the weeks of 2025-07-21 to ", line.Why);
         Assert.Contains("not due to a shortage; sailing in the week of 2025-07-14: ", line.Why);
         Assert.Contains("with 2.0 t already on order, 1 container, ", line.Why);
@@ -173,19 +173,19 @@ public sealed class ConsolidationTests
 
         List<Sailing> planned = Loading.Sailings(cargo, l => l.Planned, lane, AsOf);
         Assert.Equal(
-            plan.Lines.Select(l => (l.ShipWeekStart, l.WeekBoxes, l.WeekKg, l.WeekFreight)).Concat(plan.Open.Where(o => o.ShipWeek != null).Select(o => (o.ShipWeekStart!.Value, o.WeekBoxes, o.WeekKg, o.WeekFreight)))
+            plan.Lines.Select(l => (l.ShipWeekStart, l.WeekContainers, l.WeekKg, l.WeekFreight)).Concat(plan.Open.Where(o => o.ShipWeek != null).Select(o => (o.ShipWeekStart!.Value, o.WeekContainers, o.WeekKg, o.WeekFreight)))
                 .Distinct().Order(),
-            planned.Select(s => (s.Start, (long?)s.Boxes, (double?)s.Kg, (double?)s.Freight)));
+            planned.Select(s => (s.Start, (long?)s.Containers, (double?)s.Kg, (double?)s.Freight)));
 
         LoadLine first = cargo.Single(l => l.POLINE == "1"), stuck = cargo.Single(l => l.POLINE == "stuck");
         Assert.Equal((0, 1, 0), (first.Ready, first.InTime, first.Planned));
         Assert.Equal((null, (int?)null), (stuck.Planned, stuck.InTime)); // nothing waits for it
         Assert.All(cargo.Where(l => l.PONUM == null), l => Assert.True(l.Planned <= l.InTime));
 
-        // The vendor has the overdue one after all: a ton in a box that is paid for already costs nothing.
+        // The vendor has the overdue one after all: a ton in a container that is paid for already costs nothing.
         Sailing with = Loading.Sailings([first, stuck], l => 0, lane, AsOf).Single(), without = Loading.Sailings([first, stuck], l => l.Planned, lane, AsOf).Single();
-        Assert.Equal((1, 3_000L, 135_000.0, 0L), (with.Boxes, with.Kg, with.Freight, with.LclKg));
-        Assert.Equal((0, 2_000L, 127_000.0, 2_000L), (without.Boxes, without.Kg, without.Freight, without.LclKg)); // below 2.2 t, LCL
+        Assert.Equal((1, 3_000L, 135_000.0, 0L), (with.Containers, with.Kg, with.Freight, with.LclKg));
+        Assert.Equal((0, 2_000L, 127_000.0, 2_000L), (without.Containers, without.Kg, without.Freight, without.LclKg)); // below 2.2 t, LCL
         Assert.Equal(3.0 / 18, with.Fill, 6);
         Assert.Empty(Loading.Sailings([first], _ => null, lane, AsOf));
     }
@@ -216,7 +216,7 @@ public sealed class ConsolidationTests
         Assert.Equal(["a0 10 1000", "a3 2 200", "b0 5 500", "c2 5 500"], As(12, 5)); // the early cut first; c is not ordered yet
         Assert.Equal(["a0 14 1400", "a3 20 2000", "c2 5 500"], As(34, 0));
 
-        // Half a ton of a brought early for the box: with b's box gone it waits, unless the planner keeps it.
+        // Half a ton of a brought early for the container: with b's container gone it waits, unless the planner keeps it.
         LaneRow lane = new("v", 12_000, 40_000, 100_000, 18_000, 28_000, 35_000, AsOf, 300, 0.05, 52, 2, 5);
         LoadLine[] split = [New("a", 3, 5, 0), New("c", 3, 30, 3)];
         Dictionary<string, int> found = Loading.Replan(split, l => l.Planned, _ => false, lane), kept = Loading.Replan(split, l => l.Planned, l => l.ITEMNUM == "a", lane);

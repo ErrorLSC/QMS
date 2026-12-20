@@ -174,7 +174,7 @@ public sealed class BuyerOrdersTests : IDisposable
         source == ProposedOrders.Mrp ? null : "to share the freight", replacedBy);
 
     [Fact]
-    public void A_consolidated_line_is_decided_on_in_place_of_the_one_it_replaces_and_a_box_made_light_is_said()
+    public void A_consolidated_line_is_decided_on_in_place_of_the_one_it_replaces_and_a_container_made_light_is_said()
     {
         Plan(("mrp only", 1)); // SmartMRP's table is not read where the day has proposals
         using (DataFrame rows = DataFrame.From<ProposedOrder>(

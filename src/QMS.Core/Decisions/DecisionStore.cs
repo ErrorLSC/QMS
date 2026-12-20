@@ -46,7 +46,7 @@ public static class ReasonCodes
     public const string Budget = "budget";
     /// <summary>Master data is wrong (to be corrected in the system of record, not here).</summary>
     public const string MasterDataWrong = "master_data_wrong";
-    /// <summary>Only what is due: the stock that would fill the box is not wanted (migration 11).</summary>
+    /// <summary>Only what is due: the stock that would fill the container is not wanted (migration 11).</summary>
     public const string DueOnly = "due_only";
     /// <summary>Anything else: a note says what.</summary>
     public const string Other = "other";

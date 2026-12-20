@@ -187,7 +187,7 @@ internal sealed class MockWorld
                 double what = random.NextDouble();
                 Make(kind, drill: what < 0.12, shop: what > 0.95);
             }
-        // Rods enough to fill boxes; what only the closed vendor made; kits packed here.
+        // Rods enough to fill containers; what only the closed vendor made; kits packed here.
         for (int i = 0; i < settings.Count(26); i++) { Item rod = Make(Demand.Active, drill: true, only: random.NextDouble() < 0.6 ? hub : jade); rod.Size = 6; }
         for (int i = 0; i < settings.Count(12); i++) Make(Demand.Active, only: gone);
         for (int made = 0; made < Math.Max(2, settings.Count(5));)

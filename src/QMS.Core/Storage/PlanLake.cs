@@ -140,11 +140,11 @@ public sealed class PlanLake(string root, bool review = false)
         if (SnapshotOf(table, reference ?? Main) == null)
         {
             using DataFrame empty = DataFrame.ReadIceberg(location);
-            return empty.Slice(0, 0);
+            return LakeMigration.Named(table, empty.Slice(0, 0));
         }
-        if (asOf is not DateOnly day) return DataFrame.ReadIceberg(location, reference: reference);
+        if (asOf is not DateOnly day) return LakeMigration.Named(table, DataFrame.ReadIceberg(location, reference: reference));
         using LazyFrame scan = LazyFrame.ScanIceberg(location, reference: reference);
-        return scan.Filter(Col(Day) == Lit(day)).Collect();
+        return LakeMigration.Named(table, scan.Filter(Col(Day) == Lit(day)).Collect());
     }
 
     /// <summary>
@@ -199,7 +199,7 @@ public sealed class PlanLake(string root, bool review = false)
     {
         using LazyFrame scan = LazyFrame.ScanIceberg(Location(table), reference: reference);
         using DataFrame rows = scan.Filter(Col(Day) == Lit(day)).Collect();
-        return rows.Drop(Day);
+        return LakeMigration.Named(table, rows.Drop(Day));
     }
 
     /// <summary>A table's rows of the plan published for <paramref name="day"/>; null where that plan kept none.</summary>

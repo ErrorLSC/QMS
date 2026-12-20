@@ -206,6 +206,33 @@ public sealed class LakeMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Columns_renamed_since_are_read_by_their_names_of_now_before_the_migration_and_in_the_plans_published_before()
+    {
+        PlanLake lake = new(_root);
+        DateOnly day = new(2025, 7, 18);
+        QMS.Core.Fcl.LaneRow lane = new("v", 1, 2, 3, 18_000, 28_000, 4, day, 5, 0.1, 6, 2, 8);
+        using (DataFrame rows = DataFrame.From<QMS.Core.Fcl.LaneRow>([lane]))
+        using (DataFrame before = rows.Rename(("ContainerPrice", "BoxPrice"), ("ContainerKg", "BoxKg"), ("ContainerLitres", "BoxLitres")))
+            lake.Write(QMS.Core.Fcl.Loading.Lanes, before, day);
+        long? version = lake.SnapshotOf(QMS.Core.Fcl.Loading.Lanes, PlanLake.Tag(day));
+        QMS.Core.Fcl.LaneRow[] Read(params DataFrame?[] read) => [.. read.Select(rows => { using (rows) return Assert.Single(rows!.AsQueryable<QMS.Core.Fcl.LaneRow>().ToList()); })];
+        QMS.Core.Fcl.LaneRow[] Everywhere() => Read(lake.Published(QMS.Core.Fcl.Loading.Lanes, day), lake.ReadDay(QMS.Core.Fcl.Loading.Lanes, day, PlanLake.Main), lake.Read(QMS.Core.Fcl.Loading.Lanes, day), lake.Read(QMS.Core.Fcl.Loading.Lanes, null, PlanLake.Tag(day)));
+
+        Assert.All(Everywhere(), l => Assert.Equal(lane, l));
+        LakeMigrated done = Assert.Single(LakeMigration.Run(lake));
+        Assert.Equal("renamed BoxPrice to ContainerPrice, BoxKg to ContainerKg, BoxLitres to ContainerLitres", done.Done);
+        Assert.Empty(LakeMigration.Run(lake));
+        Assert.All(Everywhere(), l => Assert.Equal(lane, l));
+        Assert.Equal((version, version), (lake.SnapshotOf(QMS.Core.Fcl.Loading.Lanes, PlanLake.Tag(day)), lake.SnapshotOf(QMS.Core.Fcl.Loading.Lanes, PlanLake.Main))); // what was decided on it stands
+
+        // The next run writes by the new names.
+        using DataFrame next = DataFrame.From<QMS.Core.Fcl.LaneRow>([lane with { ContainerPrice = 9 }]);
+        lake.WriteDraft(QMS.Core.Fcl.Loading.Lanes, next, day);
+        lake.Publish(QMS.Core.Fcl.Loading.Lanes, day);
+        Assert.All(Everywhere(), l => Assert.Equal(9, l.ContainerPrice));
+    }
+
+    [Fact]
     public void An_earlier_lake_gets_the_inventory_plan_and_loses_the_eta_week_in_place()
     {
         DateOnly july11 = new(2025, 7, 11), july18 = new(2025, 7, 18);

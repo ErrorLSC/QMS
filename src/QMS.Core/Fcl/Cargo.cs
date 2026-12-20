@@ -10,7 +10,7 @@ public sealed record ItemGoods(string ITEMNUM, string? CXPPLC, string? PGC, stri
 
 /// <summary>
 /// A piece of an item as freight: its gross weight in kilograms and its volume in litres (dm³), the density it is taken at
-/// (kg/m³), whether its business line is consolidated into boxes, whether it may never fly, and where its weight came from
+/// (kg/m³), whether its business line is consolidated into containers, whether it may never fly, and where its weight came from
 /// (<see cref="Cargo.FromMaster"/>, <see cref="Cargo.FromGroup"/>, or <see cref="Cargo.Unknown"/>: no weight at all, gross
 /// and litres 0).
 /// </summary>
@@ -25,7 +25,7 @@ public sealed record ItemKey(string ITEMNUM);
 
 /// <summary>
 /// Which goods are which, as freight: the business lines (IIM.CXPPLC) that go by sea as a rule and are consolidated into
-/// boxes; of those, the goods that may never fly (too long for air: the ERP's own mark was not exported), by a word in the
+/// containers; of those, the goods that may never fly (too long for air: the ERP's own mark was not exported), by a word in the
 /// description and a product group prefix, or whatever the group an item number of <paramref name="NeverFlyDigits"/> digits
 /// (a maker's old numbers; null: none); the packing factor; and the densities of never-flown, consolidated and
 /// other goods (kg/m³); and the most gross kilograms a bridge line may fly (heavier, it all goes by sea; null: no limit).

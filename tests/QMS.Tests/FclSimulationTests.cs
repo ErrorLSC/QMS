@@ -8,7 +8,7 @@ namespace QMS.Tests;
 
 public sealed class FclSimulationTests
 {
-    // One lane: LCL 12,000 a shipment and 40,000 a ton; a box at 7.5 t's LCL charge.
+    // One lane: LCL 12,000 a shipment and 40,000 a ton; a container at 7.5 t's LCL charge.
     private static readonly Dictionary<string, Lane> Lanes = new() { ["v"] = new(12_000, 40_000, 12_000 + 40_000 * 7.5) };
 
     private static FclOutcome Play(FclPolicy policy, double valuePerKg, double domestic = 0, double safetyScale = 1)
@@ -34,7 +34,7 @@ public sealed class FclSimulationTests
     }
 
     [Fact]
-    public void Pooling_saves_the_base_charges_and_consolidation_fills_boxes_when_holding_is_cheap()
+    public void Pooling_saves_the_base_charges_and_consolidation_fills_containers_when_holding_is_cheap()
     {
         FclOutcome today = Play(FclPolicy.Today, 2), pooled = Play(FclPolicy.Pooled, 2), consolidated = Play(FclPolicy.Consolidated, 2);
 
@@ -43,8 +43,8 @@ public sealed class FclSimulationTests
         // Today: two shipments a week where two lines leave, each with its LCL base.
         Assert.Equal(2 * pooled.Shipments, today.Shipments);
         Assert.Equal(pooled.Shipments * 12_000.0, today.Freight - pooled.Freight, 6);
-        Assert.Equal(0, pooled.Boxes);
-        Assert.True(consolidated.Boxes > 0, $"{consolidated}");
+        Assert.Equal(0, pooled.Containers);
+        Assert.True(consolidated.Containers > 0, $"{consolidated}");
         Assert.True(consolidated.Cost < pooled.Cost, $"{pooled}\n{consolidated}");
     }
 
@@ -176,7 +176,7 @@ public sealed class FclSimulationTests
     {
         FclOutcome pooled = Play(FclPolicy.Pooled, 50_000), consolidated = Play(FclPolicy.Consolidated, 50_000);
 
-        Assert.Equal(0, consolidated.Boxes);
+        Assert.Equal(0, consolidated.Containers);
         Assert.Equal(pooled.Freight, consolidated.Freight);
     }
 

@@ -24,12 +24,12 @@ public sealed record BuyerLine(
 /// <param name="Stale">Decided on an earlier version of the plan: to be decided again.</param>
 /// <param name="Rejected">Decided at 0, and never sent.</param>
 /// <param name="Gone">Sent to the buyers, and no longer in the plan as published since: theirs to look at, no decision can be made on them.</param>
-/// <param name="Light">The sailings whose boxes no longer pay at the quantities decided.</param>
+/// <param name="Light">The sailings whose containers no longer pay at the quantities decided.</param>
 /// <param name="Unapproved">Decided, and too large to order without an approval they do not have (<see cref="OrderApprovals"/>).</param>
 public sealed record HeldBack(long Undecided, long Stale, long Rejected, IReadOnlyList<SentLine> Gone, IReadOnlyList<LightSailing> Light, IReadOnlyList<LargeOrder> Unapproved);
 
-/// <summary>A sailing planned at <paramref name="PlannedKg"/> that weighs <paramref name="DecidedKg"/> as decided, less than the <paramref name="BoxFromKg"/> its boxes pay from.</summary>
-public sealed record LightSailing(string VendorCode, DateOnly ShipWeekStart, double PlannedKg, double DecidedKg, double BoxFromKg);
+/// <summary>A sailing planned at <paramref name="PlannedKg"/> that weighs <paramref name="DecidedKg"/> as decided, less than the <paramref name="ContainerFromKg"/> its containers pay from.</summary>
+public sealed record LightSailing(string VendorCode, DateOnly ShipWeekStart, double PlannedKg, double DecidedKg, double ContainerFromKg);
 
 /// <summary>Who approved what a decision ordered: a flight, or a large order.</summary>
 public sealed record ApprovedOrder(long DecisionId, string By);
@@ -86,7 +86,7 @@ public sealed class BuyerOrders(Worklist worklist, string path)
     public sealed record Line(
         string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string? ITEMDESC, long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate,
         long? DecisionId, long? RecommendedQty, long? DecidedQty, string? ReasonCode, string? Note, string? DecidedBy, DateTime? DecidedAt, bool Stale,
-        long OrderQty, string Source, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, double? BoxFromKg, string? Why);
+        long OrderQty, string Source, DateOnly? ShipWeekStart, double? UnitKg, double? SailingKg, double? ContainerFromKg, string? Why);
 
     private readonly OverridesFile _file = new(path);
     private readonly OrderApprovals _large = new(worklist, path);
@@ -135,15 +135,15 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         }
     }
 
-    /// <summary>The sailings whose boxes no longer pay: less what was decided off their lines, the undecided taken as recommended.</summary>
+    /// <summary>The sailings whose containers no longer pay: less what was decided off their lines, the undecided taken as recommended.</summary>
     private static List<LightSailing> Light(IEnumerable<Line> lines) =>
     [
         .. from l in lines
-           where l.Source == ProposedOrders.Consolidated && l.ShipWeekStart != null && l.SailingKg != null && l.BoxFromKg != null
+           where l.Source == ProposedOrders.Consolidated && l.ShipWeekStart != null && l.SailingKg != null && l.ContainerFromKg != null
            group l by (l.VendorCode, Week: l.ShipWeekStart!.Value) into g
            let planned = g.First().SailingKg!.Value
            let decided = planned - g.Where(l => l.DecidedQty != null && !l.Stale).Sum(l => (l.OrderQty - l.DecidedQty!.Value) * (l.UnitKg ?? 0))
-           let least = g.First().BoxFromKg!.Value
+           let least = g.First().ContainerFromKg!.Value
            where decided < least && planned >= least
            orderby g.Key.VendorCode, g.Key.Week
            select new LightSailing(g.Key.VendorCode, g.Key.Week, planned, decided, least),

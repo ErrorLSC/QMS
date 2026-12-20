@@ -16,7 +16,7 @@ public sealed class LoadingPageTests : IDisposable
 
     private static readonly DateOnly Friday = new(2025, 7, 18), Monday = new(2025, 7, 14);
 
-    // A box at 100,000 pays from 2.2 t of LCL at 40,000 a ton and 12,000 a shipment; 35,000 a shipment to clear it.
+    // A container at 100,000 pays from 2.2 t of LCL at 40,000 a ton and 12,000 a shipment; 35,000 a shipment to clear it.
     private static readonly Lane Lane = new(12_000, 40_000, 100_000, Domestic: 35_000);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"qms-loading-{Guid.NewGuid():N}");
@@ -60,7 +60,7 @@ public sealed class LoadingPageTests : IDisposable
         IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
         page.WaitForElement(".sailing");
         string[] Sailings() => [.. page.FindAll(".sailing").Select(s => $"{s.Children[0].TextContent} {s.Children[1].TextContent} {s.Children[4].TextContent}")];
-        // 1 t LCL: 12,000 + 40,000 + 35,000; 6 t in a box: 100,000 + 35,000.
+        // 1 t LCL: 12,000 + 40,000 + 35,000; 6 t in a container: 100,000 + 35,000.
         Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 container ¥135,000"], Sailings());
         string letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("Please load the following goods for the sailing in the week of 2025-07-14, by LCL:\n- PO PO line 1: rod LONG ROD, 10 pcs, 1000 kg\nTotal: 1,000 kg gross weight.", letter);
@@ -68,7 +68,7 @@ public sealed class LoadingPageTests : IDisposable
         Assert.Contains("are long overdue. Please advise when they can be shipped:\n- PO PO line 4:", letter);
         Assert.Contains("A container is cheaper from 2.2 t", page.Markup);
 
-        // Into the box of week 2: a shipment saved, but too late for what waits for it.
+        // Into the container of week 2: a shipment saved, but too late for what waits for it.
         page.Find("select[aria-label='Week rod PO-1 sails']").Change("2");
         Assert.Equal(["Week of 07-28 1 container ¥135,000"], Sailings());
         Assert.Contains("−¥87,000 compared with the plan", page.Markup);

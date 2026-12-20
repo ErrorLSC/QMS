@@ -91,9 +91,9 @@ public static class PlanParameters
         new("holding.max_early_weeks", "Holding cost", "Maximum early arrival", "The maximum number of weeks goods may arrive by container before they are required.", Weeks, Containers, f => N(Holding(f).MaxEarlyWeeks)),
 
         new("consolidation.hub", "Container loading", "Hub", "The vendor through which all consolidated goods are shipped.", Text, Containers, f => f.ConsolidationSettings().Hub ?? "", "Each item's own vendor"),
-        new("consolidation.box_price", "Container loading", "Container price", "The price of a 20-foot container including local charges.", Yen, Containers, f => N(f.ConsolidationSettings().BoxPrice), "Price of 7.5 t as LCL"),
-        Method("consolidation.box_kg", "Container loading", "Container payload", "The maximum gross weight of a container.", Kg, Containers, N(new Lane(0, 0, 0).BoxKg)),
-        Method("consolidation.box_litres", "Container loading", "Container volume", "The usable volume of a container.", Litres, Containers, N(new Lane(0, 0, 0).BoxLitres)),
+        new("consolidation.container_price", "Container loading", "Container price", "The price of a 20-foot container including local charges.", Yen, Containers, f => N(f.ConsolidationSettings().ContainerPrice), "Price of 7.5 t as LCL"),
+        Method("consolidation.container_kg", "Container loading", "Container payload", "The maximum gross weight of a container.", Kg, Containers, N(new Lane(0, 0, 0).ContainerKg)),
+        Method("consolidation.container_litres", "Container loading", "Container volume", "The usable volume of a container.", Litres, Containers, N(new Lane(0, 0, 0).ContainerLitres)),
         new("consolidation.domestic", "Container loading", "Customs clearance and delivery", "The cost per sailing for customs clearance and domestic delivery.", Yen, Containers, f => N(f.ConsolidationSettings().Domestic)),
         new("consolidation.horizon", "Container loading", "Consolidation horizon", "The number of weeks planned ahead for sailings.", Weeks, Containers, f => N(f.ConsolidationSettings().Horizon)),
         new("consolidation.safety_scale", "Container loading", "Safety stock share", "The share of the safety stock applied to consolidated items.", Share, Containers, f => N(f.ConsolidationSettings().SafetyScale)),
@@ -107,6 +107,10 @@ public static class PlanParameters
     private static readonly Dictionary<string, ParameterInfo> ByName = All.ToDictionary(p => p.Name);
 
     public static ParameterInfo? Find(string name) => ByName.GetValueOrDefault(name);
+
+    /// <summary>What a run kept, by the names of now: those of containers began with box_ once.</summary>
+    internal static List<PlanParameter> Kept(DataFrame rows) =>
+        [.. rows.AsQueryable<PlanParameter>().ToList().Select(p => p with { Name = p.Name.Replace("consolidation.box_", "consolidation.container_") })];
 
     private static ParameterInfo Method(string name, string group, string label, string meaning, string unit, IReadOnlyList<string> steps, string value) =>
         new(name, group, label, meaning, unit, steps, _ => value, Fixed: true);
@@ -147,7 +151,7 @@ public static class PlanParameters
         List<PlanParameter> kept = [];
         // The whole chain leaves nothing of a run before it.
         if (!Chain.Names.All(steps.Contains))
-            using (DataFrame before = store.Read(Name)) kept = [.. before.AsQueryable<PlanParameter>().ToList().Where(p => !steps.Contains(p.Step))];
+            using (DataFrame before = store.Read(Name)) kept = [.. Kept(before).Where(p => !steps.Contains(p.Step))];
         using DataFrame rows = DataFrame.From<PlanParameter>([.. kept, .. All.SelectMany(p => p.Steps.Where(steps.Contains).Select(s => new PlanParameter(s, p.Name, p.Of(file))))]);
         store.Replace(Name, rows, new DeltaRules(Key));
     }

@@ -47,7 +47,7 @@ public sealed class QmsConfigTests
         ConsolidationSettings fromFile = config.ConsolidationSettings();
         ConsolidationSettings overridden = config.ConsolidationSettings(hub: "X", domestic: 40_000);
 
-        Assert.Equal(("H", 30_000.0, 8, (double?)null, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.BoxPrice, fromFile.SafetyScale));
+        Assert.Equal(("H", 30_000.0, 8, (double?)null, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.ContainerPrice, fromFile.SafetyScale));
         Assert.Equal(("X", 40_000.0), (overridden.Hub, overridden.Domestic));
         ConsolidationSettings empty = QmsConfig.Empty.ConsolidationSettings();
         Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null, Mrp = null });
@@ -104,7 +104,7 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
-    public void Goods_wait_for_a_box_two_weeks_and_are_counted_on_for_35_days_unless_told_otherwise()
+    public void Goods_wait_for_a_container_two_weeks_and_are_counted_on_for_35_days_unless_told_otherwise()
     {
         foreach (string text in new[] { "", Sample })
             Assert.Equal((2, 35), (QmsConfig.Parse(text).ConsolidationSettings().MaxWait, QmsConfig.Parse(text).ConsolidationSettings().StuckDays));
@@ -139,13 +139,13 @@ public sealed class QmsConfigTests
     [Fact]
     public void A_typo_is_an_error_not_a_default()
     {
-        var unknownKey = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nbox_prize = 1\n"));
+        var unknownKey = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\ncontainer_prize = 1\n"));
         var unknownSection = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidate]\nhub = \"H\"\n"));
         var wrongType = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\nhorizon = \"8\"\n"));
         var notTexts = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[cargo]\nconsolidated_lines = [1, 2]\n"));
         Assert.Contains("consolidated_lines", notTexts.Message);
 
-        Assert.Contains("consolidation.box_prize", unknownKey.Message);
+        Assert.Contains("consolidation.container_prize", unknownKey.Message);
         Assert.Contains("consolidate", unknownSection.Message);
         Assert.Contains("horizon", wrongType.Message);
     }

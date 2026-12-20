@@ -33,15 +33,15 @@ week_start = "monday"
 # by its vendor code or its group's global code (VENDOR_MASTER.GlobalCode).
 # Without it, each item ships on its own best sea vendor's lane. With it, `qms run` consolidates after mrp.
 hub = "VENDOR"
-# Yen a 20GP box, from the hub to a Japanese port with its local charges. Without it: what 7.5 t cost by the lane's LCL.
-box_price = 167048
+# Yen a 20GP container, from the hub to a Japanese port with its local charges. Without it: what 7.5 t cost by the lane's LCL.
+container_price = 167048
 # Yen a shipment for customs clearance and delivery in Japan.
 domestic = 35000
 # Weeks looked ahead.
 horizon = 8
 # The consolidated items' safety stock as a share of ITEM_SAFETY's (1: as stored).
 safety_scale = 1.0
-# The vendor's PO lines not shipped yet share the box. Ready goods may wait at the vendor this many weeks for a fuller one...
+# The vendor's PO lines not shipped yet share the container. Ready goods may wait at the vendor this many weeks for a fuller one...
 max_wait = 2
 # ...and one not shipped this many days after it should have been ready is not counted on, but listed to ask about.
 stuck_days = 35
@@ -55,7 +55,7 @@ capital_per_year = 0.05
 max_early_weeks = 52
 
 [cargo]
-# The business lines (IIM.CXPPLC) of heavy goods: by sea as a rule, consolidated into boxes. Without them nothing is.
+# The business lines (IIM.CXPPLC) of heavy goods: by sea as a rule, consolidated into containers. Without them nothing is.
 consolidated_lines = ["LINE_A", "LINE_B"]
 # Of those, the goods that may never fly (too long for air): product groups (IIM.PGC) starting so, whose description has the word.
 never_fly_groups = ["00", "01"]

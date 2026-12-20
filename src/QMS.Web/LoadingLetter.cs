@@ -19,7 +19,7 @@ public static class LoadingLetter
         List<string> text = ["Dear Sir or Madam,", ""];
         if (load.Count > 0)
         {
-            text.Add(Invariant($"Please load the following goods for the sailing in the week of {sailing.Start:yyyy-MM-dd}, {(sailing.Boxes == 0 ? "by LCL" : $"in {sailing.Boxes} x 20GP{(sailing.LclKg > 0 ? " and the remainder by LCL" : "")}")}:"));
+            text.Add(Invariant($"Please load the following goods for the sailing in the week of {sailing.Start:yyyy-MM-dd}, {(sailing.Containers == 0 ? "by LCL" : $"in {sailing.Containers} x 20GP{(sailing.LclKg > 0 ? " and the remainder by LCL" : "")}")}:"));
             text.AddRange(load.Select(l => Line(l)));
             text.Add(Invariant($"Total: {load.Sum(l => l.Kg):#,0} kg gross weight."));
         }

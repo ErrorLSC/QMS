@@ -11,7 +11,7 @@ using Spectre.Console;
 
 namespace QMS.Cli.Commands;
 
-/// <summary>qms simulate and qms fcl: the weeks played again, with each way of shipping and of filling boxes.</summary>
+/// <summary>qms simulate and qms fcl: the weeks played again, with each way of shipping and of filling containers.</summary>
 internal static class SimulateCommands
 {
     public static Command Simulate()
@@ -63,7 +63,7 @@ internal static class SimulateCommands
         Argument<DateOnly> first = Cli.Date("first-cut", "the first week planned; then every week", sunday: true);
         Argument<DateOnly> last = Cli.Date("data-end", "the last day of the data");
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
-        Option<double[]> factors = new("--box-factors")
+        Option<double[]> factors = new("--container-factors")
         {
             Description = "container prices to try, as multiples of each lane's LCL charge for 7.5 t",
             HelpName = "x",
@@ -104,7 +104,7 @@ internal static class SimulateCommands
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             MrpParams mrp = parsed.GetValue(bridgeTo) is double share ? file.MrpParams with { BridgeTo = share } : file.MrpParams;
             string? through = parsed.GetValue(hub) ?? file.Consolidation?.Hub;
-            double[] boxFactors = parsed.GetValue(factors) ?? [1.0];
+            double[] containerFactors = parsed.GetValue(factors) ?? [1.0];
             Holding fromFile = file.Holding?.ToHolding() ?? new();
             Holding holding = fromFile with
             {
@@ -132,13 +132,13 @@ internal static class SimulateCommands
             Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Container (x1)", "Breakeven", "Air base", "Air a kg");
             foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))
                 rates.AddRow(
-                    Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.BoxPrice:N0}", "7.5 t",
+                    Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.ContainerPrice:N0}", "7.5 t",
                     air?.GetValueOrDefault(vendor) is AirLane a ? $"{a.Base:N0}" : "[grey]-[/]", air?.GetValueOrDefault(vendor) is AirLane b ? $"{b.PerKg:N0}" : "[grey]-[/]");
             AnsiConsole.Write(rates);
 
             FclRun run = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 FclSimulation.Run(inputs.Data, masters, inputs.Goods(), file.CargoRules, orderings, lanes, firstCut, dataEnd, holding, warmup, parsed.GetValue(horizon),
-                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), boxFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, mrp,
+                    cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), containerFactors, through, targetFill, parsed.GetValue(exact), parsed.GetValue(fitSafety), file.SafetyParams, file.ForecastParams, mrp,
                     air));
             List<FclOutcome> outcomes = run.Outcomes;
             int foreign = run.Items.Count(i => i.RouteVendor != i.VendorCode);
@@ -152,19 +152,19 @@ internal static class SimulateCommands
             Table table = Cli.Table(
                 null, ["Container", "Policy", "Safety", "Fill", "Forecast", "On demand", "Shipments", "Containers", "Sea t", "Freight", "Yen/kg", "Air t", "Air ¥", "Domestic",
                     "Holding", "Total", "End stock", .. unproven ? ["Unproven"] : Array.Empty<string>()]);
-            foreach (var group in outcomes.GroupBy(o => o.BoxFactor))
+            foreach (var group in outcomes.GroupBy(o => o.ContainerFactor))
             {
                 double best = group.Min(o => o.Cost);
                 foreach (FclOutcome o in group)
                     table.AddRow(
                     [
-                        o == group.First() ? $"[bold]x{o.BoxFactor:0.##}[/]" + (through == null ? "" : $" [grey]{lanes[through].BoxPrice * o.BoxFactor:N0}[/]") : "",
+                        o == group.First() ? $"[bold]x{o.ContainerFactor:0.##}[/]" + (through == null ? "" : $" [grey]{lanes[through].ContainerPrice * o.ContainerFactor:N0}[/]") : "",
                         o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.ForecastFill:P1}", $"{o.OnDemandFill:P1}", $"{o.Shipments:N0}",
-                        $"{o.Boxes:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.AirKg / 1000:N1}", $"{o.AirFreight:N0}",
+                        $"{o.Containers:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.AirKg / 1000:N1}", $"{o.AirFreight:N0}",
                         $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",
                         .. unproven ? [o.NotProven == 0 ? "" : $"[yellow]{o.NotProven:N0}[/]"] : Array.Empty<string>(),
                     ]);
-                if (group.Key != outcomes[^1].BoxFactor) table.AddEmptyRow();
+                if (group.Key != outcomes[^1].ContainerFactor) table.AddEmptyRow();
             }
             AnsiConsole.Write(table);
 
@@ -175,7 +175,7 @@ internal static class SimulateCommands
                     + $"with [bold]x{fit.Scale:0.00}[/] of the safety stock. Judged on the {fit.LateWeeks} weeks after:");
                 Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Containers", "Freight", "Air ¥", "Domestic", "Holding", "Total", "End stock");
                 foreach (FclOutcome o in new[] { fit.Today, fit.Pooled, fit.Consolidated })
-                    judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Boxes:N0}", $"{o.Freight:N0}", $"{o.AirFreight:N0}",
+                    judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Containers:N0}", $"{o.Freight:N0}", $"{o.AirFreight:N0}",
                         $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", $"{o.Cost:N0}", $"{o.EndValue:N0}");
                 AnsiConsole.Write(judged);
             }

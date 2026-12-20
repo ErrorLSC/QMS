@@ -55,7 +55,7 @@ button.item { all: unset; cursor: pointer; display: grid; line-height: 1.3; } bu
 button.item b { color: var(--act); } button.item span { color: var(--soft); font-size: 12px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .early { display: block; color: var(--warn); font-size: 12px; }
 .late { color: var(--bad); }
-.tag { margin-left: 6px; font-size: 12px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--soft); } .tag.box { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
+.tag { margin-left: 6px; font-size: 12px; padding: 1px 6px; border-radius: 3px; border: 1px solid var(--line); color: var(--soft); } .tag.container { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
 .state { padding: 2px 8px; border-radius: 3px; } .state.approved { background: var(--good-bg); color: var(--act); } .state.changed, .state.stale { background: var(--warn-bg); color: var(--warn); } .state.rejected { background: var(--bad-bg); color: var(--bad); }
 .empty { padding: 20px; }
 .detail { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 14px; }

@@ -116,7 +116,7 @@ internal static class OrderCommands
                 $"[yellow]On hold: {Markup.Escape($"{o.Line.ITEMNUM} {o.Line.Warehouse} {o.Line.VendorCode} {o.Line.TransportMode}")}, {o.Quantity:N0}{(o.Waited > 0 ? $", {o.Waited:N0} of them for backorders" : "")}: {o.Amount:N0} yen of replenishment require approval ({(o.State == Approval.Asked ? $"requested from {Markup.Escape(o.Answer!.ApproverName)}" : o.State == Approval.Declined ? $"declined by {Markup.Escape(o.Answer!.ApproverName)}" : "not requested yet")}). See the Large orders page.[/]");
         foreach (LightSailing s in held.Light)
             AnsiConsole.MarkupLine(
-                $"[yellow]The container from {Markup.Escape(s.VendorCode)} in the week of {s.ShipWeekStart:yyyy-MM-dd} is no longer cost-effective: {s.DecidedKg / 1000:N1} t decided, {s.PlannedKg / 1000:N1} t planned. LCL is cheaper below {s.BoxFromKg / 1000:N1} t.[/]");
+                $"[yellow]The container from {Markup.Escape(s.VendorCode)} in the week of {s.ShipWeekStart:yyyy-MM-dd} is no longer cost-effective: {s.DecidedKg / 1000:N1} t decided, {s.PlannedKg / 1000:N1} t planned. LCL is cheaper below {s.ContainerFromKg / 1000:N1} t.[/]");
         foreach (SentLine s in held.Gone)
             AnsiConsole.MarkupLine(
                 $"[yellow]Exported earlier and no longer in the plan: {Markup.Escape($"{s.ITEMNUM} {s.Warehouse} {s.VendorCode} {s.TransportMode}")}, {s.Quantity:N0}. Clarify with purchasing whether it is still required.[/]");

@@ -6,7 +6,7 @@ namespace QMS.Tests;
 
 public sealed class LotSizingTests
 {
-    // LCL: 12,000 a shipment and 40,000 a revenue ton. A box costs what 7.5 t do by LCL.
+    // LCL: 12,000 a shipment and 40,000 a revenue ton. A container costs what 7.5 t do by LCL.
     private static readonly Lane Lane = new(12_000, 40_000, 12_000 + 40_000 * 7.5);
 
     /// <summary>
@@ -125,14 +125,14 @@ public sealed class LotSizingTests
     }
 
     [Fact]
-    public void A_week_charges_the_best_number_of_boxes_and_LCL_for_the_rest()
+    public void A_week_charges_the_best_number_of_containers_and_LCL_for_the_rest()
     {
-        // 18 t fill a box. 20 t: a box and 2 t LCL (12,000 + 80,000) beat two boxes. 7.5 t: the box ties LCL.
+        // 18 t fill a container. 20 t: a container and 2 t LCL (12,000 + 80,000) beat two containers. 7.5 t: the container ties LCL.
         Assert.Equal(31_200_000, LotSizing.WeekCost(Lane, 18_000, 9_000));
         Assert.Equal(31_200_000 + 9_200_000, LotSizing.WeekCost(Lane, 20_000, 10_000));
         Assert.Equal(31_200_000, LotSizing.WeekCost(Lane, 7_500, 3_000));
         Assert.Equal(1_200_000 + 4_000_000, LotSizing.WeekCost(Lane, 1_000, 500));
-        // Bulky: 10 t in 40 m³ go by W/M as 40 revenue tons, or two boxes by volume.
+        // Bulky: 10 t in 40 m³ go by W/M as 40 revenue tons, or two containers by volume.
         Assert.Equal(2 * 31_200_000, LotSizing.WeekCost(Lane, 10_000, 40_000));
         Assert.Equal(0, LotSizing.WeekCost(Lane, 0, 0));
         // The domestic charge once a week, however it ships.
@@ -141,16 +141,16 @@ public sealed class LotSizingTests
     }
 
     [Fact]
-    public void Small_weeks_wait_for_each_other_to_fill_a_box_when_holding_is_cheap()
+    public void Small_weeks_wait_for_each_other_to_fill_a_container_when_holding_is_cheap()
     {
-        // 3 t a week for 6 weeks: weekly LCL costs 6 × 132,000; one box carries all 18 t, the early ones held.
+        // 3 t a week for 6 weeks: weekly LCL costs 6 × 132,000; one container carries all 18 t, the early ones held.
         List<CargoLine> lines = [.. Enumerable.Range(0, 6).Select(w => new CargoLine($"w{w}", 3000, 1500, 3000 * 2, w))];
 
         LotPlan plan = LotSizing.Solve(lines, 8, Lane, new(), workers: 1, seed: 1);
 
         Assert.True(plan.Optimal);
         ShipWeek week = Assert.Single(plan.Weeks);
-        Assert.Equal((0, 1, 18_000L, 0L), (week.Week, week.Boxes, week.Kg, week.LclRevenueKg));
+        Assert.Equal((0, 1, 18_000L, 0L), (week.Week, week.Containers, week.Kg, week.LclRevenueKg));
         Assert.True(plan.Freight < 6 * 132_000, $"{plan}");
     }
 
@@ -162,7 +162,7 @@ public sealed class LotSizingTests
         LotPlan plan = LotSizing.Solve(lines, 8, Lane, new(), workers: 1, seed: 1);
 
         Assert.Equal([0, 1, 2, 3, 4, 5], plan.LineWeeks);
-        Assert.All(plan.Weeks, w => Assert.Equal(0, w.Boxes));
+        Assert.All(plan.Weeks, w => Assert.Equal(0, w.Containers));
         Assert.Equal(0, plan.Holding);
     }
 

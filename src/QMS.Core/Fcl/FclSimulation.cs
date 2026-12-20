@@ -47,24 +47,24 @@ public enum FclPolicy
     /// </summary>
     Today,
 
-    /// <summary>The week's lines of a vendor together: one LCL base a week, boxes where they pay.</summary>
+    /// <summary>The week's lines of a vendor together: one LCL base a week, containers where they pay.</summary>
     Pooled,
 
-    /// <summary>Pooled, and lines due in the coming weeks may come now to fill a box (<see cref="LotSizing"/>, rolling).</summary>
+    /// <summary>Pooled, and lines due in the coming weeks may come now to fill a container (<see cref="LotSizing"/>, rolling).</summary>
     Consolidated,
 }
 
 /// <summary>
 /// What a policy came to over the weeks measured: demand and what the stock served, all and of the items forecast at some
-/// cut (the rest are ordered only as customers order); PO lines, vendor-weeks shipped, boxes
+/// cut (the rest are ordered only as customers order); PO lines, vendor-weeks shipped, containers
 /// and kilograms; freight, customs and delivery in Japan (<see cref="Lane.Domestic"/>) and the cost of holding the stock on
 /// hand (<see cref="Holding"/>), in yen; the value on hand at the end; the lot sizings the solver did not prove best in its
-/// time; the box price as a multiple of the lanes'; the safety stock as a multiple of the plans'; and what the bridges flew:
+/// time; the container price as a multiple of the lanes'; the safety stock as a multiple of the plans'; and what the bridges flew:
 /// shipments (a vendor's week together), kilograms and air freight (its customs and delivery in Domestic).
 /// </summary>
 public sealed record FclOutcome(
-    FclPolicy Policy, long Items, long Weeks, double Demand, double Served, double ForecastDemand, double ForecastServed, long Lines, long Shipments, long Boxes, double Kg, double Freight, double Domestic,
-    double HoldingCost, double EndValue, long NotProven, double BoxFactor = 1, double SafetyScale = 1, long AirShipments = 0, double AirKg = 0,
+    FclPolicy Policy, long Items, long Weeks, double Demand, double Served, double ForecastDemand, double ForecastServed, long Lines, long Shipments, long Containers, double Kg, double Freight, double Domestic,
+    double HoldingCost, double EndValue, long NotProven, double ContainerFactor = 1, double SafetyScale = 1, long AirShipments = 0, double AirKg = 0,
     double AirFreight = 0)
 {
     public double FillRate => Demand > 0 ? Served / Demand : 1;
@@ -88,7 +88,7 @@ public sealed record FclOutcome(
 /// does): the forecast over the lead and the safety stock, less the stock and all on order. With air lanes, what falls short
 /// before the sea comes flies first, as SmartMRP's bridge (goods that may never fly excepted), a vendor's week in one air
 /// shipment; without, everything goes by sea. Warehouses share a port: a vendor's lines to either fill the
-/// same boxes.
+/// same containers.
 /// </para>
 /// <para>
 /// <see cref="FclPolicy.Consolidated"/> (by <see cref="LotSizing.SolveByDue"/>, or line by line if <c>exact</c>) projects each item's MRP forward over the <c>horizon</c> on its forecast: the
@@ -145,17 +145,17 @@ public static class FclSimulation
 
     /// <summary>
     /// Each vendor's sea lane, from <paramref name="portFits"/>: <see cref="FreightCharges.Of"/> fitted with every
-    /// warehouse taken as one port (<see cref="Port"/>), as the boxes are. LCL as fitted, a box at what
-    /// <paramref name="boxAtKg"/> cost by LCL; a vendor under two global codes takes the fit of more shipments.
+    /// warehouse taken as one port (<see cref="Port"/>), as the containers are. LCL as fitted, a container at what
+    /// <paramref name="containerAtKg"/> cost by LCL; a vendor under two global codes takes the fit of more shipments.
     /// </summary>
-    public static Dictionary<string, Lane> Lanes(IQueryable<FreightFit> portFits, double boxAtKg = 7_500) =>
+    public static Dictionary<string, Lane> Lanes(IQueryable<FreightFit> portFits, double containerAtKg = 7_500) =>
         (from f in portFits
          where f.TransportMode == TransportModes.Vessel && f.VendorCode != null
          orderby f.SampleCount descending
          select new { VendorCode = f.VendorCode!, f.BaseCharge, f.CostPerKg })
         .ToList()
         .DistinctBy(f => f.VendorCode)
-        .ToDictionary(f => f.VendorCode, f => new Lane(f.BaseCharge, f.CostPerKg * 1000, f.BaseCharge + f.CostPerKg * boxAtKg));
+        .ToDictionary(f => f.VendorCode, f => new Lane(f.BaseCharge, f.CostPerKg * 1000, f.BaseCharge + f.CostPerKg * containerAtKg));
 
     /// <summary>Each vendor's air lane, from <paramref name="portFits"/> as <see cref="Lanes"/>: the fit of more shipments.</summary>
     public static Dictionary<string, AirLane> AirLanes(IQueryable<FreightFit> portFits) =>
@@ -189,11 +189,11 @@ public static class FclSimulation
     /// <summary>The one warehouse the lanes are fitted for: the warehouses share a port.</summary>
     public const string Port = "port";
 
-    /// <summary>Plans the cuts (see <see cref="RouteSimulation.Run"/>) and plays each policy on them, at each box price.</summary>
+    /// <summary>Plans the cuts (see <see cref="RouteSimulation.Run"/>) and plays each policy on them, at each container price.</summary>
     public static FclRun Run(
         BacktestData data, RouteMasters masters, IQueryable<ItemGoods> goods, CargoRules rules, IQueryable<WarehouseOrdering> orderings, IReadOnlyDictionary<string, Lane> lanes,
         DateOnly firstCut, DateOnly dataEnd, Holding holding, int warmup = 13, int horizon = 8, Action<DateOnly>? progress = null,
-        IReadOnlyList<double>? boxFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false,
+        IReadOnlyList<double>? containerFactors = null, string? hub = null, double? targetFill = null, bool exact = false, bool fitSafety = false,
         SafetyParams? safety = null, ForecastParams? forecast = null, MrpParams? mrp = null, IReadOnlyDictionary<string, AirLane>? air = null)
     {
         if (firstCut.DayOfWeek != DayOfWeek.Sunday) throw new ArgumentException($"A cut ends a week: {firstCut} is a {firstCut.DayOfWeek}.", nameof(firstCut));
@@ -214,25 +214,25 @@ public static class FclSimulation
         }
 
         List<FclOutcome> outcomes = [];
-        foreach (double factor in boxFactors ?? [1.0])
+        foreach (double factor in containerFactors ?? [1.0])
         {
-            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
+            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { ContainerPrice = l.Value.ContainerPrice * factor });
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
                 FclOutcome Play(double scale) =>
-                    Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg) with { BoxFactor = factor };
+                    Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg) with { ContainerFactor = factor };
                 outcomes.Add(targetFill is double fill ? AtFill(Play, fill) : Play(1));
             }
         }
         SafetyFit? fit = null;
         if (fitSafety)
         {
-            double factor = (boxFactors ?? [1.0])[0];
-            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { BoxPrice = l.Value.BoxPrice * factor });
+            double factor = (containerFactors ?? [1.0])[0];
+            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { ContainerPrice = l.Value.ContainerPrice * factor });
             int middle = warmup + (cuts.Length - warmup) / 2;
             FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
                 Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg)
-                with { BoxFactor = factor };
+                with { ContainerFactor = factor };
             double target = Play(FclPolicy.Today, 1, warmup, middle).ForecastFill;
             double scale = AtFill(s => Play(FclPolicy.Consolidated, s, warmup, middle), target).SafetyScale;
             fit = new(target, scale, middle - warmup, cuts.Length - middle,
@@ -292,7 +292,7 @@ public static class FclSimulation
 
         double demanded = 0, served = 0, forecastDemanded = 0, forecastServed = 0, kg = 0, freight = 0, domestic = 0, holdingCost = 0;
         double airKg = 0, airFreight = 0;
-        long lines = 0, shipments = 0, boxes = 0, notProven = 0, airShipments = 0;
+        long lines = 0, shipments = 0, containers = 0, notProven = 0, airShipments = 0;
         for (int k = 0; k < weeks; k++)
         {
             // The lines each vendor ships this week; in the warm-up, as ordered, so that no policy starts with stock brought early.
@@ -364,7 +364,7 @@ public static class FclSimulation
                     freight += LotSizing.WeekCost(rates, shippedKg[i], shippedLitres[i]) / 100.0 - rates.Domestic;
                     domestic += rates.Domestic;
                     shipments++;
-                    boxes += LotSizing.Split(rates, shippedKg[i], shippedLitres[i]).Boxes;
+                    containers += LotSizing.Split(rates, shippedKg[i], shippedLitres[i]).Containers;
                 }
             }
 
@@ -385,7 +385,7 @@ public static class FclSimulation
             }
         }
 
-        return new(policy, items.Count, Math.Max(to - from, 0), demanded, served, forecastDemanded, forecastServed, lines, shipments, boxes, kg, freight, domestic, holdingCost,
+        return new(policy, items.Count, Math.Max(to - from, 0), demanded, served, forecastDemanded, forecastServed, lines, shipments, containers, kg, freight, domestic, holdingCost,
             states.Sum(s => Math.Max(s.Stock, 0) * s.Item.Value), notProven, SafetyScale: safetyScale, AirShipments: airShipments, AirKg: airKg,
             AirFreight: airFreight);
     }

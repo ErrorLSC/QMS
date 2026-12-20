@@ -12,7 +12,7 @@ namespace QMS.Web;
 
 /// <summary>A line to decide on as the page shows it: the order proposed, what it is worth, and the decision on it.</summary>
 /// <param name="Value">At the item's standard cost (IIM.ISCST); null where it has none.</param>
-/// <param name="NeedDate">None for a line of the box with nothing due now: it comes early, so it is not late either.</param>
+/// <param name="NeedDate">None for a line of the container with nothing due now: it comes early, so it is not late either.</param>
 /// <param name="State">One of <see cref="OrderState"/>.</param>
 /// <param name="PieceKg">What a piece weighs, packed, an estimate as its litres are; null where nobody knows.</param>
 public sealed record OrderRow(

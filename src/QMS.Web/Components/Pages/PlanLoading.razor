@@ -72,7 +72,7 @@ else
                 <button type="button" class="sailing" aria-pressed="@(s.Week == _week ? "true" : "false")" @onclick="() => Open(s.Week)">
                     <b>Week of @s.Start.ToString("MM-dd")</b>
                     <span>@How(s)</span>
-                    <span class="fill" role="img" aria-label="@($"{s.Fill:P0} of {Math.Max(s.Boxes, 1)} container")"><i style="width: @(Math.Min(s.Fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%" class="@(s.Boxes == 0 ? "lcl" : null)"></i></span>
+                    <span class="fill" role="img" aria-label="@($"{s.Fill:P0} of {Math.Max(s.Containers, 1)} container")"><i style="width: @(Math.Min(s.Fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%" class="@(s.Containers == 0 ? "lcl" : null)"></i></span>
                     <span class="quiet">@((s.Kg / 1000.0).ToString("0.0")) t, @((s.Litres / 1000.0).ToString("0.0")) m³</span>
                     <span>¥@s.Freight.ToString("N0")</span>
                 </button>
@@ -114,8 +114,8 @@ else
             <aside class="detail" aria-label="Sailing">
                 @if (Current is Sailing now)
                 {
-                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Boxes > 1 ? $"{now.Boxes} containers" : "one container")</p></div></header>
-                    <p class="@(now.Boxes == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
+                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Containers > 1 ? $"{now.Containers} containers" : "one container")</p></div></header>
+                    <p class="@(now.Containers == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
                     <section class="decide">
                         @if (Me.May(Right.Orders))
                         {
@@ -279,7 +279,7 @@ else
         if (letter != _written) _body = _written = letter;
     }
 
-    private static string How(Sailing s) => s.Boxes == 0 ? "LCL" : $"{s.Boxes} container{(s.Boxes > 1 ? "s" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
+    private static string How(Sailing s) => s.Containers == 0 ? "LCL" : $"{s.Containers} container{(s.Containers > 1 ? "s" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
 
     private bool Long(Sailing s) => MailLink.Of("", LoadingLetter.Subject(s), _body).Length > MailLink.Limit;
 }

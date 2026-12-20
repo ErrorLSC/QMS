@@ -44,7 +44,7 @@ internal static class ChainCommands
     {
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
-        Option<double?> box = new("--box-price") { Description = "yen a 20GP container; else what 7.5 t cost by the lane's LCL", HelpName = "yen" };
+        Option<double?> container = new("--container-price") { Description = "yen a 20GP container; else what 7.5 t cost by the lane's LCL", HelpName = "yen" };
         Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default 35,000)", HelpName = "yen" };
         Option<int?> horizon = new("--horizon") { Description = "weeks looked ahead (default 8)", HelpName = "weeks" };
         Option<double?> safety = new("--safety-scale") { Description = "the consolidated items' safety stock as a share of ITEM_SAFETY's (default 1)", HelpName = "x" };
@@ -53,14 +53,14 @@ internal static class ChainCommands
             "consolidate",
             $"After mrp: the sea-only lines MRP orders now and would order in the coming weeks, shipped by 20GP container or LCL, lines due later brought now to fill a container ({Consolidation.Name}).")
         {
-            asOf, hub, box, domestic, horizon, safety, config,
+            asOf, hub, container, domestic, horizon, safety, config,
         };
         command.SetAction(parsed =>
         {
             DateOnly day = parsed.GetValue(asOf);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             ConsolidationSettings settings = file.ConsolidationSettings(
-                parsed.GetValue(hub), parsed.GetValue(box), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file) };
+                parsed.GetValue(hub), parsed.GetValue(container), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file) };
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
@@ -78,7 +78,7 @@ internal static class ChainCommands
                 // The options given count as the file's: what the step took is kept, not what the file says.
                 PlanParameters.Record(store, ["consolidate"], file with
                 {
-                    Consolidation = new(settings.Hub, settings.BoxPrice, settings.Domestic, settings.Horizon, settings.SafetyScale, settings.MaxWait, settings.StuckDays),
+                    Consolidation = new(settings.Hub, settings.ContainerPrice, settings.Domestic, settings.Horizon, settings.SafetyScale, settings.MaxWait, settings.StuckDays),
                 });
                 ShowShipments(plan);
                 Show([Chain.Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Chain.Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
@@ -92,8 +92,8 @@ internal static class ChainCommands
     private static void ShowShipments(ConsolidationPlan plan)
     {
         Table table = Cli.Table("Sailings", "Vendor", "Week of", "Open PO t", "New t", "of it early", "ordered now", "Containers", "Freight");
-        var sailings = plan.Lines.Select(l => (l.VendorCode, l.ShipWeekStart, l.WeekBoxes, l.WeekFreight))
-            .Concat(plan.Open.Where(o => o.ShipWeekStart != null).Select(o => (o.VendorCode, ShipWeekStart: o.ShipWeekStart!.Value, o.WeekBoxes, o.WeekFreight)))
+        var sailings = plan.Lines.Select(l => (l.VendorCode, l.ShipWeekStart, l.WeekContainers, l.WeekFreight))
+            .Concat(plan.Open.Where(o => o.ShipWeekStart != null).Select(o => (o.VendorCode, ShipWeekStart: o.ShipWeekStart!.Value, o.WeekContainers, o.WeekFreight)))
             .DistinctBy(w => (w.VendorCode, w.ShipWeekStart)).OrderBy(w => w.VendorCode, StringComparer.Ordinal).ThenBy(w => w.ShipWeekStart);
         static string Tonnes(double kg) => kg == 0 ? "" : $"{kg / 1000:N1}";
         foreach (var w in sailings)
@@ -102,7 +102,7 @@ internal static class ChainCommands
             table.AddRow(
                 Markup.Escape(w.VendorCode), $"{w.ShipWeekStart:yyyy-MM-dd}", Tonnes(plan.Open.Where(o => o.VendorCode == w.VendorCode && o.ShipWeekStart == w.ShipWeekStart).Sum(o => o.Kg)),
                 Tonnes(lines.Sum(l => l.Kg)), Tonnes(lines.Where(l => l.Plan == Consolidation.Pulled).Sum(l => l.Kg)),
-                Tonnes(lines.Where(l => l.OrderWeek == 0).Sum(l => l.Kg)), $"{w.WeekBoxes:N0}", w.WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
+                Tonnes(lines.Where(l => l.OrderWeek == 0).Sum(l => l.Kg)), $"{w.WeekContainers:N0}", w.WeekFreight is double f ? $"{f:N0}" : "[grey]-[/]");
         }
         AnsiConsole.Write(table);
         Cli.Note("Only what is ordered now is to be ordered; the rest is planned again next week. Ready dates are estimates: the vendor confirms what shares a container.");

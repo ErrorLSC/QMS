@@ -49,7 +49,7 @@ public sealed class ParameterDesk(PlanLake lake, RunSettings settings)
     {
         if (day is not DateOnly d || !lake.Has(PlanParameters.Name) || lake.LatestDay(PlanParameters.Name, d, PlanLake.Main) != d) return [];
         using DataFrame rows = lake.ReadDay(PlanParameters.Name, d, PlanLake.Main);
-        return rows.AsQueryable<PlanParameter>().ToList();
+        return PlanParameters.Kept(rows);
     }
 
     /// <summary>The parameters of the newest published plan beside those of the settings.</summary>
@@ -92,8 +92,8 @@ public sealed class ParameterDesk(PlanLake lake, RunSettings settings)
     /// <summary>The weight, by revenue, from which one container costs less than LCL; null where it does not within its payload.</summary>
     public static double? BreakEven(Lane lane)
     {
-        if (lane.BoxPrice <= lane.LclBase) return 0;
-        double kg = lane.LclPerTon <= 0 ? double.PositiveInfinity : (lane.BoxPrice - lane.LclBase) / lane.LclPerTon * 1000;
-        return kg <= lane.BoxKg ? kg : null;
+        if (lane.ContainerPrice <= lane.LclBase) return 0;
+        double kg = lane.LclPerTon <= 0 ? double.PositiveInfinity : (lane.ContainerPrice - lane.LclBase) / lane.LclPerTon * 1000;
+        return kg <= lane.ContainerKg ? kg : null;
     }
 }

@@ -5,7 +5,7 @@ week_start = "monday"
 
 [consolidation]
 hub = "HUB"
-box_price = 170000
+container_price = 170000
 domestic = 35000
 horizon = 8
 safety_scale = 1.0

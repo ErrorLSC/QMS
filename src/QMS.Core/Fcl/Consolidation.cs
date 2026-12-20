@@ -18,7 +18,7 @@ namespace QMS.Core.Fcl;
 public sealed record SeaPlanItem(FclItem Item, double Available, double OnOrder, double Safety, long? NowQty, double[] Forecast, long Bridged = 0, int ReadyWeeks = 0);
 
 /// <summary>
-/// A PO line ordered by sea and not shipped yet: cargo the vendor has or makes ready, for the box the new lines fill.
+/// A PO line ordered by sea and not shipped yet: cargo the vendor has or makes ready, for the container the new lines fill.
 /// <paramref name="Ready"/> is when it is taken to be ready (the day ordered and the item's prepare days), <paramref name="NeededBy"/>
 /// the day the first demand pegged to it is needed, <paramref name="SeaDays"/> the days at sea (none known: it cannot be
 /// said to have time to wait).
@@ -31,13 +31,13 @@ public sealed record OpenCargo(
 /// A row of CONSOLIDATION_OPEN_PO: an <see cref="OpenCargo"/> and the week it is best loaded: <see cref="Consolidation.Load"/>
 /// now, <see cref="Consolidation.Wait"/> for a later week though ready, <see cref="Consolidation.NotReady"/> until then, or
 /// <see cref="Consolidation.Stuck"/>: overdue so long that it is not counted on, to ask the vendor about; or
-/// <see cref="Consolidation.Held"/>, as settled with the vendor (<see cref="Decisions.LoadingAgreement"/>). The week's boxes,
+/// <see cref="Consolidation.Held"/>, as settled with the vendor (<see cref="Decisions.LoadingAgreement"/>). The week's containers,
 /// kilograms and freight are its vendor's, as in <see cref="ConsolidationLine"/>.
 /// </summary>
 /// <param name="InTimeWeek">The last week it can sail and meet the first demand pegged to it, the as-of's 0 (negative: past); null where none waits for it.</param>
 public sealed record OpenCargoLine(
     string PONUM, string POLINE, string ITEMNUM, string Warehouse, string VendorCode, double Quantity, double Kg, double Value, DateOnly POEntryDate,
-    DateOnly ReadyDate, DateOnly? NeededBy, string State, long? ShipWeek, DateOnly? ShipWeekStart, long? WeekBoxes, double? WeekKg, double? WeekFreight,
+    DateOnly ReadyDate, DateOnly? NeededBy, string State, long? ShipWeek, DateOnly? ShipWeekStart, long? WeekContainers, double? WeekKg, double? WeekFreight,
     DateOnly CalcDate, double? Litres = null, long? InTimeWeek = null);
 
 /// <summary>The new lines and the open PO lines of a consolidation, and the charges its vendors' sailings were planned by.</summary>
@@ -47,29 +47,29 @@ public sealed record ConsolidationPlan(List<ConsolidationLine> Lines, List<OpenC
 /// A row of CONSOLIDATION_ORDERS: a sea-only PO line MRP orders now or would order in a coming week (<paramref name="DueWeek"/>),
 /// the week to order it in (<paramref name="OrderWeek"/>, 0: now) and the week it sails (<paramref name="ShipWeek"/>: the
 /// order's and the weeks the vendor takes to have it ready). <see cref="Consolidation.Due"/> where it is ordered the week
-/// it is due, <see cref="Consolidation.Pulled"/> where it comes early to fill a box. The week's boxes, kilograms and freight
+/// it is due, <see cref="Consolidation.Pulled"/> where it comes early to fill a container. The week's containers, kilograms and freight
 /// (with the domestic charge) are all its vendor's sailing, the open PO lines loaded with it (<see cref="OpenCargoLine"/>),
 /// the same in each of that week's lines; null where the vendor has no sea charges.
 /// </summary>
 public sealed record ConsolidationLine(
     string ITEMNUM, string Warehouse, string VendorCode, long DueWeek, long ShipWeek, DateOnly ShipWeekStart, string Plan, long OrderQty, double Kg,
-    double Litres, double Value, long? WeekBoxes, double? WeekKg, double? WeekFreight, DateOnly CalcDate, long OrderWeek = 0);
+    double Litres, double Value, long? WeekContainers, double? WeekKg, double? WeekFreight, DateOnly CalcDate, long OrderWeek = 0);
 
 /// <summary>
-/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the box price (else what 7.5 t cost by LCL), the domestic charge,
+/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the container price (else what 7.5 t cost by LCL), the domestic charge,
 /// the weeks looked ahead, holding, the consolidated items' safety stock as a share of ITEM_SAFETY's, the weeks ready goods
-/// may wait at the vendor for a box (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
+/// may wait at the vendor for a container (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
 /// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35), and the
 /// loadings settled with the vendors (<paramref name="Agreed"/>), which the rest is planned around.
 /// </summary>
 public sealed record ConsolidationSettings(
-    string? Hub = null, double? BoxPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
+    string? Hub = null, double? ContainerPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
     CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
     IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
-/// vendor's shipped by <see cref="LotSizing.SolveByDue"/>, so that lines due later come now where they fill a box.
+/// vendor's shipped by <see cref="LotSizing.SolveByDue"/>, so that lines due later come now where they fill a container.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -82,9 +82,9 @@ public sealed record ConsolidationSettings(
 /// <para>
 /// Weeks of the lot sizing are sailings. A line ordered in week j can sail in week j and the weeks its vendor needs to have
 /// it ready, so lines ordered together do not all sail together: one ready slowly is ordered before one ready fast for the
-/// same box. The vendor's PO lines not shipped yet are in the box too (<see cref="OpenCargo"/>): each leaves when ready,
+/// same container. The vendor's PO lines not shipped yet are in the container too (<see cref="OpenCargo"/>): each leaves when ready,
 /// or waits for a later sailing where that saves freight, some weeks at most and never past what its first demand allows.
-/// So only what they leave empty is filled with lines due later. Which goods really share a box is the vendor's to confirm:
+/// So only what they leave empty is filled with lines due later. Which goods really share a container is the vendor's to confirm:
 /// the data hold neither a ready date nor a container.
 /// </para>
 /// <para>
@@ -192,7 +192,7 @@ public static class Consolidation
                 ShipWeek? week = Sailing(ship);
                 rows.Add(new(
                     item.ITEMNUM, item.Warehouse, item.VendorCode, due, ship, monday.AddDays(7 * ship), order < due ? Pulled : Due, quantity,
-                    cargo[i].Kg, cargo[i].Litres, cargo[i].Value, week?.Boxes, week?.Kg, week?.Freight, asOf, order));
+                    cargo[i].Kg, cargo[i].Litres, cargo[i].Value, week?.Containers, week?.Kg, week?.Freight, asOf, order));
             }
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -211,13 +211,13 @@ public static class Consolidation
                    where lanes.ContainsKey(v)
                    let l = lanes[v]
                    select new LaneRow(
-                       v, l.LclBase, l.LclPerTon, l.BoxPrice, l.BoxKg, l.BoxLitres, l.Domestic, asOf,
+                       v, l.LclBase, l.LclPerTon, l.ContainerPrice, l.ContainerKg, l.ContainerLitres, l.Domestic, asOf,
                        holding.StoragePerM3Week, holding.CapitalPerYear, holding.MaxEarlyWeeks, settings.MaxWait, sailings),
             ]);
 
         OpenCargoLine Row(OpenCargo o, string state, int? ship, ShipWeek? week) => new(
             o.PONUM, o.POLINE, o.ITEMNUM, o.Warehouse, o.VendorCode, o.Quantity, o.Kg, o.Value, o.Ordered, o.Ready, o.NeededBy, state, ship,
-            ship is int s ? monday.AddDays(7 * s) : null, week?.Boxes, week?.Kg, week?.Freight, asOf, o.Litres, InTime(o));
+            ship is int s ? monday.AddDays(7 * s) : null, week?.Containers, week?.Kg, week?.Freight, asOf, o.Litres, InTime(o));
     }
 }
 
@@ -260,7 +260,7 @@ public static class ConsolidationTable
 
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, BoxPrice = s.BoxPrice ?? l.Value.BoxPrice });
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice });
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(
