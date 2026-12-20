@@ -61,7 +61,6 @@ C# loops remain where each step needs the result of the one before, as in the we
 
 - [What QMS does](docs/features.md): the plan from demand to orders, and the planners' pages.
 - [Running QMS](docs/usage.md): your own data, the commands, the settings, the HTTP API, the layout of the code.
-- [What QMS found in Polars.NET](docs/polars-net-findings.md): Polars.NET grew out of QMS, and QMS is where it is tried on real work.
 
 QMS began as a Python and pandas project, which is kept in `archive/python`. The business data it was built on are not part of this repository.
 
