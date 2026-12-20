@@ -54,7 +54,7 @@
         <div><dt>On order</dt><dd>@Row.OnOrder.ToString("N0")</dd></div>
         <div><dt>Backorders covered</dt><dd>@Math.Min(Waited, Row.OrderQty).ToString("N0")</dd></div>
         <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")</dd></div>
-        <div><dt>Forecast in lead time</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
+        <div><dt>Demand in lead time</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
         <div><dt>Lead time</dt><dd>@Row.LeadDays days</dd></div>
         <div><dt>Gross weight</dt><dd>@(Row.PieceKg is double kg ? $"approx. {Freight.Kg(kg * _quantity)}" : "Unknown")</dd></div>
         <div><dt>Volume</dt><dd>@(Row.PieceLitres is double litres ? $"approx. {Freight.Volume(litres * _quantity)}" : "Unknown")</dd></div>

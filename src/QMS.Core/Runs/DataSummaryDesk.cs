@@ -44,13 +44,14 @@ public sealed record RecordTotal(string Reason, long Records, double Pieces);
 
 /// <summary>What was imported, and whether it can be relied on.</summary>
 /// <param name="DaysOld">Days from the newest data to today, 0 at least.</param>
+/// <param name="NewerSource">When the source database on the server was written, where that was after the import read it; null where nothing newer waits.</param>
 /// <param name="Doubts">What speaks against the order history being whole (<see cref="DemandAlerts"/>).</param>
 public sealed record DataSummary(
     ImportRun? Import, ImportRun? Before, string? Interrupted, IReadOnlyList<TableCheck> Tables, IReadOnlyList<DataReach> Reach, int? DaysOld, IReadOnlyList<MonthTotal> Months,
-    IReadOnlyList<StockTotal> Stock, IReadOnlyList<RecordTotal> Records, IReadOnlyList<DemandAlert> Doubts)
+    IReadOnlyList<StockTotal> Stock, IReadOnlyList<RecordTotal> Records, IReadOnlyList<DemandAlert> Doubts, DateTime? NewerSource = null)
 {
     /// <summary>The tables imported agree with their source, none lost much, the history is whole and nothing is old.</summary>
-    public bool Sound => Interrupted == null && Import != null && Tables.Count > 0 && Tables.All(t => t.Agrees == true && !t.Lost) && Doubts.Count == 0 && !Reach.Any(r => r.Late) && DaysOld <= DataSummaryDesk.StaleDays;
+    public bool Sound => Interrupted == null && NewerSource == null && Import != null && Tables.Count > 0 && Tables.All(t => t.Agrees == true && !t.Lost) && Doubts.Count == 0 && !Reach.Any(r => r.Late) && DaysOld <= DataSummaryDesk.StaleDays;
 }
 
 /// <summary>An order record of DEMANDHISTORY_RAW, as far as it says whether it is demand.</summary>
@@ -125,8 +126,10 @@ public sealed class DataSummaryDesk(PlanLake lake, RunDesk runs, RunSettings set
         ImportRun? import = imports.FirstOrDefault(), before = imports.Skip(1).FirstOrDefault();
         LakeWarehouse raw = new(lake);
         string? interrupted = runs.Last(LakeJobs.Import) is { Interrupted: true } ? "The last data import was interrupted and the data may be incomplete. Repeat the import." : null;
+        // Kept to the millisecond: a second more is another file.
+        DateTime? newer = import != null && runs.Source().Source is ImportSource there && there.Written > import.SourceWritten.AddSeconds(1) ? there.Written : null;
         List<TableCheck> tables = Tables(import == null ? [] : log.Tables(import.Id), before == null ? [] : log.Tables(before.Id));
-        if (!lake.Has("DEMANDHISTORY_RAW")) return new(import, before, interrupted, tables, [], null, [], [], [], []);
+        if (!lake.Has("DEMANDHISTORY_RAW")) return new(import, before, interrupted, tables, [], null, [], [], [], []) { NewerSource = newer };
 
         IReadOnlyList<InactiveItem> inactive = new InactiveItems(settings.Overrides).Now();
         using DataFrame orders = raw.Read("DEMANDHISTORY_RAW", "LORD", "LLINE", "ITEMNUM", "Warehouse", "LODTE", "LQORD", "SBSWKT", "IS_CHANGED", "CHANGE_DATE", "HCUST"), planned = InactiveItems.Without(orders, inactive);
@@ -151,7 +154,7 @@ public sealed class DataSummaryDesk(PlanLake lake, RunDesk runs, RunSettings set
             Reach("Stock", "STKOH_IWI_AVAIL", null),
         ];
         return new(import, before, interrupted, tables, reach, newest is DateOnly last ? Math.Max(DateOnly.FromDateTime((clock ?? TimeProvider.System).GetLocalNow().DateTime).DayNumber - last.DayNumber, 0) : null,
-            Months(OrderRecords.Judged(records, insiders), deliveries, ordered), Stock(stock, open), totals, Doubts(raw, ordered, inactive));
+            Months(OrderRecords.Judged(records, insiders), deliveries, ordered), Stock(stock, open), totals, Doubts(raw, ordered, inactive), newer);
     }
 
     private DataFrame? Read(LakeWarehouse raw, string table, params string[] columns)

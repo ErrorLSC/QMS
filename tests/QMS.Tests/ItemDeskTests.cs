@@ -60,11 +60,29 @@ public sealed class ItemDeskTests(MockEnvironment mock) : IClassFixture<MockEnvi
         Assert.All(items, i =>
         {
             // The stock is kept in whole pieces: each of the two may be off by less than one.
-            Assert.InRange(i.Order.Forecast + i.Order.SafetyStock - i.Order.Available - i.Order.OnOrder - i.Order.Net, -2, 2);
+            Assert.InRange(i.Order.Demand + i.Order.SafetyStock - i.Order.Available - i.Order.OnOrder - i.Order.Net, -2, 2);
             Assert.Equal(i.Lines.Sum(l => l.OrderQty), i.Order.Quantity);
             // Bought from vendors and needed: the quantity is MRP's own, by sea and by air together.
             if (i.Order.Net > 0 && i.Lines.All(l => l.Plan != SmartMrp.Transfer)) Assert.Equal(Mrp.Quantity(i.Order.Net, i.Order.MOQ, 1, rules), i.Order.Quantity);
             if (i.Order.Net > 0 && i.Lines.All(l => l.Plan != SmartMrp.Transfer)) Assert.NotEqual(OrderDerivation.Adjusted, i.Order.Rounding);
+        });
+
+        // What the demand is made of: the plan's own forecast, less what orders consumed, and never less than that leaves.
+        Dictionary<(string, string), double[]> series;
+        using (DataFrame forecasts = lake.Published(ForecastTable.Name, Day)!)
+            series = forecasts.AsQueryable<ItemForecast>().ToList().ToDictionary(f => (f.ITEMNUM, f.Warehouse), f => System.Text.Json.JsonSerializer.Deserialize<double[]>(f.ForecastSeriesJSON)!);
+        ILookup<(string, string), NettedWeek> netted;
+        using (DataFrame weeks = lake.Published(Netting.Name, Day)!) netted = weeks.AsQueryable<NettedWeek>().ToList().ToLookup(w => (w.ITEMNUM, w.Warehouse));
+        var split = items.Select(i => (i.Key, Order: i.Order.SplitBy([.. netted[i.Key]]))).Where(i => i.Order.Split != null).ToList();
+        Assert.Contains(split, i => i.Order.Split!.Consumed > 1);
+        Assert.Contains(split, i => i.Order.Split!.Besides > 1);
+        Assert.All(split, i =>
+        {
+            DemandSplit s = i.Order.Split!;
+            double[] weekly = series.GetValueOrDefault(i.Key, []);
+            Assert.Equal(weekly.Take(i.Order.LeadWeeks!.Value).Sum(), s.Forecast, 0.01 * (i.Order.LeadWeeks.Value + 1)); // the series is kept to the hundredth
+            Assert.True(s.Consumed > -0.01 && s.Besides > -0.01, $"{i.Key}: {s}");
+            Assert.Equal(i.Order.Demand, s.Forecast - s.Consumed + s.Besides, 6);
         });
 
         // One of them, whole.

@@ -135,8 +135,11 @@ public sealed class DataSummaryTests(MockEnvironment mock) : IClassFixture<MockE
             source.Open();
             OverridesFile.Execute(source, "DELETE FROM DEMANDHISTORY_RAW WHERE (rowid * 2654435761) % 10 < 7");
         }
+        File.SetLastWriteTimeUtc(database, first.Import.SourceWritten.AddMinutes(5));
+        Assert.Equal((false, true), (desk.Open() is var waiting && waiting.Sound, waiting.NewerSource != null)); // written since the import read it
         WarehouseImport.Run(lake, database, Overrides, "bo");
         DataSummary lost = desk.Open();
+        Assert.Null(lost.NewerSource);
         Assert.Equal(("bo", first.Import.Id), (lost.Import!.By, lost.Before!.Id));
         TableCheck gone = Assert.Single(lost.Tables, t => t.Lost);
         Assert.Equal(("DEMANDHISTORY_RAW", true), (gone.Table, gone.Agrees)); // as the source has it, which is the trouble

@@ -152,3 +152,32 @@ public sealed class ParameterDeskTests(MockEnvironment mock) : IClassFixture<Moc
         finally { PageWaits.DeleteFolder(root); }
     }
 }
+
+/// <summary>A lake an earlier QMS planned, which kept no parameters: shown so, and the first run after it may be a scenario's.</summary>
+public sealed class EarlierLakeTests(MockEnvironment mock) : IClassFixture<MockEnvironment>
+{
+    [Fact]
+    public void A_scenario_is_run_and_published_where_no_parameters_were_kept_yet()
+    {
+        Assert.True(mock.ExitCode == 0, mock.Output);
+        using BunitContext page = new();
+        page.JSInterop.Mode = JSRuntimeMode.Loose;
+        string lake = Path.Combine(mock.Root, "lake");
+        Someone.AtDesk(page.Services, lake, Path.Combine(mock.Root, "overrides.db"), Path.Combine(mock.Root, "qms.toml"), () => Someone.Manager);
+        Directory.Delete(new PlanLake(lake).Location(PlanParameters.Name), recursive: true);
+        ParameterDesk parameters = page.Services.GetRequiredService<ParameterDesk>();
+        Assert.False(parameters.Open().Recorded);
+        IRenderedComponent<ParametersPage> before = page.Render<ParametersPage>();
+        before.WaitForAssertion(() => Assert.Contains("before parameters were recorded", before.Markup));
+
+        RunDesk runs = page.Services.GetRequiredService<RunDesk>();
+        long id = page.Services.GetRequiredService<QMS.Core.Scenarios.ScenarioStore>().Create("first", null, "test").Id;
+        (LakeJob? started, string? refusal) = runs.RunScenario(Someone.Manager, id);
+        Assert.Null(refusal);
+        Assert.True(SpinWait.SpinUntil(() => runs.Find(started!.Id) is { Running: false }, TimeSpan.FromMinutes(4)), "still running");
+        Assert.True(runs.Find(started!.Id)!.Done, runs.Find(started.Id)!.Failure);
+        Assert.False(parameters.Open().Recorded); // the scenario's own, not yet the plan's
+        Assert.Null(runs.PublishScenario(Someone.Manager, id, 30).Refusal);
+        Assert.True(parameters.Open().Recorded);
+    }
+}

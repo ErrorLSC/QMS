@@ -1,7 +1,17 @@
 @* How an item's order quantity follows from its figures, as a sum. *@
 <table class="pegs sum" aria-label="Order calculation">
     <tbody>
-        <tr><td>Forecast during the lead time@(Order.LeadDays is long days ? $" ({days} days, {Weeks(days)})" : "")</td><td class="num">@Number(Order.Forecast)</td></tr>
+        @if (Order.Split is DemandSplit split && (Seen(split.Consumed) || Seen(split.Besides)))
+        {
+            <tr><td>Forecast during the lead time@(Lead)</td><td class="num">@Number(split.Forecast)</td></tr>
+            @if (Seen(split.Consumed)) { <tr><td>− Forecast consumed by known orders</td><td class="num">@Number(split.Consumed)</td></tr> }
+            @if (Seen(split.Besides)) { <tr><td>+ Known orders without reserved stock, transfers and initial stock</td><td class="num">@Number(split.Besides)</td></tr> }
+            <tr class="total"><td>= Demand during the lead time</td><td class="num">@Number(Order.Demand)</td></tr>
+        }
+        else
+        {
+            <tr><td>@(Order.Split == null ? "Demand" : "Forecast") during the lead time@(Lead)</td><td class="num">@Number(Order.Demand)</td></tr>
+        }
         <tr><td>+ Safety stock</td><td class="num">@Number(Order.SafetyStock)</td></tr>
         <tr><td>− Available stock@(Order.Available < 0 ? " (negative: backorders)" : "")</td><td class="num">@Number(Order.Available)</td></tr>
         <tr><td>− On order</td><td class="num">@Number(Order.OnOrder)</td></tr>
@@ -16,6 +26,10 @@
         }
     </tbody>
 </table>
+@if (Order.Split is DemandSplit known && Seen(known.Consumed))
+{
+    <p class="quiet">Known orders with reserved stock are already deducted from the available stock, so the forecast they consume is not counted again.</p>
+}
 @if (Order.Lines.Any(l => l.Plan == SmartMrp.Bridge))
 {
     <p class="quiet">The sea shipment arrives after the stock falls below the safety stock@(Order.NeedDate is DateOnly need ? $" in the week of {need:yyyy-MM-dd}" : ""). The shortage until then is shipped by air.</p>
@@ -45,7 +59,10 @@
         _ => $"Order: {l.VendorCode}, {l.TransportMode}",
     };
 
-    private static string Weeks(long days) => Math.Max((days + 6) / 7, 1) is var w && w == 1 ? "1 week" : $"{w} weeks";
+    private string Lead => Order.LeadDays is long days ? $" ({days} days, {(Order.LeadWeeks == 1 ? "1 week" : $"{Order.LeadWeeks} weeks")})" : "";
+
+    /// <summary>More than rounding: as much as the table shows.</summary>
+    private static bool Seen(double value) => Math.Abs(value) >= 0.05;
 
     private static string Number(double value) => value.ToString("#,0.#;−#,0.#;0");
 }

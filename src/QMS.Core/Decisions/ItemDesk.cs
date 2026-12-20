@@ -32,13 +32,24 @@ public sealed record ForecastFacts(string Model, double Monthly, IReadOnlyList<d
 public sealed record SafetyFacts(double? ServiceLevel, double Calculated, double Taken);
 
 /// <summary>
-/// How the quantity of an item was come by: the forecast over the lead time it is planned by and the safety stock, less what
+/// What the demand over the lead time is made of (DEMAND_NETTING): the forecast, the part of it the known orders consumed, and
+/// what is needed besides: known orders no stock is allocated to, what other warehouses are to be sent, a new product's first stock.
+/// </summary>
+public sealed record DemandSplit(double Forecast, double Consumed, double Besides);
+
+/// <summary>
+/// How the quantity of an item was come by: the demand over the lead time it is planned by and the safety stock, less what
 /// is available and on order; then what was ordered, by which routes.
 /// </summary>
+/// <param name="Demand">
+/// What MRP plans for (Forecast_within_LT): the forecast the known orders left, and the orders the stock's allocation does not
+/// hold. Those it holds are off the available stock already, and not counted twice.
+/// </param>
+/// <param name="Split">What the demand is made of; null where the lead time is not told or runs past the weeks forecast.</param>
 /// <param name="LeadDays">The lead time it is planned by; null where the lines do not tell (a flight alone).</param>
 /// <param name="Net">What is needed; below 0: more than enough.</param>
 public sealed record OrderDerivation(
-    long? LeadDays, double Forecast, double SafetyStock, long Available, long OnOrder, double Net, long MOQ, long Quantity, string? Reason, DateOnly? NeedDate, IReadOnlyList<SmartOrder> Lines)
+    long? LeadDays, double Demand, double SafetyStock, long Available, long OnOrder, double Net, long MOQ, long Quantity, string? Reason, DateOnly? NeedDate, IReadOnlyList<SmartOrder> Lines, DemandSplit? Split = null)
 {
     /// <summary>Why the quantity is not the need itself.</summary>
     public string? Rounding =>
@@ -49,6 +60,19 @@ public sealed record OrderDerivation(
         : Adjusted;
 
     public const string MinimumOrder = "MinimumOrder", WholePieces = "WholePieces", Adjusted = "Adjusted";
+
+    /// <summary>The weeks the lead time counts as, those begun whole.</summary>
+    public int? LeadWeeks => LeadDays is long days ? (int)Math.Max((days + 6) / 7, 1) : null;
+
+    /// <summary>With what the demand is made of, by the item's weeks of DEMAND_NETTING.</summary>
+    public OrderDerivation SplitBy(IReadOnlyList<NettedWeek> weeks)
+    {
+        // Past the weeks forecast MRP counts the last again; those are not told apart.
+        if (LeadWeeks is not int lead || lead > weeks.Select(w => w.Step).DefaultIfEmpty(0).Max() && weeks.Count > 0) return this;
+        NettedWeek[] within = [.. weeks.Where(w => w.Step >= 1 && w.Step <= lead)];
+        double forecast = within.Sum(w => w.Forecast), left = within.Sum(w => w.NetForecast);
+        return this with { Split = new(forecast, forecast - left, Demand - left) };
+    }
 
     /// <summary>The derivation of an item's lines of one plan; null where it has none.</summary>
     public static OrderDerivation? Of(IReadOnlyList<SmartOrder> lines)
@@ -96,7 +120,9 @@ public sealed class ItemDesk(PlanLake lake, RunSettings settings)
     public OrderDerivation? Derivation(DateOnly day, string item, string warehouse)
     {
         using DataFrame? orders = lake.Published(MrpTable.Name, day);
-        return orders == null ? null : OrderDerivation.Of(orders.AsQueryable<SmartOrder>().Where(o => o.ITEMNUM == item && o.Warehouse == warehouse).OrderByDescending(o => o.LeadDays).ToList());
+        if (orders == null || OrderDerivation.Of(orders.AsQueryable<SmartOrder>().Where(o => o.ITEMNUM == item && o.Warehouse == warehouse).OrderByDescending(o => o.LeadDays).ToList()) is not OrderDerivation found) return null;
+        using DataFrame? netted = lake.Published(Netting.Name, day);
+        return netted == null ? found : found.SplitBy(netted.AsQueryable<NettedWeek>().Where(w => w.ITEMNUM == item && w.Warehouse == warehouse).ToList());
     }
 
     /// <summary>An item at a warehouse (null: the first that keeps it) in the newest published plan; null where there is no plan or no such item.</summary>
@@ -109,7 +135,7 @@ public sealed class ItemDesk(PlanLake lake, RunSettings settings)
         using Sources source = new(published);
         if (source.Table("IIM", "ITEMNUM", "IDESC", "CXPPLC", "PGC", "ISCST", "NETWEIGHT_KG", "IVEND", "VNDNAM").AsQueryable<Master>().Where(i => i.ITEMNUM == item).ToList().FirstOrDefault() is not Master master) return null;
         List<WarehouseOrdering> kept = source.Orderings().Where(o => o.ITEMNUM == item).OrderBy(o => o.Warehouse).ToList();
-        string at = warehouse ?? kept.FirstOrDefault()?.Warehouse ?? "1";
+        string at = warehouse ?? kept.FirstOrDefault()?.Warehouse ?? source.Orderings().Select(o => o.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal).FirstOrDefault() ?? "";
         WarehouseOrdering? rules = kept.FirstOrDefault(k => k.Warehouse == at);
         Held? held = source.Table("STKOH_IWI_AVAIL", "ITEMNUM", "Warehouse", "QTYOH", "AVAIL", "IONOD").AsQueryable<Held>().Where(s => s.ITEMNUM == item && s.Warehouse == at).ToList().FirstOrDefault();
 
