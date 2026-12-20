@@ -128,3 +128,4 @@ dialog.ask fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px;
 .notice.lines { white-space: pre-line; }
 .formula { padding: 10px 14px; background: var(--ground); border-radius: 5px; line-height: 1.7; max-width: 90ch; } .sheet ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 100ch; }
 td.meaning { width: 46%; min-width: 260px; }
+.notice ul { margin: 4px 0 0; padding-left: 20px; } tr.alarm td { background: var(--bad-bg); } tfoot td { border-top: 1px solid var(--line); border-bottom: 0; }

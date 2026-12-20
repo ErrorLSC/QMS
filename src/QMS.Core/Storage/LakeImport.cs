@@ -4,7 +4,9 @@ using Polars.CSharp;
 namespace QMS.Core.Storage;
 
 /// <summary>What an import did with a table: its rows and columns, and whether it was <see cref="LakeImport.Imported"/>, <see cref="LakeImport.Seeded"/> or <see cref="LakeImport.Kept"/>.</summary>
-public sealed record LakeImported(string Name, long Rows, int Columns, string Done);
+/// <param name="Rows">The rows read back from the lake.</param>
+/// <param name="SourceRows">The rows the source says it has, counted by itself; null where the table was not read.</param>
+public sealed record LakeImported(string Name, long Rows, int Columns, string Done, long? SourceRows = null);
 
 /// <summary>
 /// Imports the warehouse's SQLite database, which is only read, into the lake: each raw table as an Iceberg table of the
@@ -88,7 +90,7 @@ public static class LakeImport
                 using DataFrame stored = DataFrame.ReadIceberg(lake.Location(table.Name), reference: reference == PlanLake.Main ? null : reference);
                 using DataFrame columns = stored.Select([.. table.Columns.Select(c => c.Name)]);
                 using var reader = columns.AsDataReader();
-                done.Add(new(table.Name, WarehouseSource.Compare(source, table, reader), table.Columns.Count, how));
+                done.Add(new(table.Name, WarehouseSource.Compare(source, table, reader), table.Columns.Count, how, Count(source, table.Name)));
             }
             foreach (var (table, _, _) in written.Where(w => w.Reference == Branch))
                 Iceberg.FastForward(lake.Location(table.Name), PlanLake.Main, Branch);
@@ -101,5 +103,12 @@ public static class LakeImport
         // The chain's tables seeded as the warehouse held them, in this QMS's shape (its columns added since).
         if (written.Any(w => w.Done == Seeded)) LakeMigration.Run(lake);
         return [.. done.OrderBy(d => d.Name, StringComparer.Ordinal)];
+    }
+
+    private static long Count(SqliteConnection source, string table)
+    {
+        using SqliteCommand count = source.CreateCommand();
+        count.CommandText = $"SELECT COUNT(*) FROM {Sql.Name(table)}";
+        return (long)count.ExecuteScalar()!;
     }
 }

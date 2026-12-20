@@ -48,6 +48,7 @@ builder.Services.AddSingleton<RunDesk>();
 builder.Services.AddSingleton(services => new BacktestStore(Overrides()));
 builder.Services.AddSingleton<BacktestDesk>();
 builder.Services.AddSingleton<ParameterDesk>();
+builder.Services.AddSingleton<DataSummaryDesk>();
 // Who may ask: the planners' accounts, each with a token of its own (qms user token).
 builder.Services.AddSingleton(services => new AccountStore(Overrides()));
 builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);

@@ -41,7 +41,7 @@ public sealed class LakeImportTests : IDisposable
 
         IReadOnlyList<LakeImported> done = LakeImport.Run(Source, Lake);
 
-        Assert.Equal([new("CHANGELOG_IIM", 1, 2, LakeImport.Imported), new("IWI", 3, 6, LakeImport.Imported)], done);
+        Assert.Equal([new("CHANGELOG_IIM", 1, 2, LakeImport.Imported, 1), new("IWI", 3, 6, LakeImport.Imported, 3)], done);
         using DataFrame iwi = new LakeWarehouse(Lake).Read("IWI");
         Assert.Equal(
             [
@@ -63,12 +63,12 @@ public sealed class LakeImportTests : IDisposable
             CREATE TABLE {ForecastTable.Name} (ITEMNUM TEXT NOT NULL, Warehouse TEXT NOT NULL, Forecast_monthly REAL);
             INSERT INTO {ForecastTable.Name} VALUES ('a', '1', 2.5);
             """);
-        Assert.Contains(new LakeImported(ForecastTable.Name, 1, 3, LakeImport.Seeded), LakeImport.Run(Source, Lake));
+        Assert.Contains(new LakeImported(ForecastTable.Name, 1, 3, LakeImport.Seeded, 1), LakeImport.Run(Source, Lake));
         Given($"INSERT INTO IWI VALUES ('b', 20); INSERT INTO {ForecastTable.Name} VALUES ('b', '1', 9)");
 
         IReadOnlyList<LakeImported> again = LakeImport.Run(Source, Lake);
 
-        Assert.Equal([new(ForecastTable.Name, 0, 3, LakeImport.Kept), new("IWI", 2, 2, LakeImport.Imported)], again);
+        Assert.Equal([new(ForecastTable.Name, 0, 3, LakeImport.Kept), new("IWI", 2, 2, LakeImport.Imported, 2)], again);
         using (DataFrame iwi = new LakeWarehouse(Lake).Read("IWI")) Assert.Equal(2, iwi.Height);
         // The seeded forecast is the chain's: the source's new row does not reach it.
         using (DataFrame forecast = Lake.ReadDay(ForecastTable.Name, PlanLake.SeedDay, PlanLake.Main)) Assert.Equal(1, forecast.Height);
@@ -83,7 +83,7 @@ public sealed class LakeImportTests : IDisposable
         LakeImport.Run(Source, Lake);
         Given("INSERT INTO IWI VALUES ('a', 10)");
 
-        Assert.Equal([new("IWI", 1, 2, LakeImport.Imported)], LakeImport.Run(Source, Lake));
+        Assert.Equal([new("IWI", 1, 2, LakeImport.Imported, 1)], LakeImport.Run(Source, Lake));
         using DataFrame iwi = new LakeWarehouse(Lake).Read("IWI");
         Assert.Equal(1, iwi.Height);
     }

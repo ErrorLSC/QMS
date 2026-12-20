@@ -1,0 +1,205 @@
+@page "/data"
+@inject DataSummaryDesk Desk
+
+<PageTitle>Data summary · QMS</PageTitle>
+
+<section class="head">
+    <h1>Data summary</h1>
+    <p class="quiet">The data imported for planning: whether they are complete, how recent they are, and the totals to compare with ERP reports.</p>
+</section>
+<JobWatch OnChange="_ => Read()" />
+@if (_data is not DataSummary data)
+{
+    <p class="quiet">Checking the imported data…</p>
+}
+else if (data.Tables.Count == 0)
+{
+    <p>No data has been imported yet. Data are imported under <a href="run">Planning run</a>.</p>
+}
+else
+{
+    @if (data.Sound)
+    {
+        <p class="notice good" role="status"><b>The data are complete and up to date.</b> All imported tables match the source database, no significant loss of records was found, and no orders appear to be missing.</p>
+    }
+    else
+    {
+        <div class="notice @(Serious(data) ? "bad" : "")" role="status">
+            <b>@(Serious(data) ? "The data require attention." : "Please note:")</b>
+            <ul>
+                @foreach (string issue in Issues(data))
+                {
+                    <li>@issue</li>
+                }
+            </ul>
+        </div>
+    }
+    <section class="sheet">
+        <div class="tiles">
+            <div><span>Orders up to</span><b>@Day(data.Reach.FirstOrDefault()?.Latest)</b><small>@(data.DaysOld is int old ? old == 0 ? "Current" : old == 1 ? "1 day ago" : $"{old:N0} days ago" : "")</small></div>
+            <div><span>Last import</span><b>@(data.Import is ImportRun i ? At(i.At) : "–")</b><small>@(data.Import is ImportRun by ? $"by {by.By}" : "Not recorded")</small></div>
+            <div><span>Order lines, last complete month</span><b>@(Complete(data) is var (_, lines, _) ? lines.ToString("N0") : "–")</b><small>@(Complete(data) is var (month, _, pieces) ? $"{month:yyyy-MM}, {pieces:N0} pieces" : "")</small></div>
+            <div><span>Pieces in stock</span><b>@data.Stock.Sum(s => s.Pieces).ToString("N0")</b><small>@data.Stock.Sum(s => s.Items).ToString("N0") items with stock, by warehouse</small></div>
+        </div>
+    </section>
+    <section class="sheet">
+        <h3>Reconciliation with the source database</h3>
+        @if (data.Import is ImportRun import)
+        {
+            <p>Source file @import.Source, last modified @At(import.SourceWritten). Imported on @At(import.At) by @import.By@(data.Before is ImportRun previous ? $"; previous import on {At(previous.At)} by {previous.By}" : "; no earlier import is recorded for comparison").</p>
+        }
+        else
+        {
+            <p class="quiet">These data were imported before row counts were recorded. The comparison with the source is available after the next import.</p>
+        }
+        <div class="grid">
+            <table aria-label="Tables">
+                <thead><tr><th>Data</th><th class="num">Records in source</th><th class="num">Records imported</th><th>Check</th><th class="num">Previous import</th><th class="num">Change</th></tr></thead>
+                <tbody>
+                    @foreach (TableCheck t in data.Tables)
+                    {
+                        <tr @key="t.Table" class="@(t.Lost || t.Agrees == false ? "alarm" : null)">
+                            <td>@(t.Content == "" ? t.Table : t.Content)@if (t.Content != "") { <span class="sub">@t.Table</span> }</td>
+                            <td class="num">@Count(t.Source)</td><td class="num">@t.Now.ToString("N0")</td>
+                            <td>@if (t.Agrees == true) { <span class="state approved">Match</span> } else if (t.Agrees == false) { <span class="state rejected">Mismatch</span> } else { <span class="quiet">Not recorded</span> }</td>
+                            <td class="num">@Count(t.Before)</td>
+                            <td class="num">@if (t.Lost) { <b class="late">@Change(t)</b> } else { @Change(t) }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">During each import, every field of every record is compared with the source. If a difference is found, the import is cancelled and the previous data remain in use.</p>
+    </section>
+    <section class="sheet">
+        <h3>How recent the data are</h3>
+        <div class="grid">
+            <table aria-label="Latest dates">
+                <thead><tr><th>Data</th><th>Latest date</th><th>Comment</th></tr></thead>
+                <tbody>
+                    @foreach (DataReach r in data.Reach)
+                    {
+                        <tr @key="r.Content">
+                            <td>@r.Content</td><td>@Day(r.Latest)</td>
+                            <td>
+                                @if (r.Content == "Stock") { <span class="quiet">The ERP table contains no date.@(data.Import is ImportRun s ? $" The source file was last modified on {At(s.SourceWritten)}." : "")</span> }
+                                else if (r.Late) { <span class="late">@r.Behind days behind the other data</span> }
+                                else if (r.Latest == null) { <span class="quiet">No records</span> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <section class="sheet">
+        <div class="head">
+            <h3>Totals for comparison with ERP reports</h3>
+            <label>Warehouse
+                <select @bind="_warehouse" aria-label="Warehouse">
+                    <option value="">All warehouses</option>
+                    @foreach (string w in data.Months.Select(m => m.Warehouse).Union(data.Stock.Select(s => s.Warehouse)).Order(StringComparer.Ordinal))
+                    {
+                        <option value="@w">Warehouse @w</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <div class="grid">
+            <table aria-label="Monthly totals">
+                <thead><tr><th>Month</th><th class="num">Order lines</th><th class="num">Pieces ordered</th><th class="num">Receipts</th><th class="num">Pieces received</th></tr></thead>
+                <tbody>
+                    @foreach (var m in data.Months.Where(Here).GroupBy(m => m.Month))
+                    {
+                        <tr @key="m.Key"><td>@m.Key.ToString("yyyy-MM")@if (data.Reach[0].Latest is DateOnly d && m.Key.Year == d.Year && m.Key.Month == d.Month && d.AddDays(1).Day != 1) { <span class="quiet"> up to @Day(d)</span> }</td><td class="num">@m.Sum(x => x.OrderLines).ToString("N0")</td><td class="num">@m.Sum(x => x.OrderPieces).ToString("#,0.##")</td><td class="num">@m.Sum(x => x.Receipts).ToString("N0")</td><td class="num">@m.Sum(x => x.ReceivedPieces).ToString("#,0.##")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="grid">
+            <table aria-label="Stock and open purchase orders">
+                <thead><tr><th>Warehouse</th><th class="num">Items with stock</th><th class="num">Pieces in stock</th><th class="num">Stock value</th><th class="num">Open purchase order lines</th><th class="num">Pieces outstanding</th></tr></thead>
+                <tbody>
+                    @foreach (StockTotal s in data.Stock.Where(s => _warehouse == "" || s.Warehouse == _warehouse))
+                    {
+                        <tr @key="s.Warehouse"><td>@s.Warehouse</td><td class="num">@s.Items.ToString("N0")</td><td class="num">@s.Pieces.ToString("#,0.##")</td><td class="num">¥@s.Value.ToString("N0")</td><td class="num">@s.OpenLines.ToString("N0")</td><td class="num">@s.OpenPieces.ToString("#,0.##")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">Orders by order date, each order line once in its current version, including returns as negative quantities and orders that do not count as demand. Receipts by delivery date. Stock value at standard cost.</p>
+    </section>
+    <section class="sheet">
+        <h3>Order records used as demand</h3>
+        <p>Of @data.Records.Sum(r => r.Records).ToString("N0") order records imported, @data.Records.Where(r => r.Reason == OrderRecords.Demand).Sum(r => r.Records).ToString("N0") count as demand. The others are not lost; they are left out for these reasons:</p>
+        <div class="grid">
+            <table aria-label="Order records">
+                <thead><tr><th>Use</th><th class="num">Records</th><th class="num">Pieces</th></tr></thead>
+                <tbody>
+                    @foreach (RecordTotal r in data.Records.OrderByDescending(r => r.Reason == OrderRecords.Demand).ThenByDescending(r => r.Records))
+                    {
+                        <tr @key="r.Reason"><td class="wrap">@Use(r.Reason).Name<span class="sub">@Use(r.Reason).Why</span></td><td class="num">@r.Records.ToString("N0")</td><td class="num">@r.Pieces.ToString("#,0.##")</td></tr>
+                    }
+                </tbody>
+                <tfoot><tr><td><b>All records</b></td><td class="num"><b>@data.Records.Sum(r => r.Records).ToString("N0")</b></td><td class="num"><b>@data.Records.Sum(r => r.Pieces).ToString("#,0.##")</b></td></tr></tfoot>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private DataSummary? _data;
+    private string _warehouse = "";
+    private int _turn;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        int turn = ++_turn;
+        DataSummary read = await Task.Run(Desk.Open);
+        if (turn == _turn) _data = read;
+    }
+
+    private bool Here(MonthTotal m) => _warehouse == "" || m.Warehouse == _warehouse;
+
+    /// <summary>Something is wrong with the data themselves, not only their age or that nothing was recorded yet.</summary>
+    private static bool Serious(DataSummary d) => d.Interrupted != null || d.Doubts.Count > 0 || d.Tables.Any(t => t.Agrees == false || t.Lost) || d.Reach.Any(r => r.Late);
+
+    private static IEnumerable<string> Issues(DataSummary d)
+    {
+        if (d.Interrupted != null) yield return d.Interrupted;
+        foreach (TableCheck t in d.Tables.Where(t => t.Agrees == false)) yield return $"{Name(t)}: {t.Now:N0} records are available, but the source database had {t.Source:N0}. Repeat the import.";
+        foreach (TableCheck t in d.Tables.Where(t => t.Lost)) yield return $"{Name(t)}: {-t.Change:N0} records fewer than in the previous import ({(double)-t.Change!.Value / t.Before!.Value:0%}). Check the source data before running a plan.";
+        foreach (DemandAlert doubt in d.Doubts) yield return DemandAlerts.Say(doubt);
+        foreach (DataReach r in d.Reach.Where(r => r.Late)) yield return $"{r.Content}: the latest date is {Day(r.Latest)}, {r.Behind} days behind the other data.";
+        if (d.DaysOld > DataSummaryDesk.StaleDays) yield return $"The latest data are {d.DaysOld:N0} days old. Import the current data before planning.";
+        if (d.Import == null) yield return "Record counts of the last import were not stored. The comparison with the source is available after the next import.";
+    }
+
+    private static string Name(TableCheck t) => t.Content == "" ? t.Table : t.Content;
+
+    /// <summary>The last month the orders cover whole.</summary>
+    private static (DateOnly Month, long Lines, double Pieces)? Complete(DataSummary d)
+    {
+        if (d.Reach.FirstOrDefault()?.Latest is not DateOnly last) return null;
+        DateOnly next = last.AddDays(1), month = new DateOnly(next.Year, next.Month, 1).AddMonths(-1);
+        List<MonthTotal> its = [.. d.Months.Where(m => m.Month == month)];
+        return its.Count == 0 ? null : (month, its.Sum(m => m.OrderLines), its.Sum(m => m.OrderPieces));
+    }
+
+    private static (string Name, string Why) Use(string reason) => reason switch
+    {
+        OrderRecords.Demand => ("Demand", "Customer orders and returns. These records are the basis of the forecast."),
+        OrderRecords.Superseded => ("Earlier versions", "The order line was changed later. Only its current version counts, so that it is not counted twice."),
+        OrderRecords.Assembly => ("Kits received from assembly", "Finished kits booked into stock by a service job. These are neither customer orders nor returns."),
+        OrderRecords.Transfer => ("Orders from own warehouses", "These are planned as transfers between warehouses, not forecast."),
+        OrderRecords.Excluded => ("Excluded items", "The item is excluded from planning (see Excluded items)."),
+        _ => (reason, ""),
+    };
+
+    private static string Count(long? rows) => rows?.ToString("N0") ?? "–";
+    private static string Change(TableCheck t) => t.Change is long c ? c.ToString("+#,0;−#,0;0") : "–";
+    private static string Day(DateOnly? day) => day?.ToString("yyyy-MM-dd") ?? "–";
+    private static string At(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+}

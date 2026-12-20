@@ -39,6 +39,8 @@ internal static class RunRoutes
             post.Analysis is string analysis && QMS.Core.Demand.BacktestStudy.Kinds.Contains(analysis)
                 ? Begun(desk.Run(TokenSignIn.Of(user), analysis, post.Cutoffs, post.LastCutoff))
                 : Results.Problem($"The field 'analysis' is required: {string.Join(", ", QMS.Core.Demand.BacktestStudy.Kinds)}.", statusCode: 400)).Takes(Right.Backtest);
+        // What was imported, held against its source, the import before and the business's own totals.
+        app.MapGet("/api/data-summary", (DataSummaryDesk desk) => Results.Ok(desk.Open()));
         // The parameters of the published plan beside the settings', and what containers and trucks are loaded by: to read, not to change.
         app.MapGet("/api/parameters", (ParameterDesk desk) => Results.Ok(desk.Open()));
         app.MapGet("/api/parameters/loading", (ParameterDesk desk) => Results.Ok(desk.Loading()));

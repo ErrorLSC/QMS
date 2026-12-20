@@ -54,7 +54,7 @@ public sealed class InputPageTests : IDisposable
 
     private static DataFrame Orders(long quantity) => DataFrame.From<Line>([new("a", "1", "v", "Vessel", "Sea", quantity, Friday.AddDays(30))]);
 
-    private static IElement Field(IRenderedComponent<InputScenarios> page, string label) => page.Find($"[aria-label='{label}']");
+    private static IElement Field(IRenderedComponent<InputScenarios> page, string label) => page.WaitForElement($"[aria-label='{label}']");
 
     private static string Kind(string name) => $"{InputKinds.All.ToList().FindIndex(k => k.Name == name)}";
 
