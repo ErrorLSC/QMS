@@ -36,9 +36,10 @@ public static class MrpTable
     /// <param name="cargo">Which goods may never fly (none if null).</param>
     /// <param name="fleet">The trucks between the warehouses of the network (<see cref="TruckType.Common"/> if null).</param>
     /// <param name="holding">What goods sent early cost to hold; null for the default.</param>
+    /// <param name="freight">The planners' freight tariffs, which come before <paramref name="fleet"/> and the lanes' own parcel charges.</param>
     public static MrpRun Update(
         ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, CargoRules? cargo = null,
-        RtfParams? rtfSettings = null, NettingParams? netting = null, IReadOnlyList<TruckType>? fleet = null, Fcl.Holding? holding = null)
+        RtfParams? rtfSettings = null, NettingParams? netting = null, IReadOnlyList<TruckType>? fleet = null, Fcl.Holding? holding = null, Freight.FreightBook? freight = null)
     {
         RtfParams rtf = rtfSettings ?? new();
         int horizon = (forecastSettings ?? new()).HorizonWeeks;
@@ -59,7 +60,7 @@ public static class MrpTable
             if (source.Network.Count > 0)
             {
                 Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned = Transfers.Laned(source.Network, source.WarehouseItems());
-                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, fleet, holding);
+                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, fleet, holding, freight);
                 net = net.With(sent.Lines);
                 data = data with { Classes = kinds.ToList().Where(k => !laned.ContainsKey((k.ITEMNUM, k.Warehouse))).AsPolarsQueryable(), Forecast = net.Planned };
             }

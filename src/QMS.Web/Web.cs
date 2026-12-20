@@ -65,6 +65,8 @@ public sealed class Web
         services.AddSingleton<Worklist>();
         services.AddSingleton(s => new BuyerOrders(s.GetRequiredService<Worklist>(), overrides));
         services.AddSingleton(_ => new LoadingAgreements(overrides));
+        services.AddSingleton(_ => new QMS.Core.Freight.FreightTariffs(overrides));
+        services.AddSingleton<QMS.Core.Freight.FreightDesk>();
         services.AddSingleton(_ => new InactiveItems(overrides));
         services.AddSingleton(_ => new BinCodes(overrides));
         services.AddSingleton(_ => new BinMeasures(overrides));

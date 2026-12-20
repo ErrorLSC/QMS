@@ -25,7 +25,7 @@ public sealed class OverridesFile
         Scenarios.InputReasons.EventSchema, Scenarios.InputReasons.WordingSchema,
         Runs.LakeJobs.Schema, ChangeLog.Schema,
         Runs.BacktestStore.Schema, Runs.ImportLog.Schema,
-        Runs.DataLimitStore.Schema];
+        Runs.DataLimitStore.Schema, Freight.FreightTariffs.Schema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

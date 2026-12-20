@@ -60,12 +60,13 @@ public sealed record ConsolidationLine(
 /// the weeks looked ahead, holding, the consolidated items' safety stock as a share of ITEM_SAFETY's, the weeks ready goods
 /// may wait at the vendor for a container (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
 /// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35), and the
-/// loadings settled with the vendors (<paramref name="Agreed"/>), which the rest is planned around.
+/// loadings settled with the vendors (<paramref name="Agreed"/>), which the rest is planned around; and the freight tariffs the
+/// planners keep (<paramref name="Freight"/>), whose sea charges come before those fitted to the invoices and the container price.
 /// </summary>
 public sealed record ConsolidationSettings(
     string? Hub = null, double? ContainerPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
     CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
-    IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null);
+    IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null, Freight.FreightBook? Freight = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -258,9 +259,9 @@ public static class ConsolidationTable
             using DataFrame forecast = PlannedForecast.Planned(source, asOf, s.Forecast).ToDataFrame(); // as MRP planned it
             RouteMasters masters = source.Routes(s.Cargo ?? CargoRules.None);
 
-            Dictionary<string, Lane> lanes = FclSimulation.Lanes(
+            Dictionary<string, Lane> lanes = Tariffed(FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice });
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice }), s.Freight, s.Domestic, s.ContainerPrice);
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(
@@ -315,6 +316,36 @@ public static class ConsolidationTable
             proposed = store.Replace(ProposedOrders.Name, proposals, new(ProposedOrders.Key));
         });
         return (replaced!, loaded!, proposed!, charged!, result!);
+    }
+
+    /// <summary>
+    /// The sea lanes as the planners' tariffs have them: a vendor's own, else the one from anywhere, in the place of the charges
+    /// fitted to its invoices and of the container price; a vendor with a charge by quantity of its own and no invoices has a lane by it.
+    /// Without a container in the tariffs, a container costs <paramref name="containerPrice"/>, else what 7.5 t cost by LCL.
+    /// </summary>
+    public static Dictionary<string, Lane> Tariffed(Dictionary<string, Lane> fitted, Freight.FreightBook? book, double domestic, double? containerPrice = null)
+    {
+        if (book == null || book.IsEmpty) return fitted;
+        const string Sea = Freight.FreightModes.Vessel;
+        Freight.FreightNode port = Freight.FreightNode.SharedPort;
+        Dictionary<string, Lane> lanes = [];
+        IEnumerable<string> vendors = fitted.Keys
+            .Union(book.Rates.Where(r => r.Mode == Sea && r.From.Kind == Freight.FreightNode.Vendor && !r.From.IsAny && r.To == port).Select(r => r.From.Code)).Distinct();
+        foreach (string vendor in vendors)
+        {
+            Freight.FreightNode from = new(Freight.FreightNode.Vendor, vendor);
+            Freight.FreightRate? rate = book.Rate(Sea, from, port);
+            Lane? lane = fitted.GetValueOrDefault(vendor);
+            // Without invoices, only a charge of its own makes a lane: the one from any vendor stands for those that have one.
+            if (lane == null && rate?.From != from) continue;
+            lane ??= new(0, 0, 0, Domestic: domestic);
+            if (rate != null)
+                lane = lane with { LclBase = rate.Base, LclPerTon = rate.PerTon, ContainerPrice = containerPrice ?? rate.Base + rate.PerTon * 7.5 };
+            if (book.UnitsOf(Sea, from, port).FirstOrDefault() is Freight.FreightUnit container)
+                lane = lane with { ContainerPrice = container.Price, ContainerKg = (long)Math.Round(container.Kg), ContainerLitres = (long)Math.Round(container.Litres) };
+            lanes[vendor] = lane;
+        }
+        return lanes;
     }
 
     /// <summary>

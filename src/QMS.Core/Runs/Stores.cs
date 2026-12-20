@@ -34,6 +34,10 @@ public static class Stores
     public static IReadOnlyList<LoadingAgreement> Agreed(QmsConfig config) =>
         config.OverridesPath is string path && File.Exists(path) ? new LoadingAgreements(path).Now() : [];
 
+    /// <summary>The freight tariffs the planners keep, where the settings name the planners' file; none else.</summary>
+    public static Freight.FreightBook Freight(QmsConfig config) =>
+        config.OverridesPath is string path && File.Exists(path) ? new Freight.FreightTariffs(path).Now() : Core.Freight.FreightBook.Empty;
+
     /// <summary>The items planning leaves out, where the settings name the planners' file; none else.</summary>
     public static IReadOnlyList<InactiveItem> Inactive(QmsConfig config) =>
         config.OverridesPath is string path && File.Exists(path) ? new InactiveItems(path).Now() : [];

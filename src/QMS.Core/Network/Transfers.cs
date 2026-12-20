@@ -4,6 +4,7 @@ using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
+using QMS.Core.Freight;
 using QMS.Core.Route;
 
 namespace QMS.Core.Network;
@@ -76,15 +77,28 @@ public static class Transfers
         return lanes.ToDictionary(g => g.Key, g => g.Single());
     }
 
+    /// <summary>The trucks to charter to a warehouse: the planners' tariffs' from any warehouse to it, else <paramref name="fleet"/>.</summary>
+    public static IReadOnlyList<TruckType> TrucksTo(string warehouse, IReadOnlyList<TruckType> fleet, FreightBook? freight) =>
+        freight?.UnitsOf(FreightModes.Truck, new(FreightNode.Warehouse, FreightNode.Any), new(FreightNode.Warehouse, warehouse)) is { Count: > 0 } units
+            ? [.. units.Select(u => new TruckType(u.Unit, u.Kg, u.Litres, u.LengthM ?? 0, u.Price))]
+            : fleet;
+
+    /// <summary>A lane with the planners' charges for its parcels, where the tariffs have some.</summary>
+    public static SupplyLane Tariffed(SupplyLane lane, FreightBook? freight) =>
+        freight?.Rate(FreightModes.Courier, new(FreightNode.Warehouse, lane.FromWarehouse), new(FreightNode.Warehouse, lane.ToWarehouse)) is FreightRate rate
+            ? lane with { ParcelBase = rate.Base, ParcelPerTon = rate.PerTon }
+            : lane;
+
     /// <param name="net">The demand of every warehouse's own customers.</param>
     /// <param name="laned">The items that come by a lane (<see cref="Laned"/>).</param>
     /// <param name="fleet">The trucks there are to charter; null: <see cref="TruckType.Common"/>.</param>
+    /// <param name="freight">The planners' tariffs: a warehouse's trucks and a lane's parcels, where they have them, in the place of <paramref name="fleet"/> and the lane's own charges.</param>
     public static Result Of(
-        IReadOnlyList<SupplyLane> network, Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon, IReadOnlyList<TruckType>? fleet = null, Holding? holding = null)
+        IReadOnlyList<SupplyLane> network, Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon,
+        IReadOnlyList<TruckType>? fleet = null, Holding? holding = null, FreightBook? freight = null)
     {
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
         fleet ??= TruckType.Common;
-        double longest = fleet.Max(t => t.LengthM);
         Dictionary<string, double?> lengths = data.Goods!.Select(g => new Described(g.ITEMNUM, g.IDESC)).ToList().DistinctBy(g => g.ITEMNUM).ToDictionary(g => g.ITEMNUM, g => Cargo.LengthOf(g.IDESC));
         Dictionary<string, ItemCargo> goods = Cargo.Of(data.Goods!, data.Cargo ?? CargoRules.None).ToList().ToDictionary(g => g.ITEMNUM);
         ILookup<(string, string), (int Week, double Quantity)> coming = (
@@ -113,7 +127,9 @@ public static class Transfers
             foreach (IGrouping<string, SupplyLane> lanes in level.GroupBy(l => l.ToWarehouse))
             {
                 // What comes from each of its sources shares the trucks: their goods are loaded together.
-                SupplyLane[] sources = [.. lanes];
+                SupplyLane[] sources = [.. lanes.Select(l => Tariffed(l, freight))];
+                IReadOnlyList<TruckType> trucksTo = TrucksTo(lanes.Key, fleet, freight);
+                double longest = trucksTo.Max(t => t.LengthM);
                 List<MrpOrder> items = [.. needs.Where(n => n.Warehouse == lanes.Key).OrderBy(n => n.ITEMNUM, StringComparer.Ordinal)];
                 var lines = (
                     from n in items
@@ -122,11 +138,11 @@ public static class Transfers
                     let cargo = goods.GetValueOrDefault(n.ITEMNUM)
                     let length = cargo?.SeaOnly == true ? lengths.GetValueOrDefault(n.ITEMNUM) : null
                     select (Item: n, Due: o.Due, Quantity: o.Quantity, Length: length, Cargo: new TruckCargo(
-                        o.Quantity * (cargo?.GrossKg ?? 0), o.Quantity * (cargo?.Litres ?? 0), o.Quantity * (cargo?.Cost ?? 0), o.Due, Array.IndexOf(sources, laned[(n.ITEMNUM, n.Warehouse)]),
+                        o.Quantity * (cargo?.GrossKg ?? 0), o.Quantity * (cargo?.Litres ?? 0), o.Quantity * (cargo?.Cost ?? 0), o.Due, Array.FindIndex(sources, s => (s.FromWarehouse, s.VendorCode) == (laned[(n.ITEMNUM, n.Warehouse)].FromWarehouse, laned[(n.ITEMNUM, n.Warehouse)].VendorCode)),
                         cargo?.SeaOnly == true, length))).ToList();
                 int trucks = Math.Min(TruckWeeks, horizon);
                 var near = lines.Where(l => l.Due < trucks).ToList();
-                TruckPlan plan = TruckPlans.Solve([.. near.Select(l => l.Cargo)], trucks, sources, fleet, (holding ?? new()) with { MaxEarlyWeeks = MostEarly });
+                TruckPlan plan = TruckPlans.Solve([.. near.Select(l => l.Cargo)], trucks, sources, trucksTo, (holding ?? new()) with { MaxEarlyWeeks = MostEarly });
                 Dictionary<int, TruckWeek> sent = plan.Weeks.ToDictionary(w => w.Week);
                 PlannedTransfer Row(MrpOrder n, int due, int ship, long quantity, TruckCargo cargo, double? length, string? carrier)
                 {

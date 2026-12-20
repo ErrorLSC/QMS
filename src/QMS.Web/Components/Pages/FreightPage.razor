@@ -1,0 +1,156 @@
+@page "/freight"
+@using QMS.Core.Freight
+@inject FreightDesk Desk
+@inject Session Me
+
+<PageTitle>Freight tariffs · QMS</PageTitle>
+
+<section class="head">
+    <h1>Freight tariffs</h1>
+    <p class="quiet">The charges of each lane, a leg of the network from one node to another. A lane is charged by quantity (base charge per shipment plus a rate per revenue ton), by unit (a container, truck or other unit chartered whole), or both. Where a lane has no tariff of its own, the tariff for any node of the same type applies (*). Lanes without tariffs use the charges fitted to freight invoices and the settings.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+<h3>Charges by quantity</h3>
+<div class="grid">
+    <table aria-label="Charges by quantity">
+        <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Base charge, yen</th><th class="num">Rate per revenue ton, yen</th><th>Used for</th><th>Set by</th><th></th></tr></thead>
+        <tbody>
+            @foreach (FreightRate r in _book.Rates)
+            {
+                <tr @key="Key(r.Mode, r.From, r.To, null)">
+                    <td>@r.Mode</td><td>@Node(r.From)</td><td>@Node(r.To)</td><td class="num">@r.Base.ToString("N0")</td><td class="num">@r.PerTon.ToString("N0")</td>
+                    <td>@(FreightDesk.Used(r.Mode, r.From, r.To, unit: false) ?? "Not yet used in planning")</td><td>@r.SetBy</td>
+                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(r.Mode, r.From, r.To, null)}")" @onclick="() => Open(r)">Edit</button> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+<h3>Units chartered</h3>
+<div class="grid">
+    <table aria-label="Units chartered">
+        <thead><tr><th>Mode</th><th>From</th><th>To</th><th>Unit</th><th class="num">Price, yen</th><th class="num">Payload, kg</th><th class="num">Capacity, litres</th><th class="num">Length, m</th><th>Used for</th><th>Set by</th><th></th></tr></thead>
+        <tbody>
+            @foreach (FreightUnit u in _book.Units)
+            {
+                <tr @key="Key(u.Mode, u.From, u.To, u.Unit)">
+                    <td>@u.Mode</td><td>@Node(u.From)</td><td>@Node(u.To)</td><td>@u.Unit</td><td class="num">@u.Price.ToString("N0")</td><td class="num">@u.Kg.ToString("N0")</td>
+                    <td class="num">@u.Litres.ToString("N0")</td><td class="num">@(u.LengthM?.ToString("0.0") ?? "–")</td>
+                    <td>@(FreightDesk.Used(u.Mode, u.From, u.To, unit: true) ?? "Not yet used in planning")</td><td>@u.SetBy</td>
+                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(u.Mode, u.From, u.To, u.Unit)}")" @onclick="() => Open(u)">Edit</button> }</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (Me.May(Right.Freight))
+{
+    <form class="sheet" @onsubmit="Save">
+        <h3>@(_editing ? "Edit tariff" : "New tariff")</h3>
+        <div class="entry">
+            <label>Charged
+                <select @bind="_byUnit" aria-label="Charged" disabled="@_editing">
+                    <option value="@false">By quantity</option>
+                    <option value="@true">By unit</option>
+                </select>
+            </label>
+            <label>Mode
+                <select @bind="_mode" aria-label="Mode" disabled="@_editing">
+                    @foreach (string m in FreightModes.All) { <option value="@m">@m</option> }
+                </select>
+            </label>
+            <label>From
+                <select @bind="_fromKind" aria-label="From type" disabled="@_editing">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_from" @bind:event="oninput" placeholder="Code or *" autocomplete="off" aria-label="From code" disabled="@_editing" />
+            </label>
+            <label>To
+                <select @bind="_toKind" aria-label="To type" disabled="@_editing">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_to" @bind:event="oninput" placeholder="Code or *" autocomplete="off" aria-label="To code" disabled="@_editing" />
+            </label>
+            @if (_byUnit)
+            {
+                <label>Unit <input type="text" @bind="_unit" @bind:event="oninput" placeholder="20GP, 10 t" autocomplete="off" aria-label="Unit" disabled="@_editing" /></label>
+                <label>Price, yen <input type="number" class="yen" min="0" step="1" @bind="_price" @bind:event="oninput" aria-label="Price" /></label>
+                <label>Payload, kg <input type="number" min="0" step="1" @bind="_kg" @bind:event="oninput" aria-label="Payload" /></label>
+                <label>Capacity, litres <input type="number" min="0" step="1" @bind="_litres" @bind:event="oninput" aria-label="Capacity" /></label>
+                <label>Length, m <input type="number" min="0" step="0.1" placeholder="Not known" @bind="_length" @bind:event="oninput" aria-label="Length" /></label>
+            }
+            else
+            {
+                <label>Base charge, yen <input type="number" class="yen" min="0" step="1" @bind="_base" @bind:event="oninput" aria-label="Base charge" /></label>
+                <label>Rate per revenue ton, yen <input type="number" class="yen" min="0" step="1" @bind="_perTon" @bind:event="oninput" aria-label="Rate per revenue ton" /></label>
+            }
+            <button type="submit" class="primary">@(_editing ? "Save" : "Add")</button>
+            @if (_editing)
+            {
+                <button type="button" @onclick="Clear">Cancel</button>
+                <button type="button" class="plain" @onclick="Remove">Remove tariff</button>
+            }
+        </div>
+        <p class="quiet">Sea lanes run from a vendor to port @FreightNode.SharedPort.Code, which all warehouses share. Trucks between warehouses are entered from any warehouse (*) to their destination, as the warehouses supplying it load the same trucks. A revenue ton is a tonne or a cubic metre, whichever is greater.</p>
+    </form>
+}
+
+@code {
+    private FreightBook _book = FreightBook.Empty;
+    private string? _refused, _said, _from, _to, _unit;
+    private string _mode = FreightModes.Vessel, _fromKind = FreightNode.Vendor, _toKind = FreightNode.Port;
+    private double? _base, _perTon, _price, _kg, _litres, _length;
+    private bool _byUnit, _editing;
+
+    protected override void OnInitialized() => Read();
+
+    private void Read() => _book = Desk.Book();
+
+    private static string Node(FreightNode n) => n.IsAny ? $"Any {n.Kind.ToLowerInvariant()}" : $"{n.Kind} {n.Code}";
+
+    private static string Key(string mode, FreightNode from, FreightNode to, string? unit) => $"{mode} {Node(from)} to {Node(to)}{(unit == null ? "" : $" {unit}")}";
+
+    private void Open(FreightRate r) =>
+        (_editing, _byUnit, _mode, _fromKind, _from, _toKind, _to, _base, _perTon, _refused, _said) = (true, false, r.Mode, r.From.Kind, r.From.Code, r.To.Kind, r.To.Code, r.Base, r.PerTon, null, null);
+
+    private void Open(FreightUnit u)
+    {
+        (_editing, _byUnit, _mode, _fromKind, _from, _toKind, _to, _unit, _refused, _said) = (true, true, u.Mode, u.From.Kind, u.From.Code, u.To.Kind, u.To.Code, u.Unit, null, null);
+        (_price, _kg, _litres, _length) = (u.Price, u.Kg, u.Litres, u.LengthM);
+    }
+
+    private void Clear() => (_editing, _from, _to, _unit, _base, _perTon, _price, _kg, _litres, _length) = (false, null, null, null, null, null, null, null, null, null);
+
+    private FreightNode From => new(_fromKind, _from ?? "");
+
+    private FreightNode To => new(_toKind, _to ?? "");
+
+    private void Save()
+    {
+        string lane = Key(_mode, From, To, _byUnit ? _unit?.Trim() : null);
+        string? refusal = _byUnit
+            ? _price is double price && _kg is double kg && _litres is double litres ? Desk.Set(Me.Now, new FreightUnit(_mode, From, To, _unit ?? "", price, kg, litres, _length)) : "Price, payload and capacity are required."
+            : _base is double b && _perTon is double t ? Desk.Set(Me.Now, new FreightRate(_mode, From, To, b, t)) : "Base charge and rate per revenue ton are required.";
+        if (Done(refusal, $"{lane} was saved.")) Clear();
+    }
+
+    private void Remove()
+    {
+        string lane = Key(_mode, From, To, _byUnit ? _unit : null);
+        if (Done(_byUnit ? Desk.RemoveUnit(Me.Now, _mode, From, To, _unit ?? "") : Desk.RemoveRate(Me.Now, _mode, From, To), $"{lane} was removed.")) Clear();
+    }
+
+    private bool Done(string? refusal, string done)
+    {
+        (_refused, _said) = (refusal, refusal == null ? done : null);
+        Read();
+        return refusal == null;
+    }
+}
