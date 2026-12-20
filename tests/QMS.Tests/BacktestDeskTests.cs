@@ -20,10 +20,11 @@ public sealed class BacktestStudyTests
     [Fact]
     public void The_cuts_have_a_quarter_before_them_and_a_whole_week_after()
     {
-        BacktestRange range = BacktestRange.Of(new(2025, 1, 1), new(2025, 7, 18)); // a Wednesday; a Friday, its last whole week 7 to 13 July
+        BacktestRange range = BacktestRange.Of(new(2025, 1, 1), new(2025, 7, 18), new(2025, 1, 10)); // a Wednesday; a Friday, its last whole week 7 to 13 July
         Assert.Equal((new DateOnly(2025, 4, 6), new DateOnly(2025, 7, 6)), (range.Earliest, range.Latest)); // 13 weeks and the first, begun, before it
         Assert.Equal((4, 1, 0), (range.CutsTo(range.Latest), range.CutsTo(range.Earliest), range.CutsTo(range.Earliest.AddDays(-7))));
-        Assert.Equal(new DateOnly(2025, 7, 13), BacktestRange.Of(new(2025, 1, 1), new(2025, 7, 20)).Latest); // data to a Sunday: its week is whole
+        Assert.Equal(new DateOnly(2025, 7, 13), BacktestRange.Of(new(2025, 1, 1), new(2025, 7, 20), new(2025, 1, 10)).Latest); // data to a Sunday: its week is whole
+        Assert.Equal(new DateOnly(2025, 5, 18), BacktestRange.Of(new(2025, 1, 1), new(2025, 7, 18), new(2025, 5, 14)).Earliest); // no route has a lead time before the first delivery
     }
 
     [Fact]
