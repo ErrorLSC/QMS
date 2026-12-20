@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Fcl;
 using QMS.Core.Network;
 using QMS.Core.Route;
 using QMS.Core.Storage;
@@ -18,11 +19,11 @@ public static class SafetyTable
     /// IWI's items with the lead time of the route each is planned by in place of IWI's (<see cref="SmartMrp.PlannedLeads"/>,
     /// the lead-time tables of this run): a lead time is a route's. An item with no route to take has none.
     /// </summary>
-    public static IQueryable<WarehouseItem> PlannedItems(Sources source, QMS.Core.Fcl.CargoRules? cargo)
+    public static IQueryable<WarehouseItem> PlannedItems(Sources source, CargoRules? cargo)
     {
         IQueryable<WarehouseItem> items = source.WarehouseItems();
-        RouteMasters routes = source.Routes(cargo ?? QMS.Core.Fcl.CargoRules.None);
-        if (cargo != null) routes = routes with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(source.Goods(), cargo) };
+        RouteMasters routes = source.Routes(cargo ?? CargoRules.None);
+        if (cargo != null) routes = routes with { NeverFly = Cargo.NeverFly(source.Goods(), cargo) };
         IQueryable<ItemLead> leads = SmartMrp.PlannedLeads(items.Select(w => new ItemPlace(w.ITEMNUM, w.Warehouse)), routes);
         return
             from w in items
@@ -39,7 +40,7 @@ public static class SafetyTable
     /// <returns>The rows inserted and those updated.</returns>
     /// <param name="cargo">Which goods may never fly: their routes by air are none, as SmartMRP plans them.</param>
     public static (int New, int Changed) Update(
-        ITableStore store, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null)
+        ITableStore store, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null, CargoRules? cargo = null)
     {
         (int, int) counts = default;
         store.Step(() =>

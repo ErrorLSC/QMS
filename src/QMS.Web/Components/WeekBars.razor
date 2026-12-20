@@ -8,8 +8,8 @@
         }
     </figcaption>
     <div class="bars" aria-hidden="true">
-        <span class="tick" style="top: 0">@Cubic(_in)</span>
-        <span class="tick" style="bottom: 0">@Cubic(_out)</span>
+        <span class="tick" style="top: 0">@Freight.Cubic(_in)</span>
+        <span class="tick" style="bottom: 0">@Freight.Cubic(_out)</span>
         <div class="gone" title="Estimated: no ledger is kept"><span>before, estimated</span></div>
         <hr style="top: @Percent(_in)" />
         @for (int s = 0; s < Weeks.Count; s++)
@@ -29,7 +29,7 @@
                     <b>@Name(step)</b>
                     @for (int k = 0; k < 4; k++)
                     {
-                        if (w[k] > 0) { <span><i class="dot" style="background: var(--flow-@(k + 1))"></i>@Kinds[k]: @Cubic(w[k])</span> }
+                        if (w[k] > 0) { <span><i class="dot" style="background: var(--flow-@(k + 1))"></i>@Kinds[k]: @Freight.Cubic(w[k])</span> }
                     }
                 </span>
             </div>
@@ -57,6 +57,4 @@
     private string Percent(double litres) => Of(litres, _in + _out);
 
     private static string Of(double part, double whole) => (part / whole * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
-
-    private static string Cubic(double litres) => litres >= 1000 ? $"{litres / 1000:N1} m³" : $"{litres:N0} l";
 }

@@ -25,7 +25,7 @@ else
             @foreach (var (flow, path, width) in _paths)
             {
                 <path class="flow @(_chosen != null && flow.From != _chosen && flow.To != _chosen ? "faded" : null)" d="@path" style="stroke: var(--line-@(Mode(flow.Mode) + 1)); stroke-width: @N(width)">
-                    <title>@Called(flow.From) to @Called(flow.To), @flow.Mode.ToLowerInvariant(): @flow.Lines.ToString("N0") lines, @Cubic(flow.Litres)</title>
+                    <title>@Called(flow.From) to @Called(flow.To), @flow.Mode.ToLowerInvariant(): @flow.Lines.ToString("N0") lines, @Freight.Cubic(flow.Litres)</title>
                 </path>
             }
             @foreach (NetworkNode n in _map.Nodes)
@@ -56,7 +56,7 @@ else
                     <b>@(g.Key == 0 ? "This week" : $"Week of {f.ShipWeekStart:MM-dd}")</b>
                     <span>@(f.WeekTrucks > 0 ? $"{f.Trucks} truck{(f.WeekTrucks == 1 ? "" : "s")}{(loaded.Count < g.Count() ? ", parcels" : "")}" : "Parcels")</span>
                     <span class="fill"><i style="width: @N(Math.Min(share, 1) * 100)%"></i></span>
-                    <span class="quiet">@((f.WeekKg ?? 0).ToString("N0")) kg, @Cubic(f.WeekLitres ?? 0)</span>
+                    <span class="quiet">@((f.WeekKg ?? 0).ToString("N0")) kg, @Freight.Cubic(f.WeekLitres ?? 0)</span>
                     <span>¥@((f.WeekFreight ?? 0).ToString("N0"))</span>
                 </button>
             }
@@ -167,9 +167,7 @@ else
 
     private string Says(NetworkNode n) => n.Level > 0
         ? $"¥{n.StockValue / 1e6:N0} M, {n.Items:N0} items{(n.Waiting > 0 ? $", {n.Waiting} waited for" : "")}"
-        : $"{_map!.Flows.Where(f => f.From == n.Code).Sum(f => f.Lines):N0} lines, {Cubic(_map.Flows.Where(f => f.From == n.Code).Sum(f => f.Litres))}";
-
-    private static string Cubic(double litres) => litres >= 1000 ? $"{litres / 1000:N1} m³" : $"{litres:N0} l";
+        : $"{_map!.Flows.Where(f => f.From == n.Code).Sum(f => f.Lines):N0} lines, {Freight.Cubic(_map.Flows.Where(f => f.From == n.Code).Sum(f => f.Litres))}";
 
     private static string N(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 }

@@ -1,0 +1,48 @@
+@* What to move so that the year's picks are lighter and nearer. *@
+<header><div><h2>What to move</h2><p>so that light goods need no forklift, and what is picked often is near</p></div></header>
+<label>One person lifts up to
+    <select value="@Kg" @onchange="e => OnWeigh.InvokeAsync((string)e.Value!)">
+        @foreach (int kg in new[] { 5, 10, 15, 20, 25 })
+        {
+            <option value="@kg">@kg kg</option>
+        }
+    </select>
+</label>
+@if (Plan == null)
+{
+    <p class="quiet">Walking the year's orders again…</p>
+}
+else
+{
+    <section>
+        <h3>Light goods down to the first level</h3>
+        <p>@Plan.LightUp.Count items of @Kg kg or less lie above it: @Plan.TrucksYear.ToString("N0") forklift picks a year. These moves save @Plan.Moves.Sum(m => m.Trucks).ToString("N0").@(Plan.NoRoom > 0 ? $" {Plan.NoRoom} find no room below." : "")@(Plan.Unknown > 0 ? $" {Plan.Unknown} more up there have no weight on file." : "")</p>
+        <MoveTable Moves="Plan.Moves.Where(m => m.Why == Slotting.Lift).ToList()" Chosen="Move" OnChoose="OnMove" />
+    </section>
+    <section>
+        <h3>Nearer to the picking point</h3>
+        @if (Plan.MetresYear is double metres)
+        {
+            double less = Plan.Moves.Where(m => m.Why == Slotting.Walk).Sum(m => m.Metres);
+            <p>The year's orders, each walked on its own, take @((metres / 1000).ToString("N0")) km. These moves save @((less / 1000).ToString("N1")) km, @((less / Math.Max(metres, 1) * 100).ToString("0.0"))%.</p>
+            <MoveTable Moves="Plan.Moves.Where(m => m.Why == Slotting.Walk).ToList()" Chosen="Move" OnChoose="OnMove" />
+        }
+        else
+        {
+            <p class="quiet">The map has no picking point to walk from.</p>
+        }
+    </section>
+    <div><DownloadDialog Text="Download all…" Title="What to move" Link="@(kind => $"warehouse/moves/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
+    <p class="quiet">Goods stay in racks of their kind. Sizes and volumes are estimates: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+
+    /// <summary>The moves; null while they are worked out.</summary>
+    [Parameter] public SlotPlan? Plan { get; set; }
+    [Parameter] public int Kg { get; set; }
+    [Parameter] public SlotMove? Move { get; set; }
+    [Parameter] public EventCallback<string> OnWeigh { get; set; }
+    [Parameter] public EventCallback<SlotMove> OnMove { get; set; }
+}

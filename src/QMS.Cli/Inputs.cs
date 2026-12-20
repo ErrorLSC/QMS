@@ -1,3 +1,4 @@
+using QMS.Core.Fcl;
 using QMS.Core.Runs;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
@@ -20,7 +21,7 @@ internal sealed class Inputs : IDisposable
     public Inputs(QmsConfig config, bool iwiLeads = false, DemandDate? demandDate = null)
     {
         _sources = new Sources(Stores.Reading(config));
-        QMS.Core.Fcl.CargoRules cargo = config.CargoRules;
+        CargoRules cargo = config.CargoRules;
         IQueryable<ItemPlace> places = _sources.WarehouseItems().Select(w => new ItemPlace(w.ITEMNUM, w.Warehouse));
         // Each cut's routes from the deliveries up to it, the goods that never fly kept off the air.
         // Each cut's computed once and kept: the backtest asks for a cut's again for every mix.
@@ -29,7 +30,7 @@ internal sealed class Inputs : IDisposable
             if (!_leads.TryGetValue(cut, out Polars.CSharp.DataFrame? kept))
             {
                 RouteMasters masters = LeadTimeTables.MastersAt(_sources, cut, cargo);
-                if (cargo != QMS.Core.Fcl.CargoRules.None) masters = masters with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(_sources.Goods(), cargo) };
+                if (cargo != CargoRules.None) masters = masters with { NeverFly = Cargo.NeverFly(_sources.Goods(), cargo) };
                 _leads[cut] = kept = SmartMrp.PlannedLeads(places, masters).ToDataFrame();
             }
             return kept.AsQueryable<ItemLead>();
@@ -47,10 +48,10 @@ internal sealed class Inputs : IDisposable
     public BacktestData Data { get; }
 
     /// <summary>The routes' master data and the items' ordering rules, for the simulation.</summary>
-    public (RouteMasters Masters, IQueryable<WarehouseOrdering> Orderings) Routes(QMS.Core.Fcl.CargoRules cargo) => (_sources.Routes(cargo), _sources.Orderings());
+    public (RouteMasters Masters, IQueryable<WarehouseOrdering> Orderings) Routes(CargoRules cargo) => (_sources.Routes(cargo), _sources.Orderings());
 
     /// <summary>The items' goods, for their weight and volume as freight.</summary>
-    public IQueryable<QMS.Core.Fcl.ItemGoods> Goods() => _sources.Goods();
+    public IQueryable<ItemGoods> Goods() => _sources.Goods();
 
     /// <summary>The vendors' codes under their groups' global codes.</summary>
     public IQueryable<VendorGlobalCode> VendorCodes() => _sources.VendorCodes();

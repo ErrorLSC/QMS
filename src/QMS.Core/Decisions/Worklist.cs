@@ -112,7 +112,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
 
     /// <summary>The day's published flights that only an approval can order (<see cref="Fcl.Flights"/>); null where the day has none kept.</summary>
     public DataFrame? Flights(DateOnly day) =>
-        lake.SnapshotOf(Fcl.Flights.Name, PlanLake.Tag(day)) == null ? null : lake.ReadDay(Fcl.Flights.Name, day, PlanLake.Tag(day));
+        lake.Published(Fcl.Flights.Name, day);
 
     /// <summary>
     /// What the buyers may have to act on: the lines (<see cref="Of"/>) and, of the blocked flights, those decided, which an
@@ -145,9 +145,8 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     /// <summary>What a piece of each item weighs and takes up, as the day's plan kept it (ITEM_CARGO); none where it kept none.</summary>
     internal Dictionary<string, ItemVolume> Volumes(DateOnly day)
     {
-        if (lake.SnapshotOf(Cargo.Name, PlanLake.Tag(day)) == null) return [];
-        using DataFrame rows = lake.ReadDay(Cargo.Name, day, PlanLake.Tag(day));
-        return rows.AsQueryable<ItemVolume>().ToList().DistinctBy(v => v.ITEMNUM).ToDictionary(v => v.ITEMNUM);
+        using DataFrame? rows = lake.Published(Cargo.Name, day);
+        return rows == null ? [] : rows.AsQueryable<ItemVolume>().ToList().DistinctBy(v => v.ITEMNUM).ToDictionary(v => v.ITEMNUM);
     }
 
     /// <summary>The source of a line that is an approved flight.</summary>

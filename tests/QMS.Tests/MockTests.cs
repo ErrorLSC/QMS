@@ -78,8 +78,8 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         ServiceCollection services = new();
         AddDesk(services);
         using ServiceProvider provider = services.BuildServiceProvider();
-        PlannerDesk desk = provider.GetRequiredService<PlannerDesk>();
-        BinMap map = desk.Bins(warehouse);
+        BinDesk desk = provider.GetRequiredService<BinDesk>();
+        BinMap map = desk.Map(warehouse);
         return (map, desk.Weeks(map, true)!);
     }
 

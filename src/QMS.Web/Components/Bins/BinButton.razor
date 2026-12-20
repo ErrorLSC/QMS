@@ -1,0 +1,15 @@
+@* A bin to go to, or that there is none on the map. *@
+@if (Bin != null && Scene.At.TryGetValue(Bin, out int place))
+{
+    <button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(place)"><b>@Bin</b></button>
+}
+else
+{
+    <span class="quiet">none on the map</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter, EditorRequired] public string? Bin { get; set; }
+    [Parameter] public EventCallback<int> OnChoose { get; set; }
+}

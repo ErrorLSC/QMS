@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Changes;
+using QMS.Core.Fcl;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
@@ -276,7 +277,7 @@ public static class DemandAlerts
 
     /// <summary>Counts the weeks and finds the alerts as of <paramref name="asOf"/>, in place of the tables' rows.</summary>
     /// <param name="cargo">Which goods may never fly: their lead time is the sea's.</param>
-    public static (TableReplacement Pulse, TableReplacement Alerts) Update(ITableStore store, DateOnly asOf, QMS.Core.Fcl.CargoRules? cargo = null)
+    public static (TableReplacement Pulse, TableReplacement Alerts) Update(ITableStore store, DateOnly asOf, CargoRules? cargo = null)
     {
         (TableReplacement, TableReplacement) replaced = default;
         store.Step(() =>

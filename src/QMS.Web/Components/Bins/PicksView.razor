@@ -1,0 +1,23 @@
+@* What is picked, how often and from where. *@
+<header><div><h2>@Scene.Map.Items.Sum(i => i.Picks).ToString("N0") picks</h2><p>order lines of the last @BinMap.PickMonths months</p></div></header>
+<p>@Scene.Map.Items.Count(i => i.Class == "A").ToString("N0") items (A) make 80% of them, of @Scene.Map.Items.Count.ToString("N0"). @Scene.Map.Items.Where(i => i.WLOC == null).Sum(i => i.Picks).ToString("N0") picks are of items with no home bin on the map.</p>
+<section>
+    <h3>Picked often, by forklift</h3>
+    @if (Scene.High().Count == 0)
+    {
+        <p class="quiet">None: what is picked often is on the first level or a shelf.</p>
+    }
+    else
+    {
+        <ItemPicks Items="Scene.High()" Height="i => Scene.Places[Scene.At[i.WLOC!]].Z" OnChoose="OnItem" />
+    }
+</section>
+<section>
+    <h3>Picked most</h3>
+    <ItemPicks Items="Scene.Map.Items.Take(15).ToList()" OnChoose="OnItem" />
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter] public EventCallback<string> OnItem { get; set; }
+}

@@ -1,6 +1,7 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Changes;
+using QMS.Core.Fcl;
 using QMS.Core.Route;
 using QMS.Core.Storage;
 
@@ -88,7 +89,7 @@ public static class LeadTimeTables
     /// invoices up to that day (not the tables stored): what a backtest plans by at a cut. Today's vendors, items and
     /// switched-off routes.
     /// </summary>
-    public static RouteMasters MastersAt(Sources source, DateOnly asOf, QMS.Core.Fcl.CargoRules cargo)
+    public static RouteMasters MastersAt(Sources source, DateOnly asOf, CargoRules cargo)
     {
         IQueryable<Delivery> delivered = source.Deliveries();
         IQueryable<TransportStats> stats = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf);

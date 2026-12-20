@@ -22,12 +22,12 @@ public sealed class Web
         app.UseAntiforgery();
         app.MapStaticAssets();
         // The tables to download, each in the format asked for.
-        app.MapGet("/warehouse/moves/export", (string warehouse, double kg, string format, PlannerDesk desk) =>
-            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Table($"moves-{warehouse}", format, () => desk.MoveRows(warehouse, kg)) : Results.NotFound());
-        app.MapGet("/warehouse/bins/export", (string warehouse, string format, PlannerDesk desk) =>
-            desk.BinWarehouses().Contains(warehouse) ? Table($"bins-{warehouse}", format, () => desk.BinRows(warehouse)) : Results.NotFound());
-        app.MapGet("/warehouse/places/export", (string warehouse, double kg, string format, PlannerDesk desk) =>
-            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Table($"places-{warehouse}", format, () => desk.PlaceRows(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/warehouse/moves/export", (string warehouse, double kg, string format, BinDesk desk) =>
+            kg > 0 && desk.Warehouses().Contains(warehouse) ? Table($"moves-{warehouse}", format, () => desk.MoveRows(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/warehouse/bins/export", (string warehouse, string format, BinDesk desk) =>
+            desk.Warehouses().Contains(warehouse) ? Table($"bins-{warehouse}", format, () => desk.SizeRows(warehouse)) : Results.NotFound());
+        app.MapGet("/warehouse/places/export", (string warehouse, double kg, string format, BinDesk desk) =>
+            kg > 0 && desk.Warehouses().Contains(warehouse) ? Table($"places-{warehouse}", format, () => desk.PlaceRows(warehouse, kg)) : Results.NotFound());
         app.MapGet("/requests/export", (string format, bool? settled, ScenarioDesk desk) => Table("erp-changes", format, () => ChangeRequests.Frame(desk.Requests(settled == true))));
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.Run();
@@ -59,6 +59,7 @@ public sealed class Web
         services.AddSingleton(s => new OrderApprovals(s.GetRequiredService<Worklist>(), overrides));
         services.AddSingleton(_ => new PlanReleases(overrides));
         services.AddSingleton<PlannerDesk>();
+        services.AddSingleton<BinDesk>();
         services.AddSingleton(_ => new ScenarioStore(overrides));
         services.AddSingleton(_ => new ProductionOverrides(overrides));
         services.AddSingleton(_ => new ChangeRequests(overrides));

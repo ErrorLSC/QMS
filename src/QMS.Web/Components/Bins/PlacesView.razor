@@ -1,0 +1,91 @@
+@* Goods without a bin of their own, and where each may go. *@
+<header><div><h2>@Scene.Map.Placeless.Count.ToString("N0") items without a place</h2><p>in stock, on order or ordered within the year, with no home bin</p></div></header>
+<form class="decide" @onsubmit="OnAsk">
+    <label class="wide">Where would this go?<input type="text" placeholder="Item number" @bind:get="Asked" @bind:set="AskedChanged.InvokeAsync" /></label>
+    <label>Weighs, if you know better <input type="number" min="0" step="any" aria-label="Kilograms a piece" @bind:get="AskedKg" @bind:set="AskedKgChanged.InvokeAsync" /> kg</label>
+    <button type="submit" disabled="@(Placings == null)">Find a place</button>
+</form>
+@if (Placings == null)
+{
+    <p class="quiet">Looking where goods alike lie…</p>
+}
+else
+{
+    @if (Unknown != null)
+    {
+        <p class="notice bad" role="alert">The item master has no @Unknown.</p>
+    }
+    @if (Placing != null)
+    {
+        <section>
+            <h3>@Placing.Item.ITEMNUM @Placing.Item.IDESC</h3>
+            <p class="quiet">@(Placing.Item.Line ?? "no line")@(Placing.Item.Kg > 0 ? $", {Placing.Item.Kg:0.##} kg" : ", weight not known")</p>
+            @if (Placing.Choices.Count == 0)
+            {
+                <p>@(Placing.Alike.Count == 0 ? "Nothing of it is on file, neither name nor line nor weight: no advice." : "No bin of a kind that suits has room.")</p>
+            }
+            else
+            {
+                <table class="pegs">
+                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">There now</th><th class="num">Full with it</th><th class="num">Alike lie in such</th><th class="num">From them</th></tr></thead>
+                    <tbody>
+                        @foreach (BinChoice c in Placing.Choices)
+                        {
+                            <tr><td><button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(Scene.At[c.WLOC])"><b>@c.WLOC</b></button></td><td>@KindOf(c.Kind)</td><td class="num">@(c.Residents == 0 ? "free" : c.Residents)</td><td class="num">@(c.Full is double full ? Percent(full) : "–")</td><td class="num">@((c.Share * 100).ToString("0"))%</td><td class="num">@c.Metres.ToString("0.0") m</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (Placing.Choices.Any(c => !c.Fits))
+            {
+                <p class="notice">No bin takes all @((Placing.Item.Quantity + Placing.Item.OnOrder).ToString("N0")) pieces by our estimate: these are the roomiest.</p>
+            }
+            @if (Placing.Alike.Count > 0)
+            {
+                <p class="quiet">Most like it: @string.Join(", ", Placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
+            }
+        </section>
+    }
+    <section>
+        <h3>Where they may go</h3>
+        <table class="pegs">
+            <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">To come</th><th class="num">Orders</th><th>Bin</th></tr></thead>
+            <tbody>
+                @foreach (Placing p in Placings.Take(Whole ? int.MaxValue : 15))
+                {
+                    <tr class="@(p == Placing ? "current" : null)">
+                        <td><button type="button" class="item" @onclick="() => OnShow.InvokeAsync(p)"><b>@p.Item.ITEMNUM</b><span>@p.Item.IDESC@(p.Item.Kg > 0 ? $", {p.Item.Kg:0.##} kg" : "")@(p.Item.Lies != null ? ", on the floor" : "")</span></button></td>
+                        <td class="num">@(p.Item.Quantity > 0 ? p.Item.Quantity.ToString("N0") : "")</td><td class="num">@(p.Item.OnOrder > 0 ? p.Item.OnOrder.ToString("N0") : "")</td><td class="num">@(p.Item.OrdersYear > 0 ? p.Item.OrdersYear.ToString("N0") : "")</td><td>@(p.Choices.FirstOrDefault()?.WLOC ?? "–")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!Whole && Placings.Count > 15)
+        {
+            <button type="button" class="plain" @onclick="() => WholeChanged.InvokeAsync(true)">All @Placings.Count</button>
+        }
+    </section>
+    <div><DownloadDialog Text="Download all…" Title="Where goods without a bin may go" Link="@(kind => $"warehouse/places/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
+    <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(Scene.Map.OffTheMap > 0 ? $" {Scene.Map.OffTheMap:N0} more items have a bin that is not on the map: they are not here." : "")</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter] public int Kg { get; set; }
+
+    /// <summary>Where each may go; null while it is worked out.</summary>
+    [Parameter] public IReadOnlyList<Placing>? Placings { get; set; }
+    [Parameter] public Placing? Placing { get; set; }
+    [Parameter] public EventCallback<Placing> OnShow { get; set; }
+
+    /// <summary>The item typed, and what it weighs where that was typed too; and the number asked for where the item master has none such.</summary>
+    [Parameter] public string? Asked { get; set; }
+    [Parameter] public EventCallback<string?> AskedChanged { get; set; }
+    [Parameter] public double? AskedKg { get; set; }
+    [Parameter] public EventCallback<double?> AskedKgChanged { get; set; }
+    [Parameter] public string? Unknown { get; set; }
+    [Parameter] public EventCallback OnAsk { get; set; }
+    [Parameter] public EventCallback<int> OnChoose { get; set; }
+    [Parameter] public bool Whole { get; set; }
+    [Parameter] public EventCallback<bool> WholeChanged { get; set; }
+}

@@ -1,0 +1,43 @@
+@* Items ordered together, and how far apart they lie. *@
+<header><div><h2>@Scene.Groups.Count groups ordered together</h2><p>items on @BinMap.PairOrders orders or more together in @BinMap.PairMonths months</p></div></header>
+<section>
+    <h3>Ordered together, stored apart</h3>
+    <table class="pegs">
+        <thead><tr><th>Items</th><th class="num">Orders</th><th class="num">Apart</th></tr></thead>
+        <tbody>
+            @foreach (ItemPair p in Scene.Map.Pairs.Where(p => p.Metres >= Far).Take(Whole ? 60 : 12))
+            {
+                <tr><td><button type="button" class="item" @onclick="() => OnPair.InvokeAsync(p)"><b>@p.A, @p.B</b><span>@Scene.Name(p.A); @Scene.Name(p.B)</span></button></td><td class="num">@p.Orders</td><td class="num">@p.Metres?.ToString("0.0") m</td></tr>
+            }
+        </tbody>
+    </table>
+    @if (!Whole && Scene.Map.Pairs.Count(p => p.Metres >= Far) > 12)
+    {
+        <button type="button" class="plain" @onclick="() => WholeChanged.InvokeAsync(true)">More</button>
+    }
+</section>
+<section>
+    <h3>The groups</h3>
+    <table class="pegs">
+        <thead><tr><th>Group</th><th class="num">Items</th><th class="num">Picks</th><th class="num">Spread</th></tr></thead>
+        <tbody>
+            @foreach (ItemGroup g in Scene.Groups.Take(20))
+            {
+                <tr class="@(Group == g.Id ? "current" : null)"><td><button type="button" class="item" @onclick="() => OnGroup.InvokeAsync(g)"><b>@(g.Id + 1)</b><span>@g.Name</span></button></td><td class="num">@g.Items.Count</td><td class="num">@g.Items.Sum(i => i.Picks).ToString("N0")</td><td class="num">@g.Spread.ToString("0.0") m</td></tr>
+            }
+        </tbody>
+    </table>
+    <p class="quiet">Spread: how far its items lie from their middle, on average.</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter] public int? Group { get; set; }
+    [Parameter] public EventCallback<ItemPair> OnPair { get; set; }
+    [Parameter] public EventCallback<ItemGroup> OnGroup { get; set; }
+    [Parameter] public bool Whole { get; set; }
+    [Parameter] public EventCallback<bool> WholeChanged { get; set; }
+
+    /// <summary>Metres: from this on two bins are far apart.</summary>
+    private const double Far = 5;
+}

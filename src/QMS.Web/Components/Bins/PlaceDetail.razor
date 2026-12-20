@@ -1,0 +1,73 @@
+@* A place clicked: its size, what lies in it now and in the week shown, and what is picked from it. *@
+<header>
+    <div><h2>@(string.Join(", ", Scene.Places[At].Bins.Take(3)))@(Scene.Places[At].Bins.Count > 3 ? $" and {Scene.Places[At].Bins.Count - 3} more" : "")</h2><p>@Scene.Places[At].X.ToString("0.0") × @Scene.Places[At].Y.ToString("0.0") m, @Scene.Places[At].Z.ToString("0.0") m up</p></div>
+    <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
+</header>
+@if (Scene.Map.Sizes?.GetValueOrDefault(Scene.Places[At].Bins[0]) is BinSize s1)
+{
+    <p>@KindOf(s1.Kind), @s1.Width.ToString("0.##") × @s1.Depth.ToString("0.##") × @s1.Height.ToString("0.##") m@(s1.Share > 1 ? $" between {s1.Share} bins, {Freight.Cubic(s1.Litres)} each" : $", {Freight.Cubic(s1.Litres)}")@(s1.Measured ? ", measured" : " by a guess")@(Scene.Map.Litres != null ? $"; about {Percent(Scene.Full(At))} full" : "").</p>
+}
+@if (View == BinViews.Ahead && Weeks != null)
+{
+    <section>
+        <h3>@Weeks.When(Step)</h3>
+        @if (!Weeks.LotsAt[At].Any())
+        {
+            <p class="quiet">Nothing is here in all these weeks.</p>
+        }
+        else
+        {
+            <p>@(Scene.Places[At].Bins.Count > 1 ? "The fullest bin here is " : "")@Percent(Weeks.FullAt[Step][At]) full.</p>
+            <table class="pegs">
+                <thead><tr><th>Bin</th><th>Item</th><th class="num">Now</th><th class="num">@(Step < Weeks.Plan.Now ? "Then, about" : "Then")</th><th>Runs out</th></tr></thead>
+                <tbody>
+                    @foreach (BinLot l in Weeks.LotsAt[At].OrderBy(l => l.Pieces[Step] == l.Pieces[Weeks.Plan.Now]).ThenBy(l => l.WLOC, StringComparer.Ordinal).ThenByDescending(l => l.Pieces[Step]))
+                    {
+                        <tr><td>@l.WLOC</td><td><b>@l.ITEMNUM</b><span class="sub">@Scene.NameOf(l.ITEMNUM)</span></td><td class="num">@l.Pieces[Weeks.Plan.Now].ToString("N0")</td><td class="num">@l.Pieces[Step].ToString("N0")</td><td>@(Weeks.OutOf.TryGetValue(l.ITEMNUM, out RunsOut? o) ? Weeks.Start(o.Step) : "")</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+}
+<section>
+    <h3>In stock@(View == BinViews.Ahead ? " now" : ""), @Yen(Scene.StockAt[At].Sum(s => s.STOCKVAL))</h3>
+    @if (!Scene.StockAt[At].Any())
+    {
+        <p class="quiet">Empty.</p>
+    }
+    else
+    {
+        <table class="pegs">
+            <thead><tr><th>Bin</th><th>Item</th><th class="num">Qty</th><th class="num">Yen</th></tr></thead>
+            <tbody>
+                @foreach (BinStock s in Scene.StockAt[At].OrderByDescending(s => s.STOCKVAL))
+                {
+                    <tr><td>@s.LOCATION</td><td><b>@s.ITEMNUM</b><span class="sub">@s.ITEMDESC</span></td><td class="num">@s.QTYOH.ToString("N0")</td><td class="num">@s.STOCKVAL.ToString("N0")</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+<section>
+    <h3>Picked from here, last @BinMap.PickMonths months</h3>
+    @if (!Scene.HomeAt[At].Any())
+    {
+        <p class="quiet">No item at home here was ordered.</p>
+    }
+    else
+    {
+        <ItemPicks Items="Scene.HomeAt[At].ToList()" OnChoose="OnItem" />
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter, EditorRequired] public int At { get; set; }
+    [Parameter, EditorRequired] public string View { get; set; } = "";
+
+    [Parameter] public BinWeeks? Weeks { get; set; }
+    [Parameter] public int Step { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnItem { get; set; }
+}

@@ -102,7 +102,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     {
         LakeWarehouse masters = new(lake);
         using DataFrame vendors = masters.Read("VENDOR_MASTER", "VendorCode", "VendorName", "TransportMode"), places = masters.Read("IWI", "Warehouse");
-        Dictionary<string, string> names = desk.WarehouseNames();
+        Dictionary<string, string> names = lake.WarehouseNames();
         return new(
             [.. vendors.AsQueryable<VendorLine>().ToList().GroupBy(v => v.VendorCode).OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new VendorChoice(g.Key, g.First().VendorName?.Trim(), [.. g.Select(v => v.TransportMode).Distinct()]))],

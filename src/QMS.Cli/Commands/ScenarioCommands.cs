@@ -1,3 +1,5 @@
+using QMS.Core.Demand;
+using QMS.Core.Route;
 using QMS.Core.Runs;
 using System.CommandLine;
 using System.Globalization;
@@ -239,18 +241,18 @@ internal static class ScenarioCommands
             foreach (KeptOverlay o in overlays)
                 cells.AddRow(Markup.Escape(o.Overlay.Cell), Markup.Escape(o.Overlay.Value), Markup.Escape(o.Overlay.Note ?? ""), $"{Markup.Escape(o.SetBy)} {o.SetAt.ToLocalTime():yyyy-MM-dd HH:mm}");
             AnsiConsole.Write(cells);
-            List<QMS.Core.Route.RoutePriority> priorities = store.Priorities(scenario.Id);
+            List<RoutePriority> priorities = store.Priorities(scenario.Id);
             if (priorities.Count > 0)
             {
                 Table ranked = Cli.Table($"{priorities.Count} route priorities (before every other)", "Priority", "Item", "Warehouse", "Vendor", "Mode", "Why");
-                foreach (QMS.Core.Route.RoutePriority p in priorities)
+                foreach (RoutePriority p in priorities)
                     ranked.AddRow($"{p.Priority}", Markup.Escape(p.ITEMNUM ?? "*"), Markup.Escape(p.Warehouse ?? "*"), Markup.Escape(p.VendorCode ?? "*"), Markup.Escape(p.TransportMode ?? "*"), Markup.Escape(p.Why ?? ""));
                 AnsiConsole.Write(ranked);
             }
             if (store.Forecasts(scenario.Id) is { Count: > 0 } forecasts)
             {
                 Table own = Cli.Table($"{forecasts.Count} forecasts in place of the statistical", "Item", "Warehouse", "Months", "A month", "Why");
-                foreach (QMS.Core.Demand.ForecastAdjustment f in forecasts)
+                foreach (ForecastAdjustment f in forecasts)
                     own.AddRow(Markup.Escape(f.ITEMNUM), Markup.Escape(f.Warehouse), $"{f.From:yyyy-MM} to {f.To:yyyy-MM}", $"{f.Quantity:N0}", Markup.Escape(f.Why));
                 AnsiConsole.Write(own);
             }

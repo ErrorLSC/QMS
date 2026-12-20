@@ -1,3 +1,7 @@
+using QMS.Core.Decisions;
+using QMS.Core.Demand;
+using QMS.Core.Route;
+using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Runs;
@@ -23,16 +27,16 @@ public static class Stores
     }
 
     /// <summary>The route priorities the planners keep, where the settings name their file; none else.</summary>
-    public static IReadOnlyList<QMS.Core.Route.RoutePriority> Planners(QmsConfig config) =>
-        config.OverridesPath is string path ? new QMS.Core.Route.RoutePriorities(path).All() : [];
+    public static IReadOnlyList<RoutePriority> Planners(QmsConfig config) =>
+        config.OverridesPath is string path ? new RoutePriorities(path).All() : [];
 
     /// <summary>The loadings settled with the vendors, where the settings name the planners' file; none else.</summary>
-    public static IReadOnlyList<QMS.Core.Decisions.LoadingAgreement> Agreed(QmsConfig config) =>
-        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Decisions.LoadingAgreements(path).Now() : [];
+    public static IReadOnlyList<LoadingAgreement> Agreed(QmsConfig config) =>
+        config.OverridesPath is string path && File.Exists(path) ? new LoadingAgreements(path).Now() : [];
 
     /// <summary>The items planning leaves out, where the settings name the planners' file; none else.</summary>
-    public static IReadOnlyList<QMS.Core.Decisions.InactiveItem> Inactive(QmsConfig config) =>
-        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Decisions.InactiveItems(path).Now() : [];
+    public static IReadOnlyList<InactiveItem> Inactive(QmsConfig config) =>
+        config.OverridesPath is string path && File.Exists(path) ? new InactiveItems(path).Now() : [];
 
     /// <summary>The planners' file of the settings' [overrides] path: their decisions and scenarios.</summary>
     /// <exception cref="NoStoreException">The settings have no [overrides] path.</exception>
@@ -45,14 +49,14 @@ public static class Stores
     public static LakeStore Reading(QmsConfig config) => Open(config, DateOnly.MaxValue);
 
     /// <summary>The production overrides valid on a day, from the planners' file; none without one.</summary>
-    public static Func<DateOnly, IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay>> Standing(QmsConfig config) => day =>
-        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ValidOn(day) : [];
+    public static Func<DateOnly, IReadOnlyList<ScenarioOverlay>> Standing(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new ProductionOverrides(path).ValidOn(day) : [];
 
     /// <summary>The planners' own forecasts published scenarios left for the runs of a day, from the planners' file; none without one.</summary>
-    public static Func<DateOnly, IReadOnlyList<QMS.Core.Demand.ForecastAdjustment>> Adjusted(QmsConfig config) => day =>
-        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).ForecastsOn(day) : [];
+    public static Func<DateOnly, IReadOnlyList<ForecastAdjustment>> Adjusted(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new ProductionOverrides(path).ForecastsOn(day) : [];
 
     /// <summary>The route priorities published scenarios left valid on a day (the manual tier), from the planners' file; none without one.</summary>
-    public static Func<DateOnly, IReadOnlyList<QMS.Core.Route.RoutePriority>> Produced(QmsConfig config) => day =>
-        config.OverridesPath is string path && File.Exists(path) ? new QMS.Core.Scenarios.ProductionOverrides(path).PrioritiesOn(day) : [];
+    public static Func<DateOnly, IReadOnlyList<RoutePriority>> Produced(QmsConfig config) => day =>
+        config.OverridesPath is string path && File.Exists(path) ? new ProductionOverrides(path).PrioritiesOn(day) : [];
 }

@@ -1,0 +1,31 @@
+@* The business lines: where each lies, and the places they share. *@
+<header><div><h2>@Scene.Lines.Count business lines</h2><p>of the items in stock or picked in @BinMap.PickMonths months</p></div></header>
+<section>
+    <table class="pegs">
+        <thead><tr><th>Line</th><th class="num">Items</th><th class="num">Places</th><th class="num">Yen</th><th class="num">Picks</th></tr></thead>
+        <tbody>
+            @foreach (LineRow l in Scene.Lines)
+            {
+                <tr class="@(Line == l.Name ? "current" : null)">
+                    <td><button type="button" class="item" @onclick="() => OnLine.InvokeAsync(l)"><b><i class="dot" style="background: var(--line-@(Scene.Slot(l.Name) + 1))"></i>@Called(l.Name)</b></button></td>
+                    <td class="num">@l.Items.ToString("N0")</td><td class="num">@l.Places.Count.ToString("N0")</td><td class="num">@l.Value.ToString("N0")</td><td class="num">@l.Picks.ToString("N0")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="quiet">Items and places: with stock now.</p>
+</section>
+<section>
+    <h3>Places the lines share</h3>
+    <p>@Scene.Shared().Count.ToString("N0") of the @Scene.StockAt.Count.ToString("N0") places in use hold goods of more than one line; each is coloured by the line worth most there.</p>
+    <button type="button" class="small" @onclick="OnMixed">Show them</button>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+
+    /// <summary>The line chosen.</summary>
+    [Parameter] public string? Line { get; set; }
+    [Parameter] public EventCallback<LineRow> OnLine { get; set; }
+    [Parameter] public EventCallback OnMixed { get; set; }
+}

@@ -1,0 +1,20 @@
+@* What is in stock, at standard cost. *@
+<header><div><h2>@Yen(Scene.Map.Stock.Sum(s => s.STOCKVAL)) in stock</h2><p>@Scene.Map.Stock.Select(s => s.ITEMNUM).Distinct().Count().ToString("N0") items, at standard cost</p></div></header>
+<p>@Scene.Map.Bins.Count(b => !Scene.Used.Contains(b.WLOC)).ToString("N0") of the bins hold nothing.</p>
+<section>
+    <h3>The dearest places</h3>
+    <table class="pegs">
+        <thead><tr><th>Bins</th><th class="num">Items</th><th class="num">Yen</th></tr></thead>
+        <tbody>
+            @foreach (int p in Enumerable.Range(0, Scene.Places.Count).OrderByDescending(p => Scene.StockAt[p].Sum(s => s.STOCKVAL)).Take(15))
+            {
+                <tr><td><button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(p)"><b>@Scene.Places[p].Bins[0]@(Scene.Places[p].Bins.Count > 1 ? $" +{Scene.Places[p].Bins.Count - 1}" : "")</b></button></td><td class="num">@Scene.StockAt[p].Select(s => s.ITEMNUM).Distinct().Count()</td><td class="num">@Scene.StockAt[p].Sum(s => s.STOCKVAL).ToString("N0")</td></tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter] public EventCallback<int> OnChoose { get; set; }
+}

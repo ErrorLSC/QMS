@@ -1,11 +1,15 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Changes;
+using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
+using QMS.Core.Network;
 using QMS.Core.Planning;
+using QMS.Core.Route;
+using QMS.Core.Scenarios;
 using static Polars.CSharp.Polars;
 
 namespace QMS.Core.Storage;
@@ -45,7 +49,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [MrpTable.Name] = () => DataFrame.From<SmartOrder>([]),
         [PlanExceptions.Name] = () => DataFrame.From<PlanException>([]),
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
-        [QMS.Core.Network.Transfers.Name] = () => DataFrame.From<QMS.Core.Network.PlannedTransfer>([]),
+        [Transfers.Name] = () => DataFrame.From<PlannedTransfer>([]),
         [Pegging.Name] = () => DataFrame.From<Peg>([]),
         [Netting.Name] = () => DataFrame.From<NettedWeek>([]),
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),
@@ -140,10 +144,10 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     }
 
     /// <summary>The day an order line's demand counts on ([forecast] demand_date).</summary>
-    public QMS.Core.Demand.DemandDate DemandDate { get; init; } = QMS.Core.Demand.DemandDate.Requested;
+    public DemandDate DemandDate { get; init; } = DemandDate.Requested;
 
     /// <summary>The items planning leaves out (the planners' file): the run reads no row of them, raw or kept; none by default.</summary>
-    public IReadOnlyList<QMS.Core.Decisions.InactiveItem> Inactive { get; init; } = [];
+    public IReadOnlyList<InactiveItem> Inactive { get; init; } = [];
 
     /// <summary>The raw tables that count an item's stock, demand, orders and deliveries in a warehouse.</summary>
     private static readonly string[] Counted = ["DEMANDHISTORY_RAW", "IWI", "STKOH", "STKOH_IWI_AVAIL", "PO_INTRANSIT_RAW", "PO_DELIVERY_HISTORY_RAW"];
@@ -161,23 +165,23 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     private DataFrame Planned(DataFrame rows)
     {
         if (Inactive.Count == 0 || !rows.Columns.Contains("ITEMNUM") || !rows.Columns.Contains("Warehouse")) return rows;
-        using (rows) return QMS.Core.Decisions.InactiveItems.Without(rows, Inactive);
+        using (rows) return InactiveItems.Without(rows, Inactive);
     }
 
     /// <summary>The route priorities the planners keep (their file), which a run ranks routes by after those fed in.</summary>
-    public IReadOnlyList<QMS.Core.Route.RoutePriority> Planners { get; init; } = [];
+    public IReadOnlyList<RoutePriority> Planners { get; init; } = [];
 
     /// <summary>
     /// The route priorities of the run: the manual ones (<see cref="Manual"/>), those fed in from outside (the lake's
-    /// <see cref="QMS.Core.Route.RoutePriorities.Table"/>, imported as the warehouse's tables are) and the planners' (<see cref="Planners"/>).
+    /// <see cref="RoutePriorities.Table"/>, imported as the warehouse's tables are) and the planners' (<see cref="Planners"/>).
     /// </summary>
-    public IReadOnlyList<QMS.Core.Route.RoutePriority> Priorities => [.. Manual, .. External(), .. Planners];
+    public IReadOnlyList<RoutePriority> Priorities => [.. Manual, .. External(), .. Planners];
 
     /// <summary>
     /// The manual route priorities, before all others: a scenario's own, and those published scenarios left valid on the
-    /// run's day (<see cref="QMS.Core.Route.RoutePriorities.Manual"/>); none by default.
+    /// run's day (<see cref="RoutePriorities.Manual"/>); none by default.
     /// </summary>
-    public IReadOnlyList<QMS.Core.Route.RoutePriority> Manual { get; init; } = [];
+    public IReadOnlyList<RoutePriority> Manual { get; init; } = [];
 
     /// <summary>The lanes between the warehouses (SUPPLY_LANE, imported as the warehouse's tables are), those in use.</summary>
     public IReadOnlyList<Network.SupplyLane> Network => _network ??= Lanes();
@@ -191,42 +195,42 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
 
     private List<Network.Customer> Insiders()
     {
-        if (!Lake.Has(QMS.Core.Network.Customer.Table)) return [];
-        using DataFrame rows = warehouse.Read(QMS.Core.Network.Customer.Table, "CustomerCode", "IS_DEMAND");
+        if (!Lake.Has(Customer.Table)) return [];
+        using DataFrame rows = warehouse.Read(Customer.Table, "CustomerCode", "IS_DEMAND");
         return rows.AsQueryable<Network.Customer>().Where(c => c.IS_DEMAND == "N").ToList();
     }
 
     private List<Network.SupplyLane> Lanes()
     {
-        if (!Lake.Has(QMS.Core.Network.SupplyLanes.Table)) return [];
-        using DataFrame rows = warehouse.Read(QMS.Core.Network.SupplyLanes.Table);
+        if (!Lake.Has(SupplyLanes.Table)) return [];
+        using DataFrame rows = warehouse.Read(SupplyLanes.Table);
         return rows.AsQueryable<Network.SupplyLane>().Where(l => l.IS_ACTIVE == "Y").ToList();
     }
 
-    private IEnumerable<QMS.Core.Route.RoutePriority> External()
+    private IEnumerable<RoutePriority> External()
     {
-        if (!Lake.Has(QMS.Core.Route.RoutePriorities.Table)) yield break;
-        using DataFrame rows = warehouse.Read(QMS.Core.Route.RoutePriorities.Table, "ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "Priority");
+        if (!Lake.Has(RoutePriorities.Table)) yield break;
+        using DataFrame rows = warehouse.Read(RoutePriorities.Table, "ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "Priority");
         for (int i = 0; i < rows.Height; i++)
             if (rows.GetValue<long?>(i, "Priority") is long priority)
                 yield return new(rows.GetValue<string?>(i, "ITEMNUM"), rows.GetValue<string?>(i, "Warehouse"), rows.GetValue<string?>(i, "VendorCode"),
-                    rows.GetValue<string?>(i, "TransportMode"), priority, QMS.Core.Route.RoutePriorities.External, "fed in");
+                    rows.GetValue<string?>(i, "TransportMode"), priority, RoutePriorities.External, "fed in");
     }
 
     /// <summary>The planners' forecasts: a scenario's own, then those published scenarios left in production; none by default.</summary>
     public IReadOnlyList<ForecastAdjustment> ForecastAdjustments { get; init; } = [];
 
     /// <summary>
-    /// The production overrides valid on the run's day (<see cref="QMS.Core.Scenarios.ProductionOverrides.ValidOn"/>), from
+    /// The production overrides valid on the run's day (<see cref="ProductionOverrides.ValidOn"/>), from
     /// published scenarios; none by default.
     /// </summary>
-    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Standing { get; init; } = [];
+    public IReadOnlyList<ScenarioOverlay> Standing { get; init; } = [];
 
     /// <summary>
     /// What comes before what is measured: a scenario's own cells (the warehouse's overrides), then the production
     /// overrides of the cells it does not set.
     /// </summary>
-    public IReadOnlyList<QMS.Core.Scenarios.ScenarioOverlay> Overrides =>
+    public IReadOnlyList<ScenarioOverlay> Overrides =>
         [.. warehouse.Overrides, .. Standing.Where(s => !warehouse.Overrides.Any(o => o.Cell == s.Cell))];
 
     private void Write(string table, DataFrame rows)

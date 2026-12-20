@@ -1,0 +1,113 @@
+@* The warehouse at the end of a week: what came and went, what runs out, which bins get too full. *@
+<header><div><h2>@(Weeks == null ? "Week by week" : Weeks.When(Step))</h2><p>@(Weeks != null && Step < Weeks.Plan.Now ? "estimated back from today's stock" : $"the stock by the inventory plan of {Scene.Map.Day:yyyy-MM-dd}")</p></div></header>
+@if (Weeks == null)
+{
+    <p class="@(NoPlan ? "notice" : "quiet")">@(NoPlan ? "This plan was kept without an inventory plan or its pegs: run it again to see the weeks." : "Going through the weeks…")</p>
+}
+else
+{
+    <label><input type="checkbox" checked="@Proposed" @onchange="e => OnPropose.InvokeAsync((bool)e.Value!)" /> With the orders proposed, as decided so far</label>
+    @if (Scene.Map.Litres == null)
+    {
+        <p class="notice">This plan was kept before the items' volumes were: run it again to see how full the bins get.</p>
+    }
+    else
+    {
+        <p>@Freight.Cubic(Weeks.LitresAt[Step]) of goods in the bins@(Step == Weeks.Plan.Now ? "" : $", {Freight.Cubic(Weeks.LitresAt[Weeks.Plan.Now])} now").</p>
+    }
+    <section>
+        <h3>@(Step <= Weeks.Plan.Now ? "Came in" : "Coming in"): @Weeks.FlowsAt[Step].Count(f => f.Received + f.Proposed > 0) items</h3>
+        @Table(Weeks.FlowsAt[Step].Where(f => f.Received + f.Proposed > 0).ToList(), Step <= Weeks.Plan.Now ? "Received" : "On order", Step <= Weeks.Plan.Now ? null : "Proposed", 0, f => (f.Received, f.Proposed))
+    </section>
+    <section>
+        <h3>@(Step <= Weeks.Plan.Now ? "Went out" : "Going out"): @Weeks.FlowsAt[Step].Count(f => f.Orders + f.Forecast >= 0.5) items</h3>
+        @Table(Weeks.FlowsAt[Step].Where(f => f.Orders + f.Forecast >= 0.5).ToList(), "Orders", Step <= Weeks.Plan.Now ? null : "Forecast", 2, f => (f.Orders, f.Forecast))
+    </section>
+    @if (Step < Weeks.Plan.Now)
+    {
+        <p class="quiet">No ledger of the stock is kept: this is today's stock, less what was received since and with what was ordered since, each item in today's bin. For @Weeks.Plan.Unexplained.Count.ToString("N0") items it does not add up, even back at the first week: more came in than that explains. Kits received, counts and moves by hand are not in it.</p>
+    }
+    else if (Step > Weeks.Plan.Now)
+    {
+        <section>
+            <h3>Run out then: @Weeks.Plan.Out.Count(o => o.Step == Step) items</h3>
+            @if (Step == Weeks.Plan.Now + 1)
+            {
+                <p class="quiet">Customers wait for most of these already: more is allocated than there is.</p>
+            }
+            @if (Weeks.Plan.Out.Any(o => o.Step == Step))
+            {
+                <table class="pegs">
+                    <thead><tr><th>Item</th><th>Bin</th><th class="num">Short, at most</th></tr></thead>
+                    <tbody>
+                        @foreach (RunsOut o in Weeks.Plan.Out.Where(o => o.Step == Step).Take(12))
+                        {
+                            <tr><td><b>@o.ITEMNUM</b><span class="sub">@Scene.NameOf(o.ITEMNUM)</span></td><td><BinButton Scene="Scene" Bin="@o.WLOC" OnChoose="OnChoose" /></td><td class="num">@o.Short.ToString("N0")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    }
+    <section>
+        <h3>Bins that get too full</h3>
+        @if (Weeks.Plan.Overflows.Count == 0)
+        {
+            <p class="quiet">None: what comes has room.</p>
+        }
+        else
+        {
+            <table class="pegs">
+                <thead><tr><th>Bin</th><th>From</th><th class="num">Now</th><th class="num">At most</th></tr></thead>
+                <tbody>
+                    @foreach (Overflow o in Weeks.Plan.Overflows)
+                    {
+                        <tr><td><BinButton Scene="Scene" Bin="@o.WLOC" OnChoose="OnChoose" /></td><td><button type="button" class="item" @onclick="() => OnSlide.InvokeAsync(o.Step)">@Weeks.Start(o.Step)</button></td><td class="num">@Percent(Scene.LitresIn.GetValueOrDefault(o.WLOC) / Scene.Map.Sizes![o.WLOC].Litres)</td><td class="num">@Percent(o.Full)</td></tr>
+                    }
+                </tbody>
+            </table>
+            <p class="quiet">By estimated sizes. A bin 100% full now may hold less than that: its goods were taken to just fit.</p>
+        }
+    </section>
+    @if (Weeks.Plan.NoBin.Count > 0)
+    {
+        <section>
+            <h3>To come, with no bin on the map</h3>
+            <p>@Weeks.Plan.NoBin.Count.ToString("N0") items, @Weeks.Plan.NoBin.Count(n => n.Placeless).ToString("N0") of them with no home bin at all: “Without a place” says where these may go. They are in no bin here.</p>
+        </section>
+    }
+    <p class="quiet">Each step is the end of a week, cut where a month ends. Orders leave when they are wanted, what else is allocated at once; what is wanted and not there waits for the next goods. Goods come to their home bin.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;
+    [Parameter] public BinWeeks? Weeks { get; set; }
+
+    /// <summary>The plan was kept without what the weeks are made of.</summary>
+    [Parameter] public bool NoPlan { get; set; }
+    [Parameter] public int Step { get; set; }
+    [Parameter] public bool Proposed { get; set; }
+    [Parameter] public EventCallback<bool> OnPropose { get; set; }
+    [Parameter] public EventCallback<int> OnSlide { get; set; }
+    [Parameter] public EventCallback<int> OnChoose { get; set; }
+    [Parameter] public bool Whole { get; set; }
+    [Parameter] public EventCallback<bool> WholeChanged { get; set; }
+
+    /// <summary>Items and their pieces of two kinds, told by the kinds' colours, the largest by volume first.</summary>
+    private RenderFragment Table(List<StockFlow> flows, string one, string? other, int colour, Func<StockFlow, (double One, double Other)> pieces) => flows.Count == 0 ? @<text></text> :
+        @<text>
+            <table class="pegs">
+                <thead><tr><th>Item</th><th class="num"><i class="dot" style="background: var(--flow-@(colour + 1))"></i>@one</th>@if (other != null) { <th class="num"><i class="dot" style="background: var(--flow-@(colour + 2))"></i>@other</th> }<th>Bin</th></tr></thead>
+                <tbody>
+                    @foreach (var (f, p) in flows.Select(f => (f, p: pieces(f))).OrderByDescending(f => (Scene.Map.Litres?.GetValueOrDefault(f.f.ITEMNUM) ?? 0) * (f.p.One + f.p.Other)).ThenBy(f => f.f.ITEMNUM, StringComparer.Ordinal).Take(Whole ? int.MaxValue : 8))
+                    {
+                        <tr><td><b>@f.ITEMNUM</b><span class="sub">@Scene.NameOf(f.ITEMNUM)</span></td><td class="num">@Pieces(p.One)</td>@if (other != null) { <td class="num">@Pieces(p.Other)</td> }<td><BinButton Scene="Scene" Bin="@f.WLOC" OnChoose="OnChoose" /></td></tr>
+                    }
+                </tbody>
+            </table>
+            @if (!Whole && flows.Count > 8)
+            {
+                <button type="button" class="plain" @onclick="() => WholeChanged.InvokeAsync(true)">All</button>
+            }
+        </text>;
+}

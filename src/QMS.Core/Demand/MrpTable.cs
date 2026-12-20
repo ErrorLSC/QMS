@@ -2,6 +2,7 @@ using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Changes;
 using QMS.Core.Eta;
+using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Network;
 using QMS.Core.Route;
@@ -35,7 +36,7 @@ public static class MrpTable
     /// <param name="cargo">Which goods may never fly (none if null).</param>
     /// <param name="fleet">The trucks between the warehouses of the network (<see cref="TruckType.Common"/> if null).</param>
     public static MrpRun Update(
-        ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, QMS.Core.Fcl.CargoRules? cargo = null,
+        ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, CargoRules? cargo = null,
         RtfParams? rtfSettings = null, NettingParams? netting = null, IReadOnlyList<TruckType>? fleet = null)
     {
         RtfParams rtf = rtfSettings ?? new();
@@ -51,7 +52,7 @@ public static class MrpTable
             NetForecast net = PlannedForecast.Net(source, asOf, forecastSettings);
             MrpData data = new(
                 lines, replacements, kinds, net.Planned, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
-                source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(cargo ?? QMS.Core.Fcl.CargoRules.None), source.Goods(), cargo);
+                source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(cargo ?? CargoRules.None), source.Goods(), cargo);
             // The warehouses others supply first: what they are to be sent is demand of those that send it.
             Transfers.Result sent = new([], []);
             if (source.Network.Count > 0)
@@ -96,13 +97,13 @@ public static class MrpTable
             TableReplacement pegged = store.Replace(Pegging.Name, pegRows, new(Pegging.Key));
             TableReplacement returned = store.Replace(ReturnToForecast.Name, rtfRows, new(ReturnToForecast.Key));
             // As they are, until the consolidation, where it runs, puts its own in place of those by sea.
-            using DataFrame proposals = QMS.Core.Fcl.ProposedOrders.FromMrp(
-                orders.AsQueryable<SmartOrder>(), Array.Empty<QMS.Core.Fcl.ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
-            TableReplacement proposed = store.Replace(QMS.Core.Fcl.ProposedOrders.Name, proposals, new(QMS.Core.Fcl.ProposedOrders.Key));
-            using DataFrame stopped = QMS.Core.Fcl.Flights.Of(data, orders.AsQueryable<SmartOrder>(), asOf, settings, horizon);
-            TableReplacement flights = store.Replace(QMS.Core.Fcl.Flights.Name, stopped, new(QMS.Core.Fcl.Flights.Key));
-            using DataFrame volumes = QMS.Core.Fcl.Cargo.Volumes(source.Goods(), cargo ?? QMS.Core.Fcl.CargoRules.None, asOf).ToDataFrame();
-            TableReplacement volume = store.Replace(QMS.Core.Fcl.Cargo.Name, volumes, new(QMS.Core.Fcl.Cargo.Key));
+            using DataFrame proposals = ProposedOrders.FromMrp(
+                orders.AsQueryable<SmartOrder>(), Array.Empty<ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
+            TableReplacement proposed = store.Replace(ProposedOrders.Name, proposals, new(ProposedOrders.Key));
+            using DataFrame stopped = Flights.Of(data, orders.AsQueryable<SmartOrder>(), asOf, settings, horizon);
+            TableReplacement flights = store.Replace(Flights.Name, stopped, new(Flights.Key));
+            using DataFrame volumes = Cargo.Volumes(source.Goods(), cargo ?? CargoRules.None, asOf).ToDataFrame();
+            TableReplacement volume = store.Replace(Cargo.Name, volumes, new(Cargo.Key));
             using DataFrame transferRows = DataFrame.From<PlannedTransfer>(sent.Lines);
             TableReplacement transfers = store.Replace(Transfers.Name, transferRows, new(Transfers.Key));
             replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers);

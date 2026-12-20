@@ -3,6 +3,7 @@ using QMS.Core.Demand;
 using QMS.Core.Eta;
 using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
+using QMS.Core.Network;
 using QMS.Core.Planning;
 using QMS.Core.Storage;
 
@@ -46,7 +47,7 @@ public static class Chain
             return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes"),
                 Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks"),
                 Replaced(ProposedOrders.Name, run.Proposed, "lines for the planners"), Replaced(Flights.Name, run.Flights, "flights only an approval can order"), Replaced(Cargo.Name, run.Cargo, "items' weights and volumes"),
-                Replaced(QMS.Core.Network.Transfers.Name, run.Transfers, "lines from warehouse to warehouse")];
+                Replaced(Transfers.Name, run.Transfers, "lines from warehouse to warehouse")];
         }),
         new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
             Inventory(db, asOf, config)),

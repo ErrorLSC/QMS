@@ -202,6 +202,9 @@ public sealed class PlanLake(string root, bool review = false)
         return rows.Drop(Day);
     }
 
+    /// <summary>A table's rows of the plan published for <paramref name="day"/>; null where that plan kept none.</summary>
+    public DataFrame? Published(string table, DateOnly day) => SnapshotOf(table, Tag(day)) == null ? null : ReadDay(table, day, Tag(day));
+
     /// <summary>Every row of a table that is not kept by day (a log), as <paramref name="reference"/> has it.</summary>
     public DataFrame ReadAll(string table, string reference) =>
         SnapshotOf(table, reference) == null ? Shape(table) : DataFrame.ReadIceberg(Location(table), reference: reference);

@@ -5,6 +5,7 @@ using QMS.Core.Network;
 using QMS.Core.Planning;
 using Tomlyn;
 using Tomlyn.Model;
+using QMS.Core.Storage;
 
 namespace QMS.Core.Runs;
 
@@ -205,7 +206,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public CalendarSettings CalendarSettings => Calendar?.ToSettings() ?? new();
 
     /// <summary>The lake the plans are kept in, its path taken from the settings file's directory; none without [lake].</summary>
-    public QMS.Core.Storage.PlanLake? PlanLake =>
+    public PlanLake? PlanLake =>
         Lake?.Path is string path
             ? new(System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path), Lake.Review ?? false)
             : null;
