@@ -1,0 +1,38 @@
+@* Parameters of one group: the plan's value, and the next run's where it differs. *@
+<div class="grid">
+    <table aria-label="@Title">
+        <thead><tr><th>@Title</th><th>@(Recorded ? "Value in this plan" : "Current setting")</th><th>Default</th><th>Used in</th></tr></thead>
+        <tbody>
+            @foreach (ParameterRow p in Rows)
+            {
+                string? shown = Recorded ? p.Plan : p.Current;
+                <tr @key="p.Name">
+                    <td class="wrap meaning">@p.Label<span class="sub">@p.Meaning</span></td>
+                    <td class="wrap">
+                        @if (shown == null) { <span class="quiet">@(Recorded ? "Not used" : "–")</span> }
+                        else if (shown == p.Default) { @shown }
+                        else { <b>@shown</b> }
+                        @if (p.Differing != null) { <span class="sub late">Differs by step: @p.Differing</span> }
+                        @if (p.Changed) { <span class="sub late">Next run: @p.Current</span> }
+                    </td>
+                    <td class="wrap quiet">@(p.Fixed ? "Fixed" : p.Default)</td>
+                    <td class="wrap quiet">@string.Join(", ", p.Steps.Select(Step))</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public IEnumerable<ParameterRow> Rows { get; set; } = [];
+    /// <summary>Whether the plan kept its parameters; else the settings' are shown.</summary>
+    [Parameter] public bool Recorded { get; set; }
+
+    /// <summary>A step of the run as people know it.</summary>
+    public static string Step(string step) => step switch
+    {
+        "classify" => "Classification", "forecast" => "Forecast", "safety" => "Safety stock", "mrp" => "Order calculation", "consolidate" => "Container loading", "inventory" => "Inventory projection",
+        "alerts" => "Demand alerts", _ => step,
+    };
+}

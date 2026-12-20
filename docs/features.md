@@ -66,6 +66,8 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 
 The tabs are the work from left to right: Input (what the plan is calculated with), Plan (the run, its approval, scenarios and what they left in force), Orders, Approvals, Loading, Order release and BI. The lists kept for them, the accounts and the approvers are under Settings, at the right.
 
+- **Calculation parameters.** Each parameter of the calculation, what it controls, its value in the published plan, and where the settings have changed since. Every run keeps the parameters it was made with (`PLAN_PARAMETERS`), drafted and published with the plan.
+- **Loading and freight rules.** What the container and truck loading minimize, as a formula, under which conditions, and the prices taken.
 - **Scenarios.** Entered one change at a time or from a CSV file, tried, published, and what they left in production ended.
 - **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
 - **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.

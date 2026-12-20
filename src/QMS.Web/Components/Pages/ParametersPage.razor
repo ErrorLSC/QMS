@@ -1,0 +1,39 @@
+@page "/parameters"
+@inject ParameterDesk Desk
+
+<PageTitle>Calculation parameters · QMS</PageTitle>
+
+<section class="head">
+    <h1>Calculation parameters</h1>
+    <p class="quiet">The parameters used to calculate the published plan, and what each of them controls.</p>
+</section>
+@if (_book == null)
+{
+    <p class="quiet">Loading parameters…</p>
+}
+else
+{
+    <ParameterNotice Day="_book.Day" Recorded="_book.Recorded" Refusal="@_book.Refusal" />
+    @if (_book.Rows.Count(p => p.Changed) is > 0 and int changed)
+    {
+        <p class="notice" role="status">@(changed == 1 ? "1 setting has" : $"{changed} settings have") changed since this plan was calculated and will take effect with the next planning run.</p>
+    }
+    <div class="filters">
+        <label><input type="checkbox" @bind="_own" /> Only values that differ from the default</label>
+    </div>
+    @foreach (var group in _book.Rows.Where(p => !_own || p.Changed || (_book.Recorded ? p.Plan : p.Current) is string v && v != p.Default).GroupBy(p => p.Group))
+    {
+        <ParameterTable @key="group.Key" Title="@group.Key" Rows="group" Recorded="_book.Recorded" />
+    }
+    <p class="quiet">
+        Values in bold differ from the default. Fixed values are part of the calculation method. Parameters are maintained by the administrator in the settings file on the server.
+        Item-specific values such as lead times, order quantities and costs are master data from the ERP. How containers and trucks are loaded is explained under <a href="loading-rules">Loading and freight rules</a>.
+    </p>
+}
+
+@code {
+    private ParameterBook? _book;
+    private bool _own;
+
+    protected override async Task OnInitializedAsync() => _book = await Task.Run(Desk.Open);
+}

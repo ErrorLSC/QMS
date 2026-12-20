@@ -1,0 +1,23 @@
+@* Whose values these are: the published plan's, or the settings' where that plan kept none. *@
+@if (Refusal != null)
+{
+    <p class="notice bad">The current settings cannot be shown: @Refusal</p>
+}
+@if (Day is not DateOnly day)
+{
+    <p class="notice">No plan has been published yet. The current settings are shown.</p>
+}
+else if (!Recorded)
+{
+    <p class="notice">The plan of @day.ToString("yyyy-MM-dd") was calculated before parameters were recorded. The current settings are shown; they may differ from those used for the plan.</p>
+}
+else
+{
+    <p>Published plan of <b>@day.ToString("yyyy-MM-dd")</b>.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public DateOnly? Day { get; set; }
+    [Parameter, EditorRequired] public bool Recorded { get; set; }
+    [Parameter] public string? Refusal { get; set; }
+}

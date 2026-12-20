@@ -30,6 +30,7 @@ internal static class ChainCommands
                 return LakeTurn.Take(file, LakeJobs.Plan, $"{day:yyyy-MM-dd}, {step.Name}", _ =>
                 {
                     Show(Cli.Spin($"{step.Name}…", () => step.Work(store, day, file).ToList()));
+                    PlanParameters.Record(store, [step.Name], file);
                     return Finish(store, file);
                 }, day);
             });
@@ -74,6 +75,11 @@ internal static class ChainCommands
                     job.End(e.Message);
                     return 1;
                 }
+                // The options given count as the file's: what the step took is kept, not what the file says.
+                PlanParameters.Record(store, ["consolidate"], file with
+                {
+                    Consolidation = new(settings.Hub, settings.BoxPrice, settings.Domestic, settings.Horizon, settings.SafetyScale, settings.MaxWait, settings.StuckDays),
+                });
                 ShowShipments(plan);
                 Show([Chain.Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Chain.Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
                     Chain.Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Chain.Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);

@@ -63,6 +63,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [InventoryPlan.Name] = () => DataFrame.From<InventoryMove>([]),
         [DemandAlerts.Pulse] = () => DataFrame.From<DemandPulse>([]),
         [DemandAlerts.Name] = () => DataFrame.From<DemandAlert>([]),
+        [Runs.PlanParameters.Name] = () => DataFrame.From<Runs.PlanParameter>([]),
     };
 
     private readonly Dictionary<string, DateOnly?> _read = [];
