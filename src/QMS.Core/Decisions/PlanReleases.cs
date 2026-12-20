@@ -68,7 +68,7 @@ public sealed class PlanReleases(string? overrides)
         if (seen != null && seen != found.Subject) return (null, "The data changed since: read it again.");
         if (state == Approval.Asked && found.State == Approval.Approved) return (null, "It is approved already: record that it was declined to take it back.");
         if (new Approvers(overrides).OfReleases().FirstOrDefault(a => a.Id == approver) is not Approver who)
-            return (null, "Say who was asked: an approver who may release a plan and is not retired (qms approver save --releases).");
+            return (null, "Say who was asked: an approver who may release a plan and is not retired (an administrator adds one).");
         // Who asked last, whatever was answered since.
         string? asker = new ApprovalLog(overrides, ApprovalLog.Release).Of(store.AsOf).LastOrDefault(a => a.State == Approval.Asked && a.Subject == found.Subject)?.RecordedBy;
         if (Approval.Own(state, who, asker, "asked for it themselves") is string own) return (null, own);

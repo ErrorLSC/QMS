@@ -75,5 +75,6 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 - **Network.** Who sends what to whom, and what leaves for the branches each week.
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
+- **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
 
 Goods that pass through the books but never through the warehouse are left out of planning with `qms item deactivate`.

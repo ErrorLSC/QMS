@@ -30,6 +30,8 @@ public enum Right
     EndInForce,
     /// <summary>To make accounts, give them roles and retire them.</summary>
     Accounts,
+    /// <summary>To say who may approve what, and how large an order needs it.</summary>
+    Approvers,
 }
 
 /// <summary>Someone signed in: <paramref name="Login"/>, their e-mail, is who did it in every record; the name is for people to read.</summary>
@@ -67,6 +69,7 @@ public static class Rights
         Right.Requests => "withdraw a change asked of the ERP",
         Right.Publish => "publish a plan",
         Right.EndInForce => "end what is in force",
-        _ => "keep the accounts",
+        Right.Accounts => "keep the accounts",
+        _ => "say who approves what",
     };
 }

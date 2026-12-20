@@ -66,6 +66,7 @@ public sealed class Web
         services.AddSingleton<FlightApprovals>();
         services.AddSingleton(_ => new Approvers(overrides));
         services.AddSingleton(s => new OrderApprovals(s.GetRequiredService<Worklist>(), overrides));
+        services.AddSingleton<ApproverDesk>();
         services.AddSingleton(_ => new PlanReleases(overrides));
         services.AddSingleton<PlannerDesk>();
         services.AddSingleton<BinDesk>();

@@ -117,7 +117,7 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 /* The Input pages: the scenarios beside the one open. */
 .desk { display: grid; gap: 16px; align-items: start; } .desk.opened { grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); } .desk > * { min-width: 0; display: grid; gap: 12px; }
 .sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 12px; } .sheet > * { min-width: 0; } .sheet .grid { border-radius: 4px; }
-.entry { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; } .entry label { display: grid; gap: 2px; color: var(--soft); } .entry :is(input, select) { color: var(--ink); } .entry input[type=number] { width: 96px; } .entry .grow { flex: 1 1 220px; } .entry .grow input { width: 100%; }
+.entry { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; } .entry label { display: grid; gap: 2px; color: var(--soft); } .entry :is(input, select) { color: var(--ink); } .entry input[type=number] { width: 96px; } .entry input.yen { width: 140px; } .entry input[type=checkbox] { width: 16px; margin: 8px 0; } .entry .grow { flex: 1 1 220px; } .entry .grow input { width: 100%; }
 .desk td.wrap { white-space: normal; min-width: 160px; } .desk td input[type=number] { width: 72px; text-align: right; } .desk .grid table { width: 100%; }
 @media (max-width: 1000px) { .desk.opened { grid-template-columns: minmax(0, 1fr); } }
 dialog.ask { border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); color: var(--ink); padding: 18px 20px; width: min(400px, calc(100vw - 32px)); } dialog.ask[open] { display: grid; gap: 14px; } dialog.ask::backdrop { background: rgb(0 0 0 / .4); }

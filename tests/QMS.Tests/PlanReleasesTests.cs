@@ -53,7 +53,7 @@ public sealed class PlanReleasesTests : IDisposable
 
     private static readonly DemandAlert Missing = Doubt(DemandAlerts.LinesMissing, 8_902, 21_809);
 
-    private long Owner(bool releases = true) => new Approvers(Planners).Save("owner@example.com", "Olive", "Data Owner", 0, flights: !releases, releases: releases).Id;
+    private long Owner(bool releases = true) => new Approvers(Planners).Save("test", "owner@example.com", "Olive", "Data Owner", 0, flights: !releases, releases: releases).Id;
 
     [Fact]
     public void A_plan_with_nothing_in_doubt_needs_nobody()
@@ -107,7 +107,7 @@ public sealed class PlanReleasesTests : IDisposable
         Assert.Contains("what the approver wrote", Releases.Record(Store, Approval.Approved, owner, Today, " ", "planner").Message);
         Assert.Contains("still to come", Releases.Record(Store, Approval.Approved, owner, Today.AddDays(1), "ok", "planner").Message);
         Assert.Contains("data changed", Releases.Record(Store, Approval.Approved, owner, Today, "ok", "planner", seen: "LinesMissing 1/2").Message);
-        Assert.Throws<ArgumentException>(() => new Approvers(Planners).Save("x@example.com", "x", "y", 1, flights: false));
+        Assert.Throws<ArgumentException>(() => new Approvers(Planners).Save("test", "x@example.com", "x", "y", 1, flights: false));
 
         // The file itself says so too, and keeps what was answered.
         Releases.Record(Store, Approval.Declined, owner, Today, null, "planner");

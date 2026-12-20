@@ -17,7 +17,7 @@
 </section>
 @if (Who is not Approver who)
 {
-    <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver for this: qms approver save." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
+    <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver for this yet: an administrator adds one." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
 }
 else if (Me.Person.Is(who.Email))
 {

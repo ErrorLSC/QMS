@@ -67,7 +67,7 @@ public sealed class FlightApprovalsTests : IDisposable
     [Fact]
     public void An_approver_does_not_approve_the_flight_they_asked_for_themselves()
     {
-        long other = People.Save("b@example.com", "Bee", "Line Manager", 5_000_000).Id;
+        long other = People.Save("test", "b@example.com", "Bee", "Line Manager", 5_000_000).Id;
         Assert.Null(Approvals.Record(new(Rod, Approval.Asked, 5, other, Today, null), null, "lsc@example.com").Message);
         Assert.Contains("asked for rod themselves", Record(Approval.Approved).Message); // LSC's own answer
         Assert.Null(Record(Approval.Declined).Message);
@@ -81,15 +81,15 @@ public sealed class FlightApprovalsTests : IDisposable
         Approver first = Assert.Single(People.All());
         Assert.Equal(("LSC", "lsc@example.com", "Sales Manager", (long)int.MaxValue), (first.Name, first.Email, first.Title, first.AmountLimit));
 
-        People.Save("b@example.com", "Bee", "Line Manager", 50_000);
-        Assert.Equal(60_000, People.Save("B@Example.com", "Bee", "Line Manager", 60_000).AmountLimit); // the same person
+        People.Save("test", "b@example.com", "Bee", "Line Manager", 50_000);
+        Assert.Equal(60_000, People.Save("test", "B@Example.com", "Bee", "Line Manager", 60_000).AmountLimit); // the same person
         Assert.Equal(["Bee", "LSC"], People.All().Select(a => a.Name));
-        Assert.True(People.Retire("b@example.com"));
-        Assert.False(People.Retire("b@example.com"));
+        Assert.True(People.Retire("test", "b@example.com"));
+        Assert.False(People.Retire("test", "b@example.com"));
         Assert.Equal(["LSC"], People.All().Select(a => a.Name));
-        Assert.Throws<ArgumentException>(() => People.Retire("nobody@example.com"));
-        Assert.Throws<ArgumentException>(() => People.Save("no address", "x", "y", 1));
-        Assert.Throws<ArgumentException>(() => People.Save("c@example.com", "x", "y", -1));
+        Assert.Throws<ArgumentException>(() => People.Retire("test", "nobody@example.com"));
+        Assert.Throws<ArgumentException>(() => People.Save("test", "no address", "x", "y", 1));
+        Assert.Throws<ArgumentException>(() => People.Save("test", "c@example.com", "x", "y", -1));
     }
 
     [Fact]
@@ -124,10 +124,10 @@ public sealed class FlightApprovalsTests : IDisposable
     [Fact]
     public void Nobody_approves_above_their_limit_nor_once_retired_nor_tomorrow()
     {
-        Approver small = People.Save("small@example.com", "Small", "Team Lead", 69_999);
+        Approver small = People.Save("test", "small@example.com", "Small", "Team Lead", 69_999);
         Assert.Contains("may approve up to 69,999 yen, and this is 70,000", Record(FlightApprovals.Approved, approver: small.Id).Message);
         Assert.Null(Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal); // 60,000
-        People.Retire("small@example.com");
+        People.Retire("test", "small@example.com");
         Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal);
         Assert.Equal("Small", Row().Answer!.ApproverName); // what they approved stays
         Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, on: Today.AddDays(1)).Refusal);
@@ -199,7 +199,7 @@ public sealed class FlightApprovalsTests : IDisposable
     {
         Publish(5, Tube); // 70,000 and 60,000
         PlanLineKey tube = new(Friday, "tube", "2", "w", "Air");
-        Approver small = People.Save("small@example.com", "Small", "Team Lead", 100_000);
+        Approver small = People.Save("test", "small@example.com", "Small", "Team Lead", 100_000);
         (IReadOnlyList<FlightAnswer> Answers, DecisionRefusal? Refusal, string? Message) All(string state, long approver, params AskedFlight[] flights) =>
             Approvals.RecordAll(new(Friday, flights, state, approver, Today, "Re: both"), null, "planner");
 

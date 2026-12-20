@@ -6,7 +6,7 @@
 
 <section class="head">
     <h1>Accounts</h1>
-    <p class="quiet">Who may sign in, and as what. Who may approve what, and up to how much, is kept apart (<code>qms approver</code>): an approver with an account of the same e-mail approves here.</p>
+    <p class="quiet">Who may sign in, and as what. Who may approve what, and up to how much, is kept apart, with the <a href="approvers">approvers</a>: one with an account of the same e-mail approves here.</p>
     <label><input type="checkbox" checked="@_retired" @onchange="e => { _retired = e.Value is true; Read(); }" /> The retired too</label>
 </section>
 @if (_refused != null)
@@ -28,7 +28,7 @@
                     Account a = r.Account;
                     <tr @key="a.Email" class="@(a.Email == _open ? "current" : null)">
                         <td><b>@a.Name</b></td><td>@a.Email</td><td>@a.Role</td>
-                        <td class="wrap">@Approves(r.Approver)</td>
+                        <td class="wrap">@(r.Approver == null ? "" : ApproverDesk.Say(r.Approver))</td>
                         <td>@(!a.HasPassword ? "none yet" : a.MustChange ? "to be changed" : "their own")</td>
                         <td>@(a.LastSignIn?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "never")</td>
                         <td>
@@ -122,9 +122,4 @@
     }
 
     private static bool Short(string? password) => password is not { Length: >= AccountStore.ShortestPassword };
-
-    private static string Approves(Approver? a) => a == null ? "" : string.Join(", ", new[]
-    {
-        a.Flights ? $"flights to ¥{a.AmountLimit:N0}" : null, a.OrdersLimit is long o ? $"orders to ¥{o:N0}" : null, a.Releases ? "plans in doubt" : null,
-    }.Where(r => r != null));
 }

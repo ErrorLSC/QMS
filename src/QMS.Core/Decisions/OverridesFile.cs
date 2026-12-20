@@ -21,7 +21,7 @@ public sealed class OverridesFile
         OrderApprovals.Schema, ApprovalLog.OrderSchema, Scenarios.ProductionOverrides.PrepareSchema,
         Scenarios.InputReasons.Schema, Scenarios.InputReasons.MoreSchema,
         Scenarios.ScenarioStore.ForecastSchema, ManualOrders.Schema, Scenarios.ScenarioStore.BasisSchema,
-        Accounts.AccountStore.Schema];
+        Accounts.AccountStore.Schema, Approvers.EventSchema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

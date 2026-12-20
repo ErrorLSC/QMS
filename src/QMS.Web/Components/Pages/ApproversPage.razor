@@ -1,0 +1,129 @@
+@page "/approvers"
+@inject ApproverDesk Desk
+@inject Session Me
+
+<PageTitle>Approvers · QMS</PageTitle>
+
+<section class="head">
+    <h1>Approvers</h1>
+    <p class="quiet">Who may approve what, and up to how much. Their role does not matter: with an account of the same e-mail they approve here, without one a planner asks them by e-mail.</p>
+    <label><input type="checkbox" checked="@_retired" @onchange="e => { _retired = e.Value is true; Read(); }" /> The retired too</label>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+<div class="grid">
+    <table aria-label="Approvers">
+        <thead><tr><th>Name</th><th>Title</th><th>E-mail</th><th class="num">Flights up to, yen</th><th class="num">Large orders up to, yen</th><th>Plans in doubt</th><th></th></tr></thead>
+        <tbody>
+            @foreach (Approver a in _rows)
+            {
+                <tr @key="a.Id" class="@(a.Email == _open ? "current" : null)">
+                    <td><b>@a.Name</b></td><td>@a.Title</td><td>@a.Email</td>
+                    <td class="num">@(a.Flights ? a.AmountLimit.ToString("N0") : "–")</td><td class="num">@(a.OrdersLimit?.ToString("N0") ?? "–")</td><td>@(a.Releases ? "yes" : "–")</td>
+                    <td>
+                        @if (a.RetiredAt is DateTime at) { <span class="quiet">retired @at.ToLocalTime().ToString("yyyy-MM-dd")</span> }
+                        else if (Me.May(Right.Approvers)) { <button type="button" class="small" aria-label="@($"Change {a.Name}")" @onclick="() => Open(a)">Change</button> }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (Me.May(Right.Approvers))
+{
+    <form class="sheet" @onsubmit="Save">
+        <h3>@(_open == null ? "A new approver" : $"Change {_open}")</h3>
+        <div class="entry">
+            @if (_open == null)
+            {
+                <label>E-mail <input type="email" @bind="_email" @bind:event="oninput" autocomplete="off" aria-label="E-mail" /></label>
+            }
+            <label>Name <input type="text" @bind="_name" @bind:event="oninput" autocomplete="off" aria-label="Name" /></label>
+            <label>Title <input type="text" @bind="_title" @bind:event="oninput" autocomplete="off" aria-label="Title" /></label>
+            <label>Flights up to, yen <input type="number" class="yen" min="0" step="1" placeholder="none" @bind="_flights" @bind:event="oninput" aria-label="Flights up to" /></label>
+            <label>Large orders up to, yen <input type="number" class="yen" min="0" step="1" placeholder="none" @bind="_orders" @bind:event="oninput" aria-label="Orders up to" /></label>
+            <label>Plans in doubt <input type="checkbox" @bind="_releases" aria-label="Plans in doubt" /></label>
+            <button type="submit" class="primary" disabled="@(!Ready)">@(_open == null ? "Add" : "Save")</button>
+            @if (_open != null)
+            {
+                <button type="button" @onclick="Clear">Leave it</button>
+                <button type="button" class="plain" @onclick="Retire">Retire the approver</button>
+            }
+        </div>
+        <p class="quiet">A limit left empty: nothing of that kind. It is on what they approve at once.</p>
+    </form>
+    <form class="sheet" @onsubmit="SetAbove">
+        <h3>How large is a large order</h3>
+        <div class="entry">
+            <label>Above, yen of replenishment <input type="number" class="yen" min="0" step="1" @bind="_above" @bind:event="oninput" aria-label="Large above" /></label>
+            <button type="submit" disabled="@(_above is null or < 0 || _above == _now)">Save it</button>
+            <span class="quiet">An order line with more than that, beyond what customers wait for, reaches the buyers once approved. Those decided and not sent yet are looked at anew.</span>
+        </div>
+    </form>
+    <details>
+        <summary>What was changed</summary>
+        <div class="grid">
+            <table aria-label="Events">
+                <tbody>
+                    @foreach (ApproverEvent e in _events.Take(100))
+                    {
+                        <tr><td>@e.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td>@e.Email</td><td class="wrap">@e.What</td><td>by @e.By</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+}
+
+@code {
+    private List<Approver> _rows = [];
+    private List<ApproverEvent> _events = [];
+    private string? _open, _email, _name, _title, _refused, _said;
+    private long? _flights, _orders, _above;
+    private long _now;
+    private bool _releases, _retired;
+
+    private bool Ready => !string.IsNullOrWhiteSpace(_open ?? _email) && !string.IsNullOrWhiteSpace(_name) && !string.IsNullOrWhiteSpace(_title) && _flights is not < 0 && _orders is not < 0
+        && (_flights != null || _orders != null || _releases);
+
+    protected override void OnInitialized()
+    {
+        Read();
+        _above = _now;
+    }
+
+    private void Read() => (_rows, _now, _events) = (Desk.List(_retired), Desk.Above, Desk.Events(Me.Now).Events);
+
+    private void Open(Approver a)
+    {
+        ApproverTerms t = ApproverDesk.Terms(a);
+        (_open, _name, _title, _flights, _orders, _releases, _refused, _said) = (t.Email, t.Name, t.Title, t.FlightsLimit, t.OrdersLimit, t.Releases, null, null);
+    }
+
+    private void Clear() => (_open, _email, _name, _title, _flights, _orders, _releases) = (null, null, null, null, null, null, false);
+
+    private void Save()
+    {
+        if (!Ready) return;
+        string name = _name!;
+        if (Do(() => Desk.Save(Me.Now, new(_open ?? _email!, name, _title!, _flights, _orders, _releases)).Refusal, $"{name} is saved.")) Clear();
+    }
+
+    private void Retire() { if (Do(() => Desk.Retire(Me.Now, _open!), $"{_open} is retired.")) Clear(); }
+
+    private void SetAbove() { if (_above is long yen) Do(() => Desk.SetAbove(Me.Now, yen), $"An order above ¥{yen:N0} of replenishment needs an approval."); }
+
+    private bool Do(Func<string?> work, string done)
+    {
+        _refused = work();
+        _said = _refused == null ? done : null;
+        Read();
+        return _refused == null;
+    }
+}

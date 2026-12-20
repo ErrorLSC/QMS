@@ -71,7 +71,7 @@ public sealed class RightsTests : IDisposable
     [Fact]
     public void An_approver_signed_in_answers_themselves_and_a_planner_records_what_another_wrote()
     {
-        Approver sam = The<Approvers>().Save(Someone.Viewer.Login, "Sam", "Director", 100);
+        Approver sam = The<Approvers>().Save("test", Someone.Viewer.Login, "Sam", "Director", 100);
         IRenderedComponent<AnswerForm> Form(Person who)
         {
             _who = who;
@@ -130,5 +130,67 @@ public sealed class RightsTests : IDisposable
 
         The<AccountStore>().EndToken(Someone.Planner.Login, "test");
         Assert.Equal(HttpStatusCode.Unauthorized, (await planner.GetAsync("/api/scenarios")).StatusCode);
+    }
+
+    [Fact]
+    public void An_administrator_says_who_approves_what_and_each_change_is_kept()
+    {
+        ApproverDesk desk = The<ApproverDesk>();
+        ApproverTerms terms = new("sam@example.org", "Sam", "Director", FlightsLimit: 500);
+        foreach (Person other in new[] { Someone.Viewer, Someone.Planner, Someone.Manager, Person.Nobody })
+            Assert.All(new[] { desk.Save(other, terms).Refusal, desk.Retire(other, "lsc@example.com"), desk.SetAbove(other, 1), desk.Events(other).Refusal }, Assert.NotNull);
+        Assert.Equal(["LSC"], desk.List().Select(a => a.Name));
+        Assert.Equal(1_000_000, desk.Above);
+        Assert.Contains("may approve something", desk.Save(Someone.Admin, terms with { FlightsLimit = null }).Refusal);
+
+        _who = Someone.Viewer;
+        Assert.Empty(_page.Render<ApproversPage>().FindAll("form"));
+        _who = Someone.Admin;
+        _ = The<Session>().Now;
+        IRenderedComponent<ApproversPage> page = _page.Render<ApproversPage>();
+        page.Find("[aria-label='E-mail']").Input("sam@example.org");
+        page.Find("[aria-label='Name']").Input("Sam");
+        page.Find("[aria-label='Title']").Input("Director");
+        Assert.True(page.Find("button.primary").HasAttribute("disabled")); // they may approve nothing yet
+        page.Find("[aria-label='Orders up to']").Input("2000000");
+        page.FindAll("form").First().Submit();
+        Assert.Equal(new ApproverTerms("sam@example.org", "Sam", "Director", null, 2_000_000), ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam")));
+
+        page.Find("[aria-label='Change Sam']").Click();
+        page.Find("[aria-label='Plans in doubt']").Change(true);
+        page.FindAll("form").First().Submit();
+        Assert.True(desk.List().Single(a => a.Name == "Sam") is { Releases: true, OrdersLimit: 2_000_000, Flights: false });
+        Assert.Null(desk.Save(Someone.Admin, ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam"))).Refusal); // the same: nothing to keep
+        page.Find("[aria-label='Large above']").Input("500000");
+        page.FindAll("form").Last().Submit();
+        page.Find("[aria-label='Change Sam']").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Retire the approver").Click();
+
+        List<ApproverEvent> events = desk.Events(Someone.Admin).Events;
+        Assert.Equal(["retired", "an order above 500000 yen of replenishment needs an approval", "changed: Sam, Director, orders to ¥2,000,000, plans in doubt", "added: Sam, Director, orders to ¥2,000,000",
+            "an order above 1000000 yen of replenishment needs an approval"], events.Select(e => e.What));
+        Assert.All(events.SkipLast(1), e => Assert.Equal(Someone.Admin.Login, e.By));
+    }
+
+    [Fact]
+    public async Task The_API_keeps_the_approvers_by_the_same_rules_as_the_page()
+    {
+        using WebApplicationFactory<Program> api = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Path.Combine(_root, "lake")).UseSetting("Qms:Overrides", File));
+        HttpClient manager = api.Asking(File, Role.Manager), admin = api.Asking(File, Role.Admin);
+        ApproverTerms sam = new("sam@example.org", "Sam", "Director", OrdersLimit: 2_000_000);
+        Assert.Equal(["LSC"], (await manager.GetFromJsonAsync<List<Approver>>("/api/approvers"))!.Select(a => a.Name));
+        foreach (HttpResponseMessage refused in new[]
+            { await manager.PostAsJsonAsync("/api/approvers", sam), await manager.DeleteAsync("/api/approvers/lsc@example.com"), await manager.PutAsJsonAsync("/api/approvers/threshold", new { Above = 1 }), await manager.GetAsync("/api/approvers/events") })
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/approvers", sam)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/approvers", new { Email = "no address" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.PutAsJsonAsync("/api/approvers/threshold", new { Above = 500_000 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/approvers/threshold", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync("/api/approvers/sam@example.org")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync("/api/approvers/nobody@example.org")).StatusCode);
+        Assert.Equal(["LSC"], The<ApproverDesk>().List().Select(a => a.Name));
+        Assert.Equal(500_000, The<ApproverDesk>().Above);
+        Assert.Equal(Someone.Admin.Login, The<ApproverDesk>().Events(Someone.Admin).Events[0].By);
     }
 }

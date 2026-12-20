@@ -14,6 +14,9 @@ public sealed record ApprovalAnswer(
     long Id, DateOnly Day, string Subject, string State, long ApproverId, string ApproverName, string ApproverEmail, string ApproverTitle, DateOnly On, string? Note,
     string RecordedBy, DateTime RecordedAt, long? Quantity = null, long? Amount = null);
 
+/// <summary>What was changed of an approver, or of the amount above which an order needs one (no e-mail), and by whom.</summary>
+public sealed record ApproverEvent(string? Email, string What, string By, DateTime At);
+
 /// <summary>What a request or an answer is of, and where it counts how many and what they come to in yen.</summary>
 public sealed record ApprovalEntry(string Subject, long? Quantity = null, long? Amount = null);
 
@@ -52,12 +55,45 @@ public sealed class Approvers(string path)
         ALTER TABLE approver ADD COLUMN releases INTEGER NOT NULL DEFAULT 0 CHECK (releases IN (0, 1));
         """;
 
+    /// <summary>The twenty-ninth migration: what was changed of the approvers, and by whom, from then on.</summary>
+    public const string EventSchema = """
+        CREATE TABLE approver_event (
+            id INTEGER PRIMARY KEY,
+            email TEXT NOT NULL COLLATE NOCASE REFERENCES approver (email),
+            what TEXT NOT NULL CHECK (what <> ''),
+            done_by TEXT NOT NULL CHECK (done_by <> ''),
+            done_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TRIGGER approver_event_no_update BEFORE UPDATE ON approver_event BEGIN SELECT RAISE(ABORT, 'approver_event is append-only'); END;
+        CREATE TRIGGER approver_event_no_delete BEFORE DELETE ON approver_event BEGIN SELECT RAISE(ABORT, 'approver_event is append-only'); END;
+        """;
+
     private readonly OverridesFile _file = new(path);
+
+    /// <summary>What was changed of them, and of the amount above which an order needs one, the newest first.</summary>
+    public List<ApproverEvent> Events()
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command("""
+            SELECT email, what, done_by, done_at, id FROM approver_event
+            UNION ALL SELECT NULL, 'an order above ' || above || ' yen of replenishment needs an approval', set_by, set_at, id FROM order_approval_rule
+            ORDER BY 4 DESC, 5 DESC
+            """);
+        return command.Rows(r => new ApproverEvent(r.TextOrNull(0), r.GetString(1), r.GetString(2), PlannersSql.Time(r.GetString(3))));
+    }
+
+    private static void Note(SqliteConnection connection, string email, string what, string by) =>
+        connection.Run("INSERT INTO approver_event (email, what, done_by, done_at) VALUES ($email, $what, $by, $at)", ("$email", email), ("$what", what), ("$by", by), ("$at", PlannersSql.Now()));
 
     /// <summary>The approvers by name; the retired too with <paramref name="retired"/>.</summary>
     public List<Approver> All(bool retired = false)
     {
         using SqliteConnection connection = _file.Open();
+        return All(connection, retired);
+    }
+
+    private static List<Approver> All(SqliteConnection connection, bool retired)
+    {
         using SqliteCommand command = connection.Command($"SELECT id, name, email, title, amount_limit, retired_at, flights, releases, orders_limit FROM approver {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY name, id");
         return command.Rows(r => new Approver(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : PlannersSql.Time(r.GetString(5)), r.GetInt64(6) == 1, r.GetInt64(7) == 1, r.LongOrNull(8)));
     }
@@ -73,7 +109,7 @@ public sealed class Approvers(string path)
 
     /// <summary>Adds an approver, or gives the one of that e-mail their new name, title, limit and rights; a retired one comes back. What they answered before keeps who they were.</summary>
     /// <exception cref="ArgumentException">The e-mail is none, the name or title is empty, the limit is below 0, or they may approve nothing.</exception>
-    public Approver Save(string email, string name, string title, long amountLimit, bool flights = true, bool releases = false, long? ordersLimit = null)
+    public Approver Save(string by, string email, string name, string title, long amountLimit, bool flights = true, bool releases = false, long? ordersLimit = null)
     {
         (email, name, title) = (email.Trim(), name.Trim(), title.Trim());
         int at = email.IndexOf('@');
@@ -84,23 +120,34 @@ public sealed class Approvers(string path)
         if (ordersLimit < 0) throw new ArgumentException($"The most an approver may approve is 0 yen or more, not {ordersLimit}.", nameof(ordersLimit));
         if (!flights && !releases && ordersLimit == null) throw new ArgumentException("An approver may approve something, flights, orders or releases: retire one who may not.", nameof(flights));
         using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        Approver? before = All(connection, retired: true).FirstOrDefault(a => Same(a, email));
         connection.Run("""
             INSERT INTO approver (name, email, title, amount_limit, flights, releases, orders_limit) VALUES ($name, $email, $title, $limit, $flights, $releases, $orders)
             ON CONFLICT (email) DO UPDATE SET name = excluded.name, title = excluded.title, amount_limit = excluded.amount_limit, flights = excluded.flights,
                 releases = excluded.releases, orders_limit = excluded.orders_limit, retired_at = NULL
             """, ("$orders", ordersLimit), ("$name", name), ("$email", email), ("$title", title), ("$limit", amountLimit), ("$flights", flights ? 1 : 0), ("$releases", releases ? 1 : 0));
-        return All().Single(a => Same(a, email));
+        Approver saved = All(connection, retired: false).Single(a => Same(a, email));
+        if (saved != before) Note(connection, email, $"{(before == null ? "added" : before.RetiredAt != null ? "taken back" : "changed")}: {saved.Name}, {saved.Title}, {ApproverDesk.Say(saved)}", by);
+        transaction.Commit();
+        return saved;
     }
 
     /// <summary>Retires an approver: asked no more. False where they were already.</summary>
     /// <exception cref="ArgumentException">There is none of that e-mail.</exception>
-    public bool Retire(string email)
+    public bool Retire(string by, string email)
     {
         using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         using SqliteCommand command = connection.Command("UPDATE approver SET retired_at = $at WHERE email = $email AND retired_at IS NULL",
             ("$email", email.Trim()), ("$at", PlannersSql.Text(DateTime.UtcNow)));
-        if (command.ExecuteNonQuery() == 1) return true;
-        if (All(retired: true).Any(a => Same(a, email.Trim()))) return false;
+        if (command.ExecuteNonQuery() == 1)
+        {
+            Note(connection, email.Trim(), "retired", by);
+            transaction.Commit();
+            return true;
+        }
+        if (All(connection, retired: true).Any(a => Same(a, email.Trim()))) return false;
         throw new ArgumentException($"There is no approver {email}.", nameof(email));
     }
 

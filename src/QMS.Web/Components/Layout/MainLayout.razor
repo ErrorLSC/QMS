@@ -20,7 +20,7 @@
     <div class="who">
         @if (Me.May(Right.Accounts))
         {
-            <NavLink href="accounts">Accounts</NavLink>
+            <a href="@Admin.Pages[0].Href" class="@(Here?.Name == Admin.Name ? "active" : null)">@Admin.Name</a>
         }
         <a href="password" data-enhance-nav="false" title="@Me.Person.Login: change your password">@Me.Person.Name</a>
         <span class="quiet">@Me.Person.Role</span>
@@ -56,13 +56,16 @@ else
         ("BI", [("demand", "Demand"), ("score", "Forecast score"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
     ];
 
+    /// <summary>Beside who is signed in, for administrators alone.</summary>
+    private static readonly (string Name, (string Href, string Name)[] Pages) Admin = ("Admin", [("accounts", "Accounts"), ("approvers", "Approvers")]);
+
     /// <summary>The tab the page shown is under, if any: the layout is drawn again with each page.</summary>
     private (string Name, (string Href, string Name)[] Pages)? Here
     {
         get
         {
             string page = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
-            return Groups.Where(g => g.Pages.Any(v => v.Href == page)).Select(g => ((string, (string, string)[])?)g).FirstOrDefault();
+            return (Me.May(Right.Accounts) ? Groups.Append(Admin) : Groups).Where(g => g.Pages.Any(v => v.Href == page)).Select(g => ((string, (string, string)[])?)g).FirstOrDefault();
         }
     }
 }

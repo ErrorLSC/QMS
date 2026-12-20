@@ -57,7 +57,7 @@ internal static class ApproverCommands
         Option<bool> releases = new("--releases") { Description = "they may release a plan whose order history is in doubt" };
         return On("save", "Adds an approver, or changes the one of that e-mail; a retired one comes back.", [email], [name, title, limit, orders, releases], (parsed, approvals) =>
         {
-            Approver a = approvals.Save(parsed.GetRequiredValue(email), parsed.GetRequiredValue(name), parsed.GetRequiredValue(title), parsed.GetValue(limit) ?? 0, parsed.GetValue(limit) != null, parsed.GetValue(releases), parsed.GetValue(orders));
+            Approver a = approvals.Save(Environment.UserName, parsed.GetRequiredValue(email), parsed.GetRequiredValue(name), parsed.GetRequiredValue(title), parsed.GetValue(limit) ?? 0, parsed.GetValue(limit) != null, parsed.GetValue(releases), parsed.GetValue(orders));
             AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(a.Name)}, {Markup.Escape(a.Title)}, {Markup.Escape(a.Email)}: {string.Join(", ", new[] { a.Flights ? $"flights up to {a.AmountLimit:N0} yen" : null, a.OrdersLimit is long o ? $"orders up to {o:N0} yen" : null, a.Releases ? "plans whose history is in doubt" : null }.Where(r => r != null))}.");
             return 0;
         });
@@ -91,7 +91,7 @@ internal static class ApproverCommands
         return On("retire", "Retires an approver: asked no more, what they answered stays.", [email], [], (parsed, approvals) =>
         {
             string which = parsed.GetRequiredValue(email);
-            AnsiConsole.MarkupLine(approvals.Retire(which) ? $"[green]✔[/] {Markup.Escape(which)} retired." : $"[grey]{Markup.Escape(which)} was retired already.[/]");
+            AnsiConsole.MarkupLine(approvals.Retire(Environment.UserName, which) ? $"[green]✔[/] {Markup.Escape(which)} retired." : $"[grey]{Markup.Escape(which)} was retired already.[/]");
             return 0;
         });
     }
