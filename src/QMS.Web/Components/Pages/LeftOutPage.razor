@@ -1,0 +1,162 @@
+@page "/left-out"
+@inject InactiveDesk Desk
+@inject InputReasons Reasons
+@inject Session Me
+
+<PageTitle>Items left out · QMS</PageTitle>
+
+<section class="head">
+    <h1>Items left out</h1>
+    <p class="quiet">What planning does not look at, such as goods that go straight to the customer: neither their stock nor their demand and orders, from the next run on. Plans kept stay as they were.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_now == null)
+{
+    <p class="quiet">Reading them…</p>
+}
+else
+{
+    @if (_now.Count == 0)
+    {
+        <p>Every item is planned.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Left out">
+                <thead><tr><th>Item</th><th>Warehouse</th><th>Because</th><th>By</th><th>Since</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var (i, name) in _now)
+                    {
+                        <tr @key="(i.ITEMNUM, i.Warehouse)">
+                            <td><b>@i.ITEMNUM</b><span class="sub">@name</span></td><td>@(i.Warehouse ?? "all")</td><td class="wrap">@i.Reason</td><td>@i.SetBy</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                            <td>@if (Me.May(Right.Items)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Plan {i.ITEMNUM} again")" @onclick="() => TakeBack(i)">Plan it again</button> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Me.May(Right.Items))
+    {
+        <form class="sheet" @onsubmit="Look">
+            <h3>Leave items out</h3>
+            <div class="entry">
+                <label class="grow">Item numbers, one or many <textarea rows="3" @bind="_items" @bind:event="oninput" aria-label="Item numbers"></textarea></label>
+                <label>In
+                    <select @bind="_warehouse" @bind:after="Changed" aria-label="Warehouse">
+                        <option value="">every warehouse</option>
+                        @foreach (var (place, name) in _warehouses)
+                        {
+                            <option value="@place">@(name == null ? place : $"{place}, {name}")</option>
+                        }
+                    </select>
+                </label>
+                <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_items))">Look at them</button>
+            </div>
+        </form>
+        @if (_found is { Count: > 0 } found)
+        {
+            <form class="sheet" @onsubmit="LeaveOut">
+                <div class="grid">
+                    <table aria-label="To leave out">
+                        <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">On order</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (ItemGlance i in found)
+                            {
+                                <tr @key="i.ITEMNUM"><td><b>@i.ITEMNUM</b><span class="sub">@i.IDESC</span></td><td class="num">@(i.OnHand?.ToString("N0") ?? "–")</td><td class="num">@(i.OnOrder?.ToString("N0") ?? "–")</td><td class="quiet">@(i.Already ? "left out already" : "")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                @if (found.Any(i => !i.Already && (i.OnHand > 0 || i.OnOrder > 0)))
+                {
+                    <p class="notice">Nobody plans the stock and the open orders of these any more: see that someone looks after them.</p>
+                }
+                <div class="entry">
+                    <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
+                    <button type="submit" class="primary" disabled="@(_busy || found.All(i => i.Already) || !ReasonPick.Ready(_reasons, _reason, _note))">Leave out @found.Count(i => !i.Already)</button>
+                </div>
+            </form>
+        }
+    }
+    @if (_past.Count > 0)
+    {
+        <details>
+            <summary>Taken back since</summary>
+            <div class="grid">
+                <table aria-label="Taken back">
+                    <tbody>
+                        @foreach (InactiveItem i in _past.Take(100))
+                        {
+                            <tr><td><b>@i.ITEMNUM</b></td><td>@(i.Warehouse ?? "all")</td><td class="wrap">@i.Reason</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd") to @i.EndedAt?.ToLocalTime().ToString("yyyy-MM-dd")</td><td>by @i.EndedBy</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+}
+
+@code {
+    private List<(InactiveItem Item, string? IDESC)>? _now;
+    private List<InactiveItem> _past = [];
+    private List<(string Code, string? Name)> _warehouses = [];
+    private List<Reason> _reasons = [];
+    private List<ItemGlance>? _found;
+    private string? _items, _warehouse, _reason, _note, _refused, _said;
+    private string _looked = "";
+    private bool _busy;
+
+    private string[] Named => (_items ?? "").Split([' ', ',', ';', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private string? Where => string.IsNullOrEmpty(_warehouse) ? null : _warehouse;
+
+    protected override async Task OnInitializedAsync()
+    {
+        (_warehouses, _reasons) = await Task.Run(() => (Desk.Warehouses(), Reasons.List(InputReasons.Inactive)));
+        await Read();
+    }
+
+    private async Task Read() => (_now, _past) = await Task.Run(() => (Desk.Now(), Desk.Past()));
+
+    /// <summary>What was looked at is of another warehouse now.</summary>
+    private void Changed() => _found = null;
+
+    private Task Look() => Do(() =>
+    {
+        (List<ItemGlance> found, string? refusal) = Desk.Look(Named, Where);
+        _found = found;
+        _looked = string.Join(' ', found.Select(i => i.ITEMNUM));
+        return (refusal, null);
+    });
+
+    private Task LeaveOut() => Do(() =>
+    {
+        (int changed, string? refusal) = Desk.LeaveOut(Me.Now, new(_looked.Split(' '), Where, _reason, _note));
+        if (refusal == null) (_found, _items, _reason, _note) = (null, null, null, null);
+        return (refusal, $"{changed} left out from the next run on.");
+    });
+
+    private Task TakeBack(InactiveItem i) => Do(() => (Desk.TakeBack(Me.Now, [i.ITEMNUM], i.Warehouse).Refusal, $"{i.ITEMNUM} is planned again from the next run on."));
+
+    private async Task Do(Func<(string? Refusal, string? Said)> work)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            (_refused, string? said) = await Task.Run(work);
+            _said = _refused == null ? said : null;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+}

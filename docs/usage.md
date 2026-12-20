@@ -24,7 +24,7 @@ Settings live in `qms.toml` in the working directory (or the file given with `--
 
 `dotnet run --project src/QMS.Web` opens the [planners' pages](features.md#the-planners-pages) on http://localhost:5080. They ask who you are: see [accounts](#accounts).
 
-The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) their decisions (`GET`/`POST /api/decisions`), and who may approve what (`/api/approvers`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file. Each request brings an account's token, `Authorization: Bearer <token>` (`qms user token <e-mail>`), and may do what the account's role may.
+The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) their decisions (`GET`/`POST /api/decisions`), who may approve what (`/api/approvers`), the lists of reasons (`/api/reasons`) and the items left out (`/api/inactive-items`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file. Each request brings an account's token, `Authorization: Bearer <token>` (`qms user token <e-mail>`), and may do what the account's role may.
 
 ## Accounts
 
@@ -39,8 +39,8 @@ Each role may do what the one before it may, and more:
 | Role | May |
 |---|---|
 | viewer | look at every page, and download |
-| planner | work on scenarios and try them, decide on orders and place others, settle loadings, ask approvers and record what they answered by e-mail |
-| manager | publish a scenario, and end early what one left in force |
+| planner | work on scenarios and try them, decide on orders and place others, settle loadings, leave items out of planning, ask approvers and record what they answered by e-mail |
+| manager | publish a scenario, and end early what one left in force, and keep the lists of reasons |
 | admin | keep the accounts, and say who approves what |
 
 To approve is no matter of the role. The Approvers page (or `qms approver`) says who may approve what, up to how much, and how large an order needs it; an approver with an account of the same e-mail approves on the page, in their own name. Nobody approves an order they decided on, or a flight or plan release they asked for, themselves.

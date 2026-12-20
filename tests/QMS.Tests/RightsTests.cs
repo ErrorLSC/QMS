@@ -6,9 +6,11 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Polars.CSharp;
 using QMS.Core.Accounts;
 using QMS.Core.Decisions;
 using QMS.Core.Scenarios;
+using QMS.Core.Storage;
 using QMS.Web;
 using QMS.Web.Components;
 using QMS.Web.Components.Pages;
@@ -192,5 +194,129 @@ public sealed class RightsTests : IDisposable
         Assert.Equal(["LSC"], The<ApproverDesk>().List().Select(a => a.Name));
         Assert.Equal(500_000, The<ApproverDesk>().Above);
         Assert.Equal(Someone.Admin.Login, The<ApproverDesk>().Events(Someone.Admin).Events[0].By);
+    }
+
+    private sealed record Item(string ITEMNUM, string IDESC);
+
+    private sealed record Kept(string ITEMNUM, string Warehouse);
+
+    private sealed record Stock(string ITEMNUM, string Warehouse, double? QTYOH, double? IONOD);
+
+    private void Masters()
+    {
+        PlanLake lake = The<PlanLake>();
+        using DataFrame items = DataFrame.From<Item>([new("a", "Rod"), new("b", "Bit"), new("c", "Bolt")]), kept = DataFrame.From<Kept>([new("a", "1"), new("a", "2"), new("b", "1")]),
+            stock = DataFrame.From<Stock>([new("a", "1", 5, 2), new("a", "2", 7, null), new("b", "1", null, null)]);
+        lake.Seed("IIM", items, byDay: false);
+        lake.Seed("IWI", kept, byDay: false);
+        lake.Seed("STKOH_IWI_AVAIL", stock, byDay: false);
+    }
+
+    [Fact]
+    public void A_planner_leaves_items_leavingafter_a_look_at_what_they_have_and_takes_them_back()
+    {
+        Masters();
+        InactiveDesk desk = The<InactiveDesk>();
+        foreach (Person other in new[] { Someone.Viewer, Person.Nobody })
+            Assert.All(new[] { desk.LeaveOut(other, new(["a"], null, "discontinued")).Refusal, desk.TakeBack(other, ["a"], null).Refusal }, Assert.NotNull);
+        Assert.Equal([new("a", "Rod", 12, 2, false), new("b", "Bit", 0, 0, false), new("c", "Bolt", null, null, false)], desk.Look(["a", " b", "a", "c"], null).Found);
+        Assert.Equal(new ItemGlance("a", "Rod", 7, 0, false), Assert.Single(desk.Look(["a"], "2").Found));
+        Assert.Contains("item master: x, y", desk.LeaveOut(Someone.Planner, new(["a", "x", "y"], null, "discontinued")).Refusal);
+        Assert.Contains("no warehouse 9", desk.LeaveOut(Someone.Planner, new(["a"], "9", "discontinued")).Refusal);
+        Assert.Contains("Say why", desk.LeaveOut(Someone.Planner, new(["a"])).Refusal);
+        Assert.NotNull(desk.LeaveOut(Someone.Planner, new(["a"], null, "other")).Refusal); // to be written out
+        Assert.Empty(desk.Now());
+
+        _who = Someone.Viewer;
+        IRenderedComponent<LeftOutPage> seen = _page.Render<LeftOutPage>();
+        seen.WaitForAssertion(() => Assert.Contains("Every item is planned", seen.Markup));
+        Assert.Empty(seen.FindAll("form"));
+        _who = Someone.Planner;
+        _ = The<Session>().Now;
+        IRenderedComponent<LeftOutPage> page = _page.Render<LeftOutPage>();
+        page.WaitForElement("[aria-label='Item numbers']").Input("a, b");
+        page.WaitForElement("form button:not([disabled])");
+        page.FindAll("form").First().Submit();
+        page.WaitForAssertion(() => Assert.Contains("Nobody plans the stock", page.Markup));
+        page.WaitForAssertion(() => Assert.False(page.FindAll("button").Single(b => b.TextContent == "Look at them").HasAttribute("disabled")));
+        page.Find("[aria-label='Because']").Change("direct_shipment");
+        page.FindAll("form").Last().Submit();
+        page.WaitForAssertion(() => Assert.Contains("2 left out from the next run on", page.Markup));
+        Assert.Equal([("a", "Goes straight to the customer, not through the warehouse", Someone.Planner.Login), ("b", "Goes straight to the customer, not through the warehouse", Someone.Planner.Login)],
+            desk.Now().Select(i => (i.Item.ITEMNUM, i.Item.Reason, i.Item.SetBy)));
+
+        // Out everywhere is out in each warehouse already, and is taken back as it was left out.
+        Assert.Equal((0, null), desk.LeaveOut(Someone.Planner, new(["a"], "1", "discontinued")));
+        Assert.Contains("Not left out in warehouse 1: a", desk.TakeBack(Someone.Planner, ["a"], "1").Refusal);
+        page.WaitForAssertion(() => Assert.False(page.Find("[aria-label='Plan a again']").HasAttribute("disabled")));
+        page.Find("[aria-label='Plan a again']").Click();
+        page.WaitForAssertion(() => Assert.Contains("a is planned again", page.Markup));
+        Assert.Equal("b", Assert.Single(desk.Now()).Item.ITEMNUM);
+        Assert.Equal(("a", Someone.Planner.Login), (Assert.Single(desk.Past()).ITEMNUM, desk.Past()[0].EndedBy));
+    }
+
+    [Fact]
+    public void A_manager_keeps_the_reasons_and_every_list_keeps_its_Other()
+    {
+        ReasonDesk desk = The<ReasonDesk>();
+        ReasonTerms terms = new(InputReasons.Prepare, null, "New tooling at the vendor");
+        foreach (Person other in new[] { Someone.Viewer, Someone.Planner, Person.Nobody })
+            Assert.All(new[] { desk.Save(other, terms).Refusal, desk.Retire(other, InputReasons.Prepare, "material"), desk.Events(other).Refusal }, Assert.NotNull);
+        Assert.Equal([ReasonDesk.Order, .. InputReasons.Uses.Order()], ReasonDesk.Uses.Select(u => u.Use).OrderBy(u => u != ReasonDesk.Order).ThenBy(u => u));
+        Assert.All(ReasonDesk.Uses, u =>
+        {
+            Assert.Contains("keeps Other", desk.Retire(Someone.Manager, u.Use, ReasonCodes.Other));
+            Assert.Contains("keeps Other", desk.Save(Someone.Manager, new(u.Use, ReasonCodes.Other, "Other", NeedsNote: false)).Refusal);
+            Assert.Null(desk.Save(Someone.Manager, new(u.Use, ReasonCodes.Other, desk.List(u.Use).Single(r => r.Code == ReasonCodes.Other).Label, NeedsNote: true)).Refusal);
+        });
+        Assert.Empty(desk.Events(Someone.Manager).Events); // nothing was changed
+
+        Assert.Equal("new_tooling_at_the", desk.Save(Someone.Manager, terms).Saved!.Code);
+        Assert.Equal("new_tooling_at_the_2", desk.Save(Someone.Manager, terms).Saved!.Code);
+        Assert.Equal("reason", desk.Save(Someone.Manager, terms with { Label = "模具" }).Saved!.Code);
+        Assert.All(ReasonDesk.Uses, u => Assert.Equal(ReasonCodes.Other, desk.List(u.Use)[^1].Code)); // last, whatever is added
+        Assert.Contains("Reasons are for", desk.Save(Someone.Manager, terms with { For = "nothing" }).Refusal);
+
+        _who = Someone.Planner;
+        Assert.Empty(_page.Render<ReasonsPage>().FindAll("form"));
+        _who = Someone.Manager;
+        _ = The<Session>().Now;
+        IRenderedComponent<ReasonsPage> page = _page.Render<ReasonsPage>();
+        page.Find("[aria-label='Label']").Input("The customer pays in advance");
+        page.Find("form").Submit();
+        Reason added = The<DecisionStore>().Reasons().Single(r => r.Label == "The customer pays in advance");
+        page.Find("[aria-label='Change The customer pays in advance']").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Retire it").Click();
+        Assert.DoesNotContain(The<DecisionStore>().Reasons(), r => r.Code == added.Code);
+        Assert.Equal((ReasonDesk.Order, "the_customer_pays_in retired", Someone.Manager.Login), desk.Events(Someone.Manager).Events.Select(e => (e.Use, e.What, e.By)).First());
+        page.Find("[aria-label='Change Anything else: the note says what']").Click();
+        Assert.DoesNotContain("Retire it", page.Markup);
+    }
+
+    [Fact]
+    public async Task The_API_keeps_the_reasons_and_the_items_left_leavingby_the_same_rules()
+    {
+        Masters();
+        using WebApplicationFactory<Program> api = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Path.Combine(_root, "lake")).UseSetting("Qms:Overrides", File));
+        HttpClient viewer = api.Asking(File, Role.Viewer), planner = api.Asking(File), manager = api.Asking(File, Role.Manager);
+        LeftOut leaving = new(["a"], "1", "discontinued");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/inactive-items", leaving)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/inactive-items/end", new { Items = new[] { "a" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await planner.PostAsJsonAsync("/api/inactive-items", leaving)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await planner.PostAsJsonAsync("/api/inactive-items", new { Reason = "discontinued" })).StatusCode);
+        Assert.Contains("No longer sold", await viewer.GetStringAsync("/api/inactive-items"));
+        Assert.Equal(HttpStatusCode.OK, (await planner.PostAsJsonAsync("/api/inactive-items/end", new { Items = new[] { "a" }, Warehouse = "1" })).StatusCode);
+        Assert.Empty(The<InactiveDesk>().Now());
+
+        ReasonTerms terms = new(InputReasons.End, null, "The season is over");
+        Assert.Equal(HttpStatusCode.Forbidden, (await planner.PostAsJsonAsync("/api/reasons", terms)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await planner.DeleteAsync("/api/reasons/end/mistake")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await planner.GetAsync("/api/reasons/events")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await manager.PostAsJsonAsync("/api/reasons", terms)).StatusCode);
+        Assert.Contains((await viewer.GetFromJsonAsync<List<Reason>>("/api/reasons?for=end"))!, r => r.Label == "The season is over");
+        Assert.Contains((await viewer.GetFromJsonAsync<List<Reason>>("/api/reasons"))!, r => r.Code == ReasonCodes.Budget); // the orders', as before
+        Assert.Equal(HttpStatusCode.BadRequest, (await viewer.GetAsync("/api/reasons?for=nothing")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await manager.DeleteAsync("/api/reasons/end/mistake")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await manager.DeleteAsync("/api/reasons/end/other")).StatusCode);
     }
 }

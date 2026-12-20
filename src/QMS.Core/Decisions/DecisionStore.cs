@@ -239,7 +239,7 @@ public sealed class DecisionStore
     public List<Reason> Reasons(bool retired = false)
     {
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM reason_code {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY sort, code");
+        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM reason_code {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY code = 'other', sort, code");
         return command.Rows(r => new Reason(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
                 r.IsDBNull(4) ? null : PlannersSql.Time(r.GetString(4))));
     }
@@ -249,27 +249,39 @@ public sealed class DecisionStore
     /// null); a retired one comes back. Its code never changes: the decisions that gave it keep it.
     /// </summary>
     /// <exception cref="ArgumentException">The code is not lower case letters, digits and underscores, or the label is empty.</exception>
-    public Reason SaveReason(string code, string label, bool needsNote = false, long? sort = null)
+    public Reason SaveReason(string by, string code, string label, bool needsNote = false, long? sort = null)
     {
         code = code.Trim();
         if (code.Length == 0 || !char.IsAsciiLetterLower(code[0]) || !code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
             throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.", nameof(code));
         if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.", nameof(label));
+        Scenarios.InputReasons.KeepOther(code, needsNote);
+        Reason? before = Reasons(retired: true).FirstOrDefault(r => r.Code == code);
         using SqliteConnection connection = Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         connection.Run("""
             INSERT INTO reason_code (code, label, needs_note, sort) VALUES ($code, $label, $note, coalesce($sort, (SELECT coalesce(max(sort), 0) + 10 FROM reason_code)))
             ON CONFLICT (code) DO UPDATE SET label = excluded.label, needs_note = excluded.needs_note, sort = coalesce($sort, sort), retired_at = NULL
             """, ("$code", code), ("$label", label.Trim()), ("$note", needsNote ? 1 : 0), ("$sort", sort));
+        Scenarios.InputReasons.NoteSaved(connection, Scenarios.ReasonDesk.Order, before, code, label.Trim(), needsNote, sort, by);
+        transaction.Commit();
         return Reasons(retired: true).Single(r => r.Code == code);
     }
 
     /// <summary>Retires a reason: no new decision gives it; those that did keep it. False where it was retired already.</summary>
     /// <exception cref="ArgumentException">There is no such reason.</exception>
-    public bool RetireReason(string code)
+    public bool RetireReason(string by, string code)
     {
+        Scenarios.InputReasons.KeepOther(code.Trim());
         using SqliteConnection connection = Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         using SqliteCommand command = connection.Command("UPDATE reason_code SET retired_at = $at WHERE code = $code AND retired_at IS NULL", ("$code", code.Trim()), ("$at", PlannersSql.Now()));
-        if (command.ExecuteNonQuery() == 1) return true;
+        if (command.ExecuteNonQuery() == 1)
+        {
+            Scenarios.InputReasons.Note(connection, Scenarios.ReasonDesk.Order, $"{code.Trim()} retired", by);
+            transaction.Commit();
+            return true;
+        }
         if (Reasons(retired: true).Any(r => r.Code == code.Trim())) return false;
         throw new ArgumentException($"There is no reason {code}.", nameof(code));
     }

@@ -1,0 +1,121 @@
+@page "/reasons"
+@inject ReasonDesk Desk
+@inject Session Me
+
+<PageTitle>Reasons · QMS</PageTitle>
+
+<section class="head">
+    <h1>Reasons</h1>
+    <label>For
+        <select value="@_use" @onchange="e => Show((string)e.Value!)" aria-label="For">
+            @foreach (var (use, name) in ReasonDesk.Uses)
+            {
+                <option value="@use">@name</option>
+            }
+        </select>
+    </label>
+    <p class="quiet">What planners choose from when they say why. One retired is chosen no more; what gave it keeps it.</p>
+    <label><input type="checkbox" checked="@_retired" @onchange="e => { _retired = e.Value is true; Read(); }" /> The retired too</label>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+<div class="grid">
+    <table aria-label="Reasons">
+        <thead><tr><th class="num">Place</th><th>Reason</th><th>Code</th><th>Written out</th><th></th></tr></thead>
+        <tbody>
+            @foreach (Reason r in _rows)
+            {
+                <tr @key="r.Code" class="@(r.Code == _open ? "current" : null)">
+                    <td class="num">@r.Sort</td><td class="wrap"><b>@r.Label</b></td><td class="quiet">@r.Code</td><td>@(r.NeedsNote ? "yes" : "")</td>
+                    <td>
+                        @if (Me.May(Right.Reasons))
+                        {
+                            <button type="button" class="small" aria-label="@($"Change {r.Label}")" @onclick="() => Open(r)">@(r.RetiredAt == null ? "Change" : "Take back")</button>
+                        }
+                        @if (r.RetiredAt is DateTime at) { <span class="quiet"> retired @at.ToLocalTime().ToString("yyyy-MM-dd")</span> }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (Me.May(Right.Reasons))
+{
+    <form class="sheet" @onsubmit="Save">
+        <h3>@(_open == null ? "A new reason" : "Change it")</h3>
+        <div class="entry">
+            <label class="grow">As planners read it <input type="text" @bind="_label" @bind:event="oninput" autocomplete="off" aria-label="Label" /></label>
+            <label>Place in the list <input type="number" step="1" placeholder="last" @bind="_sort" aria-label="Place" /></label>
+            <label>To be written out <input type="checkbox" @bind="_note" disabled="@(_open == ReasonCodes.Other)" aria-label="To be written out" /></label>
+            <button type="submit" class="primary" disabled="@string.IsNullOrWhiteSpace(_label)">@(_open == null ? "Add" : "Save")</button>
+            @if (_open != null)
+            {
+                <button type="button" @onclick="Clear">Leave it</button>
+                @if (_open != ReasonCodes.Other && _rows.Any(r => r.Code == _open && r.RetiredAt == null))
+                {
+                    <button type="button" class="plain" @onclick="Retire">Retire it</button>
+                }
+            }
+        </div>
+        <p class="quiet">@(_open == null ? "To be written out: whoever chooses it says in their own words what it is." : "The records that gave it read the new words too: for another meaning, add another reason.")</p>
+    </form>
+    <details>
+        <summary>What was changed</summary>
+        <div class="grid">
+            <table aria-label="Events">
+                <tbody>
+                    @foreach (ReasonEvent e in _events.Take(100))
+                    {
+                        <tr><td>@e.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td>@ReasonDesk.Uses.FirstOrDefault(u => u.Use == e.Use).Name</td><td class="wrap">@e.What</td><td>by @e.By</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+}
+
+@code {
+    private string _use = ReasonDesk.Order;
+    private List<Reason> _rows = [];
+    private List<ReasonEvent> _events = [];
+    private string? _open, _label, _refused, _said;
+    private long? _sort;
+    private bool _note, _retired;
+
+    protected override void OnInitialized() => Read();
+
+    private void Read() => (_rows, _events) = (Desk.List(_use, _retired), Desk.Events(Me.Now).Events);
+
+    private void Show(string use)
+    {
+        (_use, _refused, _said) = (use, null, null);
+        Clear();
+        Read();
+    }
+
+    private void Open(Reason r) => (_open, _label, _sort, _note, _refused, _said) = (r.Code, r.Label, r.Sort, r.NeedsNote, null, null);
+
+    private void Clear() => (_open, _label, _sort, _note) = (null, null, null, false);
+
+    private void Save()
+    {
+        if (string.IsNullOrWhiteSpace(_label)) return;
+        Do(() => Desk.Save(Me.Now, new(_use, _open, _label, _note, _sort)).Refusal, $"{_label.Trim()} is saved.");
+    }
+
+    private void Retire() => Do(() => Desk.Retire(Me.Now, _use, _open!), $"{_label} is chosen no more.");
+
+    private void Do(Func<string?> work, string done)
+    {
+        _refused = work();
+        _said = _refused == null ? done : null;
+        if (_refused == null) Clear();
+        Read();
+    }
+}

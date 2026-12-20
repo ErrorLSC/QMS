@@ -74,6 +74,8 @@ public sealed class Web
         services.AddSingleton(_ => new ProductionOverrides(overrides));
         services.AddSingleton(_ => new ChangeRequests(overrides));
         services.AddSingleton(_ => new InputReasons(overrides));
+        services.AddSingleton<ReasonDesk>();
+        services.AddSingleton<InactiveDesk>();
         services.AddSingleton(new RunSettings(lake, overrides, settings));
         services.AddSingleton<ScenarioDesk>();
         services.AddSingleton(_ => new AccountStore(overrides));

@@ -76,5 +76,5 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
 - **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
-
-Goods that pass through the books but never through the warehouse are left out of planning with `qms item deactivate`.
+- **Items left out.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
+- **Reasons.** The lists planners choose from when they say why, kept by a manager.

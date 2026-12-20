@@ -50,15 +50,15 @@ internal static class ReasonCommands
     private sealed class OfOrders(DecisionStore store) : IReasons
     {
         public List<Reason> Reasons(bool retired) => store.Reasons(retired);
-        public Reason SaveReason(string code, string label, bool needsNote, long? sort) => store.SaveReason(code, label, needsNote, sort);
-        public bool RetireReason(string code) => store.RetireReason(code);
+        public Reason SaveReason(string code, string label, bool needsNote, long? sort) => store.SaveReason(Environment.UserName, code, label, needsNote, sort);
+        public bool RetireReason(string code) => store.RetireReason(Environment.UserName, code);
     }
 
     private sealed class OfInput(InputReasons reasons, string use) : IReasons
     {
         public List<Reason> Reasons(bool retired) => reasons.List(use, retired);
-        public Reason SaveReason(string code, string label, bool needsNote, long? sort) => reasons.Save(use, code, label, needsNote, sort);
-        public bool RetireReason(string code) => reasons.Retire(use, code);
+        public Reason SaveReason(string code, string label, bool needsNote, long? sort) => reasons.Save(Environment.UserName, use, code, label, needsNote, sort);
+        public bool RetireReason(string code) => reasons.Retire(Environment.UserName, use, code);
     }
 
     private static Command List()

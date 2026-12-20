@@ -171,7 +171,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     private string? Refused(string item, string warehouse, DateOnly to) =>
-        inactive.Now().Any(i => i.ITEMNUM == item && (i.Warehouse == null || i.Warehouse == warehouse)) ? $"Item {item} is left out of planning (qms item): take it back in first."
+        inactive.Now().Any(i => i.ITEMNUM == item && (i.Warehouse == null || i.Warehouse == warehouse)) ? $"Item {item} is left out of planning: take it back first (Items left out)."
             : ForecastAdjustments.Refusal(lake, item, warehouse, to);
 
     /// <summary>What to see to of a new product before it can be bought well; nothing where all is there.</summary>

@@ -178,19 +178,19 @@ public sealed class DecisionsTests : IDisposable
             [ReasonCodes.KnownDemand, ReasonCodes.ForecastTooHigh, ReasonCodes.VendorTerms, ReasonCodes.CombineOrders, ReasonCodes.DueOnly, ReasonCodes.Budget, ReasonCodes.MasterDataWrong, ReasonCodes.Other],
             store.Reasons().Select(r => r.Code));
 
-        Reason added = store.SaveReason("shelf_life", "The item ages on the shelf", sort: 15);
+        Reason added = store.SaveReason("planner", "shelf_life", "The item ages on the shelf", sort: 15);
         Assert.Equal(["known_demand", "shelf_life"], store.Reasons().Take(2).Select(r => r.Code));
         Assert.Null(list.Decide(Ask(Friday, "a", 4, "shelf_life"), null, "planner").Refusal);
-        Assert.Equal(15, store.SaveReason("shelf_life", "Ages on the shelf", needsNote: true).Sort); // its place kept
+        Assert.Equal(15, store.SaveReason("planner", "shelf_life", "Ages on the shelf", needsNote: true).Sort); // its place kept
         Assert.Equal(DecisionRefusal.Invalid, list.Decide(Ask(Friday, "b", 1, "shelf_life"), null, "planner").Refusal); // a note now needed
 
-        Assert.True(store.RetireReason("shelf_life"));
-        Assert.False(store.RetireReason("shelf_life"));
+        Assert.True(store.RetireReason("planner", "shelf_life"));
+        Assert.False(store.RetireReason("planner", "shelf_life"));
         Assert.DoesNotContain(store.Reasons(), r => r.Code == "shelf_life");
         Assert.Contains("retired", list.Decide(Ask(Friday, "b", 1, "shelf_life", "old"), null, "planner").Message);
         using (DataFrame current = store.Decisions(Friday)) Assert.Equal("shelf_life", current.GetValue<string>(0, "ReasonCode"));
-        Assert.Throws<ArgumentException>(() => store.SaveReason("Shelf Life", "x"));
-        Assert.Throws<ArgumentException>(() => store.RetireReason("no_such"));
+        Assert.Throws<ArgumentException>(() => store.SaveReason("planner", "Shelf Life", "x"));
+        Assert.Throws<ArgumentException>(() => store.RetireReason("planner", "no_such"));
 
         // The file keeps the rules whatever writes to it.
         using SqliteConnection connection = new($"Data Source={File}");

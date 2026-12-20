@@ -24,10 +24,14 @@ public enum Right
     AskApproval,
     /// <summary>To ask the ERP no longer for a change.</summary>
     Requests,
+    /// <summary>To leave items out of planning, and take them back.</summary>
+    Items,
     /// <summary>To publish a scenario as the plan.</summary>
     Publish,
     /// <summary>To end early what a scenario left in force.</summary>
     EndInForce,
+    /// <summary>To keep the lists of reasons.</summary>
+    Reasons,
     /// <summary>To make accounts, give them roles and retire them.</summary>
     Accounts,
     /// <summary>To say who may approve what, and how large an order needs it.</summary>
@@ -56,8 +60,8 @@ public static class Rights
     /// <summary>The least role that has the right.</summary>
     public static Role Least(Right right) => right switch
     {
-        Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests => Role.Planner,
-        Right.Publish or Right.EndInForce => Role.Manager,
+        Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items => Role.Planner,
+        Right.Publish or Right.EndInForce or Right.Reasons => Role.Manager,
         _ => Role.Admin,
     };
 
@@ -67,6 +71,8 @@ public static class Rights
         Right.Orders => "decide on orders and loadings",
         Right.AskApproval => "ask approvers or record their answers",
         Right.Requests => "withdraw a change asked of the ERP",
+        Right.Items => "leave items out of planning or take them back",
+        Right.Reasons => "change the reasons",
         Right.Publish => "publish a plan",
         Right.EndInForce => "end what is in force",
         Right.Accounts => "keep the accounts",

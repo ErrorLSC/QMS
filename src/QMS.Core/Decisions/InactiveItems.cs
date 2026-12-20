@@ -7,7 +7,7 @@ namespace QMS.Core.Decisions;
 /// An item planning leaves out, in one warehouse or in all (<paramref name="Warehouse"/> null), as if its master data said
 /// IS_ACTIVE = N: why, who said so and when.
 /// </summary>
-public sealed record InactiveItem(string ITEMNUM, string? Warehouse, string Reason, string SetBy, DateTime SetAt);
+public sealed record InactiveItem(string ITEMNUM, string? Warehouse, string Reason, string SetBy, DateTime SetAt, string? EndedBy = null, DateTime? EndedAt = null);
 
 /// <summary>
 /// The items planning leaves out, in the planners' file: goods that pass through the books but not through the warehouse,
@@ -49,13 +49,21 @@ public sealed class InactiveItems(string path)
                 PlannersSql.Time(r.GetString(4))));
     }
 
+    /// <summary>Those made active again, the last first.</summary>
+    public List<InactiveItem> Past()
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, reason, set_by, set_at, ended_by, ended_at FROM inactive_item WHERE ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC");
+        return command.Rows(r => new InactiveItem(r.GetString(0), r.TextOrNull(1), r.GetString(2), r.GetString(3), PlannersSql.Time(r.GetString(4)), r.GetString(5), PlannersSql.Time(r.GetString(6))));
+    }
+
     /// <summary>Makes the items inactive, in <paramref name="warehouse"/> or everywhere (null), all or none; those that are already stay as they were set.</summary>
     /// <returns>How many were not inactive before.</returns>
-    public int Set(IEnumerable<string> items, string? warehouse, string reason, string by)
+    public int Set(IEnumerable<string> items, string? warehouse, string reason, string by, string? code = null)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Say why the items are left out.", nameof(reason));
-        return Each(items, "INSERT INTO inactive_item (ITEMNUM, Warehouse, reason, set_by, set_at) VALUES ($item, $warehouse, $reason, $by, $at) ON CONFLICT DO NOTHING",
-            warehouse, by, ("$reason", reason.Trim()));
+        return Each(items, "INSERT INTO inactive_item (ITEMNUM, Warehouse, reason, set_by, set_at, reason_code) VALUES ($item, $warehouse, $reason, $by, $at, $code) ON CONFLICT DO NOTHING",
+            warehouse, by, ("$reason", reason.Trim()), ("$code", code));
     }
 
     /// <summary>Makes the items active again, as they were set: in <paramref name="warehouse"/>, or everywhere (null).</summary>

@@ -37,9 +37,6 @@ public static class Decisions
     /// </summary>
     public static IResult List(DateOnly day, bool? history, DecisionStore store) => new ArrowResult(store.Decisions(day, history == true));
 
-    /// <summary>GET /api/reasons[?retired=true]: the reasons a decision may give, in their order (the retired too, to show old decisions).</summary>
-    public static IResult Reasons(bool? retired, DecisionStore store) => Results.Ok(store.Reasons(retired == true));
-
     /// <summary>
     /// POST /api/decisions: records a decision on a published line, If-Match the worklist's ETag the planner decided on
     /// (428 without it; 409 where the day was published again since; 404 where there is no such line or plan; 400 where a

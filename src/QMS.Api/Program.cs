@@ -24,6 +24,10 @@ builder.Services.AddSingleton<Worklist>();
 builder.Services.AddSingleton(services => new Approvers(Overrides()));
 builder.Services.AddSingleton(services => new OrderApprovals(services.GetRequiredService<Worklist>(), Overrides()));
 builder.Services.AddSingleton<ApproverDesk>();
+builder.Services.AddSingleton(services => new InputReasons(Overrides()));
+builder.Services.AddSingleton(services => new InactiveItems(Overrides()));
+builder.Services.AddSingleton<ReasonDesk>();
+builder.Services.AddSingleton<InactiveDesk>();
 // Who may ask: the planners' accounts, each with a token of its own (qms user token).
 builder.Services.AddSingleton(services => new AccountStore(Overrides()));
 builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);
@@ -44,7 +48,7 @@ app.MapGet("/api/worklist", Decisions.Worklist);
 app.MapGet("/api/decisions", Decisions.List);
 app.MapPost("/api/decisions", Decisions.Post).Takes(Right.Orders);
 ApproverRoutes.Map(app);
-app.MapGet("/api/reasons", Decisions.Reasons);
+PlannerLists.Map(app);
 // The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words here.
 app.MapGet("/api/causes", (CauseLabels labels) => Results.Ok(labels.All()));
 app.MapGet("/api/scenarios", Scenarios.List);

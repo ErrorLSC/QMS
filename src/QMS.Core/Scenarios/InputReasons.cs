@@ -3,6 +3,9 @@ using QMS.Core.Decisions;
 
 namespace QMS.Core.Scenarios;
 
+/// <summary>What was changed of a list of reasons (<paramref name="Use"/>), and by whom.</summary>
+public sealed record ReasonEvent(string Use, string What, string By, DateTime At);
+
 /// <summary>
 /// The reasons a planner chooses from for what they enter, as the planners' file keeps them (table <c>input_reason</c>), a
 /// list for each use (<see cref="Uses"/>). Only one that needs a note (Other) has to be written out; of the rest the plan
@@ -10,10 +13,10 @@ namespace QMS.Core.Scenarios;
 /// </summary>
 public sealed class InputReasons(string path)
 {
-    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, a route priority, a forecast of the planner's own, ending an override early, withdrawing a change asked of the ERP.</summary>
-    public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", Forecast = "forecast", End = "end", Withdraw = "withdraw";
+    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, a route priority, a forecast of the planner's own, ending an override early, withdrawing a change asked of the ERP, leaving an item out of planning.</summary>
+    public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", Forecast = "forecast", End = "end", Withdraw = "withdraw", Inactive = "inactive";
 
-    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, Forecast, End, Withdraw];
+    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, Forecast, End, Withdraw, Inactive];
 
     private readonly OverridesFile _file = new(path);
 
@@ -81,6 +84,51 @@ public sealed class InputReasons(string path)
         ALTER TABLE change_request ADD COLUMN withdraw_reason_code TEXT;
         """;
 
+    /// <summary>The thirtieth migration: the reasons to leave an item out, kept with it; and what is changed of the lists, and by whom, from then on. Never edit it: add the next.</summary>
+    public const string EventSchema = """
+        INSERT INTO input_reason (use, code, label, needs_note, sort) VALUES
+            ('inactive', 'direct_shipment', 'Goes straight to the customer, not through the warehouse', 0, 10),
+            ('inactive', 'discontinued', 'No longer sold', 0, 20),
+            ('inactive', 'not_stocked', 'Bought for an order only, never kept in stock', 0, 30),
+            ('inactive', 'not_a_part', 'No goods: a service, a fee or a document', 0, 40),
+            ('inactive', 'other', 'Other', 1, 90)
+        ON CONFLICT (use, code) DO NOTHING;
+        ALTER TABLE inactive_item ADD COLUMN reason_code TEXT;
+        CREATE TABLE reason_event (
+            id INTEGER PRIMARY KEY,
+            use TEXT NOT NULL CHECK (use <> ''),
+            what TEXT NOT NULL CHECK (what <> ''),
+            done_by TEXT NOT NULL CHECK (done_by <> ''),
+            done_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TRIGGER reason_event_no_update BEFORE UPDATE ON reason_event BEGIN SELECT RAISE(ABORT, 'reason_event is append-only'); END;
+        CREATE TRIGGER reason_event_no_delete BEFORE DELETE ON reason_event BEGIN SELECT RAISE(ABORT, 'reason_event is append-only'); END;
+        """;
+
+    /// <summary>What was changed of all the lists, the decisions' too, the newest first.</summary>
+    public List<ReasonEvent> Events()
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command("SELECT use, what, done_by, done_at FROM reason_event ORDER BY id DESC");
+        return command.Rows(r => new ReasonEvent(r.GetString(0), r.GetString(1), r.GetString(2), PlannersSql.Time(r.GetString(3))));
+    }
+
+    internal static void Note(SqliteConnection connection, string use, string what, string by) =>
+        connection.Run("INSERT INTO reason_event (use, what, done_by, done_at) VALUES ($use, $what, $by, $at)", ("$use", use), ("$what", what), ("$by", by), ("$at", PlannersSql.Now()));
+
+    /// <summary>Notes a reason saved, where that changed something.</summary>
+    internal static void NoteSaved(SqliteConnection connection, string use, Reason? before, string code, string label, bool needsNote, long? sort, string by)
+    {
+        if (before is { RetiredAt: null } && before.Label == label && before.NeedsNote == needsNote && (sort == null || sort == before.Sort)) return;
+        Note(connection, use, $"{code} {(before == null ? "added" : before.RetiredAt != null ? "taken back" : "changed")}: {label}{(needsNote ? ", to be written out" : "")}{(sort == null ? "" : $", place {sort}")}", by);
+    }
+
+    /// <summary>Every list keeps its Other, with a note: there is always a reason to give, and QMS gives it itself where an approver's answer decides a flight.</summary>
+    internal static void KeepOther(string code, bool needsNote = false)
+    {
+        if (code == ReasonCodes.Other && !needsNote) throw new ArgumentException("Every list keeps Other, to be written out: what no other reason says has to go somewhere.");
+    }
+
     /// <summary>What a cell's reason is chosen from.</summary>
     public static string UseOf(ScenarioOverlay cell) =>
         !Overlays.Overrides(cell) ? Master : cell.Table == Overlays.VendorPrepare ? Prepare : Transport;
@@ -89,7 +137,7 @@ public sealed class InputReasons(string path)
     public List<Reason> List(string use, bool retired = false)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM input_reason WHERE use = $use {(retired ? "" : "AND retired_at IS NULL")} ORDER BY sort, code",
+        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM input_reason WHERE use = $use {(retired ? "" : "AND retired_at IS NULL")} ORDER BY code = 'other', sort, code",
             ("$use", Known(use)));
         return command.Rows(r => new Reason(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
                 r.IsDBNull(4) ? null : PlannersSql.Time(r.GetString(4))));
@@ -113,33 +161,39 @@ public sealed class InputReasons(string path)
 
     /// <summary>Adds a reason to a use, or gives one its new label, note rule and place (after the others where null); a retired one comes back.</summary>
     /// <exception cref="ArgumentException">The use is unknown, the code is not lower case letters, digits and underscores, or the label is empty.</exception>
-    public Reason Save(string use, string code, string label, bool needsNote = false, long? sort = null)
+    public Reason Save(string by, string use, string code, string label, bool needsNote = false, long? sort = null)
     {
         code = code.Trim();
         if (code.Length == 0 || !char.IsAsciiLetterLower(code[0]) || !code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
             throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.");
         if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.");
-        Run("""
+        KeepOther(code, needsNote);
+        Reason? before = List(use, retired: true).FirstOrDefault(r => r.Code == code);
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        connection.Run("""
             INSERT INTO input_reason (use, code, label, needs_note, sort)
             VALUES ($use, $code, $label, $needs, coalesce($sort, (SELECT coalesce(max(sort), 0) + 10 FROM input_reason WHERE use = $use)))
             ON CONFLICT (use, code) DO UPDATE SET label = excluded.label, needs_note = excluded.needs_note, sort = coalesce($sort, sort), retired_at = NULL
             """, ("$use", Known(use)), ("$code", code), ("$label", label.Trim()), ("$needs", needsNote ? 1 : 0), ("$sort", sort));
+        NoteSaved(connection, use, before, code, label.Trim(), needsNote, sort, by);
+        transaction.Commit();
         return List(use).Single(r => r.Code == code);
     }
 
     /// <summary>Retires a reason: it can no longer be chosen. False where it was retired already.</summary>
     /// <exception cref="ArgumentException">There is no such reason.</exception>
-    public bool Retire(string use, string code)
+    public bool Retire(string by, string use, string code)
     {
         if (List(use, retired: true).All(r => r.Code != code)) throw new ArgumentException($"There is no reason {code} for {use}.");
-        return Run("UPDATE input_reason SET retired_at = $at WHERE use = $use AND code = $code AND retired_at IS NULL",
-            ("$at", PlannersSql.Now()), ("$use", use), ("$code", code)) > 0;
-    }
-
-    private int Run(string sql, params (string Name, object? Value)[] values)
-    {
+        KeepOther(code);
         using SqliteConnection connection = _file.Open();
-        return connection.Run(sql, values);
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        if (connection.Run("UPDATE input_reason SET retired_at = $at WHERE use = $use AND code = $code AND retired_at IS NULL",
+            ("$at", PlannersSql.Now()), ("$use", use), ("$code", code)) == 0) return false;
+        Note(connection, use, $"{code} retired", by);
+        transaction.Commit();
+        return true;
     }
 
     private static string Known(string use) => Uses.Contains(use) ? use : throw new ArgumentException($"Reasons are for {string.Join(", ", Uses)}, not '{use}'.");

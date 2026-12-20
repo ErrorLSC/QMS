@@ -1,10 +1,9 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
-using QMS.Core.Storage;
 
-namespace QMS.Web;
+namespace QMS.Core.Storage;
 
-internal static class LakeNames
+public static class LakeNames
 {
     private sealed record Site(string Warehouse, string? LDESC);
 

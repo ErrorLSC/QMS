@@ -70,10 +70,10 @@ public sealed class InputReasonTests : IDisposable
         InputReasons reasons = new(File);
         Assert.All(InputReasons.Uses, use => Assert.Equal("other", reasons.List(use)[^1].Code));
         Assert.All(InputReasons.Uses, use => Assert.Equal(["other"], reasons.List(use).Where(r => r.NeedsNote).Select(r => r.Code)));
-        reasons.Save(InputReasons.Prepare, "tooling", "New tooling", sort: 5);
+        reasons.Save("planner", InputReasons.Prepare, "tooling", "New tooling", sort: 5);
         Assert.Equal("tooling", reasons.List(InputReasons.Prepare)[0].Code);
-        Assert.True(reasons.Retire(InputReasons.Prepare, "tooling"));
-        Assert.False(reasons.Retire(InputReasons.Prepare, "tooling"));
+        Assert.True(reasons.Retire("planner", InputReasons.Prepare, "tooling"));
+        Assert.False(reasons.Retire("planner", InputReasons.Prepare, "tooling"));
         Assert.DoesNotContain(reasons.List(InputReasons.Prepare), r => r.Code == "tooling");
         Assert.Throws<ArgumentException>(() => reasons.Say(InputReasons.Prepare, "tooling", null));
         Assert.Throws<ArgumentException>(() => reasons.List("orders"));
