@@ -14,7 +14,7 @@ It is written in C# on .NET 11, with [Polars.NET](https://github.com/ErrorLSC/Po
 
 ## Try it
 
-With the .NET 11 SDK on Linux x64 (other systems: [one line to change](docs/usage.md)), this invents a business, plans it and opens the pages on http://localhost:5081:
+With the .NET 11 SDK on Windows x64, Linux x64 or a Mac with Apple silicon, this invents a business, plans it and opens the pages on http://localhost:5081:
 
 ```
 dotnet run --project src/QMS.Cli -- mock data/mock && dotnet run --project src/QMS.Web --launch-profile test

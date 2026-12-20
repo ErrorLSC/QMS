@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-Requirements: the .NET 11 SDK. [Polars.NET](https://www.nuget.org/packages/Polars.NET) 1.2.0 and everything else come from nuget.org. The native engine referenced is the one for Linux x64: on another system, put its package (`Polars.NET.Native.win-x64`, `Polars.NET.Native.osx-arm64`, …) in `src/QMS.Core/QMS.Core.csproj` instead.
+Requirements: the .NET 11 SDK. [Polars.NET](https://www.nuget.org/packages/Polars.NET) 1.2.0 and everything else come from nuget.org. The native engines referenced are those for Windows x64, Linux x64 and macOS on Apple silicon; for Linux on ARM or musl (Alpine), add its package (`Polars.NET.Native.linux-arm64`, `Polars.NET.Native.linux-musl-x64`, `Polars.NET.Native.linux-musl-arm64`) to `src/QMS.Core/QMS.Core.csproj`. On Apple silicon the learnt forecast that `backtest` and `explain` measure may not run, as ML.NET ships no native FastTree library for it; the plan and the pages do not use it.
 
 ```
 dotnet build
