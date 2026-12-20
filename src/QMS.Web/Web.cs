@@ -73,6 +73,9 @@ public sealed class Web
         services.AddSingleton(s => new OrderApprovals(s.GetRequiredService<Worklist>(), overrides));
         services.AddSingleton<ApproverDesk>();
         services.AddSingleton(_ => new PlanReleases(overrides));
+        services.AddSingleton<OrdersDesk>();
+        services.AddSingleton<ApprovalDesk>();
+        services.AddSingleton<LoadingDesk>();
         services.AddSingleton<PlannerDesk>();
         services.AddSingleton<BinDesk>();
         services.AddSingleton(_ => new ScenarioStore(overrides));
@@ -96,6 +99,7 @@ public sealed class Web
         services.AddSingleton<ParameterDesk>();
         services.AddSingleton<DataSummaryDesk>();
         services.AddSingleton<ItemDesk>();
+        services.AddSingleton<InputDesk>();
         services.AddSingleton<ScenarioDesk>();
         services.AddSingleton(_ => new AccountStore(overrides));
         services.AddSingleton<AccountDesk>();

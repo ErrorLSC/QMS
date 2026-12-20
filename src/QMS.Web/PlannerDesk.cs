@@ -48,28 +48,21 @@ public sealed record OrderBook(DateOnly Day, long Version, DataFrame Frame, Held
     public void Dispose() => Frame.Dispose();
 }
 
-/// <summary>A day's cargo for the sailings as planners decided it, the charges of its vendors, the items' descriptions, and what was settled of each line, by its id.</summary>
-/// <param name="DecidedItems">How many items to be ordered sail at another quantity than proposed, or not at all.</param>
-public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, LaneRow> Lanes, IReadOnlyDictionary<string, string?> Names,
-    IReadOnlyDictionary<string, LoadingAgreement> Agreed, int DecidedItems);
-
 /// <summary>What is wrong with an item, and why, in the planners' words.</summary>
 public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQty, IReadOnlyList<IssueCause> Causes);
 
 /// <summary>A cause of an issue, and what to do about it.</summary>
 public sealed record IssueCause(string Label, string Action, string? Detail);
 
-/// <summary>An item to order by hand, and the warehouses it may be for: those that keep it, or any where none does yet.</summary>
-public sealed record ItemChoice(string ITEMNUM, string? IDESC, IReadOnlyList<(string Code, string? Name)> Warehouses);
-
 /// <summary>An item behind a line: which supply meets which of its demand, and its exceptions.</summary>
 public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue> Issues);
 
 /// <summary>
-/// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
+/// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made
+/// (<see cref="OrdersDesk"/>, <see cref="ApprovalDesk"/> and <see cref="LoadingDesk"/>, which the API asks too).
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, ProductionOverrides production, RunSettings settings, RunDesk runs)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, Approvers approvers, OrderApprovals large, InactiveItems inactive, RunDesk runs, OrdersDesk orders, ApprovalDesk approvals, LoadingDesk loadings)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -130,65 +123,31 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public List<Approver> Approvers() => approvers.OfFlights();
 
     /// <summary>The day's flights that need an approval, those not asked for first, the most pieces it is sooner for before; null where it is not published.</summary>
-    public (long Version, List<FlightCase> Cases)? Flights(DateOnly day) => approvals.Cases(day);
+    public (long Version, List<FlightCase> Cases)? Flights(DateOnly day) => approvals.Flights(day);
 
     /// <summary>How many of the day's flights would help someone who waits, and nobody has asked for yet.</summary>
     public int FlightsOpen(DateOnly day) => Flights(day)?.Cases.Count(c => c.WorthAsking) ?? 0;
 
     /// <summary>Records an approver asked, or their answer; what is wrong with it, else null.</summary>
-    public string? Answer(Person by, AnswerRequest answer, long seen) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note)
-        ?? Told(answer.Line.PlanDate, approvals.Record(answer with { Note = note }, seen, by.Login).Message);
-
-    /// <summary>
-    /// Why they may not record this answer, else null: an approver may give their own, whatever their role; what another
-    /// was asked or wrote is recorded by who may ask. The record tells the two apart: who answered is who recorded it, or is not.
-    /// </summary>
-    private string? Barred(Person by, long approver, string state, out string? said, string? note)
-    {
-        bool own = state != Approval.Asked && approvers.All().Any(a => a.Id == approver && by.Is(a.Email));
-        said = own && string.IsNullOrWhiteSpace(note) ? "Decision recorded in QMS." : note;
-        return own ? null : by.Lacks(Right.AskApproval);
-    }
+    public string? Answer(Person by, AnswerRequest answer, long seen) =>
+        Answer(by, new BatchRequest(answer.Line.PlanDate, [new(answer.Line, answer.Quantity)], answer.State, answer.ApproverId, answer.On, answer.Note), seen);
 
     /// <summary>Records one request or answer for several flights; what is wrong with it, else null.</summary>
-    public string? Answer(Person by, BatchRequest answer, long seen) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note)
-        ?? Told(answer.Day, approvals.RecordAll(answer with { Note = note }, seen, by.Login).Message);
+    public string? Answer(Person by, BatchRequest answer, long seen) => Told(answer.Day, approvals.Answer(by, answer, seen).Message);
 
     /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
-    public string? Drop(Person by, PlanLineKey line, string reason, string? note, long seen) => by.Lacks(Right.Orders) ?? Told(line.PlanDate, approvals.Drop(line, reason, note, seen, by.Login).Message);
-
-    private sealed record KeptAt(string ITEMNUM, string Warehouse);
+    public string? Drop(Person by, PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(by, line, reason, note, seen).Message);
 
     /// <summary>An item of the item master, to order by hand; null where there is none of that number.</summary>
-    public ItemChoice? Find(string item)
-    {
-        LakeWarehouse masters = new(lake);
-        using DataFrame items = masters.Read("IIM", "ITEMNUM", "IDESC"), kept = masters.Read("IWI", "ITEMNUM", "Warehouse");
-        if (items.AsQueryable<Name>().Where(i => i.ITEMNUM == item).ToList().FirstOrDefault() is not Name found) return null;
-        List<string> at = kept.AsQueryable<KeptAt>().Where(k => k.ITEMNUM == item).Select(k => k.Warehouse).Distinct().ToList();
-        if (at.Count == 0) at = kept.AsQueryable<KeptAt>().Select(k => k.Warehouse).Distinct().ToList();
-        Dictionary<string, string> names = lake.WarehouseNames();
-        return new(item, found.IDESC?.Trim(), [.. at.Order(StringComparer.Ordinal).Select(w => (w, names.GetValueOrDefault(w)))]);
-    }
+    public ItemChoice? Find(string item) => orders.Find(item);
 
     /// <summary>The item's figures and routes as the plan of <paramref name="day"/> has them, or why they cannot be told.</summary>
-    public (ItemQuote? Quote, string? Refusal) Quote(DateOnly day, string item, string warehouse)
-    {
-        try
-        {
-            CargoRules cargo = settings.Config().CargoRules;
-            // A branch no table has: what is published is read, whatever waits in the draft.
-            LakeStore published = new(lake, new LakeWarehouse(lake), day, "published-only") { Standing = production.ValidOn(day), Manual = production.PrioritiesOn(day) };
-            return (ManualOrders.Quote(published, day, item, warehouse, cargo), null);
-        }
-        catch (Exception e) when (e is InvalidOperationException or InvalidDataException) { return (null, e.Message); }
-    }
+    public (ItemQuote? Quote, string? Refusal) Quote(DateOnly day, string item, string warehouse) => orders.Quote(day, item, warehouse);
 
     /// <summary>Places an order by hand on the plan the planner sees.</summary>
     public DecisionOutcome Order(Person by, OrderBook book, ManualOrder order)
     {
-        if (by.Lacks(Right.Orders) is string no) return new(null, DecisionRefusal.Invalid, no);
-        DecisionOutcome outcome = worklist.Order(order, book.Version, by.Login);
+        DecisionOutcome outcome = orders.Order(by, order, book.Version);
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
@@ -211,41 +170,15 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>The day's sailings to load; null where its plan kept none, or was kept before it kept their charges.</summary>
-    public LoadingBook? Loading(DateOnly day)
-    {
-        using DataFrame? lanes = lake.Published(Core.Fcl.Loading.Lanes, day), lines = lake.Published(Consolidation.Name, day), open = lake.Published(Consolidation.OpenName, day);
-        if (lanes == null || lanes.IsEmpty) return null;
-        List<LoadLine> cargo = Core.Fcl.Loading.Of(lines?.AsQueryable<ConsolidationLine>().ToList() ?? [], open?.AsQueryable<OpenCargoLine>().ToList() ?? [], day);
-        // Only what was decided on this version of the plan, as the buyers are told.
-        using DataFrame current = decisions.Decisions(day);
-        long? version = worklist.Version(day);
-        Dictionary<(string, string, string), long> decided = current.AsQueryable<LineDecision>().Where(d => d.TransportMode == "Vessel").ToList()
-            .Where(d => d.Snapshot == version).ToDictionary(d => (d.ITEMNUM, d.Warehouse, d.VendorCode), d => d.DecidedQty);
-        int changed = cargo.Where(l => l.PONUM == null && l.Planned == l.Ready).GroupBy(l => (l.ITEMNUM, l.Warehouse, l.VendorCode))
-            .Count(g => decided.TryGetValue(g.Key, out long quantity) && quantity != g.Sum(l => l.Quantity));
-        cargo = Core.Fcl.Loading.Decided(cargo, decided);
-        string[] items = [.. cargo.Select(l => l.ITEMNUM).Distinct()];
-        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC");
-        return new(day, cargo, lanes.AsQueryable<LaneRow>().ToList().ToDictionary(l => l.VendorCode),
-            masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC),
-            loadings.Now().ToDictionary(a => $"{a.PONUM}|{a.POLINE}"), changed);
-    }
+    public LoadingBook? Loading(DateOnly day) => loadings.Open(day);
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
-    public string? Settle(Person by, DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week)
-    {
-        if (by.Lacks(Right.Orders) is string no) return no;
-        loadings.Settle(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!, week(l) is int w ? Core.Fcl.Loading.Monday(day, w) : (DateOnly?)null)), by.Login);
-        return Told(day, null);
-    }
+    public string? Settle(Person by, DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week) =>
+        Told(day, loadings.Settle(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new SettledLine(l.PONUM!, l.POLINE!, week(l)))]));
 
     /// <summary>Leaves the PO lines to the plan again.</summary>
-    public string? Release(Person by, DateOnly day, IEnumerable<LoadLine> lines)
-    {
-        if (by.Lacks(Right.Orders) is string no) return no;
-        loadings.Release(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!)), by.Login);
-        return Told(day, null);
-    }
+    public string? Release(Person by, DateOnly day, IEnumerable<LoadLine> lines) =>
+        Told(day, loadings.Release(by, [.. lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))]));
 
     /// <summary>The supply network of the newest plan: who sends what to whom, and the transfers planned; null where nothing is published.</summary>
     public NetworkMap? Network()
@@ -287,14 +220,13 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>Records the decisions, all or none, on the plan version the planner saw; every open page hears of it.</summary>
     public DecisionsOutcome Decide(Person by, OrderBook book, IReadOnlyList<DecisionRequest> requests)
     {
-        if (by.Lacks(Right.Orders) is string no) return new([], DecisionRefusal.Invalid, no);
-        DecisionsOutcome outcome = worklist.DecideAll(book.Day, requests, book.Version, by.Login);
+        DecisionsOutcome outcome = orders.Decide(by, book.Day, requests, book.Version);
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
 
     /// <summary>The day's orders too large for the buyers without an approval, and the yen that is large above; null where the day is not published.</summary>
-    public (List<LargeOrder> Orders, long Above)? Large(DateOnly day) => large.Of(day) is List<LargeOrder> orders ? (orders, large.Above) : null;
+    public (List<LargeOrder> Orders, long Above)? Large(DateOnly day) => approvals.Large(day);
 
     /// <summary>The yen above which a replenishment line needs an approval.</summary>
     public long LargeAbove() => large.Above;
@@ -303,40 +235,20 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public List<Approver> OrderApprovers() => approvers.OfOrders();
 
     /// <summary>Records one request or answer for several large orders; what is wrong with it, else null.</summary>
-    public string? Answer(Person by, OrderBatch answer) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note) ?? Told(answer.Day, large.RecordAll(answer with { Note = note }, by.Login));
+    public string? Answer(Person by, OrderBatch answer) => Told(answer.Day, approvals.Answer(by, answer));
 
     /// <summary>Who may release a plan whose history is in doubt.</summary>
     public List<Approver> Releasers() => approvers.OfReleases();
 
     /// <summary>The plan that waits in the draft, whether it may be published, and how big it is beside the one published before; null where none waits.</summary>
-    public PlanWaiting? NextPlan()
-    {
-        if (runs.Ready() is not { Day: DateOnly day }) return null;
-        DateOnly? before = Days() is [DateOnly newest, ..] ? newest : null;
-        return new(releases.Of(Store(day)), Size(day, PlanLake.Draft), before, before is DateOnly b ? Size(b, PlanLake.Tag(b)) : null);
-    }
+    public PlanWaiting? NextPlan() => approvals.NextPlan();
 
     /// <summary>The lake as a run of <paramref name="day"/> reads it: the draft where there is one, the items planning leaves out aside.</summary>
     private LakeStore Store(DateOnly day) => new(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() };
 
-    private sealed record Ordered(string ITEMNUM, long OrderQty);
-
-    private sealed record Foreseen(string ITEMNUM, double Forecast_monthly);
-
-    /// <summary>What a plan orders now and forecasts for four weeks, at standard cost.</summary>
-    private PlanSize Size(DateOnly day, string reference)
-    {
-        DataFrame? Rows(string table) => lake.Has(table) && lake.Current(table, reference) is string at && lake.SnapshotOf(table, at) != null ? lake.ReadDay(table, day, at) : null;
-        using DataFrame? orders = Rows(MrpTable.Name), forecasts = Rows(ForecastTable.Name);
-        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "ISCST");
-        Dictionary<string, double> costs = masters.AsQueryable<ItemCost>().ToList().DistinctBy(c => c.ITEMNUM).ToDictionary(c => c.ITEMNUM, c => c.ISCST ?? 0);
-        List<Ordered> lines = orders?.AsQueryable<Ordered>().ToList() ?? [];
-        return new(lines.Count, lines.Sum(l => l.OrderQty * costs.GetValueOrDefault(l.ITEMNUM)), (forecasts?.AsQueryable<Foreseen>().ToList() ?? []).Sum(f => f.Forecast_monthly * costs.GetValueOrDefault(f.ITEMNUM)));
-    }
-
     /// <summary>Records an approver asked to release the plan that waits, or their answer; what is wrong with it, else null.</summary>
-    public string? Release(Person by, ReleaseCase seen, string state, long approver, DateOnly on, string? note) => Barred(by, approver, state, out string? said, note)
-        ?? Told(seen.Day, releases.Record(Store(seen.Day), state, approver, on, said, by.Login, seen.Subject).Message);
+    public string? Release(Person by, ReleaseCase seen, string state, long approver, DateOnly on, string? note) =>
+        Told(seen.Day, approvals.Release(by, seen.Day, seen.Subject, state, approver, on, note));
 
     /// <summary>The day's demand and its alerts; null where its plan kept none.</summary>
     public DemandBook? Demand(DateOnly day)

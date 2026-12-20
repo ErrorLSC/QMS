@@ -1,7 +1,7 @@
 using System.Globalization;
 using QMS.Core.Demand;
 
-namespace QMS.Web;
+namespace QMS.Core.Scenarios;
 
 /// <summary>What there is to know of an item before its forecast is entered: its forecast now, whether it is new (it has no safety stock by its own demand yet), what to see to, and why it cannot be planned, if it cannot.</summary>
 public sealed record ForecastCase(List<MonthOutlook> Outlook, bool New, IReadOnlyList<string> Checks, string? Refusal);
@@ -64,7 +64,7 @@ public sealed record ForecastEntry(IReadOnlyList<ForecastAdjustment> Rows)
     }
 }
 
-/// <summary>How a forecast does: the orders since, counted as its score will count them (<see cref="Core.Scenarios.ForecastScores.Demand"/>), and what the item's own history says now, in four weeks (null: nothing yet).</summary>
+/// <summary>How a forecast does: the orders since, counted as its score will count them (<see cref="ForecastScores.Demand"/>), and what the item's own history says now, in four weeks (null: nothing yet).</summary>
 public sealed record ForecastFollow(IReadOnlyList<DemandLine> Orders, double? Statistic)
 {
     /// <summary>The days before its end from which what comes after is said.</summary>

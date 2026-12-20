@@ -4,12 +4,6 @@ using static System.FormattableString;
 
 namespace QMS.Web;
 
-/// <summary>How big a plan is: the lines it orders now, what they are worth, and what its forecast of four weeks is worth, at standard cost.</summary>
-public sealed record PlanSize(int Lines, double Ordered, double Forecast);
-
-/// <summary>The plan that waits in the draft, beside the one published before it.</summary>
-public sealed record PlanWaiting(ReleaseCase Case, PlanSize Size, DateOnly? Before, PlanSize? Earlier);
-
 /// <summary>The e-mail that asks to publish a plan whose order history is in doubt. The planner reads it over, edits it and sends it themselves.</summary>
 public static class ReleaseLetter
 {

@@ -48,14 +48,14 @@ public sealed class RightsTests : IDisposable
     {
         ScenarioDesk scenarios = The<ScenarioDesk>();
         PlannerDesk orders = The<PlannerDesk>();
-        OrderBook none = null!; // refused before it is looked at
+        OrderBook none = new(Friday, 1, null!, null!, 0); // refused before it is looked at
         Standing standing = new(1, Standing.Priority, "", "", "", "", "", Friday, Friday, null, null);
         PlanLineKey line = new(Friday, "a", "1", "v", "Air");
         foreach (Person nobody in new[] { Someone.Viewer, Person.Nobody })
             Assert.All(new[]
             {
                 scenarios.Create(nobody, "s", null).Refusal, scenarios.Start(nobody, 1), scenarios.Discard(nobody, 1), scenarios.Publish(nobody, 1, 30).Refusal, scenarios.Withdraw(nobody, 1, "r", null),
-                scenarios.Set(nobody, 1, (NewForecast)null!), scenarios.Set(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, (ForecastEntry)null!),
+                scenarios.Set(nobody, 1, (NewForecast)null!), scenarios.Set(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, new ForecastEntry([new("a", "1", Friday, Friday, 1, "w")])),
                 scenarios.Remove(nobody, 1, (QMS.Core.Route.RoutePriority)null!), scenarios.End(nobody, standing, Friday, "r", null),
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),

@@ -1,6 +1,4 @@
-using QMS.Core.Scenarios;
-
-namespace QMS.Web;
+namespace QMS.Core.Scenarios;
 
 /// <summary>
 /// What a planner may enter, as the page names it, and the cell it sets (<see cref="Overlays"/>): the fields that name its
