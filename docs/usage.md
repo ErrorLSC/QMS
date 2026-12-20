@@ -6,7 +6,7 @@ Requirements: the .NET 11 SDK. [Polars.NET](https://www.nuget.org/packages/Polar
 
 ```
 dotnet build
-dotnet test
+scripts/regress.sh        # the tests that fit what changed since origin/main; `full` for all, --help for the groups
 ```
 
 The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake: there is no other database. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record (a lake an earlier version wrote is brought up to date with `qms lake migrate`):
