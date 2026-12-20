@@ -28,7 +28,7 @@ internal static class ReleaseCommands
         if (found.Doubts.Count == 0) return false;
         Say(found);
         if (!found.Held) return false;
-        AnsiConsole.MarkupLine($"[red]✖ The plan of {found.Day:yyyy-MM-dd} is held: it is not published.[/] Import the orders again and run it again; or, if they are right, ask an approver and record the answer: the Plan release page, or qms release record {found.Day:yyyy-MM-dd}.");
+        AnsiConsole.MarkupLine($"[red]✖ The plan of {found.Day:yyyy-MM-dd} is held: it is not published.[/] Import the orders again and run it again; or, if they are right, ask an approver and record the answer: the Plan approval page, or qms release record {found.Day:yyyy-MM-dd}.");
         return true;
     }
 

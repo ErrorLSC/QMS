@@ -118,7 +118,7 @@ else
             @if (_review.Release.Held)
             {
                 <div class="notice bad">
-                    <p>The plan is on hold because the order history may be incomplete. Repeat the import, or request approval under <a href="release">Plan release</a>.</p>
+                    <p>The plan is on hold because the order history may be incomplete. Repeat the import, or request approval under <a href="release">Plan approval</a>.</p>
                     @foreach (DemandAlert doubt in _review.Release.Doubts)
                     {
                         <p>@DemandAlerts.Say(doubt)</p>

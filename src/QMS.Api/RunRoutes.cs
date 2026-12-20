@@ -55,7 +55,7 @@ internal static class RunRoutes
             return done switch
             {
                 null => Refused(refusal),
-                { Held: true } => Refused($"The plan of {done.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan release."),
+                { Held: true } => Refused($"The plan of {done.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan approval."),
                 _ => Results.Ok(new { done.Day, done.Moved, done.Requests, done.Overrides, done.Priorities, done.Forecasts }),
             };
         }).Takes(Right.Publish);

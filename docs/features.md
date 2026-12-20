@@ -54,24 +54,26 @@ The ETAs coming in and the forecast going out over the planning horizon (26 week
 
 ## Demand alerts
 
-The items ordered far more, or far less, in the last four weeks than in any four of the year before: who ordered, whether the stock lasts until a new order comes, what is still on order for nothing. And whether the history can be trusted: order lines that fall away altogether, or weeks that hold fewer than the plan published last counted, are lost data before they are lost customers. So are orders that jump from line 1 to line 4. A plan made of such a history is held: no command publishes it until someone entitled to has approved it, for those data alone (`qms release`, the Plan release page).
+The items ordered far more, or far less, in the last four weeks than in any four of the year before: who ordered, whether the stock lasts until a new order comes, what is still on order for nothing. And whether the history can be trusted: order lines that fall away altogether, or weeks that hold fewer than the plan published last counted, are lost data before they are lost customers. So are orders that jump from line 1 to line 4. A plan made of such a history is held: no command publishes it until someone entitled to has approved it, for those data alone (`qms release`, the Plan approval page).
 
 ## Plans and decisions
 
-Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. What they approved is exported for the buyers (the Purchasing page, or `qms order export`; Excel, CSV or JSON), each line once, then only what changed or was cancelled. An export is kept as it was, to be downloaded again.
+Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. What they approved is exported for the buyers (the Order release page, or `qms order export`; Excel, CSV or JSON), each line once, then only what changed or was cancelled. An export is kept as it was, to be downloaded again.
 
 ## The planners' pages
 
 `src/QMS.Web` (Blazor on the server) reads the lake with the same LINQ as the chain and records decisions in the planners' file.
 
-- **Input.** Scenarios: entered one change at a time or from a CSV file, tried, published, and what they left in production ended.
+The tabs are the work from left to right: Input (what the plan is calculated with), Plan (the run, its approval, scenarios and what they left in force), Orders, Approvals, Loading, Order release and BI. The lists kept for them, the accounts and the approvers are under Settings, at the right.
+
+- **Scenarios.** Entered one change at a time or from a CSV file, tried, published, and what they left in production ended.
 - **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
 - **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.
-- **Purchasing.** The decided orders the buyers do not have yet, what is held back and why, and the exports made.
+- **Order release.** The decided orders the buyers do not have yet, what is held back and why, and the exports made.
 - **Approvals.**
   - *Air freight.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
   - *Large orders.* An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
-  - *Plan release.* A plan held because its order history is in doubt.
+- **Plan approval.** A plan held because its order history is in doubt.
 - **Demand and forecast accuracy.** The demand alerts, and how the planners' forecasts did.
 - **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
 - **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (the Bin master data page puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (the Bin master data page says which of the ERP's codes are no bins).

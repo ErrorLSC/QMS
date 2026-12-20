@@ -19,7 +19,7 @@
 }
 <div class="grid">
     <table aria-label="Approvers">
-        <thead><tr><th>Name</th><th>Title</th><th>Email</th><th class="num">Air freight limit, yen</th><th class="num">Order limit, yen</th><th>Plan release</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Title</th><th>Email</th><th class="num">Air freight limit, yen</th><th class="num">Order limit, yen</th><th>Plan approval</th><th></th></tr></thead>
         <tbody>
             @foreach (Approver a in _rows)
             {
@@ -48,7 +48,7 @@
             <label>Job title <input type="text" @bind="_title" @bind:event="oninput" autocomplete="off" aria-label="Job title" /></label>
             <label>Air freight limit, yen <input type="number" class="yen" min="0" step="1" placeholder="None" @bind="_flights" @bind:event="oninput" aria-label="Air freight limit" /></label>
             <label>Order limit, yen <input type="number" class="yen" min="0" step="1" placeholder="None" @bind="_orders" @bind:event="oninput" aria-label="Order limit" /></label>
-            <label>Plan release <input type="checkbox" @bind="_releases" aria-label="Plan release" /></label>
+            <label>Plan approval <input type="checkbox" @bind="_releases" aria-label="Plan approval" /></label>
             <button type="submit" class="primary" disabled="@(!Ready)">@(_open == null ? "Add" : "Save")</button>
             @if (_open != null)
             {

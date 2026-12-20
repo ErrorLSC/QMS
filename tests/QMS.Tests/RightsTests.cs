@@ -161,7 +161,7 @@ public sealed class RightsTests : IDisposable
         Assert.Equal(new ApproverTerms("sam@example.org", "Sam", "Director", null, 2_000_000), ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam")));
 
         page.Find("[aria-label='Edit Sam']").Click();
-        page.Find("[aria-label='Plan release']").Change(true);
+        page.Find("[aria-label='Plan approval']").Change(true);
         page.FindAll("form").First().Submit();
         Assert.True(desk.List().Single(a => a.Name == "Sam") is { Releases: true, OrdersLimit: 2_000_000, Flights: false });
         Assert.Null(desk.Save(Someone.Admin, ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam"))).Refusal); // the same: nothing to keep

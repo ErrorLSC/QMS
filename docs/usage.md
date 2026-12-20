@@ -47,7 +47,7 @@ Each role may do what the one before it may, and more:
 | manager | run a plan, publish or discard it, run a backtest, publish a scenario, end early what one left in force, keep the standing route priorities, the lists of reasons and the words of the exceptions' causes |
 | admin | import the warehouse's data, keep the accounts, and say who approves what |
 
-To approve is no matter of the role. The Approvers page (or `qms approver`) says who may approve what, up to how much, and how large an order needs it; an approver with an account of the same e-mail approves on the page, in their own name. Nobody approves an order they decided on, or a flight or plan release they asked for, themselves.
+To approve is no matter of the role. The Approvers page (or `qms approver`) says who may approve what, up to how much, and how large an order needs it; an approver with an account of the same e-mail approves on the page, in their own name. Nobody approves an order they decided on, or a flight or a plan they asked for, themselves.
 
 Each act is recorded under the e-mail of whoever did it. Passwords and tokens are kept only as hashes. An account retired, or given another password, is refused its next act, and its open pages close within a minute. Five wrong passwords in a row close an account for 15 minutes.
 

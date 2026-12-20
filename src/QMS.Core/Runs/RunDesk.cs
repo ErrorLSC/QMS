@@ -158,7 +158,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
         return new(draft, before, Release(draft.Day), ScenarioKpis.Compare(now, ScenarioKpis.Of(lake, draft.Day, PlanLake.Draft, warehouse)), tables);
     }
 
-    /// <summary>Whether the draft may be published, as the Plan release page sees it: without the settings, which its doubts do not depend on.</summary>
+    /// <summary>Whether the draft may be published, as the Plan approval page sees it: without the settings, which its doubts do not depend on.</summary>
     private ReleaseCase Release(DateOnly day) =>
         new PlanReleases(settings.Overrides).Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = new InactiveItems(settings.Overrides).Now() });
 
@@ -186,7 +186,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
                 // As it is now that nobody else writes.
                 if (Draft() is not DraftPlan now || now.Day != draft.Day || now.Run?.Id != seen) throw new InvalidOperationException("The draft has changed since. Review the new results before publishing.");
                 if (now.Broken) throw new InvalidOperationException("The last planning run did not complete. Run the plan again before publishing.");
-                if (Release(now.Day).Held) throw new InvalidOperationException($"The plan of {now.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan release.");
+                if (Release(now.Day).Held) throw new InvalidOperationException($"The plan of {now.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan approval.");
                 string[] waiting = [.. Waiting()];
                 foreach (var (table, i) in waiting.Select((t, i) => (t, i + 1)))
                 {
