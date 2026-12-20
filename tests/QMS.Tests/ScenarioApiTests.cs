@@ -61,7 +61,7 @@ public sealed class ScenarioApiTests : IDisposable
     [Fact]
     public async Task A_scenario_is_made_given_cells_and_its_run_read_and_compared()
     {
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(File);
 
         HttpResponseMessage made = await client.PostAsJsonAsync("/api/scenarios", new ScenarioPost("moq up", "what if"));
         Assert.Equal(HttpStatusCode.Created, made.StatusCode);

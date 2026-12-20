@@ -1,0 +1,74 @@
+@page "/sign-in"
+@layout DoorLayout
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject SignIns SignIns
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in · QMS</PageTitle>
+
+<form class="sheet" method="post" @formname="sign-in" @onsubmit="Enter">
+    <AntiforgeryToken />
+    <h1>Sign in</h1>
+    @if (_refused != null)
+    {
+        <p class="notice bad" role="alert">@_refused</p>
+    }
+    <label>E-mail <input type="email" name="Email" value="@Email" autocomplete="username" required autofocus /></label>
+    <label>Password <input type="password" name="Password" autocomplete="current-password" required /></label>
+    <button type="submit" class="primary">Sign in</button>
+    @if (_none)
+    {
+        <p class="quiet">There is no account yet. The first is made on the server: <code>qms user save &lt;e-mail&gt; --name &lt;name&gt; --role admin</code>.</p>
+    }
+</form>
+@if (SignIns.TrialOpen)
+{
+    <form class="sheet" method="post" @formname="trial" @onsubmit="Try">
+        <AntiforgeryToken />
+        <h2>Or try it</h2>
+        <p class="quiet">This is invented data: come in as anyone, without a password, to see what each may do.</p>
+        @foreach (var (role, does) in Roles)
+        {
+            <button type="submit" name="Trial" value="@role"><b>@role</b><span>@does</span></button>
+        }
+    </form>
+}
+
+@code {
+    internal static readonly (Role Role, string Does)[] Roles =
+    [
+        (Role.Viewer, "looks and downloads"), (Role.Planner, "plans: scenarios, orders, loadings"), (Role.Manager, "publishes plans too"), (Role.Admin, "keeps the accounts too"),
+    ];
+
+    [CascadingParameter] private HttpContext Context { get; set; } = null!;
+    [SupplyParameterFromQuery(Name = SignIns.Return)] private string? To { get; set; }
+    [SupplyParameterFromForm(FormName = "sign-in")] private string? Email { get; set; }
+    [SupplyParameterFromForm(FormName = "sign-in")] private string? Password { get; set; }
+    [SupplyParameterFromForm(FormName = "trial")] private string? Trial { get; set; }
+
+    private string? _refused;
+    private bool _none;
+
+    protected override void OnInitialized()
+    {
+        // Someone signed in already has no business here: a page whose sign-in changed comes by to be opened anew.
+        if (HttpMethods.IsGet(Context.Request.Method) && Context.User.Identity?.IsAuthenticated == true) { Navigation.NavigateTo(SignIns.Local(To)); return; }
+        _none = !SignIns.Accounts.All().Any(a => a.HasPassword);
+    }
+
+    private async Task Enter()
+    {
+        (Account? account, _refused) = SignIns.Accounts.SignIn(Email ?? "", Password ?? "");
+        if (account == null) return;
+        await Context.SignInAsync(SignIns.Principal(account));
+        Navigation.NavigateTo(account.MustChange ? SignIns.PasswordPage : SignIns.Local(To));
+    }
+
+    private async Task Try()
+    {
+        if (!SignIns.TrialOpen || !Enum.TryParse(Trial, out Role role) || !Enum.IsDefined(role)) { _refused = "That is no role to try."; return; }
+        await Context.SignInAsync(SignIns.Principal(role));
+        Navigation.NavigateTo(SignIns.Local(To));
+    }
+}

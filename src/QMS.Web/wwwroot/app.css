@@ -27,7 +27,9 @@ input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: v
 .top a { color: inherit; text-decoration: none; padding: 13px 2px; } .top a.active { box-shadow: inset 0 -2px var(--act); }
 .top nav { display: flex; gap: 20px; }
 .top .environment { margin-left: -12px; padding: 2px 8px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-.top .who { margin-left: auto; color: var(--soft); }
+.top .who { margin-left: auto; display: flex; align-items: center; gap: 12px; } .top .who form { margin: 0; }
+.door { width: min(380px, 100%); margin: 6vh auto 0; gap: 16px; } .door .sheet { display: grid; gap: 12px; } .door label { display: grid; gap: 4px; color: var(--soft); } .door input { color: var(--ink); }
+.door button[name=Trial] { display: flex; gap: 10px; text-align: left; } .door button[name=Trial] span { color: var(--soft); }
 main { padding: 18px 20px 40px; display: grid; gap: 12px; }
 main > * { min-width: 0; }
 .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; }

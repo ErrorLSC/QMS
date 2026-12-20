@@ -1,3 +1,4 @@
+using QMS.Core.Accounts;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
@@ -84,9 +85,6 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     /// <summary>The run going on, or the last one; null where none was started since the server was.</summary>
     public RunState? Running { get; private set; }
 
-    /// <summary>Whether the user may publish. Everyone may, as long as there is no sign-in: it is to be asked here once there is.</summary>
-    public bool MayPublish => true;
-
     public DateOnly? PlanDay() => desk.Days() is [DateOnly day, ..] ? day : null;
 
     public List<(Scenario Scenario, int Cells, DateOnly? Run)> List() => [.. scenarios.List().Select(s => (s, scenarios.Overlays(s.Id).Count + scenarios.Priorities(s.Id).Count + ForecastEntry.Of(scenarios.Forecasts(s.Id)).Count, scenarios.LastRun(s.Id)?.BaseDay))];
@@ -146,10 +144,11 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
             .Select(g => new MonthOutlook(g.Key, g.Sum(d => statistic[d / 7] / 7), g.Sum(d => plan[d / 7] / 7), g.Count() == DateTime.DaysInMonth(g.Key.Year, g.Key.Month)))];
     }
 
-    public (Scenario? Made, string? Refusal) Create(string name, string? note)
+    public (Scenario? Made, string? Refusal) Create(Person by, string name, string? note)
     {
+        if (by.Lacks(Right.Scenarios) is string no) return (null, no);
         Scenario? made = null;
-        string? refusal = Try(() => made = scenarios.Create(name.Trim(), string.IsNullOrWhiteSpace(note) ? null : note.Trim(), Environment.UserName));
+        string? refusal = Try(() => made = scenarios.Create(name.Trim(), string.IsNullOrWhiteSpace(note) ? null : note.Trim(), by.Login));
         return (made, refusal);
     }
 
@@ -220,14 +219,14 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     /// <summary>Takes a forecast into the scenario, in place of what it has of those months.</summary>
-    public string? Set(long id, NewForecast f) => Try(() =>
+    public string? Set(Person by, long id, NewForecast f) => by.Lacks(Right.Scenarios) ?? Try(() =>
     {
         if (Refused(f.Item, f.Warehouse, f.Months[^1].Month) is string refusal) throw new ArgumentException(refusal);
-        scenarios.SetForecast(id, f.Item, f.Warehouse, f.Months, f.Basis, f.Safety, f.Note, Environment.UserName, f.Reason, lake);
+        scenarios.SetForecast(id, f.Item, f.Warehouse, f.Months, f.Basis, f.Safety, f.Note, by.Login, f.Reason, lake);
     });
 
     /// <summary>Works an entry out again from the same basis, on the plan published now: in place of its numbers, and of what was changed in them by hand.</summary>
-    public string? Again(long id, ForecastEntry entry)
+    public string? Again(Person by, long id, ForecastEntry entry)
     {
         if (entry.Basis is not ForecastBasis basis) return "It was written by hand: there is nothing to work it out from.";
         (ForecastDraft? draft, string? refusal) = Draft(entry.Item, entry.Warehouse, entry.From, entry.To, basis);
@@ -235,36 +234,37 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         // The reason gives the note its words again: only what was written beside them is the planner's.
         string? words = reasons.List(InputReasons.Forecast, retired: true).FirstOrDefault(r => r.Code == entry.Reason)?.Label;
         string? note = words != null && entry.Why.StartsWith(words + ": ", StringComparison.Ordinal) ? entry.Why[(words.Length + 2)..] : entry.Why;
-        return Set(id, new NewForecast(entry.Item, entry.Warehouse, draft.Months, basis, draft.Safety ?? entry.Safety, entry.Reason, note));
+        return Set(by, id, new NewForecast(entry.Item, entry.Warehouse, draft.Months, basis, draft.Safety ?? entry.Safety, entry.Reason, note));
     }
 
-    public string? Remove(long id, ForecastEntry entry) => Try(() => scenarios.UnsetForecasts(id, entry.Item, entry.Warehouse, entry.From, entry.To));
+    public string? Remove(Person by, long id, ForecastEntry entry) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.UnsetForecasts(id, entry.Item, entry.Warehouse, entry.From, entry.To));
 
     /// <summary>Sets a cell, or a route priority (<see cref="InputKinds.RoutePriority"/>).</summary>
-    public string? Set(long id, ScenarioOverlay cell) => Try(() =>
+    public string? Set(Person by, long id, ScenarioOverlay cell) => by.Lacks(Right.Scenarios) ?? Try(() =>
     {
         LakeWarehouse masters = new(lake);
-        if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, Environment.UserName);
+        if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, by.Login);
         else if (!long.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out long priority)) throw new ArgumentException($"A priority is a whole number, not '{cell.Value}'.");
-        else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, Environment.UserName, cell.ReasonCode, masters);
+        else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, by.Login, cell.ReasonCode, masters);
     });
 
-    public string? Remove(long id, ScenarioOverlay cell) => Try(() => scenarios.Remove(id, [cell]));
+    public string? Remove(Person by, long id, ScenarioOverlay cell) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.Remove(id, [cell]));
 
-    public string? Remove(long id, RoutePriority p) => Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
+    public string? Remove(Person by, long id, RoutePriority p) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
 
     /// <summary>The changes published scenarios ask of the ERP, the oldest first: those it has still to take, or the <paramref name="settled"/> too.</summary>
     public List<ChangeRequest> Requests(bool settled) => requests.List(state: settled ? null : ChangeRequests.Pending);
 
     /// <summary>Asks no longer for a change the ERP has not taken.</summary>
-    public string? Withdraw(long id, string reason, string? note) => Try(() => requests.Withdraw(id, Environment.UserName, note, reason));
+    public string? Withdraw(Person by, long id, string reason, string? note) => by.Lacks(Right.Requests) ?? Try(() => requests.Withdraw(id, by.Login, note, reason));
 
     /// <summary>The words of a reason, without whose it is, which the pages show apart.</summary>
     private static string? Because(string? why, string whose) => why == null || !why.StartsWith(whose + ": ", StringComparison.Ordinal) ? null : why[(whose.Length + 2)..];
 
     /// <summary>Starts the scenario's run in the background; what keeps it from starting, else null.</summary>
-    public string? Start(long id)
+    public string? Start(Person by, long id)
     {
+        if (by.Lacks(Right.Scenarios) is string no) return no;
         if (scenarios.Find($"{id}") is not Scenario scenario) return $"There is no scenario {id}.";
         if (!Enter()) return Busy;
         Tell(new(id, scenario.Name, 0, 0, "", DateTime.UtcNow));
@@ -273,7 +273,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
             string? failure = null;
             try
             {
-                ScenarioRuns.Run(settings.Config(), lake, scenarios, id, Environment.UserName, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
+                ScenarioRuns.Run(settings.Config(), lake, scenarios, id, by.Login, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
             }
             // Whatever it is, the planner is told: nobody else watches a run in the background.
             catch (Exception e) { failure = Said(e); }
@@ -290,16 +290,16 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
 
     /// <summary>Publishes the scenario's run as the plan of its day; held, or refused, it says why.</summary>
     /// <param name="seen">When the run was made whose figures the planner saw; another since is not published unseen.</param>
-    public (ScenarioPublication? Done, string? Refusal) Publish(long id, int days, DateTime? seen = null)
+    public (ScenarioPublication? Done, string? Refusal) Publish(Person by, long id, int days, DateTime? seen = null)
     {
-        if (!MayPublish) return (null, "You may not publish a plan.");
+        if (by.Lacks(Right.Publish) is string no) return (null, no);
         if (!Enter()) return (null, Busy);
         ScenarioPublication? done = null;
         string? refusal;
         try
         {
             if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "It was tried again since: look at the new figures first.");
-            refusal = Try(() => done = ScenarioRuns.Publish(settings.Config(), lake, scenarios, id, days, Environment.UserName));
+            refusal = Try(() => done = ScenarioRuns.Publish(settings.Config(), lake, scenarios, id, days, by.Login));
         }
         finally { Leave(); }
         if (done is { Held: false }) desk.Republished(done.Day);
@@ -307,8 +307,9 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     /// <summary>Gives the scenario up: kept as a record, its branch dropped.</summary>
-    public string? Discard(long id)
+    public string? Discard(Person by, long id)
     {
+        if (by.Lacks(Right.Scenarios) is string no) return no;
         if (!Enter()) return Busy;
         try
         {
@@ -391,11 +392,11 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     /// <summary>Ends it early: plans of <paramref name="on"/> and after no longer take it.</summary>
-    public string? End(Standing standing, DateOnly on, string reason, string? note) => Try(() =>
+    public string? End(Person by, Standing standing, DateOnly on, string reason, string? note) => by.Lacks(Right.EndInForce) ?? Try(() =>
     {
-        if (standing.Kind == Standing.Forecast) production.EndForecasts(standing.Ids, on, Environment.UserName, note, reason);
-        else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, Environment.UserName, reasons.Say(InputReasons.End, reason, note)!);
-        else production.End(standing.Id, on, Environment.UserName, note, reason);
+        if (standing.Kind == Standing.Forecast) production.EndForecasts(standing.Ids, on, by.Login, note, reason);
+        else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, by.Login, reasons.Say(InputReasons.End, reason, note)!);
+        else production.End(standing.Id, on, by.Login, note, reason);
     });
 
     private string Busy => Running is { Ended: null } r ? $"{r.Name} is running: one at a time. It takes a few minutes." : "A plan is being published: try again in a moment.";

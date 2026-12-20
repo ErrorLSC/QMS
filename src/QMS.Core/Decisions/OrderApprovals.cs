@@ -168,6 +168,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         }
         if (new Approvers(path).OfOrders().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver)
             return "Say who was asked: an approver of orders who is not retired (qms approver save --orders).";
+        if (request.Orders.Select(o => Approval.Own(request.State, approver, known[o.Line].DecidedBy, $"ordered {o.Line.ITEMNUM} themselves")).FirstOrDefault(no => no != null) is string own) return own;
         long together = request.Orders.Sum(o => known[o.Line].Amount), limit = approver.OrdersLimit!.Value;
         if (together > limit)
             return string.Create(CultureInfo.InvariantCulture, $"{approver.Name} may approve orders up to {limit:#,0} yen, and this is {together:#,0}: ask someone who may.");

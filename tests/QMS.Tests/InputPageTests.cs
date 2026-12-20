@@ -26,6 +26,7 @@ public sealed class InputPageTests : IDisposable
 
     private readonly string _root = Directory.CreateTempSubdirectory("qms-input-").FullName;
     private readonly BunitContext _page = new();
+    private QMS.Core.Accounts.Person _who = Someone.Admin;
 
     private string File => Path.Combine(_root, "overrides.db");
     private PlanLake Lake => new(Path.Combine(_root, "lake"));
@@ -34,7 +35,7 @@ public sealed class InputPageTests : IDisposable
     public InputPageTests()
     {
         System.IO.File.WriteAllText(Path.Combine(_root, "qms.toml"), "");
-        QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), File, Path.Combine(_root, "qms.toml"));
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), File, Path.Combine(_root, "qms.toml"), () => _who);
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         using DataFrame items = DataFrame.From<Item>([new("a", "v", 100, 2), new("b", "v", 10, 1), new("n", "v", 500, 1), new("free", "v", null, 1), new("old", "v", 10, 1, "Y")]), iwi = DataFrame.From<WarehouseRow>([new("a", "1", 30, 0, 1, 1), new("n", "1", 30, 0, 1, 1)]),
             vendors = DataFrame.From<Vendor>([new("v", "Valley Works", "Vessel", 30, "Y", "G"), new("v", "Valley Works", "Air", 7, "Y", "G"), new("w", "Wold", "Truck", 2, "Y", "W")]);
@@ -181,6 +182,7 @@ public sealed class InputPageTests : IDisposable
         Button(page, "Add").Click();
         page.WaitForAssertion(() => Assert.Contains("IIM has no item nothing", page.Find("[role=alert]").TextContent));
         Assert.Empty(Store.Priorities(s.Id));
+        page.WaitForAssertion(() => Assert.False(Button(page, "Add").HasAttribute("disabled"))); // drawn once more when it is done
         Field(page, "Item").Input("a");
         Button(page, "Add").Click();
         page.WaitForAssertion(() => Assert.Contains("w, Truck, item a", page.Markup));
@@ -231,7 +233,7 @@ public sealed class InputPageTests : IDisposable
 
         // What cannot be: no forecast there, demand that counts elsewhere, months over, months taken.
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
-        string? Refused(string item, int from, int to) => desk.Set(s.Id, new NewForecast(item, "1", [.. ForecastBases.MonthsOf(new(2025, from, 1), new(2025, to, 1)).Select(m => new MonthPieces(m, 5))], null, null, "project", null));
+        string? Refused(string item, int from, int to) => desk.Set(Someone.Admin, s.Id, new NewForecast(item, "1", [.. ForecastBases.MonthsOf(new(2025, from, 1), new(2025, to, 1)).Select(m => new MonthPieces(m, 5))], null, null, "project", null));
         // Never ordered: the ERP has to know it, what it costs, and that the warehouse keeps it.
         Assert.Contains("has no item zz", Refused("zz", 8, 8));
         Assert.Contains("no cost for item free", Refused("free", 8, 8));
@@ -239,7 +241,7 @@ public sealed class InputPageTests : IDisposable
         Assert.Contains("another item replaced it", Refused("b", 8, 8));
         Assert.Contains("are over", Refused("a", 5, 6));
         Assert.Contains("2025-08 to 2025-09 already", Refused("a", 9, 10));
-        Assert.Null(desk.Remove(s.Id, Assert.Single(desk.Open(s.Id)!.Foreseen)));
+        Assert.Null(desk.Remove(Someone.Admin, s.Id, Assert.Single(desk.Open(s.Id)!.Foreseen)));
         Assert.Empty(Store.Forecasts(s.Id));
     }
 
@@ -290,7 +292,7 @@ public sealed class InputPageTests : IDisposable
     public void Changes_for_the_ERP_are_listed_downloaded_in_a_format_chosen_and_withdrawn_with_a_reason()
     {
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
-        Assert.Null(desk.Publish(Tried(), 30).Refusal);
+        Assert.Null(desk.Publish(Someone.Admin, Tried(), 30).Refusal);
         IRenderedComponent<InputRequests> page = _page.Render<InputRequests>();
         page.WaitForAssertion(() => Assert.Contains("New terms with the vendor", page.Markup));
         Assert.Contains("50 pieces", page.Markup);
@@ -331,7 +333,7 @@ public sealed class InputPageTests : IDisposable
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
         Assert.NotNull(desk.Running!.Failure);
         Assert.Equal(ScenarioStore.Draft, Store.Find($"{id}")!.State);
-        Assert.Null(desk.Discard(id)); // not held busy
+        Assert.Null(desk.Discard(Someone.Admin, id)); // not held busy
     }
 
     [Fact]
@@ -340,8 +342,26 @@ public sealed class InputPageTests : IDisposable
         long id = Tried();
         System.IO.File.Delete(Path.Combine(_root, "qms.toml"));
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
-        Assert.Contains("tried again since", desk.Publish(id, 30, Store.LastRun(id)!.RunAt.AddSeconds(-1)).Refusal); // not the run seen
-        Assert.Contains("no settings file", desk.Publish(id, 30).Refusal);
+        Assert.Contains("tried again since", desk.Publish(Someone.Admin, id, 30, Store.LastRun(id)!.RunAt.AddSeconds(-1)).Refusal); // not the run seen
+        Assert.Contains("no settings file", desk.Publish(Someone.Admin, id, 30).Refusal);
         Assert.Equal(ScenarioStore.Computed, Store.Find($"{id}")!.State);
+    }
+
+    [Fact]
+    public void Each_is_offered_what_they_may_do_with_a_scenario()
+    {
+        Scenario s = Store.Create("Longer sea", null, "planner");
+        int Forms(QMS.Core.Accounts.Person who)
+        {
+            _who = who;
+            _ = _page.Services.GetRequiredService<QMS.Web.Session>().Now;
+            _page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo($"input?scenario={s.Id}");
+            IRenderedComponent<InputScenarios> page = _page.Render<InputScenarios>();
+            page.WaitForAssertion(() => Assert.Contains("What it enters", page.Markup), TimeSpan.FromSeconds(20));
+            Assert.Equal(who.May(QMS.Core.Accounts.Right.Scenarios), page.Markup.Contains("Give it up"));
+            return page.FindAll("form").Count;
+        }
+        Assert.Equal(0, Forms(Someone.Viewer));
+        Assert.True(Forms(Someone.Planner) > 0);
     }
 }

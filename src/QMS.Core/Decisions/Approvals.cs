@@ -29,6 +29,14 @@ public static class Approval
     /// <summary>An approval without a word of the approver's.</summary>
     internal const string Unsaid = "An approval says what the approver wrote, or which e-mail it is in.";
 
+    /// <summary>Who put the answer down: the approver themselves, signed in, or someone for them, from what they wrote.</summary>
+    public static string Recorded(string state, string approverEmail, string by) =>
+        state == Asked ? $"Asked by {by}." : string.Equals(approverEmail, by, StringComparison.OrdinalIgnoreCase) ? "Answered here themselves." : $"Recorded for them by {by}.";
+
+    /// <summary>Why this approver may not approve what <paramref name="asker"/> wants, else null: nobody approves what they asked for themselves.</summary>
+    internal static string? Own(string state, Approver approver, string? asker, string what) =>
+        state == Approved && string.Equals(approver.Email, asker, StringComparison.OrdinalIgnoreCase) ? $"{approver.Name} {what}: someone else is to approve it." : null;
+
     /// <summary>What is wrong with an answer, else null: it is one of the states, and not given tomorrow.</summary>
     public static string? Broken(string state, DateOnly on, DateTime now) =>
         state is not (Asked or Approved or Declined) ? $"An answer is {Asked}, {Approved} or {Declined}, not {state}."

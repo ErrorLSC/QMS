@@ -1,8 +1,14 @@
-@* To ask an approver by e-mail and record their answer, whatever it is about: who, the letter, what they said. *@
+@* To ask an approver by e-mail and record their answer, whatever it is about: who, the letter, what they said. An approver signed in answers here themselves. *@
+@inject Session Me
+@if (!Me.May(Right.AskApproval) && Approvers.FirstOrDefault(a => Me.Person.Is(a.Email)) == null)
+{
+    <p class="quiet">A planner asks for the approval, or an approver gives it here.</p>
+    return;
+}
 <section class="decide">
     <label class="wide">Approver
         <select @bind="_approver">
-            @foreach (Approver a in Approvers)
+            @foreach (Approver a in Approvers.Where(a => Me.May(Right.AskApproval) || Me.Person.Is(a.Email)))
             {
                 <option value="@a.Id" disabled="@(!Able(a))">@a.Name, @a.Title@(Amount == null ? "" : $" (up to ¥{Limit(a):N0})")</option>
             }
@@ -12,6 +18,16 @@
 @if (Who is not Approver who)
 {
     <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver for this: qms approver save." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
+}
+else if (Me.Person.Is(who.Email))
+{
+    <section class="decide">
+        <h3 class="wide">Your answer, @who.Name</h3>
+        @ChildContent
+        <label class="wide">A word on it <input type="text" @bind="_note" @bind:event="oninput" placeholder="If it helps" /></label>
+        <button type="button" class="primary" disabled="@Busy" @onclick="() => Answer(Approval.Approved)">@Approve</button>
+        <button type="button" disabled="@Busy" @onclick="() => Answer(Approval.Declined)">@Decline</button>
+    </section>
 }
 else
 {
@@ -73,11 +89,11 @@ else
 
     private Approver? Who => Approvers.FirstOrDefault(a => a.Id == _chosen && Able(a));
 
-    protected override void OnInitialized() => _chosen = Asked ?? 0;
+    protected override void OnInitialized() => _chosen = Approvers.FirstOrDefault(a => Me.Person.Is(a.Email) && Able(a))?.Id ?? Asked ?? 0;
 
     protected override void OnParametersSet()
     {
-        if (Who == null) _chosen = Approvers.FirstOrDefault(Able)?.Id ?? 0;
+        if (Who == null) _chosen = Approvers.FirstOrDefault(a => Able(a) && (Me.May(Right.AskApproval) || Me.Person.Is(a.Email)))?.Id ?? 0;
         Write();
     }
 
@@ -88,5 +104,5 @@ else
         if (letter != _written) _body = _written = letter;
     }
 
-    private Task Answer(string state) => OnAnswer.InvokeAsync((state, _chosen, state == Approval.Asked ? DateOnly.FromDateTime(DateTime.Today) : _on, _note));
+    private Task Answer(string state) => OnAnswer.InvokeAsync((state, _chosen, state == Approval.Asked || Who is Approver who && Me.Person.Is(who.Email) ? DateOnly.FromDateTime(DateTime.Today) : _on, _note));
 }

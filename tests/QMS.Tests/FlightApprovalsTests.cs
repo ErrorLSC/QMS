@@ -27,7 +27,7 @@ public sealed class FlightApprovalsTests : IDisposable
     public FlightApprovalsTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         Publish();
     }
@@ -63,6 +63,17 @@ public sealed class FlightApprovalsTests : IDisposable
         Approvals.Record(new(Rod, state, quantity, approver, on ?? Today, note), null, "planner");
 
     private FlightRow Row() => Assert.Single(Approvals.Of(Friday)!);
+
+    [Fact]
+    public void An_approver_does_not_approve_the_flight_they_asked_for_themselves()
+    {
+        long other = People.Save("b@example.com", "Bee", "Line Manager", 5_000_000).Id;
+        Assert.Null(Approvals.Record(new(Rod, Approval.Asked, 5, other, Today, null), null, "lsc@example.com").Message);
+        Assert.Contains("asked for rod themselves", Record(Approval.Approved).Message); // LSC's own answer
+        Assert.Null(Record(Approval.Declined).Message);
+        Assert.Contains("asked for rod themselves", Record(Approval.Approved).Message); // nor by way of a refusal
+        Assert.Null(Record(Approval.Approved, approver: other).Message);
+    }
 
     [Fact]
     public void There_is_one_approver_to_start_with_and_others_are_added_changed_and_retired()

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Polars.CSharp;
 using QMS.Core.Decisions;
 
@@ -42,9 +43,9 @@ public static class Decisions
     /// <summary>
     /// POST /api/decisions: records a decision on a published line, If-Match the worklist's ETag the planner decided on
     /// (428 without it; 409 where the day was published again since; 404 where there is no such line or plan; 400 where a
-    /// rule is broken). Decided by the user the server runs as, until sign-in comes.
+    /// rule is broken). Decided by whose token it is.
     /// </summary>
-    public static IResult Post(DecisionPost post, Worklist worklist, HttpRequest request)
+    public static IResult Post(DecisionPost post, Worklist worklist, HttpRequest request, ClaimsPrincipal user)
     {
         string? match = request.Headers.IfMatch.ToString();
         if (string.IsNullOrWhiteSpace(match))
@@ -59,7 +60,7 @@ public static class Decisions
         long? seen = Seen(match, post.Day, version) ? version : -1;
 
         DecisionRequest decision = new(new(post.Day, post.ItemNum, post.Warehouse, post.VendorCode, post.TransportMode), post.DecidedQty, post.ReasonCode, post.Note);
-        DecisionOutcome outcome = worklist.Decide(decision, seen, Environment.UserName);
+        DecisionOutcome outcome = worklist.Decide(decision, seen, TokenSignIn.Of(user).Login);
         return outcome.Refusal switch
         {
             null => Results.Created($"/api/decisions?day={post.Day:yyyy-MM-dd}", outcome.Decision),

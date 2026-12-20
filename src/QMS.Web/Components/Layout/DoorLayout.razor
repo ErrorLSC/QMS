@@ -1,0 +1,11 @@
+@inherits LayoutComponentBase
+@inject IConfiguration Settings
+
+<header class="top">
+    <strong>QMS</strong>
+    @if (Settings["Qms:Environment"] is { Length: > 0 } environment)
+    {
+        <span class="environment">@environment</span>
+    }
+</header>
+<main class="door">@Body</main>

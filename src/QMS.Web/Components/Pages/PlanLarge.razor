@@ -1,6 +1,7 @@
 @page "/large"
 @implements IDisposable
 @inject PlannerDesk Desk
+@inject Session Me
 @inject NavigationManager Navigation
 
 <PageTitle>Large orders · QMS</PageTitle>
@@ -54,7 +55,7 @@ else
                                 <td class="num">@o.Amount.ToString("N0")</td>
                                 <td class="num">@o.Available.ToString("N0")</td>
                                 <td class="num">@o.Forecast.ToString("N1")</td>
-                                <td><span class="state @Style(o.State)" title="@o.Answer?.Note">@Name(o)</span></td>
+                                <td><span class="state @Style(o.State)" title="@(o.Answer is ApprovalAnswer a ? $"{a.Note} {Approval.Recorded(a.State, a.ApproverEmail, a.RecordedBy)}".Trim() : null)">@Name(o)</span></td>
                             </tr>
                         }
                     </tbody>
@@ -122,7 +123,7 @@ else
         _busy = true;
         try
         {
-            _refused = await Task.Run(() => Desk.Answer(request));
+            _refused = await Task.Run(() => Desk.Answer(Me.Now, request));
             await Read();
         }
         finally { _busy = false; }

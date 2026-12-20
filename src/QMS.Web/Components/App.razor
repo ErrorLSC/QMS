@@ -17,5 +17,10 @@
 
 @code {
     // Not prerendered: the page would read the lake twice.
-    private static readonly Microsoft.AspNetCore.Components.Web.InteractiveServerRenderMode Mode = new(prerender: false);
+    private static readonly Microsoft.AspNetCore.Components.Web.InteractiveServerRenderMode Interactive = new(prerender: false);
+
+    [CascadingParameter] private HttpContext Context { get; set; } = null!;
+
+    /// <summary>The pages that sign in are plain ones: only the answer to a request can set the cookie.</summary>
+    private IComponentRenderMode? Mode => Context.AcceptsInteractiveRouting() ? Interactive : null;
 }

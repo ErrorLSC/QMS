@@ -33,7 +33,7 @@ public sealed class ManualOrderTests : IDisposable
     public ManualOrderTests()
     {
         File.WriteAllText(Path.Combine(_root, "qms.toml"), "[cargo]\nconsolidated_lines = [\"D\"]\nnever_fly_groups = [\"01\"]\nnever_fly_word = \"ROD\"\nmax_air_kg = 10\n");
-        QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners, Path.Combine(_root, "qms.toml"));
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Planners, Path.Combine(_root, "qms.toml"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         // 100,000 yen a pump; v's trucks are switched off.
         using DataFrame items = DataFrame.From<Item>([new("pump", "PUMP", "v", "Valley", "P", "50", 2, 100_000), new("rod", "LONG ROD 3.66M", "v", "Valley", "D", "01", null, 10), new("lost", "LOST", null, null, "P", "50", 1, 5)]),

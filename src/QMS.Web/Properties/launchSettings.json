@@ -17,7 +17,8 @@
         "Qms__Lake": "../../data/mock/lake",
         "Qms__Overrides": "../../data/mock/overrides.db",
         "Qms__Settings": "../../data/mock/qms.toml",
-        "Qms__Environment": "Test data"
+        "Qms__Environment": "Test data",
+        "Qms__Trial": "true"
       }
     }
   }

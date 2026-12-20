@@ -1,6 +1,7 @@
 @page "/requests"
 @implements IDisposable
 @inject ScenarioDesk Desk
+@inject Session Me
 
 <PageTitle>For the ERP · QMS</PageTitle>
 
@@ -42,7 +43,10 @@ else
                         <td>
                             @if (r.State == ChangeRequests.Pending)
                             {
-                                <button type="button" class="small" @onclick="() => (_withdrawing, _reason, _note, _refused) = (r, null, null, null)">Withdraw</button>
+                                @if (Me.May(Right.Requests))
+                                {
+                                    <button type="button" class="small" @onclick="() => (_withdrawing, _reason, _note, _refused) = (r, null, null, null)">Withdraw</button>
+                                }
                             }
                             else
                             {
@@ -92,7 +96,7 @@ else
         _busy = true;
         try
         {
-            _refused = await Task.Run(() => Desk.Withdraw(w.Id, _reason!, _note));
+            _refused = await Task.Run(() => Desk.Withdraw(Me.Now, w.Id, _reason!, _note));
             if (_refused == null) _withdrawing = null;
             await Read();
         }

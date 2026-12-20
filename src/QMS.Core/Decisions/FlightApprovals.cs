@@ -162,6 +162,10 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
                 return No(DecisionRefusal.Invalid, $"{f.Line.ITEMNUM} is approved already: record that it was declined to take it back, or approved at another quantity.");
         }
         if (new Approvers(decisions.Path).OfFlights().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver) return No(DecisionRefusal.Invalid, "Say who was asked: an approver of flights who is not retired.");
+        // Who asked last, whatever was answered since: the flight is theirs to want, not to approve.
+        ILookup<PlanLineKey, FlightAnswer> asked = Answers(request.Day).Where(a => a.State == Asked).ToLookup(a => a.Line);
+        if (request.Flights.Select(f => Approval.Own(request.State, approver, asked[f.Line].LastOrDefault()?.RecordedBy, $"asked for {f.Line.ITEMNUM} themselves")).FirstOrDefault(no => no != null) is string own)
+            return No(DecisionRefusal.Invalid, own);
         long together = request.Flights.Sum(f => known[f.Line].Flight.Amount(f.Quantity));
         if (together > approver.AmountLimit)
             return No(DecisionRefusal.Invalid, string.Create(CultureInfo.InvariantCulture, $"{approver.Name} may approve up to {approver.AmountLimit:#,0} yen, and this is {together:#,0}: ask someone who may."));

@@ -23,7 +23,7 @@ public sealed class RtfPageTests : IDisposable
     public RtfPageTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         using DataFrame masters = DataFrame.From<Master>([new("a", "SEAL KIT"), new("b", "BUTTON BIT"), new("c", null)]);
         Lake.Seed("IIM", masters, byDay: false);

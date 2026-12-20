@@ -1,9 +1,10 @@
+@inject Session Me
 <aside class="detail" aria-label="Flights chosen">
     <header>
         <div><h2>@Flights.Count @(Flights.Count == 1 ? "flight" : "flights") in one request</h2><p>@(Flights.Any(c => c.Row.Flight.Freight == null) ? "At least " : "")¥@Together.ToString("N0") together, @Flights.Sum(c => c.Row.Flight.UnitKg * c.Row.Flight.OrderQty).ToString("N0") kg</p></div>
         <button type="button" class="plain" aria-label="Clear" @onclick="OnClose">✕</button>
     </header>
-    <AnswerForm Approvers="Approvers" Amount="Together" Subject="@FlightLetter.Subject(Flights)" Letter="to => FlightLetter.Body(Flights, to, Environment.UserName)"
+    <AnswerForm Approvers="Approvers" Amount="Together" Subject="@FlightLetter.Subject(Flights)" Letter="to => FlightLetter.Body(Flights, to, Me.Person.Name)"
                 Approve="@($"Approved: order all {Flights.Count} by air")" Decline="All declined" Busy="Busy" OnAnswer="OnAnswer">
         <p class="quiet wide">For all that are chosen. Where only some may go, leave those chosen, record it, then choose the others.</p>
     </AnswerForm>

@@ -296,7 +296,7 @@ public sealed class DecisionsTests : IDisposable
     {
         Plan(Friday, new Line("a", "1", "v", "Vessel", 10), new Line("b", "1", "v", "Vessel", 5));
         using WebApplicationFactory<Program> api = Api();
-        HttpClient client = api.CreateClient();
+        HttpClient client = api.Asking(File);
 
         HttpResponseMessage first = await client.GetAsync("/api/worklist?day=2025-07-18");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
@@ -315,7 +315,7 @@ public sealed class DecisionsTests : IDisposable
         Assert.Equal(HttpStatusCode.Created, posted.StatusCode);
         LineDecision? recorded = await posted.Content.ReadFromJsonAsync<LineDecision>();
         Assert.Equal(10, recorded!.RecommendedQty);
-        Assert.Equal(Environment.UserName, recorded.DecidedBy);
+        Assert.Equal(Someone.Planner.Login, recorded.DecidedBy);
 
         // A decision sends the list again: the old ETag is not current.
         HttpRequestMessage again = new(HttpMethod.Get, "/api/worklist?day=2025-07-18");
@@ -338,7 +338,7 @@ public sealed class DecisionsTests : IDisposable
     {
         Plan(Friday, new Line("a", "1", "v", "Vessel", 10));
         using WebApplicationFactory<Program> api = Api();
-        HttpClient client = api.CreateClient();
+        HttpClient client = api.Asking(File);
         string etag = (await client.GetAsync("/api/worklist?day=2025-07-18")).Headers.ETag!.Tag;
         Plan(Friday, new Line("a", "1", "v", "Vessel", 12));
 

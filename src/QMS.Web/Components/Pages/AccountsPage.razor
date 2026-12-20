@@ -1,0 +1,130 @@
+@page "/accounts"
+@inject AccountDesk Desk
+@inject Session Me
+
+<PageTitle>Accounts · QMS</PageTitle>
+
+<section class="head">
+    <h1>Accounts</h1>
+    <p class="quiet">Who may sign in, and as what. Who may approve what, and up to how much, is kept apart (<code>qms approver</code>): an approver with an account of the same e-mail approves here.</p>
+    <label><input type="checkbox" checked="@_retired" @onchange="e => { _retired = e.Value is true; Read(); }" /> The retired too</label>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (Me.May(Right.Accounts))
+{
+    <div class="grid">
+        <table aria-label="Accounts">
+            <thead><tr><th>Name</th><th>E-mail</th><th>Role</th><th>May approve</th><th>Password</th><th>Last signed in</th><th></th></tr></thead>
+            <tbody>
+                @foreach (AccountRow r in _rows)
+                {
+                    Account a = r.Account;
+                    <tr @key="a.Email" class="@(a.Email == _open ? "current" : null)">
+                        <td><b>@a.Name</b></td><td>@a.Email</td><td>@a.Role</td>
+                        <td class="wrap">@Approves(r.Approver)</td>
+                        <td>@(!a.HasPassword ? "none yet" : a.MustChange ? "to be changed" : "their own")</td>
+                        <td>@(a.LastSignIn?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "never")</td>
+                        <td>
+                            @if (a.RetiredAt is DateTime at) { <span class="quiet">retired @at.ToLocalTime().ToString("yyyy-MM-dd")</span> }
+                            else { <button type="button" class="small" aria-label="@($"Change {a.Name}")" @onclick="() => Open(a)">Change</button> }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_rows.FirstOrDefault(r => r.Account.Email == _open)?.Account is Account open)
+    {
+        <section class="sheet" aria-label="@open.Name">
+            <h3>@open.Name</h3>
+            <form class="entry" @onsubmit="Change">
+                <label>Name <input type="text" @bind="_name" aria-label="Their name" /></label>
+                <label>Role <RolePick @bind-Role="_role" Label="Their role" /></label>
+                <button type="submit" class="primary">Save</button>
+                <button type="button" @onclick="() => _open = null">Close</button>
+            </form>
+            <form class="entry" @onsubmit="Reset">
+                <label>A new password, which they are to change <input type="text" autocomplete="off" @bind="_password" @bind:event="oninput" aria-label="A new password" /></label>
+                <button type="submit" disabled="@Short(_password)">Give it</button>
+                @if (!Me.Person.Is(open.Email))
+                {
+                    <button type="button" class="plain" @onclick="Retire">Retire the account</button>
+                }
+            </form>
+        </section>
+    }
+    <form class="sheet" @onsubmit="Add">
+        <h3>A new account</h3>
+        <div class="entry">
+            <label>E-mail <input type="email" @bind="_newEmail" @bind:event="oninput" autocomplete="off" aria-label="E-mail" /></label>
+            <label>Name <input type="text" @bind="_newName" @bind:event="oninput" autocomplete="off" aria-label="Name" /></label>
+            <label>Role <RolePick @bind-Role="_newRole" Label="Role" /></label>
+            <label>First password, which they are to change <input type="text" autocomplete="off" @bind="_newPassword" @bind:event="oninput" aria-label="First password" /></label>
+            <button type="submit" class="primary" disabled="@(string.IsNullOrWhiteSpace(_newEmail) || string.IsNullOrWhiteSpace(_newName) || Short(_newPassword))">Make it</button>
+        </div>
+    </form>
+    <details>
+        <summary>What was done to the accounts</summary>
+        <div class="grid">
+            <table aria-label="Events">
+                <tbody>
+                    @foreach (AccountEvent e in _events.Take(100))
+                    {
+                        <tr><td>@e.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td><td>@e.Email</td><td>@e.What</td><td>by @e.By</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+}
+
+@code {
+    private List<AccountRow> _rows = [];
+    private List<AccountEvent> _events = [];
+    private bool _retired;
+    private string? _refused, _said, _open, _name, _password, _newEmail, _newName, _newPassword;
+    private Role _role, _newRole;
+
+    protected override void OnInitialized() => Read();
+
+    private void Read()
+    {
+        (_rows, _events, string? no) = Desk.List(Me.Now, _retired);
+        _refused ??= no;
+    }
+
+    private void Open(Account a) => (_open, _name, _role, _password, _refused, _said) = (a.Email, a.Name, a.Role, null, null, null);
+
+    private void Change() => Do(() => Desk.Change(Me.Now, _open!, _name ?? "", _role), $"{_name} is saved.");
+
+    private void Reset() { if (Do(() => Desk.Reset(Me.Now, _open!, _password ?? ""), $"{_open} has a new password, to be changed on signing in.")) _password = null; }
+
+    private void Retire() { if (Do(() => Desk.Retire(Me.Now, _open!), $"{_open} is retired.")) _open = null; }
+
+    private void Add()
+    {
+        if (Do(() => Desk.Add(Me.Now, _newEmail ?? "", _newName ?? "", _newRole, _newPassword ?? ""), $"{_newName} may sign in.")) (_newEmail, _newName, _newPassword, _newRole) = (null, null, null, Role.Viewer);
+    }
+
+    private bool Do(Func<string?> work, string done)
+    {
+        _refused = work();
+        _said = _refused == null ? done : null;
+        Read();
+        return _refused == null;
+    }
+
+    private static bool Short(string? password) => password is not { Length: >= AccountStore.ShortestPassword };
+
+    private static string Approves(Approver? a) => a == null ? "" : string.Join(", ", new[]
+    {
+        a.Flights ? $"flights to ¥{a.AmountLimit:N0}" : null, a.OrdersLimit is long o ? $"orders to ¥{o:N0}" : null, a.Releases ? "plans in doubt" : null,
+    }.Where(r => r != null));
+}

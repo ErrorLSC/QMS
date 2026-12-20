@@ -71,7 +71,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.NotEmpty(Rows<BlockedFlight>(Flights.Name));
     }
 
-    private void AddDesk(IServiceCollection services) => Web.Web.AddDesk(services, Path.Combine(mock.Root, "lake"), Path.Combine(mock.Root, "overrides.db"));
+    private void AddDesk(IServiceCollection services) => Someone.AtDesk(services, Path.Combine(mock.Root, "lake"), Path.Combine(mock.Root, "overrides.db"));
 
     private (BinMap Map, StockWeeks Weeks) Warehouse(string warehouse)
     {

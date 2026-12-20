@@ -1,6 +1,7 @@
 @page "/overrides"
 @implements IDisposable
 @inject ScenarioDesk Desk
+@inject Session Me
 
 <PageTitle>Active Plan · QMS</PageTitle>
 
@@ -41,7 +42,7 @@ else
                             {
                                 <span class="quiet">over</span>
                             }
-                            else
+                            else if (Me.May(Right.EndInForce))
                             {
                                 <button type="button" class="small" @onclick="() => Ask(s)">End early</button>
                             }
@@ -95,7 +96,7 @@ else
         _busy = true;
         try
         {
-            _refused = await Task.Run(() => Desk.End(s, _on, _reason!, _note));
+            _refused = await Task.Run(() => Desk.End(Me.Now, s, _on, _reason!, _note));
             if (_refused == null) _ending = null;
             await Read();
         }

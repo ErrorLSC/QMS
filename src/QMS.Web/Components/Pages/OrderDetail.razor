@@ -1,4 +1,5 @@
 @inject PlannerDesk Desk
+@inject Session Me
 
 <aside class="detail" aria-label="@Row.ITEMNUM">
     <header>
@@ -11,38 +12,41 @@
         <p class="why">@Row.Why</p>
     }
 
-    <form class="decide" @onsubmit="Save">
-        <label>Order
-            <input type="number" min="0" step="1" @bind="_quantity" @bind:event="oninput" />
-        </label>
-        <span class="quiet">of @Row.OrderQty.ToString("N0") recommended@(Row.MOQ > 1 ? $", MOQ {Row.MOQ:N0}" : "")</span>
-        @if (Row.EarlyQty > 0 && _quantity != Row.DueQty)
-        {
-            <button type="button" class="small" @onclick="DueOnly">@(Row.DueQty == 0 ? "None: nothing is due yet" : $"Only the {Row.DueQty:N0} due")</button>
-        }
-        @if (_quantity != Row.OrderQty)
-        {
-            <label class="wide">Because
-                <select @bind="_reason">
-                    <option value="">Choose a reason…</option>
-                    @foreach (Reason r in Reasons)
-                    {
-                        <option value="@r.Code">@r.Label</option>
-                    }
-                </select>
+    @if (Me.May(Right.Orders))
+    {
+        <form class="decide" @onsubmit="Save">
+            <label>Order
+                <input type="number" min="0" step="1" @bind="_quantity" @bind:event="oninput" />
             </label>
-        }
-        <label class="wide">Note
-            <input type="text" @bind="_note" @bind:event="oninput" placeholder="@(NeedsNote ? "Say what it is" : "If it helps")" />
-        </label>
-        <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Row.IsLarge(_quantity, Waited, Above) ? $"Request approval for {_quantity:N0}" : _quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
-        @if (Row.DecidedBy != null)
-        {
-            <p class="quiet wide">
-                @Row.DecidedBy decided @Row.DecidedQty?.ToString("N0"), @Row.DecidedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")@(Row.ReasonCode is string code ? $": {Reasons.FirstOrDefault(r => r.Code == code)?.Label ?? code}" : "")@(Row.Note is string note ? $" ({note})" : "")@(Row.State == OrderState.Stale ? ". The plan was published again since." : ".")
-            </p>
-        }
-    </form>
+            <span class="quiet">of @Row.OrderQty.ToString("N0") recommended@(Row.MOQ > 1 ? $", MOQ {Row.MOQ:N0}" : "")</span>
+            @if (Row.EarlyQty > 0 && _quantity != Row.DueQty)
+            {
+                <button type="button" class="small" @onclick="DueOnly">@(Row.DueQty == 0 ? "None: nothing is due yet" : $"Only the {Row.DueQty:N0} due")</button>
+            }
+            @if (_quantity != Row.OrderQty)
+            {
+                <label class="wide">Because
+                    <select @bind="_reason">
+                        <option value="">Choose a reason…</option>
+                        @foreach (Reason r in Reasons)
+                        {
+                            <option value="@r.Code">@r.Label</option>
+                        }
+                    </select>
+                </label>
+            }
+            <label class="wide">Note
+                <input type="text" @bind="_note" @bind:event="oninput" placeholder="@(NeedsNote ? "Say what it is" : "If it helps")" />
+            </label>
+            <button type="submit" class="primary" disabled="@(Busy || !Ready)">@(Row.IsLarge(_quantity, Waited, Above) ? $"Request approval for {_quantity:N0}" : _quantity == Row.OrderQty ? "Approve" : _quantity == 0 ? "Reject" : $"Order {_quantity:N0}")</button>
+            @if (Row.DecidedBy != null)
+            {
+                <p class="quiet wide">
+                    @Row.DecidedBy decided @Row.DecidedQty?.ToString("N0"), @Row.DecidedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")@(Row.ReasonCode is string code ? $": {Reasons.FirstOrDefault(r => r.Code == code)?.Label ?? code}" : "")@(Row.Note is string note ? $" ({note})" : "")@(Row.State == OrderState.Stale ? ". The plan was published again since." : ".")
+                </p>
+            }
+        </form>
+    }
 
     <dl>
         <div><dt>Available</dt><dd>@Row.AvailableStock.ToString("N0")</dd></div>

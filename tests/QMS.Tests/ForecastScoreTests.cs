@@ -34,7 +34,7 @@ public sealed class ForecastScoreTests : IDisposable
     public ForecastScoreTests()
     {
         File.WriteAllText(Path.Combine(_root, "qms.toml"), "");
-        QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"), Path.Combine(_root, "qms.toml"));
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"), Path.Combine(_root, "qms.toml"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         int line = 0;
         Row Ordered(string item, DateOnly ordered, DateOnly wanted, double pieces) => new($"o{line++}", "1", item, "1", ordered, wanted, pieces, null, 0, null, "c");

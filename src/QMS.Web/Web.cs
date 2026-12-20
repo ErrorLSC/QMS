@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authentication;
 using Polars.CSharp;
+using QMS.Core.Accounts;
 using QMS.Core.Decisions;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -16,11 +18,18 @@ public sealed class Web
             ?? throw new InvalidOperationException($"{key} is not set (appsettings.json, {key.Replace(":", "__")} or --{key})."));
         AddDesk(builder.Services, Setting("Qms:Lake"), Setting("Qms:Overrides"),
             builder.Configuration["Qms:Settings"] is string file ? Path.Combine(builder.Environment.ContentRootPath, file) : null);
+        SignIns.Add(builder.Services, Setting("Qms:Overrides"), builder.Configuration.GetValue("Qms:Trial", false));
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
         WebApplication app = builder.Build();
+        SignIns.Use(app);
         app.UseAntiforgery();
-        app.MapStaticAssets();
+        app.MapStaticAssets().AllowAnonymous();
+        app.MapPost("/sign-out", async (HttpContext context, [Microsoft.AspNetCore.Mvc.FromForm] string? _) =>
+        {
+            await context.SignOutAsync();
+            return Results.LocalRedirect(SignIns.Page);
+        }).AllowAnonymous();
         // The tables to download, each in the format asked for.
         app.MapGet("/warehouse/moves/export", (string warehouse, double kg, string format, BinDesk desk) =>
             kg > 0 && desk.Warehouses().Contains(warehouse) ? Table($"moves-{warehouse}", format, () => desk.MoveRows(warehouse, kg)) : Results.NotFound());
@@ -66,5 +75,7 @@ public sealed class Web
         services.AddSingleton(_ => new InputReasons(overrides));
         services.AddSingleton(new RunSettings(lake, overrides, settings));
         services.AddSingleton<ScenarioDesk>();
+        services.AddSingleton(_ => new AccountStore(overrides));
+        services.AddSingleton<AccountDesk>();
     }
 }

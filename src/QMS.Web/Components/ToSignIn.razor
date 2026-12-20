@@ -1,0 +1,6 @@
+@* The sign-in of an open page is no longer good: the whole page goes, as only a request can sign in. *@
+@inject NavigationManager Navigation
+
+@code {
+    protected override void OnInitialized() => Navigation.NavigateTo($"sign-in?{SignIns.Return}={Uri.EscapeDataString("/" + Navigation.ToBaseRelativePath(Navigation.Uri))}", forceLoad: true);
+}

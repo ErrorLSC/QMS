@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using QMS.Core.Runs;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -28,11 +29,11 @@ public static class Scenarios
     public static IResult List(bool? discarded, ScenarioStore store) => Results.Ok(store.List(discarded == true).Select(s => View(s, store)));
 
     /// <summary>POST /api/scenarios: a new scenario, in draft (400 where the name is empty, a number or taken).</summary>
-    public static IResult Create(ScenarioPost post, ScenarioStore store)
+    public static IResult Create(ScenarioPost post, ScenarioStore store, ClaimsPrincipal user)
     {
         try
         {
-            Scenario made = store.Create(post.Name ?? "", post.Note, Environment.UserName);
+            Scenario made = store.Create(post.Name ?? "", post.Note, TokenSignIn.Of(user).Login);
             return Results.Created($"/api/scenarios/{made.Id}", View(made, store));
         }
         catch (ArgumentException e) { return Results.Problem(Message(e), statusCode: 400); }
@@ -50,7 +51,7 @@ public static class Scenarios
     /// POST /api/scenarios/{id}/overlays: sets cells, all or none, each checked against the master data in the lake (400
     /// naming every one refused; 404 where there is no scenario; 409 where it is discarded). The scenario goes back to draft.
     /// </summary>
-    public static IResult SetOverlays(long id, OverlayPost[] cells, ScenarioStore store, PlanLake lake)
+    public static IResult SetOverlays(long id, OverlayPost[] cells, ScenarioStore store, PlanLake lake, ClaimsPrincipal user)
     {
         if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"There is no scenario {id}.", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
@@ -58,7 +59,7 @@ public static class Scenarios
             c.Table ?? "", Blank(c.ItemNum), Blank(c.Warehouse), Blank(c.VendorCode), Blank(c.TransportMode), c.Column ?? "", c.Value ?? "", c.Note, Blank(c.Reason)))];
         try
         {
-            int added = store.Set(id, overlays, new LakeWarehouse(lake), Environment.UserName);
+            int added = store.Set(id, overlays, new LakeWarehouse(lake), TokenSignIn.Of(user).Login);
             return Results.Ok(new { Set = overlays.Length, New = added });
         }
         catch (OverlayException e) { return Results.ValidationProblem(new Dictionary<string, string[]> { ["overlays"] = [.. e.Problems] }); }

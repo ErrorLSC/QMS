@@ -1,6 +1,7 @@
 @page "/"
 @implements IDisposable
 @inject PlannerDesk Desk
+@inject Session Me
 @inject NavigationManager Navigation
 
 <PageTitle>Orders @Day?.ToString("yyyy-MM-dd") · QMS</PageTitle>
@@ -36,7 +37,10 @@ else
                 <a href="flights?plan=@_book.Day.ToString("yyyy-MM-dd")">@_flights flights would help and need an approval</a>
             }
         </p>
-        <button type="button" disabled="@_busy" @onclick="() => (_adding, _open, _asking) = (true, null, null)">Add an order</button>
+        @if (Me.May(Right.Orders))
+        {
+            <button type="button" disabled="@_busy" @onclick="() => (_adding, _open, _asking) = (true, null, null)">Add an order</button>
+        }
     </section>
 
     @if (_heldDay is DateOnly held)
@@ -87,27 +91,30 @@ else
         </select>
     </section>
 
-    <section class="bulk" aria-live="polite">
-        @if (_chosen.Count == 0)
-        {
-            <span class="quiet">@(_said ?? "Choose lines to decide on them together, or open one for its story.")</span>
-        }
-        else
-        {
-            <b>@_chosen.Count chosen</b>
-            <span class="quiet">@BinWords.Yen(Chosen().Sum(r => r.Value ?? 0))</span>
-            <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
-            <select aria-label="Reason to reject" @bind="_rejectFor">
-                <option value="">Reject because…</option>
-                @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
-                {
-                    <option value="@r.Code">@r.Label</option>
-                }
-            </select>
-            <button type="button" disabled="@(_busy || string.IsNullOrEmpty(_rejectFor))" @onclick="() => Decide(Chosen().Select(r => Ask(r, 0, _rejectFor)))">Reject</button>
-            <button type="button" class="plain" @onclick="_chosen.Clear">Clear</button>
-        }
-    </section>
+    @if (Me.May(Right.Orders))
+    {
+        <section class="bulk" aria-live="polite">
+            @if (_chosen.Count == 0)
+            {
+                <span class="quiet">@(_said ?? "Choose lines to decide on them together, or open one for its story.")</span>
+            }
+            else
+            {
+                <b>@_chosen.Count chosen</b>
+                <span class="quiet">@BinWords.Yen(Chosen().Sum(r => r.Value ?? 0))</span>
+                <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
+                <select aria-label="Reason to reject" @bind="_rejectFor">
+                    <option value="">Reject because…</option>
+                    @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
+                    {
+                        <option value="@r.Code">@r.Label</option>
+                    }
+                </select>
+                <button type="button" disabled="@(_busy || string.IsNullOrEmpty(_rejectFor))" @onclick="() => Decide(Chosen().Select(r => Ask(r, 0, _rejectFor)))">Reject</button>
+                <button type="button" class="plain" @onclick="_chosen.Clear">Clear</button>
+            }
+        </section>
+    }
     @if (_refused != null)
     {
         <p class="notice bad" role="alert">@_refused</p>
@@ -116,10 +123,13 @@ else
     <div class="split @(_open == null && Asking == null && !_adding ? "" : "opened")">
         <div class="grid">
             <QuickGrid Items="_shown" ItemKey="r => r.Key(_book.Day)" RowClass="RowClass">
-                <TemplateColumn Class="pick">
-                    <HeaderTemplate><input type="checkbox" aria-label="Choose all shown" checked="@AllChosen" @onchange="e => ChooseAll(e.Value is true)" /></HeaderTemplate>
-                    <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
-                </TemplateColumn>
+                @if (Me.May(Right.Orders))
+                {
+                    <TemplateColumn Class="pick">
+                        <HeaderTemplate><input type="checkbox" aria-label="Choose all shown" checked="@AllChosen" @onchange="e => ChooseAll(e.Value is true)" /></HeaderTemplate>
+                        <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
+                    </TemplateColumn>
+                }
                 <TemplateColumn Title="Item" SortBy="_byItem">
                     <button type="button" class="item" @onclick="() => (_open, _asking, _adding) = (context, null, false)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button>
                 </TemplateColumn>
@@ -151,7 +161,11 @@ else
                 <TemplateColumn Title="Needed" SortBy="_byNeed">@(context.NeedDate?.ToString("MM-dd") ?? "–")</TemplateColumn>
                 <TemplateColumn Title="Arrives" SortBy="_byArrival"><span class="@(context.InTime == "N" ? "late" : "")" title="@(context.InTime == "N" ? "After it is needed" : null)">@context.ArrivalDate.ToString("MM-dd")</span></TemplateColumn>
                 <TemplateColumn Title="Decision" SortBy="_byState">
-                    @if (context.State == OrderState.Open)
+                    @if (context.State == OrderState.Open && !Me.May(Right.Orders))
+                    {
+                        <span class="quiet">@StateName(context.State)</span>
+                    }
+                    else if (context.State == OrderState.Open)
                     {
                         <button type="button" class="small" disabled="@_busy" aria-label="@($"Approve {context.ITEMNUM}")" title="@Told(context)" @onclick="() => Decide([Ask(context, context.OrderQty)])">@(Large(context) ? "Request approval" : "Approve")</button>
                     }
@@ -266,7 +280,7 @@ else
         _busy = true;
         try
         {
-            _refused = await Task.Run(() => Desk.Answer(answer));
+            _refused = await Task.Run(() => Desk.Answer(Me.Now, answer));
             if (_refused == null) _said = $"{answer.Orders[0].Line.ITEMNUM}: {answer.State}.";
             await Read(answer.Day);
         }
@@ -329,7 +343,7 @@ else
         try
         {
             OrderBook book = _book!;
-            DecisionsOutcome outcome = await Task.Run(() => Desk.Decide(book, requests));
+            DecisionsOutcome outcome = await Task.Run(() => Desk.Decide(Me.Now, book, requests));
             _refused = outcome.Message;
             if (outcome.Refusal == null)
             {
@@ -352,7 +366,7 @@ else
         try
         {
             OrderBook book = _book!;
-            DecisionOutcome outcome = await Task.Run(() => Desk.Order(book, order));
+            DecisionOutcome outcome = await Task.Run(() => Desk.Order(Me.Now, book, order));
             _refused = outcome.Message;
             if (outcome.Refusal == null)
             {

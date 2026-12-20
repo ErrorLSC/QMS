@@ -26,7 +26,7 @@ public sealed class LoadingPageTests : IDisposable
     public LoadingPageTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         using DataFrame masters = DataFrame.From<Master>([new("rod", "LONG ROD"), new("bit", "BUTTON BIT")]);
         Lake.Seed("IIM", masters, byDay: false);

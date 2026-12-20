@@ -1,5 +1,7 @@
 <Router AppAssembly="typeof(App).Assembly">
     <Found Context="route">
-        <RouteView RouteData="route" DefaultLayout="typeof(MainLayout)" />
+        <AuthorizeRouteView RouteData="route" DefaultLayout="typeof(MainLayout)">
+            <NotAuthorized><ToSignIn /></NotAuthorized>
+        </AuthorizeRouteView>
     </Found>
 </Router>

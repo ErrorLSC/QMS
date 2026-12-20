@@ -29,7 +29,7 @@ public sealed class PlanReleasesTests : IDisposable
     public PlanReleasesTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         using DataFrame masters = DataFrame.From<Master>([new("a", "SEAL", 100)]);
         Lake.Seed("IIM", masters, byDay: false);

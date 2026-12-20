@@ -1,5 +1,6 @@
 @page "/release"
 @inject PlannerDesk Desk
+@inject Session Me
 
 <PageTitle>Plan release · QMS</PageTitle>
 
@@ -55,9 +56,9 @@ else
         <aside class="detail" aria-label="The approval">
             @if (_plan.Case.Answer is ApprovalAnswer last)
             {
-                <p class="why">@last.State: @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). Recorded by @last.RecordedBy.@(_plan.Case.Earlier ? " That was about other data: ask again." : "")</p>
+                <p class="why">@last.State: @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(_plan.Case.Earlier ? " That was about other data: ask again." : "")</p>
             }
-            <AnswerForm Approvers="_approvers" Subject="@ReleaseLetter.Subject(_plan)" Letter="to => ReleaseLetter.Body(_plan, to, Environment.UserName)" Asked="_plan.Case.Answer?.ApproverId" State="@_plan.Case.State"
+            <AnswerForm Approvers="_approvers" Subject="@ReleaseLetter.Subject(_plan)" Letter="to => ReleaseLetter.Body(_plan, to, Me.Person.Name)" Asked="_plan.Case.Answer?.ApproverId" State="@_plan.Case.State"
                         Approve="Approved: it may be published" Busy="_busy" OnAnswer="Answer" />
         </aside>
     </div>
@@ -84,7 +85,7 @@ else
         if (_busy) return;
         _busy = true;
         ReleaseCase seen = _plan!.Case;
-        try { (_refused, _plan) = await Task.Run(() => (Desk.Release(seen, a.State, a.Approver, a.On, a.Note), Desk.NextPlan())); }
+        try { (_refused, _plan) = await Task.Run(() => (Desk.Release(Me.Now, seen, a.State, a.Approver, a.On, a.Note), Desk.NextPlan())); }
         finally { _busy = false; }
     }
 }

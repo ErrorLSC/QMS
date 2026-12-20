@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Accounts;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
@@ -149,13 +150,26 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public int FlightsOpen(DateOnly day) => Flights(day)?.Cases.Count(c => c.Row.State == FlightApprovals.Open && c.Waiting.Helped > 0) ?? 0;
 
     /// <summary>Records an approver asked, or their answer; what is wrong with it, else null.</summary>
-    public string? Answer(AnswerRequest answer, long seen) => Told(answer.Line.PlanDate, approvals.Record(answer, seen, Environment.UserName).Message);
+    public string? Answer(Person by, AnswerRequest answer, long seen) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note)
+        ?? Told(answer.Line.PlanDate, approvals.Record(answer with { Note = note }, seen, by.Login).Message);
+
+    /// <summary>
+    /// Why they may not record this answer, else null: an approver may give their own, whatever their role; what another
+    /// was asked or wrote is recorded by who may ask. The record tells the two apart: who answered is who recorded it, or is not.
+    /// </summary>
+    private string? Barred(Person by, long approver, string state, out string? said, string? note)
+    {
+        bool own = state != Approval.Asked && approvers.All().Any(a => a.Id == approver && by.Is(a.Email));
+        said = own && string.IsNullOrWhiteSpace(note) ? "Answered here, signed in." : note;
+        return own ? null : by.Lacks(Right.AskApproval);
+    }
 
     /// <summary>Records one request or answer for several flights; what is wrong with it, else null.</summary>
-    public string? Answer(BatchRequest answer, long seen) => Told(answer.Day, approvals.RecordAll(answer, seen, Environment.UserName).Message);
+    public string? Answer(Person by, BatchRequest answer, long seen) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note)
+        ?? Told(answer.Day, approvals.RecordAll(answer with { Note = note }, seen, by.Login).Message);
 
     /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
-    public string? Drop(PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(line, reason, note, seen, Environment.UserName).Message);
+    public string? Drop(Person by, PlanLineKey line, string reason, string? note, long seen) => by.Lacks(Right.Orders) ?? Told(line.PlanDate, approvals.Drop(line, reason, note, seen, by.Login).Message);
 
     private sealed record KeptAt(string ITEMNUM, string Warehouse);
 
@@ -185,9 +199,10 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Places an order by hand on the plan the planner sees.</summary>
-    public DecisionOutcome Order(OrderBook book, ManualOrder order)
+    public DecisionOutcome Order(Person by, OrderBook book, ManualOrder order)
     {
-        DecisionOutcome outcome = worklist.Order(order, book.Version, Environment.UserName);
+        if (by.Lacks(Right.Orders) is string no) return new(null, DecisionRefusal.Invalid, no);
+        DecisionOutcome outcome = worklist.Order(order, book.Version, by.Login);
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
@@ -223,17 +238,19 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
-    public void Settle(DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week)
+    public string? Settle(Person by, DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week)
     {
-        loadings.Settle(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!, week(l) is int w ? Core.Fcl.Loading.Monday(day, w) : (DateOnly?)null)), Environment.UserName);
-        Changed?.Invoke(day);
+        if (by.Lacks(Right.Orders) is string no) return no;
+        loadings.Settle(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!, week(l) is int w ? Core.Fcl.Loading.Monday(day, w) : (DateOnly?)null)), by.Login);
+        return Told(day, null);
     }
 
     /// <summary>Leaves the PO lines to the plan again.</summary>
-    public void Release(DateOnly day, IEnumerable<LoadLine> lines)
+    public string? Release(Person by, DateOnly day, IEnumerable<LoadLine> lines)
     {
-        loadings.Release(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!)), Environment.UserName);
-        Changed?.Invoke(day);
+        if (by.Lacks(Right.Orders) is string no) return no;
+        loadings.Release(lines.Where(l => l.PONUM != null).Select(l => (l.PONUM!, l.POLINE!)), by.Login);
+        return Told(day, null);
     }
 
     /// <summary>The supply network of the newest plan: who sends what to whom, and the transfers planned; null where nothing is published.</summary>
@@ -274,9 +291,10 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Records the decisions, all or none, on the plan version the planner saw; every open page hears of it.</summary>
-    public DecisionsOutcome Decide(OrderBook book, IReadOnlyList<DecisionRequest> requests)
+    public DecisionsOutcome Decide(Person by, OrderBook book, IReadOnlyList<DecisionRequest> requests)
     {
-        DecisionsOutcome outcome = worklist.DecideAll(book.Day, requests, book.Version, Environment.UserName);
+        if (by.Lacks(Right.Orders) is string no) return new([], DecisionRefusal.Invalid, no);
+        DecisionsOutcome outcome = worklist.DecideAll(book.Day, requests, book.Version, by.Login);
         if (outcome.Refusal == null) Changed?.Invoke(book.Day);
         return outcome;
     }
@@ -291,7 +309,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public List<Approver> OrderApprovers() => approvers.OfOrders();
 
     /// <summary>Records one request or answer for several large orders; what is wrong with it, else null.</summary>
-    public string? Answer(OrderBatch answer) => Told(answer.Day, large.RecordAll(answer, Environment.UserName));
+    public string? Answer(Person by, OrderBatch answer) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note) ?? Told(answer.Day, large.RecordAll(answer with { Note = note }, by.Login));
 
     /// <summary>Who may release a plan whose history is in doubt.</summary>
     public List<Approver> Releasers() => approvers.OfReleases();
@@ -325,8 +343,8 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Records an approver asked to release the plan that waits, or their answer; what is wrong with it, else null.</summary>
-    public string? Release(ReleaseCase seen, string state, long approver, DateOnly on, string? note) =>
-        Told(seen.Day, releases.Record(Store(seen.Day), state, approver, on, note, Environment.UserName, seen.Subject).Message);
+    public string? Release(Person by, ReleaseCase seen, string state, long approver, DateOnly on, string? note) => Barred(by, approver, state, out string? said, note)
+        ?? Told(seen.Day, releases.Record(Store(seen.Day), state, approver, on, said, by.Login, seen.Subject).Message);
 
     /// <summary>The day's demand and its alerts; null where its plan kept none.</summary>
     public DemandBook? Demand(DateOnly day)

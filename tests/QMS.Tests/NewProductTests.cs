@@ -188,7 +188,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         PlanLake lake = config.PlanLake!;
         ScenarioStore store = new(config.OverridesPath!);
         ServiceCollection services = new();
-        QMS.Web.Web.AddDesk(services, Path.Combine(Root, "lake"), config.OverridesPath!, Path.Combine(Root, "qms.toml"));
+        Someone.AtDesk(services, Path.Combine(Root, "lake"), config.OverridesPath!, Path.Combine(Root, "qms.toml"));
         using ServiceProvider provider = services.BuildServiceProvider();
         ScenarioDesk desk = provider.GetRequiredService<ScenarioDesk>();
         DateOnly day = desk.PlanDay()!.Value;
@@ -253,7 +253,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         Assert.Contains("never ordered", desk.Draft(item, branch, from, to, basis with { ITEMNUM = item }).Refusal);
 
         Scenario launch = store.Create("launch", null, "planner");
-        Assert.Null(desk.Set(launch.Id, new NewForecast(item, branch, draft.Months, basis, draft.Safety, "new_product", null)));
+        Assert.Null(desk.Set(Someone.Admin, launch.Id, new NewForecast(item, branch, draft.Months, basis, draft.Safety, "new_product", null)));
         ScenarioRuns.Run(config, lake, store, launch.Id, "planner");
         string tried = store.Find("launch")!.Branch;
         Assert.Equal([main, branch], Rows<DemandClass>(DemandTypeTable.Name, tried).Where(c => c.ITEMNUM == item && c.DemandType == NewProducts.Type).Select(c => c.Warehouse).Order());

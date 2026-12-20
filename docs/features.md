@@ -74,4 +74,6 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 - **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (`qms bin size` puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (`qms bin mark` says which of the ERP's codes are no bins).
 - **Network.** Who sends what to whom, and what leaves for the branches each week.
 
+- **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
+
 Goods that pass through the books but never through the warehouse are left out of planning with `qms item deactivate`.

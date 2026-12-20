@@ -1,0 +1,12 @@
+<select value="@Role" @onchange="e => RoleChanged.InvokeAsync(Enum.Parse<Role>((string)e.Value!))" aria-label="@Label">
+    @foreach (var (role, does) in SignInPage.Roles)
+    {
+        <option value="@role">@role: @does</option>
+    }
+</select>
+
+@code {
+    [Parameter] public Role Role { get; set; }
+    [Parameter] public EventCallback<Role> RoleChanged { get; set; }
+    [Parameter] public string Label { get; set; } = "Role";
+}

@@ -24,7 +24,7 @@ public sealed class PlansApiTests : IDisposable
 
     public PlansApiTests()
     {
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", _root));
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", _root).UseSetting("Qms:Overrides", Path.Combine(_root, "overrides.db")));
     }
 
     public void Dispose()
@@ -52,7 +52,7 @@ public sealed class PlansApiTests : IDisposable
     {
         Plan(Monday, [new("a", "1", "v", "Vessel", 3, new(2025, 9, 1), 120.5)]);
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null), new("b", "1", "v", "Vessel", 5, new(2025, 9, 5), 80)]);
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(Path.Combine(_root, "overrides.db"));
 
         HttpResponseMessage response = await client.GetAsync("/api/plans/smart_mrp_orders?day=2025-07-18");
 
@@ -81,7 +81,7 @@ public sealed class PlansApiTests : IDisposable
         using (DataFrame rows = DataFrame.From<RtfWeek>([new("a", "1", new(2025, 7, 21), 1, 7, 5, 2, 7, 6, 0, 0, 0, 1, new(2025, 7, 28), 0, 6, 1, 10)]))
             new PlanLake(_root).Write(ReturnToForecast.Name, rows, Friday);
 
-        HttpResponseMessage response = await _factory.CreateClient().GetAsync("/api/plans/return_to_forecast?day=2025-07-18");
+        HttpResponseMessage response = await _factory.Asking(Path.Combine(_root, "overrides.db")).GetAsync("/api/plans/return_to_forecast?day=2025-07-18");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using DataFrame read = DataFrame.ReadIpcStream(await response.Content.ReadAsByteArrayAsync());
@@ -93,7 +93,7 @@ public sealed class PlansApiTests : IDisposable
     public async Task A_version_already_had_is_not_sent_again()
     {
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null)]);
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(Path.Combine(_root, "overrides.db"));
 
         HttpResponseMessage first = await client.GetAsync("/api/plans/SMART_MRP_ORDERS?day=2025-07-18");
         EntityTagHeaderValue etag = first.Headers.ETag!;
@@ -114,7 +114,7 @@ public sealed class PlansApiTests : IDisposable
     {
         Plan(Monday, [new("a", "1", "v", "Vessel", 3, new(2025, 9, 1), 120.5)]);
         Plan(Friday, [new("b", "1", "v", "Vessel", 5, new(2025, 9, 5), 80)]);
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(Path.Combine(_root, "overrides.db"));
 
         Assert.Equal(2, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders")).Sum(b => b.Length));
         Assert.Equal(1, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders?ref=plan-2025-07-14")).Sum(b => b.Length));
@@ -142,7 +142,7 @@ public sealed class PlansApiTests : IDisposable
     {
         Plan(Friday, [new("a", "1", "v", "Air", 2, new(2025, 7, 30), null)]);
 
-        HttpResponseMessage response = await _factory.CreateClient().GetAsync(url);
+        HttpResponseMessage response = await _factory.Asking(Path.Combine(_root, "overrides.db")).GetAsync(url);
 
         Assert.Equal(status, response.StatusCode);
     }
@@ -152,7 +152,7 @@ public sealed class PlansApiTests : IDisposable
     {
         using (DataFrame rows = DataFrame.From<Line>([new("a", "1", "v", "Air", 2, new(2025, 7, 30), null)]))
             new PlanLake(_root, review: true).Write(MrpTable.Name, rows, Friday);
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(Path.Combine(_root, "overrides.db"));
 
         Assert.Equal(0, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders")).Sum(b => b.Length));
         Assert.Equal(1, Batches(await client.GetByteArrayAsync("/api/plans/smart_mrp_orders?ref=draft")).Sum(b => b.Length));
@@ -174,7 +174,7 @@ public sealed class PlansApiTests : IDisposable
     public async Task The_inventory_plan_is_shown_by_the_bucket_asked()
     {
         Inventory(Friday);
-        HttpClient client = _factory.CreateClient();
+        HttpClient client = _factory.Asking(Path.Combine(_root, "overrides.db"));
 
         async Task<string[]> Show(string bucket)
         {
@@ -201,6 +201,6 @@ public sealed class PlansApiTests : IDisposable
         using (DataFrame none = DataFrame.From<InventoryMove>([new("a", "1", new(2025, 7, 7), new(2025, 7, 13), InventoryPlan.Inbound, 1)]))
             new PlanLake(_root).Write(InventoryPlan.Name, none, new(2025, 7, 11));
 
-        Assert.Equal(status, (await _factory.CreateClient().GetAsync(url)).StatusCode);
+        Assert.Equal(status, (await _factory.Asking(Path.Combine(_root, "overrides.db")).GetAsync(url)).StatusCode);
     }
 }

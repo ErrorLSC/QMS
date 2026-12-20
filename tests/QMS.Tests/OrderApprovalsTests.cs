@@ -25,7 +25,7 @@ public sealed class OrderApprovalsTests : IDisposable
     public OrderApprovalsTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         // 100,000 yen a piece; e has no cost.
         using DataFrame costs = DataFrame.From<ItemCost>([.. "abcd".Select(i => new ItemCost($"{i}", 100_000)), new("e", null)]);
@@ -59,6 +59,18 @@ public sealed class OrderApprovalsTests : IDisposable
         Large.RecordAll(new(Friday, [.. orders.Select(o => new AskedOrder(Key(o.Item), o.Quantity))], state, approver, Today, note), "planner");
 
     private string[] Sent() => [.. Buyers.Open(Friday)!.Value.Lines.Select(l => $"{l.ITEMNUM} {l.Quantity}")];
+
+    [Fact]
+    public void Nobody_approves_what_they_ordered_themselves()
+    {
+        Plan(("a", 11, "Replenish"));
+        Assert.Null(List.Decide(new(Key("a"), 11, null, null), null, "Boss@example.com").Refusal);
+        long boss = Boss(), other = Boss(email: "other@example.com");
+        Assert.Contains("ordered a themselves", Answer(Approval.Approved, boss, "yes", ("a", 11)));
+        Assert.Null(Answer(Approval.Declined, boss, "no", ("a", 11))); // to change one's mind is another thing
+        Assert.Null(Answer(Approval.Approved, other, "yes", ("a", 11)));
+        Assert.Equal(["a 11"], Sent());
+    }
 
     [Fact]
     public void Only_replenishment_above_the_amount_needs_one()

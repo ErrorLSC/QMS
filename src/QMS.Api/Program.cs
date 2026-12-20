@@ -1,5 +1,8 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.ResponseCompression;
 using QMS.Api;
+using QMS.Core.Accounts;
 using QMS.Core.Decisions;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -18,6 +21,10 @@ builder.Services.AddSingleton(services => new DecisionStore(Overrides()));
 builder.Services.AddSingleton(services => new ScenarioStore(Overrides()));
 builder.Services.AddSingleton(services => new CauseLabels(Overrides()));
 builder.Services.AddSingleton<Worklist>();
+// Who may ask: the planners' accounts, each with a token of its own (qms user token).
+builder.Services.AddSingleton(services => new AccountStore(Overrides()));
+builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);
+builder.Services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 // Arrow streams are not compressed in themselves (JavaScript's Arrow reads no compressed buffers): HTTP compresses them.
 builder.Services.AddResponseCompression(options =>
 {
@@ -27,18 +34,20 @@ builder.Services.AddResponseCompression(options =>
 
 WebApplication app = builder.Build();
 app.UseResponseCompression();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapGet("/api/plans/{table}", Plans.Get);
 app.MapGet("/api/worklist", Decisions.Worklist);
 app.MapGet("/api/decisions", Decisions.List);
-app.MapPost("/api/decisions", Decisions.Post);
+app.MapPost("/api/decisions", Decisions.Post).Takes(Right.Orders);
 app.MapGet("/api/reasons", Decisions.Reasons);
 // The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words here.
 app.MapGet("/api/causes", (CauseLabels labels) => Results.Ok(labels.All()));
 app.MapGet("/api/scenarios", Scenarios.List);
-app.MapPost("/api/scenarios", Scenarios.Create);
+app.MapPost("/api/scenarios", Scenarios.Create).Takes(Right.Scenarios);
 app.MapGet("/api/scenarios/{id:long}", Scenarios.Get);
 app.MapGet("/api/scenarios/{id:long}/overlays", Scenarios.Overlays);
-app.MapPost("/api/scenarios/{id:long}/overlays", Scenarios.SetOverlays);
+app.MapPost("/api/scenarios/{id:long}/overlays", Scenarios.SetOverlays).Takes(Right.Scenarios);
 app.MapGet("/api/scenarios/{id:long}/kpis", Scenarios.Kpis);
 app.Run();
 

@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @inject IConfiguration Settings
 @inject NavigationManager Navigation
+@inject Session Me
 
 <header class="top">
     <strong>QMS</strong>
@@ -16,7 +17,15 @@
             <a href="@views[0].Href" class="@(Here?.Name == name ? "active" : null)">@name</a>
         }
     </nav>
-    <span class="who">@Environment.UserName</span>
+    <div class="who">
+        @if (Me.May(Right.Accounts))
+        {
+            <NavLink href="accounts">Accounts</NavLink>
+        }
+        <a href="password" data-enhance-nav="false" title="@Me.Person.Login: change your password">@Me.Person.Name</a>
+        <span class="quiet">@Me.Person.Role</span>
+        <form method="post" action="sign-out"><AntiforgeryToken /><button type="submit" class="plain small">Sign out</button></form>
+    </div>
 </header>
 @if (Here is var (group, pages))
 {

@@ -1,6 +1,7 @@
 @page "/loading"
 @implements IDisposable
 @inject PlannerDesk Desk
+@inject Session Me
 @inject NavigationManager Navigation
 
 <PageTitle>Loading · QMS</PageTitle>
@@ -116,8 +117,11 @@ else
                     <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Boxes > 1 ? $"{now.Boxes} boxes" : "a box")</p></div></header>
                     <p class="@(now.Boxes == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
                     <section class="decide">
-                        <button type="button" class="primary" disabled="@(_busy || !_trial.Unsettled(_week).Any())" @onclick="Settle">Settled with the vendor</button>
-                        @if (_trial.Of(_week).Any(_trial.Settled))
+                        @if (Me.May(Right.Orders))
+                        {
+                            <button type="button" class="primary" disabled="@(_busy || !_trial.Unsettled(_week).Any())" @onclick="Settle">Settled with the vendor</button>
+                        }
+                        @if (Me.May(Right.Orders) && _trial.Of(_week).Any(_trial.Settled))
                         {
                             <button type="button" disabled="@_busy" @onclick="Release">Leave it to the plan again</button>
                         }
@@ -233,19 +237,19 @@ else
     {
         List<LoadLine> lines = _trial!.Unsettled(_week);
         Dictionary<string, int?> weeks = lines.ToDictionary(l => l.Id, _trial.Week);
-        return Do(() => Desk.Settle(_day, lines, l => weeks[l.Id]));
+        return Do(() => Desk.Settle(Me.Now, _day, lines, l => weeks[l.Id]));
     }
 
     private Task Release()
     {
         List<LoadLine> lines = [.. _trial!.Of(_week).Where(_trial.Settled)];
-        return Do(() => Desk.Release(_day, lines));
+        return Do(() => Desk.Release(Me.Now, _day, lines));
     }
 
-    private async Task Do(Action work)
+    private async Task Do(Func<string?> work)
     {
         _busy = true;
-        try { await Task.Run(work); } // the page hears of it as every other does
+        try { _said = await Task.Run(work); } // the page hears of it as every other does
         finally { _busy = false; }
     }
 
@@ -271,7 +275,7 @@ else
     /// <summary>The instruction anew where the loading changed or another sailing is open; what the planner wrote stays until then.</summary>
     private void Write()
     {
-        string letter = Current is Sailing s ? LoadingLetter.Body(s, _trial!.Lines, _trial.Week, _book!.Names, _trial.Monday(0), Environment.UserName) : "";
+        string letter = Current is Sailing s ? LoadingLetter.Body(s, _trial!.Lines, _trial.Week, _book!.Names, _trial.Monday(0), Me.Person.Name) : "";
         if (letter != _written) _body = _written = letter;
     }
 

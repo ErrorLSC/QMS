@@ -126,7 +126,7 @@ public sealed class BinMapTests : IDisposable
     public void The_page_goes_along_the_plans_weeks()
     {
         using BunitContext page = new();
-        Web.Web.AddDesk(page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
+        Someone.AtDesk(page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
         page.JSInterop.Mode = JSRuntimeMode.Loose;
         page.JSInterop.SetupModule(_ => true).Mode = JSRuntimeMode.Loose;
         PlanLake lake = new(Path.Combine(_root, "lake"));
@@ -175,7 +175,7 @@ public sealed class BinMapTests : IDisposable
     {
         string planners = Path.Combine(_root, "overrides.db");
         using BunitContext page = new();
-        Web.Web.AddDesk(page.Services, Path.Combine(_root, "lake"), planners);
+        Someone.AtDesk(page.Services, Path.Combine(_root, "lake"), planners);
         page.JSInterop.Mode = JSRuntimeMode.Loose;
         BunitJSModuleInterop script = page.JSInterop.SetupModule(_ => true);
         script.Mode = JSRuntimeMode.Loose;

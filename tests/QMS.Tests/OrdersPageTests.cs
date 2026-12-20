@@ -28,7 +28,7 @@ public sealed class OrdersPageTests : IDisposable
     public OrdersPageTests()
     {
         Directory.CreateDirectory(_root);
-        Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
+        Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Planners);
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         using DataFrame costs = DataFrame.From<ItemCost>([new("a", 100), new("b", 20)]);
         Lake.Seed("IIM", costs, byDay: false);
@@ -201,7 +201,7 @@ public sealed class OrdersPageTests : IDisposable
         PublishFriday();
         using WebApplicationFactory<Web.Web> site = new WebApplicationFactory<Web.Web>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Path.Combine(_root, "lake")).UseSetting("Qms:Overrides", Planners));
         HttpClient client = site.CreateClient();
-        Assert.Contains("_framework/blazor.web", await client.GetStringAsync("/"));
+        Assert.Contains("_framework/blazor.web", await client.GetStringAsync("/")); // the sign-in, which every page leads to
         Assert.Contains(".detail", await client.GetStringAsync("/app.css"));
     }
 }
