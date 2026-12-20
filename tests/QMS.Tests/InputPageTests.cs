@@ -315,7 +315,7 @@ public sealed class InputPageTests : IDisposable
         string Link() => page.Find("dialog a[download]").GetAttribute("href")!;
         Assert.Equal("requests/export?format=xlsx&settled=false", Link());
         page.Find("dialog input[value=json]").Change("json");
-        Assert.Equal("requests/export?format=json&settled=false", Link());
+        page.WaitForAssertion(() => Assert.Equal("requests/export?format=json&settled=false", Link())); // drawn anew when the page gets to it
         using (DataFrame rows = ChangeRequests.Frame(desk.Requests(settled: false)))
         {
             Assert.Equal("PK"u8.ToArray(), ExportFile.Bytes(rows, "xlsx", "erp")[..2]); // an Excel file is a zip
@@ -332,8 +332,8 @@ public sealed class InputPageTests : IDisposable
         page.WaitForAssertion(() => Assert.Contains("No pending change requests", page.Markup));
         Assert.Equal((ChangeRequests.Withdrawn, "ERP value remains unchanged"), new ChangeRequests(File).List().Select(r => (r.State, r.Note!)).Single());
         page.Find("input[type=checkbox]").Change(true);
-        Assert.Contains("Withdrawn", page.Markup);
-        Assert.Equal("requests/export?format=json&settled=true", Link());
+        page.WaitForAssertion(() => Assert.Contains("Withdrawn", page.Markup));
+        page.WaitForAssertion(() => Assert.Equal("requests/export?format=json&settled=true", Link()));
     }
 
     [Fact]
