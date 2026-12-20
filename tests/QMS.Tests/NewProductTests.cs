@@ -288,6 +288,20 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         Dictionary<string, string> after = Plan(tried);
         Assert.Equal(before.Keys.Order(), after.Keys.Order());
         Assert.All(before.Keys, t => Assert.True(before[t] == after[t], $"{t} differs"));
+
+        // Published, without a safety stock, as the command line enters it: its score is a new product's all the same, and the other's is not.
+        foreach (PlanTable t in PlanTables.All.Where(t => lake.Has(t.Name))) lake.Discard(t.Name); // the baseline, in the draft
+        Scenario byHand = store.Create("by hand", null, "planner");
+        foreach (string i in new[] { item, like }) store.SetForecast(byHand.Id, i, branch, from, from, 5, null, "planner", "project", lake);
+        ScenarioRuns.Run(config, lake, store, byHand.Id, "planner");
+        ScenarioRuns.Publish(config, lake, store, byHand.Id, 30, "planner");
+        ProductionOverrides production = provider.GetRequiredService<ProductionOverrides>();
+        using Sources later = new(Stores.Reading(config));
+        ILookup<long, ScoredMonth> scored = ForecastScores.Of(lake, later, production.Forecasts(), from.AddMonths(1));
+        ForecastScore Score(string i) => new([.. scored[production.Forecasts().Single(f => f.Forecast.ITEMNUM == i).Id]]);
+        Assert.Equal((ForecastVerdict.New, 0.0), (Score(item).Verdict, Assert.Single(Score(item).Months).Statistic));
+        Assert.False(Score(like).New);
+        Assert.True(Assert.Single(Score(like).Compared).Statistic > 0);
     }
 
     /// <summary>The warehouse with one order more: the first of an item.</summary>

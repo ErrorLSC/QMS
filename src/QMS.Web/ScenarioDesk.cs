@@ -154,7 +154,11 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     /// <summary>The store that reads what is published of a day, whatever waits in the draft (a branch no table has), as a run would: the items left out, the overrides in force.</summary>
-    private LakeStore Published(DateOnly day) => new(lake, new LakeWarehouse(lake), day, "published-only") { Inactive = inactive.Now(), Standing = production.ValidOn(day), Manual = production.PrioritiesOn(day) };
+    private LakeStore Published(DateOnly day) => new(lake, new LakeWarehouse(lake), day, "published-only")
+    {
+        DemandDate = settings.File is string file && File.Exists(file) ? settings.Config().DemandDate : DemandDate.Requested,
+        Inactive = inactive.Now(), Standing = production.ValidOn(day), Manual = production.PrioritiesOn(day),
+    };
 
     /// <summary>What there is to know of an item before its forecast is entered.</summary>
     public ForecastCase Case(string item, string warehouse)
@@ -364,8 +368,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
             Dictionary<string, string> labels = reasons.List(InputReasons.Forecast, retired: true).ToDictionary(r => r.Code, r => r.Label);
             List<ScoredForecast> scored = [.. Entries(all).Select(e => new ScoredForecast(
                 e.Ids[0], e.Entry, e.Any.Scenario, e.Any.Note, labels.GetValueOrDefault(e.Entry.Reason ?? "", "Other"),
-                // Given a safety stock: it had no demand of its own to go by.
-                new([.. e.Ids.SelectMany(id => months[id]).OrderBy(m => m.From)], e.Entry.Safety != null),
+                new([.. e.Ids.SelectMany(id => months[id]).OrderBy(m => m.From)]),
                 costs.GetValueOrDefault(e.Entry.Item), e.Any.EndedOn == null && e.Entry.To > day))];
             return (new([.. scored.Where(s => s.Score.Months.Count > 0)], scored.Count(s => s.Score.Months.Count == 0 && s.Running)), null);
         }

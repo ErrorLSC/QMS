@@ -13,7 +13,8 @@ namespace QMS.Core.Scenarios;
 /// <param name="Id">The production forecast's.</param>
 /// <param name="From">The first day counted, <paramref name="To"/> the last: the whole month, unless it began, was ended or was replaced within it.</param>
 /// <param name="Statistic">Null where there is none to compare with: the plan of that day did not reach so far, or is not kept.</param>
-public sealed record ScoredMonth(long Id, DateOnly From, DateOnly To, double Foreseen, double? Statistic, double Came);
+/// <param name="New">Whether the item had no demand of its own to go by in that plan (<see cref="ForecastBases.NeedsSafety"/>): its history said nothing.</param>
+public sealed record ScoredMonth(long Id, DateOnly From, DateOnly To, double Foreseen, double? Statistic, double Came, bool New = false);
 
 /// <summary>Whether a planner's forecast was nearer to what came than the history's.</summary>
 public enum ForecastVerdict
@@ -30,13 +31,15 @@ public enum ForecastVerdict
 }
 
 /// <summary>Months of planners' forecasts together: how far they were off, each month by itself, and how far the history would have been.</summary>
-public sealed record ForecastScore(IReadOnlyList<ScoredMonth> Months, bool New = false)
+public sealed record ForecastScore(IReadOnlyList<ScoredMonth> Months)
 {
+    public bool New { get; } = Months.Any(m => m.New);
+
     /// <summary>Less than this many pieces, or than this share of what came, is no difference.</summary>
     public const double LeastPieces = 1, LeastShare = 0.05;
 
     /// <summary>The months that have the history's forecast beside them; a new product's none.</summary>
-    public IReadOnlyList<ScoredMonth> Compared { get; } = New ? [] : [.. Months.Where(m => m.Statistic != null)];
+    public IReadOnlyList<ScoredMonth> Compared { get; } = Months.Any(m => m.New) ? [] : [.. Months.Where(m => m.Statistic != null)];
 
     public double Foreseen => Months.Sum(m => m.Foreseen);
     public double Came => Months.Sum(m => m.Came);
@@ -73,10 +76,13 @@ public static class ForecastScores
         ILookup<(string, string), string> heirs = WeeklyDemand.Successors(source.Lines(), source.Replacements(), day).Where(s => wanted.Contains(s.Successor)).ToList()
             .ToLookup(s => (s.ITEMNUM_PARENT, s.Warehouse), s => s.Successor);
         string[] all = [.. wanted.Concat(heirs.Select(h => h.Key.Item1)).Distinct()];
-        return source.Lines().Where(l => all.Contains(l.ITEMNUM) && l.Date <= day).ToList()
+        return Until(source.Lines(), all, day).ToList()
             .SelectMany(l => heirs[(l.ITEMNUM, l.Warehouse)].Select(heir => l with { ITEMNUM = heir }).Concat(wanted.Contains(l.ITEMNUM) ? [l] : []))
             .ToLookup(l => (l.ITEMNUM, l.Warehouse));
     }
+
+    /// <summary>The order lines of the items up to <paramref name="day"/>.</summary>
+    public static IQueryable<DemandLine> Until(IQueryable<DemandLine> lines, string[] items, DateOnly day) => lines.Where(l => items.Contains(l.ITEMNUM) && l.Date <= day);
 
     /// <summary>The first day a forecast is measured on: the first its plan foresaw, the Monday after its week, or its own first if later.</summary>
     private static DateOnly Begins(ProductionForecast f)
@@ -117,6 +123,8 @@ public static class ForecastScores
         Dictionary<(DateOnly, string, string), double[]> statistics = measured.GroupBy(f => f.From).SelectMany(g =>
             Statistics(lake, g.Key, [.. g.Select(f => f.Forecast.ITEMNUM).Distinct()]).Select(s => (Key: (g.Key, s.Key.ITEMNUM, s.Key.Warehouse), s.Value))).ToDictionary(s => s.Key, s => s.Value);
 
+        HashSet<(DateOnly, string, string)> known = [.. measured.GroupBy(f => f.From).SelectMany(g => Known(lake, g.Key, [.. g.Select(f => f.Forecast)]).Select(k => (g.Key, k.ITEMNUM, k.Warehouse)))];
+
         return months.Select(g =>
         {
             ProductionForecast f = g.First().Forecast;
@@ -127,8 +135,20 @@ public static class ForecastScores
                 f.Id, on.Min(), on.Max(), f.Forecast.Quantity * on.Count / DateTime.DaysInMonth(g.Key.Year, g.Key.Month),
                 // A month the plan saw only the beginning of is not compared: what it said of the rest is not known.
                 weeks == null || on.Max() >= ahead.AddDays(7 * weeks.Length) ? null : on.Sum(d => weeks[(d.DayNumber - ahead.DayNumber) / 7] / 7),
-                came[(f.Forecast.ITEMNUM, f.Forecast.Warehouse)].Where(l => on.Contains(l.Date)).Sum(l => l.LQORD));
+                came[(f.Forecast.ITEMNUM, f.Forecast.Warehouse)].Where(l => on.Contains(l.Date)).Sum(l => l.LQORD),
+                f.Forecast.Safety != null || !known.Contains((f.From, f.Forecast.ITEMNUM, f.Forecast.Warehouse)));
         }).OrderBy(m => m.From).ToLookup(m => m.Id);
+    }
+
+    /// <summary>Those of the items that had demand of their own to go by in the plan published for <paramref name="day"/>; all where it kept no classes.</summary>
+    private static List<(string ITEMNUM, string Warehouse)> Known(PlanLake lake, DateOnly day, ForecastAdjustment[] forecasts)
+    {
+        if (!lake.Has(DemandTypeTable.Name) || lake.Published(DemandTypeTable.Name, day) is not DataFrame rows) return [.. forecasts.Select(f => (f.ITEMNUM, f.Warehouse)).Distinct()];
+        using (rows)
+        {
+            string[] items = [.. forecasts.Select(f => f.ITEMNUM).Distinct()];
+            return [.. rows.AsQueryable<DemandClass>().Where(c => items.Contains(c.ITEMNUM)).ToList().Where(c => !ForecastBases.NeedsSafety(c)).Select(c => (c.ITEMNUM, c.Warehouse))];
+        }
     }
 
     /// <summary>What the history of the items foresaw in the plan published for <paramref name="day"/>, week by week; nothing where that plan is not kept.</summary>

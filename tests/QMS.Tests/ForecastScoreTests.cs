@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Polars.CSharp;
+using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -125,6 +126,14 @@ public sealed class ForecastScoreTests : IDisposable
         Assert.Equal([31.0, null], far.Months.Select(m => m.Statistic is double s ? Math.Round(s, 6) : (double?)null));
         Assert.Equal((1, ForecastVerdict.Same), (far.Compared.Count, far.Verdict));
         Assert.Equal(["far"], Desk.Scores().Book!.Compared.Select(f => f.Scenario));
+    }
+
+    [Fact]
+    public void Its_orders_are_found_natively()
+    {
+        IQueryable<DemandLine> lines = ForecastScores.Until(new[] { new DemandLine("a", "1", Cut, 1), new DemandLine("b", "1", Cut, 2), new DemandLine("a", "1", Now, 3) }.AsPolarsQueryable(), ["a"], Cut);
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", lines.Explain());
+        Assert.Equal(1, Assert.Single(lines.ToList()).LQORD);
     }
 
     [Fact]
