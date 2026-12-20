@@ -1,0 +1,16 @@
+<div class="grid">
+    <table aria-label="@Title">
+        <thead><tr><th>@Title</th><th class="num">Forecasts</th><th class="num">Better</th><th class="num">No difference</th><th class="num">Worse</th><th class="num">Nearer by, yen</th></tr></thead>
+        <tbody>
+            @foreach (ScoreLine l in Lines)
+            {
+                <tr><td>@l.Of</td><td class="num">@l.Forecasts</td><td class="num">@l.Better</td><td class="num">@l.Same</td><td class="num">@l.Worse</td><td class="num">@l.Worth.ToString("+#,0;−#,0;0")</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public List<ScoreLine> Lines { get; set; } = [];
+}

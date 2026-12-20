@@ -88,7 +88,7 @@ public sealed class ForecastBasisTests
         ForecastEntry entry = Assert.Single(ForecastEntry.Of([
             new("n", "1", new(2025, 9, 1), new(2025, 9, 30), 60, "why"), new("n", "1", new(2025, 8, 1), new(2025, 8, 31), 31, "why")]));
         Assert.Equal((new DateOnly(2025, 8, 1), new DateOnly(2025, 9, 30), "31 to 60 pieces a month, 91 in all"), (entry.From, entry.To, entry.Pieces));
-        OrderLine Ordered(int month, int day, double pieces) => new("n", "1", new(2025, month, day), new(2025, month, day), pieces);
+        DemandLine Ordered(int month, int day, double pieces) => new("n", "1", new(2025, month, day), pieces);
         DateOnly since = new(2025, 7, 18);
         Assert.Null(new ForecastFollow([], null).Said(entry, since, new(2025, 7, 25)));
         // To the 11th, ten days after its first: 10 foreseen. An order before it began is not of it.

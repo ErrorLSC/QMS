@@ -122,3 +122,4 @@ dialog.ask { border: 1px solid var(--line); border-radius: 8px; background: var(
 dialog.ask fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; } dialog.ask legend { color: var(--soft); margin-bottom: 6px; } dialog.ask input[type=radio] { min-height: 0; accent-color: var(--act); }
 /* The routes an order may go by. */
 .decide .routes input[type=radio] { width: 16px; height: 16px; min-height: 0; margin: 0 4px 0 0; padding: 0; vertical-align: -2px; accent-color: var(--act); } .routes .sub { padding-left: 22px; } .routes td { vertical-align: top; } .routes td:last-child { white-space: nowrap; }
+.desk tr.month td, tr.month td { color: var(--soft); background: var(--pick); } tr.month td:first-child { padding-left: 24px; }

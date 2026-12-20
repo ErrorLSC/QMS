@@ -1,0 +1,108 @@
+@page "/score"
+@implements IDisposable
+@inject ScenarioDesk Desk
+
+<PageTitle>Forecast score · QMS</PageTitle>
+
+<section class="head">
+    <h1>Forecast score</h1>
+    <p class="quiet">Were the planners' forecasts nearer to what came than the item's history was? Both as they stood on the day the planner's was published, month by month once it is over.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+else if (_book == null)
+{
+    <p class="quiet">Measuring them…</p>
+}
+else if (_book.Forecasts.Count == 0)
+{
+    <p>@(_book.Waiting == 0 ? "No forecast of a planner's has been published yet." : $"Nothing to measure yet: {Count(_book.Waiting)} published, and no month of theirs is over.") They are entered in a <a href="input">scenario</a>.</p>
+}
+else
+{
+    @if (_book.Compared.Count > 0)
+    {
+        <p>
+            Of @Count(_book.Compared.Count) compared, <b>@_book.All.Better</b> did better than the history, <b>@_book.All.Worse</b> worse, and @_book.All.Same made no difference: together
+            <b>@(Math.Abs(_book.All.Worth).ToString("N0")) yen</b> @(_book.All.Worth >= 0 ? "nearer to" : "farther from") what came.
+            @if (_book.Compared.Count < ForecastBook.Few) { <span class="quiet">So few say little: it may be chance.</span> }
+        </p>
+        <ScoreTable Title="Because" Lines="_book.By(f => f.Reason)" />
+        <ScoreTable Title="Worked out" Lines="_book.By(f => f.Source)" />
+    }
+    <div class="grid">
+        <table aria-label="Forecasts">
+            <thead><tr><th>Forecast</th><th>Because</th><th class="num">Planner</th><th class="num">History</th><th class="num">Came</th><th></th><th class="num">Nearer by, pieces</th><th class="num">Yen</th><th></th></tr></thead>
+            <tbody>
+                @foreach (ScoredForecast f in _book.Forecasts)
+                {
+                    <tr @key="f.Id" class="@(f.Id == _open ? "current" : null)">
+                        <td class="wrap">@f.Entry.Subject<span class="sub">@f.Scenario@(f.Running ? ", so far" : "")</span></td>
+                        <td class="wrap">@f.Why@if (f.Entry.Basis != null) { <span class="sub">@f.Entry.Basis.Said</span> }</td>
+                        <td class="num">@Pieces(f.Score.Foreseen)</td>
+                        <td class="num">@(f.Score.New ? "–" : f.Score.Months.Any(m => m.Statistic == null) ? "in part" : Pieces(f.Score.Months.Sum(m => m.Statistic!.Value)))</td>
+                        <td class="num">@Pieces(f.Score.Came)</td>
+                        <td><span class="@(f.Score.Verdict == ForecastVerdict.Worse ? "late" : null)">@ForecastBook.Named(f.Score.Verdict)</span></td>
+                        <td class="num">@(f.Score.Compared.Count == 0 ? "–" : Gain(f.Score.Gain))</td><td class="num">@(f.Score.Compared.Count == 0 || f.Worth is not double worth ? "–" : worth.ToString("+#,0;−#,0;0"))</td>
+                        <td><button type="button" class="small" aria-expanded="@(f.Id == _open ? "true" : "false")" @onclick="() => _open = f.Id == _open ? null : f.Id">Months</button></td>
+                    </tr>
+                    @if (f.Id == _open)
+                    {
+                        @foreach (ScoredMonth m in f.Score.Months)
+                        {
+                            <tr class="month">
+                                <td colspan="2">@Days(m)</td><td class="num">@Pieces(m.Foreseen)</td><td class="num">@(f.Score.New || m.Statistic is not double said ? "–" : Pieces(said))</td><td class="num">@Pieces(m.Came)</td>
+                                <td></td><td class="num">@(f.Score.New || m.Statistic == null ? "–" : Gain(Math.Abs(m.Statistic.Value - m.Came) - Math.Abs(m.Foreseen - m.Came)))</td><td></td><td></td>
+                            </tr>
+                        }
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+    <p class="quiet">
+        Nearer by: how many pieces less it missed each month by than the history did, over or under, added up; − where it missed by more. Less than a piece, or 5% of what came, is no difference.
+        Orders count on the day they were wanted, with those of the items it replaced. A new product has no history to compare with, and a plan sees 26 weeks: later months show only what came.
+        @if (_book.Waiting > 0) { @($"{Count(_book.Waiting)} more with no month over yet.") }
+    </p>
+}
+
+@code {
+    private ForecastBook? _book;
+    private string? _refused;
+    private long? _open;
+    private bool _gone;
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        var (book, refused) = await Task.Run(Desk.Scores);
+        if (!_gone) (_book, _refused) = (book, refused);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_gone) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    private static string Count(int forecasts) => forecasts == 1 ? "1 forecast" : $"{forecasts} forecasts";
+    private static string Pieces(double pieces) => pieces.ToString("#,0.#");
+    private static string Gain(double pieces) => pieces.ToString("+#,0.#;−#,0.#;0");
+
+    /// <summary>"2026-09"; the days, where it did not count the whole month.</summary>
+    private static string Days(ScoredMonth m) =>
+        m.From.Day == 1 && m.To.AddDays(1).Day == 1 ? m.From.ToString("yyyy-MM") : $"{m.From:yyyy-MM-dd} to {m.To:yyyy-MM-dd}";
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}

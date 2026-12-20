@@ -329,19 +329,47 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
 
     private List<Standing> Foreseen()
     {
-        // As entered: the months of one scenario, ended alike.
-        var entries = production.Forecasts().GroupBy(f => (f.ScenarioId, f.Scenario, f.From, f.EndedOn, f.EndNote, f.Note))
-            .SelectMany(g => ForecastEntry.Of(g.Select(f => f.Forecast with { Why = f.Note })).Select(e => (g.Key, Entry: e,
-                Ids: g.Where(f => f.Forecast.ITEMNUM == e.Item && f.Forecast.Warehouse == e.Warehouse && f.Forecast.From >= e.From && f.Forecast.To <= e.To).Select(f => f.Id).ToList()))).ToList();
+        List<Entered> entries = Entries(production.Forecasts());
         DateOnly? day = PlanDay();
-        Dictionary<(string, string), ForecastFollow> follows = day is DateOnly now ? Follows(now, [.. entries.Where(e => e.Key.EndedOn == null && e.Entry.To >= now).Select(e => e.Entry)]) : [];
+        Dictionary<(string, string), ForecastFollow> follows = day is DateOnly now ? Follows(now, [.. entries.Where(e => e.Any.EndedOn == null && e.Entry.To >= now).Select(e => e.Entry)]) : [];
         return [.. entries.Select(e => new Standing(
-            e.Ids[0], Standing.Forecast, "Forecast", e.Entry.Subject, e.Entry.Pieces + (e.Entry.Stock == null ? "" : ", " + e.Entry.Stock), e.Key.Note + (e.Entry.Basis == null ? "" : $" ({e.Entry.Basis.Said})"),
-            e.Key.Scenario, e.Key.From, e.Entry.To, e.Key.EndedOn, e.Key.EndNote)
+            e.Ids[0], Standing.Forecast, "Forecast", e.Entry.Subject, e.Entry.Pieces + (e.Entry.Stock == null ? "" : ", " + e.Entry.Stock), e.Any.Note + (e.Entry.Basis == null ? "" : $" ({e.Entry.Basis.Said})"),
+            e.Any.Scenario, e.Any.From, e.Entry.To, e.Any.EndedOn, e.Any.EndNote)
         {
             Ids = e.Ids,
-            Progress = e.Key.EndedOn == null && day is DateOnly d && e.Entry.To >= d && follows.TryGetValue((e.Entry.Item, e.Entry.Warehouse), out ForecastFollow? f) ? f.Said(e.Entry, e.Key.From, d) : null,
+            Progress = e.Any.EndedOn == null && day is DateOnly d && e.Entry.To >= d && follows.TryGetValue((e.Entry.Item, e.Entry.Warehouse), out ForecastFollow? f) ? f.Said(e.Entry, e.Any.From, d) : null,
         })];
+    }
+
+    /// <summary>A published forecast as it was entered: its rows put together, and one of them for what they have in common.</summary>
+    private sealed record Entered(ForecastEntry Entry, ProductionForecast Any, List<long> Ids);
+
+    /// <summary>As entered: the months of one scenario, ended alike.</summary>
+    private static List<Entered> Entries(IEnumerable<ProductionForecast> forecasts) =>
+        [.. forecasts.GroupBy(f => (f.ScenarioId, f.From, f.EndedOn, f.EndNote, f.Note))
+            .SelectMany(g => ForecastEntry.Of(g.Select(f => f.Forecast with { Why = f.Note })).Select(e => new Entered(e, g.First(),
+                [.. g.Where(f => f.Forecast.ITEMNUM == e.Item && f.Forecast.Warehouse == e.Warehouse && f.Forecast.From >= e.From && f.Forecast.To <= e.To).Select(f => f.Id)])))];
+
+    /// <summary>How the planners' forecasts did, those with a month over by the plan published, the newest first; or why it cannot be told.</summary>
+    public (ForecastBook? Book, string? Refusal) Scores()
+    {
+        try
+        {
+            List<ProductionForecast> all = production.Forecasts();
+            if (all.Count == 0 || PlanDay() is not DateOnly day) return (new([], 0), null);
+            using Sources source = new(Published(day));
+            ILookup<long, ScoredMonth> months = ForecastScores.Of(lake, source, all, day);
+            string[] items = [.. all.Select(f => f.Forecast.ITEMNUM).Distinct()];
+            Dictionary<string, double?> costs = source.Costs().Where(c => items.Contains(c.ITEMNUM)).ToList().ToDictionary(c => c.ITEMNUM, c => c.ISCST);
+            Dictionary<string, string> labels = reasons.List(InputReasons.Forecast, retired: true).ToDictionary(r => r.Code, r => r.Label);
+            List<ScoredForecast> scored = [.. Entries(all).Select(e => new ScoredForecast(
+                e.Ids[0], e.Entry, e.Any.Scenario, e.Any.Note, labels.GetValueOrDefault(e.Entry.Reason ?? "", "Other"),
+                // Given a safety stock: it had no demand of its own to go by.
+                new([.. e.Ids.SelectMany(id => months[id]).OrderBy(m => m.From)], e.Entry.Safety != null),
+                costs.GetValueOrDefault(e.Entry.Item), e.Any.EndedOn == null && e.Entry.To > day))];
+            return (new([.. scored.Where(s => s.Score.Months.Count > 0)], scored.Count(s => s.Score.Months.Count == 0 && s.Running)), null);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException) { return (null, Said(e)); }
     }
 
     private sealed record Followed(string ITEMNUM, string Warehouse, string ForecastModel, double Forecast_monthly, double? Statistic_monthly);
@@ -352,7 +380,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         if (entries.Count == 0 || !lake.Has(ForecastTable.Name) || !lake.Has(DemandTypeTable.Name) || !lake.Has("DEMANDHISTORY_RAW")) return [];
         string[] items = [.. entries.Select(e => e.Item).Distinct()];
         using Sources source = new(Published(day));
-        ILookup<(string, string), OrderLine> orders = source.CustomerOrders().Where(o => items.Contains(o.ITEMNUM) && o.Ordered <= day).ToList().ToLookup(o => (o.ITEMNUM, o.Warehouse));
+        ILookup<(string, string), DemandLine> orders = ForecastScores.Demand(source, items, day);
         using DataFrame forecasts = lake.Published(ForecastTable.Name, day) ?? lake.Shape(ForecastTable.Name);
         Dictionary<(string, string), Followed> said = forecasts.AsQueryable<Followed>().Where(f => items.Contains(f.ITEMNUM)).ToList().ToDictionary(f => (f.ITEMNUM, f.Warehouse));
         return entries.Select(e => (e.Item, e.Warehouse)).Distinct().ToDictionary(k => k, k => new ForecastFollow([.. orders[k]],

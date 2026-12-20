@@ -64,8 +64,8 @@ public sealed record ForecastEntry(IReadOnlyList<ForecastAdjustment> Rows)
     }
 }
 
-/// <summary>How a forecast does: the orders since, and what the item's own history says now, in four weeks (null: nothing yet).</summary>
-public sealed record ForecastFollow(IReadOnlyList<OrderLine> Orders, double? Statistic)
+/// <summary>How a forecast does: the orders since, counted as its score will count them (<see cref="Core.Scenarios.ForecastScores.Demand"/>), and what the item's own history says now, in four weeks (null: nothing yet).</summary>
+public sealed record ForecastFollow(IReadOnlyList<DemandLine> Orders, double? Statistic)
 {
     /// <summary>The days before its end from which what comes after is said.</summary>
     public const int Near = 45;
@@ -77,7 +77,7 @@ public sealed record ForecastFollow(IReadOnlyList<OrderLine> Orders, double? Sta
         DateOnly first = entry.From > since ? entry.From : since;
         List<string> said = [];
         if (day > first)
-            said.Add(FormattableString.Invariant($"Ordered {Orders.Where(o => o.Ordered > first && o.Ordered <= day).Sum(o => o.LQORD):#,0.##} of {entry.Over(first.AddDays(1), day):#,0.#} foreseen since {first:yyyy-MM-dd}."));
+            said.Add(FormattableString.Invariant($"Ordered {Orders.Where(o => o.Date > first && o.Date <= day).Sum(o => o.LQORD):#,0.##} of {entry.Over(first.AddDays(1), day):#,0.#} foreseen since {first:yyyy-MM-dd}."));
         if (entry.To.DayNumber - day.DayNumber is int left && left <= Near)
             said.Add(FormattableString.Invariant($"Over in {left} days: ") + (Statistic is double own ? FormattableString.Invariant($"then by its history, {own:#,0.#} in four weeks.")
                 : Orders.Count == 0 ? "nobody has ordered it, and it will be planned no more." : "its history says too little yet, and it will have no forecast."));

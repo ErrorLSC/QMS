@@ -160,7 +160,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");
         IRenderedComponent<Web.Components.Layout.MainLayout> shown = page.Render<Web.Components.Layout.MainLayout>(p => p.Add(l => l.Body, b => { b.OpenComponent<PlanDemand>(0); b.CloseComponent(); }));
         shown.WaitForElement(".item", TimeSpan.FromSeconds(20));
-        Assert.Equal(["Demand", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Demand", "Forecast score", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
         Assert.Equal("BI", shown.Find(".top nav a.active").TextContent);
         Assert.Empty(shown.FindAll(".doubt"));
         Assert.Equal(53, shown.FindAll(".columns .col").Count);
