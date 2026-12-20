@@ -1,0 +1,213 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Decisions;
+using QMS.Core.Route;
+using QMS.Core.Runs;
+using QMS.Core.Scenarios;
+using QMS.Core.Storage;
+
+namespace QMS.Web;
+
+/// <summary>The stores the pages work on, and the settings file their runs take: the one the command line reads (Qms:Settings).</summary>
+public sealed record RunSettings(string Lake, string Overrides, string? File);
+
+/// <summary>A scenario's run started from a page: how far it is, then when it <paramref name="Ended"/> and why it failed, if it did.</summary>
+public sealed record RunState(long Scenario, string Name, int Step, int Of, string Doing, DateTime Since, DateTime? Ended = null, string? Failure = null);
+
+/// <summary>A scenario as its page shows it: its cells, its run, the tables published anew since, and its figures where they are those of its cells and of the plan now published.</summary>
+public sealed record ScenarioBook(Scenario Scenario, List<KeptOverlay> Cells, List<RoutePriority> Priorities, ScenarioRun? Run, List<string> Moved, List<KpiComparison>? Figures)
+{
+    /// <summary>Whether something of it stays in production for a while once published.</summary>
+    public bool Lasts => Priorities.Count > 0 || Cells.Any(c => Overlays.Overrides(c.Overlay));
+}
+
+/// <summary>A vendor and the modes it ships by.</summary>
+public sealed record VendorChoice(string Code, string? Name, IReadOnlyList<string> Modes);
+
+/// <summary>What the entry form offers to choose from.</summary>
+public sealed record InputChoices(List<VendorChoice> Vendors, List<(string Code, string? Name)> Warehouses);
+
+/// <summary>Something a published scenario left in production: an override, or a route priority (<paramref name="IsPriority"/>).</summary>
+public sealed record Standing(long Id, bool IsPriority, string What, string Subject, string Value, string? Why, string Scenario, DateOnly From, DateOnly Until, DateOnly? EndedOn, string? EndNote)
+{
+    public bool ValidOn(DateOnly day) => From <= day && day <= Until && (EndedOn is not DateOnly ended || day < ended);
+
+    /// <summary>Whether a plan of <paramref name="day"/> or later may still take it.</summary>
+    public bool Open(DateOnly day) => day <= Until && (EndedOn is not DateOnly ended || day < ended);
+}
+
+/// <summary>
+/// What the Input pages do: scenarios made, given cells, run in the background, published, and what they left in production
+/// ended. One for everyone: a run goes on when its page is left, and there is one at a time, for it takes the whole machine.
+/// </summary>
+public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, InputReasons reasons, PlannerDesk desk, RunSettings settings)
+{
+    private readonly Lock _gate = new();
+    private bool _working;
+
+    /// <summary>Scenarios, or what they left in production, changed on this server.</summary>
+    public event Action? Changed;
+
+    /// <summary>The run is a step further.</summary>
+    public event Action? Progressed;
+
+    /// <summary>The run going on, or the last one; null where none was started since the server was.</summary>
+    public RunState? Running { get; private set; }
+
+    /// <summary>Whether the user may publish. Everyone may, as long as there is no sign-in: it is to be asked here once there is.</summary>
+    public bool MayPublish => true;
+
+    public DateOnly? PlanDay() => desk.Days() is [DateOnly day, ..] ? day : null;
+
+    public List<(Scenario Scenario, int Cells, DateOnly? Run)> List() => [.. scenarios.List().Select(s => (s, scenarios.Overlays(s.Id).Count, scenarios.LastRun(s.Id)?.BaseDay))];
+
+    public List<Reason> Reasons(string use) => reasons.List(use);
+
+    public ScenarioBook? Open(long id)
+    {
+        if (scenarios.Find($"{id}") is not Scenario scenario) return null;
+        ScenarioRun? run = scenarios.LastRun(id);
+        bool published = scenario.State == ScenarioStore.PublishedState;
+        List<string> moved = run == null || published ? [] : ScenarioLake.Moved(lake, run);
+        return new(scenario, scenarios.Overlays(id), scenarios.Priorities(id), run, moved,
+            run != null && scenario.State == ScenarioStore.Computed && moved.Count == 0 ? ScenarioRuns.Figures(lake, scenarios, scenario, run.BaseDay) : null);
+    }
+
+    private sealed record VendorLine(string VendorCode, string? VendorName, string TransportMode);
+
+    private sealed record Place(string Warehouse);
+
+    public InputChoices Choices()
+    {
+        LakeWarehouse masters = new(lake);
+        using DataFrame vendors = masters.Read("VENDOR_MASTER", "VendorCode", "VendorName", "TransportMode"), places = masters.Read("IWI", "Warehouse");
+        Dictionary<string, string> names = desk.WarehouseNames();
+        return new(
+            [.. vendors.AsQueryable<VendorLine>().ToList().GroupBy(v => v.VendorCode).OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new VendorChoice(g.Key, g.First().VendorName?.Trim(), [.. g.Select(v => v.TransportMode).Distinct()]))],
+            [.. places.AsQueryable<Place>().Distinct().ToList().Select(p => p.Warehouse).Order(StringComparer.Ordinal).Select(w => (w, names.GetValueOrDefault(w)))]);
+    }
+
+    public (Scenario? Made, string? Refusal) Create(string name, string? note)
+    {
+        Scenario? made = null;
+        string? refusal = Try(() => made = scenarios.Create(name.Trim(), string.IsNullOrWhiteSpace(note) ? null : note.Trim(), Environment.UserName));
+        return (made, refusal);
+    }
+
+    public string? Set(long id, ScenarioOverlay cell) => Try(() => scenarios.Set(id, [cell], new LakeWarehouse(lake), Environment.UserName));
+
+    public string? Remove(long id, ScenarioOverlay cell) => Try(() => scenarios.Remove(id, [cell]));
+
+    /// <summary>Starts the scenario's run in the background; what keeps it from starting, else null.</summary>
+    public string? Start(long id)
+    {
+        if (scenarios.Find($"{id}") is not Scenario scenario) return $"There is no scenario {id}.";
+        if (!Enter()) return Busy;
+        Tell(new(id, scenario.Name, 0, 0, "", DateTime.UtcNow));
+        _ = Task.Factory.StartNew(() =>
+        {
+            string? failure = null;
+            try
+            {
+                ScenarioRuns.Run(Config(), lake, scenarios, id, Environment.UserName, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
+            }
+            // Whatever it is, the planner is told: nobody else watches a run in the background.
+            catch (Exception e) { failure = Said(e); }
+            finally
+            {
+                // Over and free in one: the next run's state is never taken for this one's.
+                lock (_gate) (Running, _working) = (Running! with { Ended = DateTime.UtcNow, Failure = failure }, false);
+                Progressed?.Invoke();
+                Changed?.Invoke();
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return null;
+    }
+
+    /// <summary>Publishes the scenario's run as the plan of its day; held, or refused, it says why.</summary>
+    /// <param name="seen">When the run was made whose figures the planner saw; another since is not published unseen.</param>
+    public (ScenarioPublication? Done, string? Refusal) Publish(long id, int days, DateTime? seen = null)
+    {
+        if (!MayPublish) return (null, "You may not publish a plan.");
+        if (!Enter()) return (null, Busy);
+        ScenarioPublication? done = null;
+        string? refusal;
+        try
+        {
+            if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "It was tried again since: look at the new figures first.");
+            refusal = Try(() => done = ScenarioRuns.Publish(Config(), lake, scenarios, id, days, Environment.UserName));
+        }
+        finally { Leave(); }
+        if (done is { Held: false }) desk.Republished(done.Day);
+        return (done, refusal);
+    }
+
+    /// <summary>Gives the scenario up: kept as a record, its branch dropped.</summary>
+    public string? Discard(long id)
+    {
+        if (!Enter()) return Busy;
+        try
+        {
+            return Try(() =>
+            {
+                scenarios.Discard(id);
+                ScenarioLake.Drop(lake, scenarios.Find($"{id}")!);
+            });
+        }
+        finally { Leave(); }
+    }
+
+    /// <summary>What published scenarios left in production, the newest first.</summary>
+    public List<Standing> Production() =>
+    [
+        .. production.List().Select(o => new Standing(o.Id, false, InputKinds.Name(o.Cell), InputKinds.Subject(o.Cell), InputKinds.Value(o.Cell), o.Cell.Note, o.Scenario, o.From, o.Until, o.EndedOn, o.EndNote)),
+        .. production.Priorities().Select(p => new Standing(
+            p.Id, true, "Route priority", InputKinds.Subject(p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode), $"{p.Priority.Priority}",
+            null, p.Scenario, p.From, p.Until, p.EndedOn, p.EndNote)),
+    ];
+
+    /// <summary>Ends it early: plans of <paramref name="on"/> and after no longer take it.</summary>
+    public string? End(Standing standing, DateOnly on, string reason, string? note) => Try(() =>
+    {
+        if (standing.IsPriority) production.EndPriority(standing.Id, on, Environment.UserName, reasons.Say(InputReasons.End, reason, note)!);
+        else production.End(standing.Id, on, Environment.UserName, note, reason);
+    });
+
+    /// <summary>The settings file's, on the pages' own lake and planners' file.</summary>
+    private QmsConfig Config()
+    {
+        if (settings.File is not string file || !File.Exists(file))
+            throw new InvalidOperationException($"There is no settings file {settings.File ?? "(Qms:Settings)"}: a run takes the same one as the command line.");
+        QmsConfig read = QmsConfig.Load(file);
+        return read with { Lake = new(settings.Lake, read.Lake?.Review), Overrides = new(settings.Overrides) };
+    }
+
+    private string Busy => Running is { Ended: null } r ? $"{r.Name} is running: one at a time. It takes a few minutes." : "A plan is being published: try again in a moment.";
+
+    private bool Enter()
+    {
+        lock (_gate) return !_working && (_working = true);
+    }
+
+    private void Leave()
+    {
+        lock (_gate) _working = false;
+    }
+
+    private void Tell(RunState state)
+    {
+        Running = state;
+        Progressed?.Invoke();
+    }
+
+    private string? Try(Action work)
+    {
+        try { work(); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException or NoStoreException) { return Said(e); }
+        Changed?.Invoke();
+        return null;
+    }
+
+    private static string Said(Exception e) => e is ArgumentException { ParamName: string p } ? e.Message.Replace($" (Parameter '{p}')", "") : e.Message;
+}

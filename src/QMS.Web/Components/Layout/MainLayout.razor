@@ -9,8 +9,9 @@
         <span class="environment">@environment</span>
     }
     <nav aria-label="Main">
+        <a href="@Groups[0].Pages[0].Href" class="@(Here?.Name == Groups[0].Name ? "active" : null)">@Groups[0].Name</a>
         <NavLink href="" Match="NavLinkMatch.All">Orders</NavLink><NavLink href="loading">Loading</NavLink>
-        @foreach (var (name, views) in Groups)
+        @foreach (var (name, views) in Groups.Skip(1))
         {
             <a href="@views[0].Href" class="@(Here?.Name == name ? "active" : null)">@name</a>
         }
@@ -35,9 +36,13 @@ else
 }
 
 @code {
-    /// <summary>The tabs of several pages, with a list of them at the side: the exceptions to approve, and what is to be looked at rather than decided on.</summary>
+    /// <summary>
+    /// The tabs of several pages, with a list of them at the side. The tabs are the work from left to right: what planners
+    /// enter, the orders and loadings that follow, the exceptions to approve, and what is to be looked at rather than decided on.
+    /// </summary>
     private static readonly (string Name, (string Href, string Name)[] Pages)[] Groups =
     [
+        ("Input", [("input", "Scenarios"), ("overrides", "In production")]),
         ("Approvals", [("large", "Large orders"), ("flights", "Flights"), ("release", "Plan release")]),
         ("BI", [("demand", "Demand"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
     ];

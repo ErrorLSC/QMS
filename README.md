@@ -85,10 +85,11 @@ The business data QMS was built on are not part of this repository. Tests that n
 | `src/QMS.Core/Fcl` | weight and volume of goods, container lot sizing (CP-SAT), consolidation, its simulation |
 | `src/QMS.Core/Changes`, `Storage` | comparing tables, the lake (Iceberg) and the chain's store on it, reading the SQLite warehouse |
 | `src/QMS.Core/Decisions` | planners' decisions on published plan lines (SQLite, append-only), the worklist |
+| `src/QMS.Core/Scenarios`, `Runs` | what-if scenarios and what they leave in production; the chain, its settings, a scenario's run and publication |
 | `src/QMS.Cli` | the `qms` command |
 | `src/QMS.Mock` | the invented business of the test environment |
 | `src/QMS.Api` | HTTP API: plans from the lake as Arrow streams, the worklist, decisions |
-| `src/QMS.Web` | the planners' pages (Blazor): orders to decide on |
+| `src/QMS.Web` | the planners' pages (Blazor): what they enter and try out, orders to decide on |
 | `tests/QMS.Tests` | unit tests, and tests against the stored results of the Python version |
 | `archive/python` | the original Python version, kept for reference |
 

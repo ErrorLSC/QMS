@@ -186,7 +186,7 @@ internal static class ScenarioCommands
         return On("show", "A scenario: its cells, and its run.", [which], [], (parsed, _, lake, store) =>
         {
             Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-            AnsiConsole.MarkupLine($"[bold]{scenario.Id}: {Markup.Escape(scenario.Name)}[/] [grey]({State(scenario.State)}[grey], by {Markup.Escape(scenario.CreatedBy)} {scenario.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm})[/]");
+            AnsiConsole.MarkupLine($"[bold]{scenario.Id}: {Markup.Escape(scenario.Name)}[/] [grey]({State(scenario.State)}, by {Markup.Escape(scenario.CreatedBy)} {scenario.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm})[/]");
             if (scenario.Note != null) Cli.Note(scenario.Note);
             List<KeptOverlay> overlays = store.Overlays(scenario.Id);
             Table cells = Cli.Table($"{overlays.Count} cells", "Cell", "Value", "Note", "Set by");

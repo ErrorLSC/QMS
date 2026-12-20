@@ -1,0 +1,188 @@
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Demand;
+using QMS.Core.Scenarios;
+using QMS.Core.Storage;
+using QMS.Web;
+using QMS.Web.Components.Pages;
+
+namespace QMS.Tests;
+
+/// <summary>The Input pages: a scenario entered, tried and published, and what it left in production ended.</summary>
+public sealed class InputPageTests : IDisposable
+{
+    private sealed record Line(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string Plan, long OrderQty, DateOnly ArrivalDate);
+
+    private sealed record Item(string ITEMNUM, string? IVEND, double? ISCST, double? NETWEIGHT_KG);
+
+    private sealed record WarehouseRow(string ITEMNUM, string Warehouse, long? WLEAD, long? WSAFE, long? MOQ, long? WLOTS);
+
+    private sealed record Vendor(string VendorCode, string VendorName, string TransportMode, long? TransportLeadTimeDays, string? IS_ACTIVE, string? GlobalCode);
+
+    private static readonly DateOnly Friday = new(2025, 7, 18);
+
+    private readonly string _root = Directory.CreateTempSubdirectory("qms-input-").FullName;
+    private readonly BunitContext _page = new();
+
+    private string File => Path.Combine(_root, "overrides.db");
+    private PlanLake Lake => new(Path.Combine(_root, "lake"));
+    private ScenarioStore Store => _page.Services.GetRequiredService<ScenarioStore>();
+
+    public InputPageTests()
+    {
+        System.IO.File.WriteAllText(Path.Combine(_root, "qms.toml"), "");
+        QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), File, Path.Combine(_root, "qms.toml"));
+        _page.JSInterop.Mode = JSRuntimeMode.Loose;
+        using DataFrame items = DataFrame.From<Item>([new("a", "v", 100, 2), new("b", "v", 10, 1)]), iwi = DataFrame.From<WarehouseRow>([new("a", "1", 30, 0, 1, 1)]),
+            vendors = DataFrame.From<Vendor>([new("v", "Valley Works", "Vessel", 30, "Y", "G"), new("v", "Valley Works", "Air", 7, "Y", "G"), new("w", "Wold", "Truck", 2, "Y", "W")]);
+        Lake.Seed("IIM", items, byDay: false);
+        Lake.Seed("IWI", iwi, byDay: false);
+        Lake.Seed("VENDOR_MASTER", vendors, byDay: false);
+        using DataFrame lines = Orders(10);
+        Lake.Write(MrpTable.Name, lines, Friday);
+    }
+
+    public void Dispose()
+    {
+        _page.Dispose();
+        PageWaits.DeleteFolder(_root);
+    }
+
+    private static DataFrame Orders(long quantity) => DataFrame.From<Line>([new("a", "1", "v", "Vessel", "Sea", quantity, Friday.AddDays(30))]);
+
+    private static IElement Field(IRenderedComponent<InputScenarios> page, string label) => page.Find($"[aria-label='{label}']");
+
+    private static IElement Button<T>(IRenderedComponent<T> page, string text) where T : Microsoft.AspNetCore.Components.IComponent => page.FindAll("button").Single(b => b.TextContent.Trim() == text);
+
+    private IRenderedComponent<InputScenarios> Open(long? scenario)
+    {
+        _page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo(scenario == null ? "input" : $"input?scenario={scenario}");
+        IRenderedComponent<InputScenarios> page = _page.Render<InputScenarios>();
+        page.WaitForElement("[aria-label='New scenario']");
+        return page;
+    }
+
+    [Fact]
+    public void Everything_a_scenario_may_set_can_be_entered()
+    {
+        Assert.Equal(Overlays.Tables.SelectMany(t => t.Columns.Select(c => (t.Name, c))).Order(), InputKinds.All.Select(k => (k.Table, k.Column)).Order());
+        Assert.All(InputKinds.All, k =>
+        {
+            OverlayTable table = Overlays.Of(k.Table)!;
+            Assert.Equal(table.Key.Concat(table.Optional ?? []).Order(), k.Fields.Order());
+            Assert.Equal(table.Optional?.Single(), k.Optional);
+        });
+    }
+
+    [Fact]
+    public void A_scenario_is_made_and_given_days_with_a_reason_from_the_list()
+    {
+        IRenderedComponent<InputScenarios> page = Open(null);
+        Field(page, "New scenario").Input("v is slow");
+        Button(page, "Create").Click();
+        page.WaitForElement("[aria-label='What']");
+        Scenario made = Assert.Single(Store.List());
+
+        Field(page, "Vendor").Input("v");
+        Field(page, "Value").Input("240");
+        Assert.True(Button(page, "Add").HasAttribute("disabled")); // no reason yet
+        Field(page, "Because").Change("slower_service");
+        Assert.Empty(page.FindAll("[aria-label='What it is']")); // only Other is written out
+        Field(page, "Item").Input("a");
+        Button(page, "Add").Click();
+        page.WaitForAssertion(() => Assert.Contains("v, item a", page.Markup));
+        KeptOverlay cell = Assert.Single(Store.Overlays(made.Id));
+        Assert.Equal(("VENDOR_PREPARE[a, v].PrepareDays", "240", "The vendor has become slower", "slower_service"), (cell.Overlay.Cell, cell.Overlay.Value, cell.Overlay.Note, cell.Overlay.ReasonCode));
+
+        // The transport days: their own reasons, and Other says what.
+        Field(page, "What").Change("1");
+        Assert.Contains("Port congestion or a strike", Field(page, "Because").TextContent);
+        Field(page, "By").Change("Air");
+        Field(page, "Value").Input("9");
+        Field(page, "Because").Change("other");
+        Assert.True(Button(page, "Add").HasAttribute("disabled"));
+        Field(page, "What it is").Input("a new forwarder");
+        Button(page, "Add").Click();
+        // Taken: in the table, and the form ready for the next.
+        page.WaitForAssertion(() => Assert.Equal((2, ""), (page.FindAll("button").Count(b => b.TextContent == "Remove"), Field(page, "Value").GetAttribute("value") ?? "")));
+        Assert.Equal("a new forwarder", Store.Overlays(made.Id)[1].Overlay.Note);
+
+        // What is wrong with an entry is said, and nothing is set.
+        Field(page, "Vendor").Input("nobody");
+        Field(page, "Value").Input("9");
+        Button(page, "Add").Click();
+        page.WaitForAssertion(() => Assert.Contains("VENDOR_MASTER has no such row", page.Find("[role=alert]").TextContent));
+        page.FindAll("button").First(b => b.TextContent == "Remove").Click();
+        page.WaitForAssertion(() => Assert.Single(Store.Overlays(made.Id)));
+    }
+
+    /// <summary>A scenario whose run orders 50 of a, as the chain would record it.</summary>
+    private long Tried()
+    {
+        Scenario s = Store.Create("v is slow", null, "planner");
+        Store.Set(s.Id, [new(Overlays.VendorPrepare, "a", null, "v", null, Overlays.PrepareDays, "240", null, "material"), new("IWI", "a", "1", null, null, "MOQ", "50", null, "terms")], new LakeWarehouse(Lake), "planner");
+        s = Store.Running(s.Id);
+        var (run, begun) = ScenarioLake.Begin(Lake, s, [.. Store.Overlays(s.Id).Select(o => o.Overlay)], "planner");
+        using (DataFrame lines = Orders(50)) run.Overwrite(MrpTable.Name, lines);
+        Store.Ran(s.Id, s.ChangedAt, begun);
+        return s.Id;
+    }
+
+    [Fact]
+    public void Tried_it_is_compared_and_published_and_what_it_left_is_ended_with_a_reason()
+    {
+        long id = Tried();
+        DateOnly? told = null;
+        _page.Services.GetRequiredService<PlannerDesk>().Changed += day => told = day;
+        IRenderedComponent<InputScenarios> page = Open(id);
+        page.WaitForAssertion(() => Assert.Contains("+4,000", page.Markup)); // 40 more at 100 yen
+        Assert.Contains("goes to the ERP as a request", page.Markup);
+        Field(page, "Days").Input("60");
+        Assert.Contains("until 2025-09-15", page.Markup);
+        Button(page, "Publish").Click();
+        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in production until 2025-09-15. 1 to change in the ERP", page.Markup));
+        Assert.Equal(Friday, told);
+        Assert.Equal(ScenarioStore.PublishedState, Store.Find($"{id}")!.State);
+        Assert.Empty(page.FindAll("[aria-label='What']")); // a record now
+        using (DataFrame lines = Lake.ReadDay(MrpTable.Name, Friday, PlanLake.Tag(Friday))) Assert.Equal(50, lines.AsQueryable<Line>().ToList().Single().OrderQty);
+
+        IRenderedComponent<InputOverrides> left = _page.Render<InputOverrides>();
+        left.WaitForAssertion(() => Assert.Contains("The vendor waits for material", left.Markup));
+        Button(left, "End early").Click();
+        Assert.Equal("2025-07-19", left.Find("[aria-label='From']").GetAttribute("value"));
+        Assert.True(Button(left, "End it").HasAttribute("disabled"));
+        left.Find("[aria-label='Because']").Change("back_to_normal");
+        Button(left, "End it").Click();
+        left.WaitForAssertion(() => Assert.Equal((Friday.AddDays(1), "Back to normal"),
+            new ProductionOverrides(File).List().Select(o => (o.EndedOn!.Value, o.EndNote!)).Single()));
+    }
+
+    [Fact]
+    public void A_run_that_fails_says_why_and_leaves_the_desk_free()
+    {
+        long id = Tried();
+        Store.Set(id, [new("IWI", "a", "1", null, null, "MOQ", "60", null, "terms")], new LakeWarehouse(Lake), "planner");
+        IRenderedComponent<InputScenarios> page = Open(id);
+        page.WaitForAssertion(() => Assert.Contains("It changed since it was tried", page.Markup));
+        Button(page, "Try it again").Click(); // no order history in this lake: the first step fails
+        page.WaitForAssertion(() => Assert.Contains("v is slow did not finish:", page.Find("[role=alert]").TextContent));
+        ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
+        Assert.NotNull(desk.Running!.Failure);
+        Assert.Equal(ScenarioStore.Draft, Store.Find($"{id}")!.State);
+        Assert.Null(desk.Discard(id)); // not held busy
+    }
+
+    [Fact]
+    public void Without_its_settings_file_nothing_runs_or_is_published()
+    {
+        long id = Tried();
+        System.IO.File.Delete(Path.Combine(_root, "qms.toml"));
+        ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
+        Assert.Contains("tried again since", desk.Publish(id, 30, Store.LastRun(id)!.RunAt.AddSeconds(-1)).Refusal); // not the run seen
+        Assert.Contains("no settings file", desk.Publish(id, 30).Refusal);
+        Assert.Equal(ScenarioStore.Computed, Store.Find($"{id}")!.State);
+    }
+}

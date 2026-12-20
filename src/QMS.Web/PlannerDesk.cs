@@ -150,6 +150,9 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>Records that a flight is not worth asking for; what is wrong with it, else null.</summary>
     public string? Drop(PlanLineKey line, string reason, string? note, long seen) => Told(line.PlanDate, approvals.Drop(line, reason, note, seen, Environment.UserName).Message);
 
+    /// <summary>Another plan of the day is published now: the pages read it anew.</summary>
+    public void Republished(DateOnly day) => Changed?.Invoke(day);
+
     private string? Told(DateOnly day, string? refusal)
     {
         if (refusal == null) Changed?.Invoke(day);

@@ -36,7 +36,7 @@ main > * { min-width: 0; }
 .states { display: flex; flex-wrap: wrap; } .states button { border-radius: 0; margin-left: -1px; }
 .states button:first-child { border-radius: 5px 0 0 5px; margin: 0; } .states button:last-child { border-radius: 0 5px 5px 0; }
 .states .on { background: var(--ink); color: var(--ground); border-color: var(--ink); }
-.notice { padding: 8px 12px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); } .notice.bad { background: var(--bad-bg); color: var(--bad); }
+.notice { padding: 8px 12px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); } .notice.bad { background: var(--bad-bg); color: var(--bad); } .notice.good { background: var(--good-bg); color: var(--act); }
 .split { display: grid; gap: 16px; align-items: start; } .split.opened { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
 .grid { overflow-x: auto; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -112,3 +112,9 @@ a.button { display: inline-block; text-decoration: none; background: var(--act);
 .columns .col > i { width: calc(100% - 2px); max-width: 24px; min-height: 1px; border-radius: 3px 3px 0 0; } .columns .col .week { white-space: nowrap; }
 .figures summary { cursor: pointer; color: var(--soft); } .figures table { max-width: 320px; } .figures[open] { max-height: 320px; overflow-y: auto; }
 .release { display: grid; gap: 12px; align-content: start; } .release ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 70ch; } code { background: var(--pick); padding: 1px 5px; border-radius: 3px; }
+/* The Input pages: the scenarios beside the one open. */
+.desk { display: grid; gap: 16px; align-items: start; } .desk.opened { grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); } .desk > * { min-width: 0; display: grid; gap: 12px; }
+.sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: grid; gap: 12px; } .sheet > * { min-width: 0; } .sheet .grid { border-radius: 4px; }
+.entry { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; } .entry label { display: grid; gap: 2px; color: var(--soft); } .entry :is(input, select) { color: var(--ink); } .entry input[type=number] { width: 96px; } .entry .grow { flex: 1 1 220px; } .entry .grow input { width: 100%; }
+.desk td.wrap { white-space: normal; min-width: 160px; } .desk .grid table { width: 100%; }
+@media (max-width: 1000px) { .desk.opened { grid-template-columns: minmax(0, 1fr); } }

@@ -1,0 +1,119 @@
+@page "/overrides"
+@implements IDisposable
+@inject ScenarioDesk Desk
+
+<PageTitle>In production · QMS</PageTitle>
+
+<section class="head">
+    <h1>In production</h1>
+    <p class="quiet">What published scenarios left for later plans to keep to, instead of what is measured, and until when.</p>
+    <label><input type="checkbox" @bind="_past" /> Those over too</label>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_all == null)
+{
+    <p class="quiet">Reading them…</p>
+}
+else if (Shown is { Count: 0 })
+{
+    <p>@(_all.Count == 0 ? "Nothing yet." : "Nothing is in force.") Days and route priorities come here when their <a href="input">scenario</a> is published.</p>
+}
+else
+{
+    <div class="grid">
+        <table>
+            <thead><tr><th>What</th><th>Of</th><th class="num">Value</th><th>Because</th><th>Scenario</th><th>Plans of</th><th></th></tr></thead>
+            <tbody>
+                @foreach (Standing s in Shown)
+                {
+                    <tr @key="(s.IsPriority, s.Id)" class="@(s == _ending ? "current" : null)">
+                        <td>@s.What</td><td>@s.Subject</td><td class="num"><b>@s.Value</b></td><td>@s.Why</td><td>@s.Scenario</td>
+                        <td>@Day(s.From) to @Day(s.Until)</td>
+                        <td>
+                            @if (s.EndedOn is DateOnly ended)
+                            {
+                                <span class="quiet">ended @Day(ended): @s.EndNote</span>
+                            }
+                            else if (!s.Open(_day))
+                            {
+                                <span class="quiet">over</span>
+                            }
+                            else
+                            {
+                                <button type="button" class="small" @onclick="() => Ask(s)">End early</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+@if (_ending is Standing e)
+{
+    <form class="sheet" @onsubmit="End">
+        <h3>End @e.What.ToLowerInvariant() of @e.Subject early</h3>
+        <div class="entry">
+            <label>Plans no longer take it from <input type="date" min="@Day(e.From)" @bind="_on" aria-label="From" /></label>
+            <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
+            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">End it</button>
+            <button type="button" @onclick="() => _ending = null">Keep it</button>
+        </div>
+    </form>
+}
+
+@code {
+    private List<Standing>? _all;
+    private List<Reason> _reasons = [];
+    private Standing? _ending;
+    private DateOnly _day, _on;
+    private string? _reason, _note, _refused;
+    private bool _past, _busy, _gone;
+
+    private List<Standing> Shown => [.. _all!.Where(s => _past || s.Open(_day))];
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        var (all, reasons, day) = await Task.Run(() => (Desk.Production(), Desk.Reasons(InputReasons.End), Desk.PlanDay()));
+        if (_gone) return;
+        (_all, _reasons, _day) = (all, reasons, day ?? DateOnly.FromDateTime(DateTime.Today));
+    }
+
+    /// <summary>From the next plan on: the one published has taken it.</summary>
+    private void Ask(Standing s) => (_ending, _on, _reason, _note, _refused) = (s, s.From > _day ? s.From : _day.AddDays(1), null, null, null);
+
+    private async Task End()
+    {
+        if (_busy || _ending is not Standing s || !ReasonPick.Ready(_reasons, _reason, _note)) return;
+        _busy = true;
+        try
+        {
+            _refused = await Task.Run(() => Desk.End(s, _on, _reason!, _note));
+            if (_refused == null) _ending = null;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_gone || _busy) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd");
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}

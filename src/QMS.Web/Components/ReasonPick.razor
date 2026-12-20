@@ -1,0 +1,34 @@
+@* A reason chosen from a list; only one that needs it (Other) is written out. *@
+<label>Because
+    <select value="@Code" @onchange="e => Choose(e.Value as string)" aria-label="Because">
+        <option value="">Choose a reason…</option>
+        @foreach (Reason r in Reasons)
+        {
+            <option value="@r.Code">@r.Label</option>
+        }
+    </select>
+</label>
+@if (Reasons.Any(r => r.Code == Code && r.NeedsNote))
+{
+    <label class="grow">What it is
+        <input type="text" value="@Note" @oninput="e => NoteChanged.InvokeAsync(e.Value as string)" aria-label="What it is" />
+    </label>
+}
+
+@code {
+    [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
+    [Parameter] public string? Code { get; set; }
+    [Parameter] public EventCallback<string?> CodeChanged { get; set; }
+    [Parameter] public string? Note { get; set; }
+    [Parameter] public EventCallback<string?> NoteChanged { get; set; }
+
+    /// <summary>Whether the choice is whole: a reason, and its note where it needs one.</summary>
+    public static bool Ready(List<Reason> reasons, string? code, string? note) =>
+        reasons.FirstOrDefault(r => r.Code == code) is Reason chosen && (!chosen.NeedsNote || !string.IsNullOrWhiteSpace(note));
+
+    private async Task Choose(string? code)
+    {
+        await NoteChanged.InvokeAsync(null);
+        await CodeChanged.InvokeAsync(string.IsNullOrEmpty(code) ? null : code);
+    }
+}
