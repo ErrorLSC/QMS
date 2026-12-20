@@ -99,6 +99,79 @@ public sealed class ForecastBasisTests
     }
 }
 
+/// <summary>Any method on one item, tried on its past.</summary>
+public sealed class ForecastTrialTests : IDisposable
+{
+    private static readonly DateOnly Friday = new(2025, 7, 18);
+
+    private sealed record Row(string LORD, string LLINE, string ITEMNUM, string Warehouse, DateOnly LODTE, DateOnly? LRDTE, double LQORD, string? SBSWKT, long IS_CHANGED, DateOnly? CHANGE_DATE, string? HCUST);
+
+    private readonly string _root = Directory.CreateTempSubdirectory("qms-trial-").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    /// <summary>Item "seldom": 8 every fourth week, the last three weeks ago. "up": a piece a week more each week for 40 weeks. "flat": 7 a week. "old": replaced by flat, 3 a week. "lately": three weeks.</summary>
+    private Sources Read()
+    {
+        Row Ordered(string item, int ago, double pieces) => new($"{item}{ago}", "1", item, "1", Friday.AddDays(-7 * ago), Friday.AddDays(-7 * ago), pieces, null, 0, null, "c");
+        RawTables master = new(
+            ("DEMANDHISTORY_RAW", DataFrame.From<Row>([
+                .. Enumerable.Range(0, 40).SelectMany(w => new[] { Ordered("up", w, 40 - w), Ordered("flat", w, 4), Ordered("old", w, 3) }), .. Enumerable.Range(0, 3).Select(w => Ordered("lately", w, 5)),
+                .. Enumerable.Range(0, 10).Select(k => Ordered("seldom", 4 * k + 3, 8))])),
+            ("DPS", DataFrame.From<Replacement>([new("old", "flat", "1", "Y")])));
+        PlanLake lake = new(Path.Combine(_root, "lake"));
+        using DataFrame classes = DataFrame.From<DemandClass>([new("flat", "1", "Steady Demand", 40, 0, 0.1, null, null, "Active", Friday), new("up", "1", "Trended Demand", 40, 0, 0.5, 1, null, "Active", Friday)]);
+        lake.Write(DemandTypeTable.Name, classes, Friday);
+        return new(new LakeStore(lake, master, Friday));
+    }
+
+    private static ForecastDraft By(Sources source, string item, string method) => ForecastBases.Of(
+        source, Friday, item, "1", new(2025, 8, 1), new(2025, 9, 1), new(ForecastBasis.ByMethod, Statistic: method), new(), new(), CargoRules.None);
+
+    [Fact]
+    public void The_method_that_fits_comes_first_and_is_worked_out_as_asked()
+    {
+        using Sources source = Read();
+        MethodTrials up = ForecastTrials.Of(source, Friday, "up", "1", new());
+        Assert.Equal((DemandForecast.Methods.Count, ForecastTrials.MostCuts), (up.Methods.Count, up.Cuts));
+        // The line meets a rising demand, but for the cap on the last weeks; the mean is always behind.
+        Assert.Equal("Trended Demand", up.Methods[0].Method);
+        MethodTrial mean = up.Methods.Single(t => t.Method == DemandForecast.WeightedMean), line = up.Methods[0];
+        Assert.True(line.Error < 0.1 && mean.Error > 2 * line.Error && mean.Bias < 0, $"{line} {mean}");
+        // In the plan: what the settings put in the type's place.
+        Assert.Equal(DemandForecast.WeightedMean, Assert.Single(up.Methods, t => t.InUse).Method);
+        // Weeks 1 to 6 before the last whole one, four weeks each, are weeks 39 down to 16 of 40.
+        Assert.Equal(Enumerable.Range(16, 24).Sum(), up.Came);
+
+        ForecastDraft drawn = By(source, "up", "Trended Demand");
+        Assert.True(drawn.Months[1].Quantity > drawn.Months[0].Quantity);
+        Assert.Null(drawn.Safety);
+    }
+
+    [Fact]
+    public void Its_demand_is_that_of_those_it_replaced_too_and_without_any_there_is_nothing_to_try()
+    {
+        using Sources source = Read();
+        MethodTrials flat = ForecastTrials.Of(source, Friday, "flat", "1", new());
+        Assert.All(flat.Methods.Where(t => t.Method == DemandForecast.WeightedMean), t => Assert.Equal((28.0, 0.0), (Math.Round(t.FourWeeks, 6), Math.Round(t.Error!.Value, 6))));
+        Assert.Equal([31.0, 30], By(source, "flat", DemandForecast.WeightedMean).Months.Select(m => m.Quantity)); // 7 a week, a piece a day
+
+        // Most weeks have no order: the level they stay under is none. It cannot be asked for, and is never put first.
+        MethodTrials seldom = ForecastTrials.Of(source, Friday, "seldom", "1", new());
+        Assert.Equal(("Steady Demand", 0.0), (seldom.Methods[^1].Method, seldom.Methods[^1].FourWeeks));
+        Assert.True(seldom.Methods[0].FourWeeks > 0);
+        Assert.Contains("sells nothing", Assert.Throws<ArgumentException>(() => By(source, "seldom", "Steady Demand")).Message);
+
+        MethodTrials lately = ForecastTrials.Of(source, Friday, "lately", "1", new());
+        Assert.Equal((0, 0.0), (lately.Cuts, lately.Came));
+        Assert.All(lately.Methods, t => Assert.Null(t.Error));
+        Assert.Empty(ForecastTrials.Of(source, Friday, "nobody", "1", new()).Methods);
+        Assert.Contains("never ordered", Assert.Throws<ArgumentException>(() => By(source, "nobody", DemandForecast.Tsb)).Message);
+        Assert.Contains("Choose a method", Assert.Throws<ArgumentException>(() => By(source, "flat", "a guess")).Message);
+        Assert.Equal("by its history: the trend carried on", new ForecastBasis(ForecastBasis.ByMethod, Statistic: "Trended Demand").Said);
+    }
+}
+
 /// <summary>A product nobody ordered yet, at a branch, through the whole chain: worked out, tried, published, ordered, ended.</summary>
 public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEnvironment>
 {
@@ -171,6 +244,12 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         (ForecastDraft? single, _) = desk.Draft(item, branch, from, to, basis with { Ratio = 1 });
         Assert.Equal(single!.Safety!.Value * 2, draft.Safety!.Value, 0.011);
         Assert.Null(desk.Draft(like, branch, from, to, basis with { ITEMNUM = like }).Draft!.Safety); // it has its own
+        (MethodTrials? trials, string? untold) = desk.Trials(like, branch);
+        Assert.True(untold == null, untold);
+        // By the method in the plan, what the plan says.
+        string used = Assert.Single(trials!.Methods, t => t.InUse).Method;
+        Assert.Equal(whole.Statistic, desk.Draft(like, branch, from, to, new(ForecastBasis.ByMethod, Statistic: used)).Draft!.Months.Single(m => m.Month == whole.Month).Quantity, 0.05);
+        Assert.Empty(desk.Trials(item, branch).Trials!.Methods);
         Assert.Contains("never ordered", desk.Draft(item, branch, from, to, basis with { ITEMNUM = item }).Refusal);
 
         Scenario launch = store.Create("launch", null, "planner");

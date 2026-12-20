@@ -203,6 +203,18 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException) { return (null, Said(e)); }
     }
 
+    /// <summary>The statistical methods on an item, the best first: what each foresees, and how it did of late; or why it cannot be told.</summary>
+    public (MethodTrials? Trials, string? Refusal) Trials(string item, string warehouse)
+    {
+        try
+        {
+            if (PlanDay() is not DateOnly day) return (null, "No plan is published yet.");
+            using Sources source = new(Published(day));
+            return (ForecastTrials.Of(source, day, item, warehouse, settings.Config().ForecastParams), null);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException) { return (null, Said(e)); }
+    }
+
     /// <summary>Takes a forecast into the scenario, in place of what it has of those months.</summary>
     public string? Set(long id, NewForecast f) => Try(() =>
     {

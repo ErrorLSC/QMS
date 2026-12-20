@@ -1,7 +1,7 @@
 @* One thing a planner enters: what, of what, its value, and why. *@
 @if (Kind.Table == InputKinds.Forecast)
 {
-    <ForecastForm Switch="What" Choices="Choices" Reasons="_reasons" Busy="Busy" CaseOf="CaseOf" DraftOf="DraftOf" OnAdd="OnForecast" />
+    <ForecastForm Switch="What" Choices="Choices" Reasons="_reasons" Busy="Busy" CaseOf="CaseOf" DraftOf="DraftOf" TrialsOf="TrialsOf" OnAdd="OnForecast" />
     return;
 }
 <form class="entry" @onsubmit="Add">
@@ -75,6 +75,7 @@
     /// <summary>For a forecast (<see cref="ForecastForm"/>): what there is to know of an item, working one out, and taking it.</summary>
     [Parameter, EditorRequired] public Func<string, string, ForecastCase> CaseOf { get; set; } = null!;
     [Parameter, EditorRequired] public Func<string, string, DateOnly, DateOnly, ForecastBasis, (ForecastDraft? Draft, string? Refusal)> DraftOf { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string, (MethodTrials? Trials, string? Refusal)> TrialsOf { get; set; } = null!;
     [Parameter, EditorRequired] public Func<NewForecast, Task<bool>> OnForecast { get; set; } = null!;
 
     /// <summary>Sets the cell; whether it was taken.</summary>

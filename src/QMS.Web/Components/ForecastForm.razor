@@ -32,10 +32,11 @@
         </select>
     </label>
     <label>How many
-        <select value="@_how" @onchange="e => (_how, _draft) = ((string)e.Value!, null)" aria-label="How many">
+        <select value="@_how" @onchange="How" aria-label="How many">
             <option value="@ByHand">The same each month</option>
             <option value="@ForecastBasis.Like">Like another item</option>
             <option value="@ForecastBasis.Total">A total over the months</option>
+            <option value="@ForecastBasis.ByMethod">By its history, another method</option>
         </select>
     </label>
     @if (_how == ForecastBasis.Like)
@@ -65,6 +66,18 @@
                 <option value="@ForecastBasis.Even">the same each month</option>
                 <option value="@ForecastBasis.Rising">rising</option>
                 <option value="@ForecastBasis.Falling">falling</option>
+            </select>
+        </label>
+    }
+    else if (_how == ForecastBasis.ByMethod)
+    {
+        <label>Method
+            <select value="@_method" @onchange="e => (_method, _draft) = ((string?)e.Value, null)" aria-label="Method">
+                <option value="">Choose…</option>
+                @foreach (string m in _trials?.Methods.Select(t => t.Method) ?? DemandForecast.Methods)
+                {
+                    <option value="@m">@ForecastBasis.Named(m)</option>
+                }
             </select>
         </label>
     }
@@ -107,6 +120,36 @@
             <li>@check</li>
         }
     </ul>
+}
+@if (_how == ForecastBasis.ByMethod && Named != null)
+{
+    if (_trials == null)
+    {
+        <p class="quiet">@(_untold ?? "Trying the methods on its past…")</p>
+    }
+    else if (_trials.Methods.Count == 0)
+    {
+        <p class="notice">@_seen.Item was never ordered at warehouse @_seen.Warehouse: there is no history to go by.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Methods">
+                <thead><tr><th>Method</th><th class="num">Next four weeks</th><th class="num">Was off by</th><th class="num">Leaned</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (MethodTrial t in _trials.Methods)
+                    {
+                        <tr class="@(t.Method == _method ? "current" : null)">
+                            <td>@ForecastBasis.Named(t.Method)@(t.InUse ? " (in the plan now)" : "")</td><td class="num">@t.FourWeeks.ToString("N1")</td>
+                            <td class="num">@(t.Error is double error ? $"{error * 100:N0}%" : "–")</td><td class="num">@(t.Bias is double bias ? $"{(bias > 0 ? "+" : "")}{bias * 100:N0}%" : "–")</td>
+                            <td class="num">@if (t.FourWeeks <= 0) { <span class="quiet">finds nothing now</span> } else { <button type="button" class="plain small" disabled="@(_working || _from == null || _to == null)" aria-label="@($"Work out by {ForecastBasis.Named(t.Method)}")" @onclick="() => { _method = t.Method; return Work(); }">Work it out</button> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">@(_trials.Came > 0 ? $"Tried on the last {_trials.Cuts} periods of four weeks, each with the orders known then, against the {_trials.Came:N0} pieces that came. Leaned: foreseen too much (+) or too little. {(_trials.Came < 10 ? "So few pieces prove little." : "")}" : "Nothing came in the weeks tried, or its history is too short: there is nothing to judge them by.")</p>
+    }
 }
 @if (_draft is { } draft)
 {
@@ -160,11 +203,15 @@
     /// <summary>Works the forecast of an item out of its basis, or says why it cannot.</summary>
     [Parameter, EditorRequired] public Func<string, string, DateOnly, DateOnly, ForecastBasis, (ForecastDraft? Draft, string? Refusal)> DraftOf { get; set; } = null!;
 
+    /// <summary>The statistical methods tried on an item's past, or why they cannot be.</summary>
+    [Parameter, EditorRequired] public Func<string, string, (MethodTrials? Trials, string? Refusal)> TrialsOf { get; set; } = null!;
+
     /// <summary>Takes it; whether it was taken.</summary>
     [Parameter, EditorRequired] public Func<NewForecast, Task<bool>> OnAdd { get; set; } = null!;
 
     private string _how = ByHand, _shape = ForecastBasis.Even;
-    private string? _item, _warehouse, _value, _like, _likeAt, _ratio = "1", _total, _safety, _reason, _note, _wrong, _safetyWhy;
+    private string? _item, _warehouse, _value, _like, _likeAt, _ratio = "1", _total, _safety, _reason, _note, _wrong, _safetyWhy, _method, _untold;
+    private MethodTrials? _trials;
     private DateOnly? _from, _to;
     private List<Cell>? _draft;
     private ForecastCase? _case;
@@ -183,6 +230,7 @@
     private ForecastBasis? Basis => _how switch
     {
         ForecastBasis.Like when !string.IsNullOrWhiteSpace(_like) && (_likeAt ?? _warehouse) is { Length: > 0 } at && Number(_ratio) is > 0 and double ratio => new(ForecastBasis.Like, _like.Trim(), at, ratio),
+        ForecastBasis.ByMethod when !string.IsNullOrEmpty(_method) => new(ForecastBasis.ByMethod, Statistic: _method),
         ForecastBasis.Total when Number(_total) is >= 0 and double total => new(ForecastBasis.Total, Pieces: total, Shape: _shape),
         _ => null,
     };
@@ -195,10 +243,28 @@
     {
         (string?, string?) now = Named is (string i, string w) ? (i, w) : default;
         if (now == _seen) return;
-        (_seen, _case, _draft, _safety, _safetyWhy, _wrong) = (now, null, null, null, null, null);
+        (_seen, _case, _draft, _safety, _safetyWhy, _wrong, _trials, _untold) = (now, null, null, null, null, null, null, null);
         if (now is not (string item, string warehouse)) return;
         ForecastCase found = await Task.Run(() => CaseOf(item, warehouse));
-        if (now == _seen) _case = found;
+        if (now != _seen) return;
+        _case = found;
+        await Try();
+    }
+
+    private Task How(ChangeEventArgs e)
+    {
+        (_how, _draft, _safetyWhy) = ((string)e.Value!, null, null);
+        return Try();
+    }
+
+    /// <summary>Tries the methods on the item, where one is to be chosen: a few seconds' work, so only then.</summary>
+    private async Task Try()
+    {
+        if (_how != ForecastBasis.ByMethod || _trials != null || _seen is not (string item, string warehouse) || _case is not { Refusal: null }) return;
+        StateHasChanged(); // that it is being done
+        (string?, string?) asked = _seen;
+        (MethodTrials? trials, string? refusal) = await Task.Run(() => TrialsOf(item, warehouse));
+        if (asked == _seen) (_trials, _untold) = (trials, refusal);
     }
 
     private async Task Work()
@@ -226,6 +292,6 @@
             : [.. _draft!.Select(m => new MonthPieces(m.Month, m.Pieces!.Value))];
         if (!await OnAdd(new(item, warehouse, months, _how == ByHand ? null : Basis, _case?.New == true ? Number(_safety) : null, _reason, _note))) return;
         // The next is often another item for the same reason.
-        (_item, _value, _draft, _case, _safety, _safetyWhy, _wrong, _seen) = (null, null, null, null, null, null, null, default);
+        (_item, _value, _draft, _case, _safety, _safetyWhy, _wrong, _trials, _untold, _seen) = (null, null, null, null, null, null, null, null, null, default);
     }
 }

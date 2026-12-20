@@ -14,21 +14,35 @@ public sealed record MonthPieces(DateOnly Month, double Quantity);
 
 /// <summary>
 /// Where a planner's forecast comes from, kept with its numbers so that they can be explained and worked out again:
-/// like another item (<see cref="Like"/>: its forecast times <paramref name="Ratio"/>), or a total spread over the months
-/// (<see cref="Total"/>: <paramref name="Pieces"/> in all, <paramref name="Shape"/>). Written by hand, it has none.
+/// like another item (<see cref="Like"/>: its forecast times <paramref name="Ratio"/>), a total spread over the months
+/// (<see cref="Total"/>: <paramref name="Pieces"/> in all, <paramref name="Shape"/>), or the item's own history by a method the planner
+/// chose (<see cref="ByMethod"/>: <paramref name="Statistic"/>, of <see cref="DemandForecast.Methods"/>). Written by hand, it has none.
 /// </summary>
 /// <remarks>The numbers are kept as worked out: what happens to the other item later does not move them.</remarks>
-public sealed record ForecastBasis(string Method, string? ITEMNUM = null, string? Warehouse = null, double? Ratio = null, double? Pieces = null, string? Shape = null)
+public sealed record ForecastBasis(string Method, string? ITEMNUM = null, string? Warehouse = null, double? Ratio = null, double? Pieces = null, string? Shape = null, string? Statistic = null)
 {
-    public const string Like = "like", Total = "total";
+    public const string Like = "like", Total = "total", ByMethod = "method";
 
     /// <summary>How a total is spread: the same each month, or each month more, or less, than the one before by the same step.</summary>
     public const string Even = "even", Rising = "rising", Falling = "falling";
 
     public static readonly IReadOnlyList<string> Shapes = [Even, Rising, Falling];
 
-    /// <summary>"like item X at warehouse 1, × 1.5"; "300 in all, rising".</summary>
-    public string Said => Method == Like
+    /// <summary>What a method does, in a planner's words.</summary>
+    public static string Named(string? method) => method switch
+    {
+        DemandForecast.WeightedMean => "the mean, recent weeks first",
+        "Steady Demand" => "the level most weeks stay under",
+        "Seasonal Demand" => "the season of the year",
+        "Trended Demand" => "the trend carried on",
+        "Intermittent Demand" => "seldom orders (Croston)",
+        DemandForecast.Tsb => "seldom orders that may be dying out (TSB)",
+        "Burst Demand" => "the high weeks",
+        _ => method ?? "",
+    };
+
+    /// <summary>"like item X at warehouse 1, × 1.5"; "300 in all, rising"; "by its history: the trend carried on".</summary>
+    public string Said => Method == ByMethod ? $"by its history: {Named(Statistic)}" : Method == Like
         ? FormattableString.Invariant($"like item {ITEMNUM} at warehouse {Warehouse}, × {Ratio:0.###}")
         : FormattableString.Invariant($"{Pieces:#,0.##} in all, {(Shape is null or Even ? "the same each month" : Shape)}");
 
@@ -107,7 +121,9 @@ public static class ForecastBases
         IReadOnlyList<DateOnly> months = MonthsOf(from, to);
         if (basis.Method == ForecastBasis.Total)
             return new(Spread(basis.Pieces ?? throw new ArgumentException("Say how many pieces in all."), months, basis.Shape ?? ForecastBasis.Even));
-        if (basis.Method != ForecastBasis.Like) throw new ArgumentException($"A forecast is worked out {ForecastBasis.Like} another item or from a {ForecastBasis.Total}, not by {basis.Method}.");
+        DateOnly begins = WeeklyDemand.MondayOf(day).AddDays(7);
+        if (basis.Method == ForecastBasis.ByMethod) return new(Scaled(ForecastTrials.By(source, day, item, warehouse, basis.Statistic, forecast), begins, months, 1));
+        if (basis.Method != ForecastBasis.Like) throw new ArgumentException($"A forecast is worked out {ForecastBasis.Like} another item, from a {ForecastBasis.Total} or by a {ForecastBasis.ByMethod}, not by {basis.Method}.");
         (string like, string at) = (basis.ITEMNUM?.Trim() ?? "", basis.Warehouse?.Trim() ?? "");
         if (like == "" || at == "") throw new ArgumentException("Say which item it is like, and at which warehouse.");
         if (basis.Ratio is not double ratio || !double.IsFinite(ratio) || ratio <= 0) throw new ArgumentException("Say how much of the other item's: 1 is as much, 0.5 half.");
@@ -118,7 +134,7 @@ public static class ForecastBases
         double[] weeks = JsonSerializer.Deserialize<double[]>(kept.StatisticSeriesJSON ?? kept.ForecastSeriesJSON)!;
         if (kept.ForecastModel == DemandForecast.Empty || weeks.Sum() <= 0)
             throw new ArgumentException($"Item {like} sells too seldom at warehouse {at} to have a forecast of its own: choose one that sells.");
-        IReadOnlyList<MonthPieces> scaled = Scaled(weeks, WeeklyDemand.MondayOf(day).AddDays(7), months, ratio);
+        IReadOnlyList<MonthPieces> scaled = Scaled(weeks, begins, months, ratio);
         if (!NeedsSafety(ClassOf(source, item, warehouse))) return new(scaled);
         (double? stock, string why) = Safety(source, day, item, warehouse, like, at, ratio, safety, forecast, cargo);
         return new(scaled, stock, why);

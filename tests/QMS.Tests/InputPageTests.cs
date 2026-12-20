@@ -213,7 +213,7 @@ public sealed class InputPageTests : IDisposable
         page.WaitForElement("[aria-label='What']");
         Field(page, "Item").Input("a");
         Field(page, "Warehouse").Change("1");
-        page.WaitForAssertion(() => Assert.Contains("By its history", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("<td>By its history</td>", page.Markup));
         Assert.Equal(["2025-07*", "2025-08", "2025-09"], page.FindAll("table").Last().QuerySelectorAll("th.num").Take(3).Select(h => h.TextContent));
         Assert.Equal(["11.0", "31.0", "30.0"], page.FindAll("table").Last().QuerySelectorAll("td.num").Take(3).Select(h => h.TextContent));
         Assert.DoesNotContain("In the plan now", page.Markup);

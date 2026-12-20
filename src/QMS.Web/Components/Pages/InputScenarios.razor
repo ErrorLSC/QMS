@@ -131,7 +131,7 @@ else
                     }
                     @if (open)
                     {
-                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" CaseOf="Desk.Case" DraftOf="Desk.Draft" OnForecast="f => Change(() => Desk.Set(book.Scenario.Id, f))" OnAdd="cell => Change(() => Desk.Set(book.Scenario.Id, cell))" />
+                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" CaseOf="Desk.Case" DraftOf="Desk.Draft" TrialsOf="Desk.Trials" OnForecast="f => Change(() => Desk.Set(book.Scenario.Id, f))" OnAdd="cell => Change(() => Desk.Set(book.Scenario.Id, cell))" />
                     }
                 </section>
                 @if (open)
