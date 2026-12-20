@@ -147,7 +147,7 @@ public sealed class InputPageTests : IDisposable
         Field(page, "Days").Input("60");
         Assert.Contains("until 2025-09-15", page.Markup);
         Button(page, "Publish").Click();
-        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in production until 2025-09-15.", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in the active plan until 2025-09-15.", page.Markup));
         Assert.Contains("1 to change", page.Find("[role=status]").TextContent);
         Assert.Equal(Friday, told);
         Assert.Equal(ScenarioStore.PublishedState, Store.Find($"{id}")!.State);
