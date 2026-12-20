@@ -169,6 +169,11 @@ public sealed class InputDesk(PlanLake lake, ScenarioStore scenarios, Production
         scenarios.SetForecast(id, f.Item, f.Warehouse, f.Months, f.Basis, f.Safety, f.Note, by.Login, f.Reason, lake);
     });
 
+    /// <summary>The scenario's forecast of exactly these months, as it was entered; null where it has none.</summary>
+    public ForecastEntry? Entry(long id, string item, string warehouse, DateOnly from, DateOnly to) =>
+        ForecastEntry.Of(scenarios.Forecasts(id).Select(f => f with { Why = Because(f.Why, $"scenario '{scenarios.Find($"{id}")!.Name}'") ?? f.Why }))
+            .FirstOrDefault(e => e.Item == item && e.Warehouse == warehouse && ScenarioStore.Month(e.From) == ScenarioStore.Month(from) && ScenarioStore.Month(e.To) == ScenarioStore.Month(to));
+
     /// <summary>Works an entry out again from the same basis, on the plan published now: in place of its numbers, and of what was changed in them by hand.</summary>
     public string? Again(Person by, long id, ForecastEntry entry)
     {
@@ -182,7 +187,7 @@ public sealed class InputDesk(PlanLake lake, ScenarioStore scenarios, Production
     }
 
     /// <summary>Takes the item's forecasts of these months out of the scenario.</summary>
-    public string? Remove(Person by, long id, string item, string warehouse, DateOnly from, DateOnly to) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.UnsetForecasts(id, item, warehouse, from, to));
+    public (bool Removed, string? Refusal) Remove(Person by, long id, string item, string warehouse, DateOnly from, DateOnly to) => Take(by, () => scenarios.UnsetForecasts(id, item, warehouse, from, to));
 
     /// <summary>Sets a cell, or a route priority (<see cref="InputKinds.RoutePriority"/>).</summary>
     public string? Set(Person by, long id, ScenarioOverlay cell) => by.Lacks(Right.Scenarios) ?? Try(() =>
@@ -193,9 +198,19 @@ public sealed class InputDesk(PlanLake lake, ScenarioStore scenarios, Production
         else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, by.Login, cell.ReasonCode, masters);
     });
 
-    public string? Remove(Person by, long id, ScenarioOverlay cell) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.Remove(id, [cell]));
+    /// <summary>Takes a cell out of the scenario: by its table, key and column.</summary>
+    public (bool Removed, string? Refusal) Remove(Person by, long id, ScenarioOverlay cell) => Take(by, () => scenarios.Remove(id, [cell]) > 0);
 
-    public string? Remove(Person by, long id, RoutePriority p) => by.Lacks(Right.Scenarios) ?? Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
+    /// <summary>Takes the route priority of this match out of the scenario.</summary>
+    public (bool Removed, string? Refusal) Remove(Person by, long id, string? item, string? warehouse, string? vendor, string? mode) => Take(by, () => scenarios.UnsetPriority(id, item, warehouse, vendor, mode));
+
+    /// <summary>Takes something out of a scenario; whether it was there, or why not.</summary>
+    private static (bool Removed, string? Refusal) Take(Person by, Func<bool> work)
+    {
+        bool removed = false;
+        string? refusal = by.Lacks(Right.Scenarios) ?? Try(() => removed = work());
+        return (removed, refusal);
+    }
 
     /// <summary>Sets the cells of a CSV file (<see cref="OverlayFile"/>), all or none; how many.</summary>
     public (int Set, string? Refusal) Import(Person by, long id, byte[] file, string name)
@@ -257,15 +272,31 @@ public sealed class InputDesk(PlanLake lake, ScenarioStore scenarios, Production
             said.GetValueOrDefault(k) is Followed f && f.ForecastModel is not (DemandForecast.ColdStart or DemandForecast.Empty) ? f.Statistic_monthly ?? f.Forecast_monthly : null));
     }
 
+    /// <summary>
+    /// The same by its kind and number (<see cref="Standing.Id"/>), for who names it and did not just read it: one ended or
+    /// over already is refused.
+    /// </summary>
+    public string? End(Person by, string kind, long id, DateOnly? on, string? reason, string? note)
+    {
+        if (by.Lacks(Right.EndInForce) is string no) return no;
+        string[] kinds = [Standing.Override, Standing.Priority, Standing.Forecast];
+        if (!kinds.Contains(kind)) return $"Unknown kind of active change. Allowed: {string.Join(", ", kinds)}.";
+        DateOnly day = PlanDay() ?? DateOnly.FromDateTime(DateTime.Today);
+        if (Production().FirstOrDefault(s => s.Kind == kind && s.Ids.Contains(id)) is not Standing found || !found.Open(day)) return $"Active {kind} {id} does not exist.";
+        // From the next plan on, where no day is named: the one published has taken it.
+        DateOnly from = on ?? (found.From > day ? found.From : day.AddDays(1));
+        return from < found.From ? $"The effective date must be {found.From:yyyy-MM-dd} or later, not {from:yyyy-MM-dd}." : End(by, found, from, reason, note);
+    }
+
     /// <summary>Ends it early: plans of <paramref name="on"/> and after no longer take it.</summary>
-    public string? End(Person by, Standing standing, DateOnly on, string reason, string? note) => by.Lacks(Right.EndInForce) ?? Try(() =>
+    public string? End(Person by, Standing standing, DateOnly on, string? reason, string? note) => by.Lacks(Right.EndInForce) ?? Try(() =>
     {
         if (standing.Kind == Standing.Forecast) production.EndForecasts(standing.Ids, on, by.Login, note, reason);
         else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, by.Login, reasons.Say(InputReasons.End, reason, note)!);
         else production.End(standing.Id, on, by.Login, note, reason);
     });
 
-    private string? Try(Action work)
+    private static string? Try(Action work)
     {
         try { work(); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException or NoStoreException) { return Said(e); }

@@ -150,29 +150,33 @@ public sealed class OrderApprovals(Worklist worklist, string path)
     private static string Subject(PlanLineKey line) => $"{line.ITEMNUM}|{line.Warehouse}|{line.VendorCode}|{line.TransportMode}";
 
     /// <summary>Records one request or answer for several order lines, all or none; what is wrong with it, else null. The approver's limit is on what they come to together.</summary>
-    public string? RecordAll(OrderBatch request, string by, DateTime? at = null)
+    public string? RecordAll(OrderBatch request, string by, DateTime? at = null) => Record(request, by, at).Message;
+
+    /// <summary>The same, and whether it was refused for what changed since the asker looked (<see cref="DecisionRefusal.Republished"/>).</summary>
+    public (DecisionRefusal? Refusal, string? Message) Record(OrderBatch request, string by, DateTime? at = null)
     {
+        static (DecisionRefusal?, string?) No(string why) => (DecisionRefusal.Invalid, why);
         DateTime now = at ?? DateTime.UtcNow;
-        if (Approval.Broken(request.State, request.On, now) is string broken) return broken;
+        if (Approval.Broken(request.State, request.On, now) is string broken) return No(broken);
         string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
-        if (request.State == Approval.Approved && note == null) return Approval.Unsaid;
-        if (request.Orders.Count == 0) return "Select at least one order.";
-        if (request.Orders.Select(o => o.Line).Distinct().Count() < request.Orders.Count) return "The request contains duplicate orders.";
-        if (Of(request.Day) is not List<LargeOrder> large) return $"No published plan exists for {request.Day:yyyy-MM-dd}.";
+        if (request.State == Approval.Approved && note == null) return No(Approval.Unsaid);
+        if (request.Orders.Count == 0) return No("Select at least one order.");
+        if (request.Orders.Select(o => o.Line).Distinct().Count() < request.Orders.Count) return No("The request contains duplicate orders.");
+        if (Of(request.Day) is not List<LargeOrder> large) return (DecisionRefusal.NotPublished, $"No published plan exists for {request.Day:yyyy-MM-dd}.");
         Dictionary<PlanLineKey, LargeOrder> known = large.ToDictionary(o => o.Line);
         foreach (AskedOrder asked in request.Orders)
         {
-            if (!known.TryGetValue(asked.Line, out LargeOrder? order)) return $"{asked.Line.ITEMNUM} no longer requires approval. Reload the page.";
-            if (order.Quantity != asked.Quantity) return $"{asked.Line.ITEMNUM} now has a quantity of {order.Quantity} instead of {asked.Quantity}. Reload the page.";
-            if (request.State == Approval.Asked && order.State == Approval.Approved) return $"{asked.Line.ITEMNUM} is already approved. To revoke the approval, record it as declined.";
+            if (!known.TryGetValue(asked.Line, out LargeOrder? order)) return (DecisionRefusal.Republished, $"{asked.Line.ITEMNUM} no longer requires approval. Reload the page.");
+            if (order.Quantity != asked.Quantity) return (DecisionRefusal.Republished, $"{asked.Line.ITEMNUM} now has a quantity of {order.Quantity} instead of {asked.Quantity}. Reload the page.");
+            if (request.State == Approval.Asked && order.State == Approval.Approved) return No($"{asked.Line.ITEMNUM} is already approved. To revoke the approval, record it as declined.");
         }
         if (new Approvers(path).OfOrders().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver)
-            return "Select an active approver with order authority.";
-        if (request.Orders.Select(o => Approval.Own(request.State, approver, known[o.Line].DecidedBy, $"placed the order for {o.Line.ITEMNUM}")).FirstOrDefault(no => no != null) is string own) return own;
+            return No("Select an active approver with order authority.");
+        if (request.Orders.Select(o => Approval.Own(request.State, approver, known[o.Line].DecidedBy, $"placed the order for {o.Line.ITEMNUM}")).FirstOrDefault(no => no != null) is string own) return No(own);
         long together = request.Orders.Sum(o => known[o.Line].Amount), limit = approver.OrdersLimit!.Value;
         if (together > limit)
-            return string.Create(CultureInfo.InvariantCulture, $"{approver.Name} is authorized up to {limit:#,0} yen. The request totals {together:#,0} yen.");
+            return No(string.Create(CultureInfo.InvariantCulture, $"{approver.Name} is authorized up to {limit:#,0} yen. The request totals {together:#,0} yen."));
         _log.Insert(request.Day, [.. request.Orders.Select(o => new ApprovalEntry(Subject(o.Line), o.Quantity, known[o.Line].Amount))], request.State, approver, limit, request.On, note, by, now);
-        return null;
+        return (null, null);
     }
 }

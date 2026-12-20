@@ -77,14 +77,14 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     /// <summary>Works an entry out again from the same basis, on the plan published now: in place of its numbers, and of what was changed in them by hand.</summary>
     public string? Again(Person by, long id, ForecastEntry entry) => Told(input.Again(by, id, entry));
 
-    public string? Remove(Person by, long id, ForecastEntry entry) => Told(input.Remove(by, id, entry.Item, entry.Warehouse, entry.From, entry.To));
+    public string? Remove(Person by, long id, ForecastEntry entry) => Told(input.Remove(by, id, entry.Item, entry.Warehouse, entry.From, entry.To).Refusal);
 
     /// <summary>Sets a cell, or a route priority (<see cref="InputKinds.RoutePriority"/>).</summary>
     public string? Set(Person by, long id, ScenarioOverlay cell) => Told(input.Set(by, id, cell));
 
-    public string? Remove(Person by, long id, ScenarioOverlay cell) => Told(input.Remove(by, id, cell));
+    public string? Remove(Person by, long id, ScenarioOverlay cell) => Told(input.Remove(by, id, cell).Refusal);
 
-    public string? Remove(Person by, long id, RoutePriority p) => Told(input.Remove(by, id, p));
+    public string? Remove(Person by, long id, RoutePriority p) => Told(input.Remove(by, id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode).Refusal);
 
     /// <summary>The changes published scenarios ask of the ERP, the oldest first: those it has still to take, or the <paramref name="settled"/> too.</summary>
     public List<ChangeRequest> Requests(bool settled) => requests.List(settled);

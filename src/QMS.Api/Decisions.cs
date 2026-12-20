@@ -12,10 +12,10 @@ public sealed record DecisionPost(
 public static class Decisions
 {
     /// <summary>
-    /// The plan part of a worklist's ETag, <c>"{snapshot}-{yyyyMMdd}"</c>; the whole ETag adds <c>+{newest decision}</c>, so
+    /// The plan part of a worklist's ETag, <c>"{snapshot}-{yyyyMMdd}"</c> (<see cref="Answers.Token"/>); the whole ETag adds <c>+{newest decision}</c>, so
     /// that a decision anyone makes sends the list again, while If-Match on a decision compares the plan alone.
     /// </summary>
-    private static string PlanTag(long version, DateOnly day) => $"{version}-{day:yyyyMMdd}";
+    private static string PlanTag(long version, DateOnly day) => Answers.Token(version, day);
 
     /// <summary>
     /// GET /api/worklist?day=yyyy-MM-dd[&amp;replaced=true]: the day's published plan lines with their current decisions, as an Arrow stream

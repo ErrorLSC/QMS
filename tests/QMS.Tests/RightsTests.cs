@@ -56,7 +56,7 @@ public sealed class RightsTests : IDisposable
             {
                 scenarios.Create(nobody, "s", null).Refusal, scenarios.Start(nobody, 1), scenarios.Discard(nobody, 1), scenarios.Publish(nobody, 1, 30).Refusal, scenarios.Withdraw(nobody, 1, "r", null),
                 scenarios.Set(nobody, 1, (NewForecast)null!), scenarios.Set(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, (ScenarioOverlay)null!), scenarios.Remove(nobody, 1, new ForecastEntry([new("a", "1", Friday, Friday, 1, "w")])),
-                scenarios.Remove(nobody, 1, (QMS.Core.Route.RoutePriority)null!), scenarios.End(nobody, standing, Friday, "r", null),
+                scenarios.Remove(nobody, 1, new QMS.Core.Route.RoutePriority("a", null, null, null, 1, "", null)), scenarios.End(nobody, standing, Friday, "r", null), The<InputDesk>().End(nobody, Standing.Priority, 1, null, "r", null), The<OrdersDesk>().Order(nobody, line, 1, "r", null, 1).Message,
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),
                 The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody), The<QMS.Core.Runs.BacktestDesk>().Run(nobody, "plan").Refusal, The<QMS.Core.Runs.DataSummaryDesk>().SetLimits(nobody, new(2, 2, 2)),

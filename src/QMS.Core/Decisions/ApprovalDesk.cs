@@ -53,8 +53,8 @@ public sealed class ApprovalDesk(PlanLake lake, Worklist worklist, FlightApprova
     public (List<LargeOrder> Orders, long Above)? Large(DateOnly day) => large.Of(day) is List<LargeOrder> orders ? (orders, large.Above) : null;
 
     /// <summary>Records one request or answer for several large orders, each at the quantity seen; what is wrong with it, else null.</summary>
-    public string? Answer(Person by, OrderBatch answer) =>
-        Barred(by, answer.ApproverId, answer.State) ?? large.RecordAll(answer with { Note = Said(by, answer.ApproverId, answer.State, answer.Note) }, by.Login);
+    public (DecisionRefusal? Refusal, string? Message) Answer(Person by, OrderBatch answer) => Barred(by, answer.ApproverId, answer.State) is string no
+        ? (DecisionRefusal.Invalid, no) : large.Record(answer with { Note = Said(by, answer.ApproverId, answer.State, answer.Note) }, by.Login);
 
     /// <summary>The plan that waits in the draft, whether it may be published, and how big it is beside the one published before; null where none waits.</summary>
     public PlanWaiting? NextPlan()
@@ -66,8 +66,14 @@ public sealed class ApprovalDesk(PlanLake lake, Worklist worklist, FlightApprova
 
     /// <summary>Records an approver asked to release the plan of <paramref name="day"/>, or their answer; what is wrong with it, else null.</summary>
     /// <param name="seen">The doubts read (<see cref="ReleaseCase.Subject"/>): others since are not answered unseen.</param>
-    public string? Release(Person by, DateOnly day, string seen, string state, long approver, DateOnly on, string? note) =>
-        Barred(by, approver, state) ?? releases.Record(Store(day), state, approver, on, Said(by, approver, state, note), by.Login, seen).Message;
+    public (DecisionRefusal? Refusal, string? Message) Release(Person by, DateOnly day, string seen, string state, long approver, DateOnly on, string? note)
+    {
+        if (Barred(by, approver, state) is string no) return (DecisionRefusal.Invalid, no);
+        if (runs.Ready()?.Day != day) return (DecisionRefusal.NotPublished, $"No draft of {day:yyyy-MM-dd} is awaiting publication.");
+        LakeStore store = Store(day);
+        string? refused = releases.Record(store, state, approver, on, Said(by, approver, state, note), by.Login, seen).Message;
+        return refused == null ? (null, null) : (releases.Of(store).Subject != seen ? DecisionRefusal.Republished : DecisionRefusal.Invalid, refused);
+    }
 
     /// <summary>The lake as a run of <paramref name="day"/> reads it: the draft where there is one, the items planning leaves out aside.</summary>
     private LakeStore Store(DateOnly day) => new(lake, new LakeWarehouse(lake), day) { Inactive = inactive.Now() };

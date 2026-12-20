@@ -134,10 +134,7 @@
     private string? Bar(ManualRoute r) =>
         Lines.FirstOrDefault(l => l.ITEMNUM == _quote!.ITEMNUM && l.Warehouse == _quote.Warehouse && l.VendorCode == r.VendorCode && l.TransportMode == r.TransportMode) is OrderRow line
             ? $"an order for {line.OrderQty:N0} already exists; change that line instead"
-            : r.Excluded switch
-            {
-                null => null, Core.Route.Routes.SwitchedOff => "inactive in the ERP", Core.Route.Routes.NeverFlies => "air freight not permitted", Core.Route.Routes.NoLeadTime => "no lead time", _ => r.Excluded,
-            };
+            : r.Barred;
 
     private async Task Find()
     {

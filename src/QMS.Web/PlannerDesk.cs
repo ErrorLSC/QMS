@@ -174,11 +174,11 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
     public string? Settle(Person by, DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week) =>
-        Told(day, loadings.Settle(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new SettledLine(l.PONUM!, l.POLINE!, week(l)))]));
+        Told(day, loadings.Settle(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new SettledLine(l.PONUM!, l.POLINE!, week(l)))]).Message);
 
     /// <summary>Leaves the PO lines to the plan again.</summary>
     public string? Release(Person by, DateOnly day, IEnumerable<LoadLine> lines) =>
-        Told(day, loadings.Release(by, [.. lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))]));
+        Told(day, loadings.Release(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))]).Message);
 
     /// <summary>The supply network of the newest plan: who sends what to whom, and the transfers planned; null where nothing is published.</summary>
     public NetworkMap? Network()
@@ -235,7 +235,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public List<Approver> OrderApprovers() => approvers.OfOrders();
 
     /// <summary>Records one request or answer for several large orders; what is wrong with it, else null.</summary>
-    public string? Answer(Person by, OrderBatch answer) => Told(answer.Day, approvals.Answer(by, answer));
+    public string? Answer(Person by, OrderBatch answer) => Told(answer.Day, approvals.Answer(by, answer).Message);
 
     /// <summary>Who may release a plan whose history is in doubt.</summary>
     public List<Approver> Releasers() => approvers.OfReleases();
@@ -248,7 +248,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
 
     /// <summary>Records an approver asked to release the plan that waits, or their answer; what is wrong with it, else null.</summary>
     public string? Release(Person by, ReleaseCase seen, string state, long approver, DateOnly on, string? note) =>
-        Told(seen.Day, approvals.Release(by, seen.Day, seen.Subject, state, approver, on, note));
+        Told(seen.Day, approvals.Release(by, seen.Day, seen.Subject, state, approver, on, note).Message);
 
     /// <summary>The day's demand and its alerts; null where its plan kept none.</summary>
     public DemandBook? Demand(DateOnly day)

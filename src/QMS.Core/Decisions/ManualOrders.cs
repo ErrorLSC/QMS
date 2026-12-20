@@ -31,6 +31,12 @@ public sealed record WaitingCargo(string VendorCode, string TransportMode, long 
 public sealed record ManualRoute(string VendorCode, string? VendorName, string TransportMode, long LeadDays, DateOnly ArrivalDate, double Forecast, string LeadTimeSource, string? Excluded,
     double? BaseCharge = null, double? CostPerKg = null, WaitingCargo? Waiting = null)
 {
+    /// <summary>Why the route may not be taken, in words; null where it may.</summary>
+    public string? Barred => Excluded switch
+    {
+        Route.Routes.SwitchedOff => "inactive in the ERP", Route.Routes.NeverFlies => "air freight not permitted", Route.Routes.NoLeadTime => "no lead time", _ => Excluded,
+    };
+
     /// <summary>What <paramref name="kg"/> gross add to a shipment that goes anyway, its base charge paid; null where no invoices tell.</summary>
     public double? Added(double kg) => CostPerKg is double each && kg > 0 ? Math.Max(each * kg, 0) : null;
 

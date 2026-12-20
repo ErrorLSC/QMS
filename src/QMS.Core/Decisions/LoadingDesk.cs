@@ -9,7 +9,12 @@ namespace QMS.Core.Decisions;
 /// <summary>A day's cargo for the sailings as planners decided it, the charges of its vendors, the items' descriptions, and what was settled of each line, by its id.</summary>
 /// <param name="DecidedItems">How many items to be ordered sail at another quantity than proposed, or not at all.</param>
 public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, LaneRow> Lanes, IReadOnlyDictionary<string, string?> Names,
-    IReadOnlyDictionary<string, LoadingAgreement> Agreed, int DecidedItems);
+    IReadOnlyDictionary<string, LoadingAgreement> Agreed, int DecidedItems)
+{
+    /// <summary>The weeks a line of the vendor may sail in, from the plan's own, 0: those planned, and any one is in already.</summary>
+    public int Weeks(string vendor) => Math.Max((int)(Lanes.GetValueOrDefault(vendor)?.Sailings ?? 0), Lines.Where(l => l.VendorCode == vendor)
+        .Max(l => Math.Max(l.Planned ?? 0, Agreed.GetValueOrDefault(l.Id)?.ShipWeekStart is DateOnly start ? Consolidation.WeekOf(start, Day) : 0)) + 1);
+}
 
 /// <summary>A PO line and the week it was settled to sail in, counted from the plan's own, 0; null: held.</summary>
 public sealed record SettledLine(string PONUM, string POLINE, int? Week);
@@ -47,9 +52,37 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
     }
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
-    public string? Settle(Person by, DateOnly day, IReadOnlyList<SettledLine> lines) => by.Lacks(Right.Orders) ?? Asked.Try(() =>
-        loadings.Settle(lines.Select(l => (l.PONUM, l.POLINE, l.Week is int w ? Loading.Monday(day, w) : (DateOnly?)null)), by.Login));
+    /// <param name="seen">The plan version looked at; null: whatever is published now.</param>
+    public (DecisionRefusal? Refusal, string? Message) Settle(Person by, DateOnly day, IReadOnlyList<SettledLine> lines, long? seen = null)
+    {
+        (LoadingBook? book, DecisionRefusal? refusal, string? message) = Loaded(by, day, [.. lines.Select(l => new PoLine(l.PONUM, l.POLINE))], seen);
+        if (book == null) return (refusal, message);
+        foreach (SettledLine l in lines)
+            if (l.Week is int week && book.Weeks(book.Lines.First(b => b.PONUM == l.PONUM && b.POLINE == l.POLINE).VendorCode) is int weeks && (week < 0 || week >= weeks))
+                return (DecisionRefusal.Invalid, $"PO line {l.PONUM}-{l.POLINE}: the week must be between 0 and {weeks - 1}, not {week}.");
+        loadings.Settle(lines.Select(l => (l.PONUM, l.POLINE, l.Week is int w ? Loading.Monday(day, w) : (DateOnly?)null)), by.Login);
+        return (null, null);
+    }
 
     /// <summary>Leaves the PO lines to the plan again.</summary>
-    public string? Release(Person by, IReadOnlyList<PoLine> lines) => by.Lacks(Right.Orders) ?? Asked.Try(() => loadings.Release(lines.Select(l => (l.PONUM, l.POLINE)), by.Login));
+    /// <param name="seen">The plan version looked at; null: whatever is published now.</param>
+    public (DecisionRefusal? Refusal, string? Message) Release(Person by, DateOnly day, IReadOnlyList<PoLine> lines, long? seen = null)
+    {
+        (LoadingBook? book, DecisionRefusal? refusal, string? message) = Loaded(by, day, lines, seen);
+        if (book == null) return (refusal, message);
+        loadings.Release(lines.Select(l => (l.PONUM, l.POLINE)), by.Login);
+        return (null, null);
+    }
+
+    /// <summary>The day's loading, where these are PO lines of it, each once, and the asker may settle them; else why not.</summary>
+    private (LoadingBook? Book, DecisionRefusal? Refusal, string? Message) Loaded(Person by, DateOnly day, IReadOnlyList<PoLine> lines, long? seen)
+    {
+        if (by.Lacks(Right.Orders) is string no) return (null, DecisionRefusal.Invalid, no);
+        if (lines.Count == 0) return (null, DecisionRefusal.Invalid, "Select at least one PO line.");
+        if (lines.Distinct().Count() < lines.Count) return (null, DecisionRefusal.Invalid, "The request contains duplicate PO lines.");
+        if (worklist.Version(day) is not long version || Open(day) is not LoadingBook book) return (null, DecisionRefusal.NotPublished, $"No published loading plan exists for {day:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return (null, DecisionRefusal.Republished, $"The plan of {day:yyyy-MM-dd} has been republished. Reload it and try again.");
+        HashSet<PoLine> there = [.. book.Lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))];
+        return lines.FirstOrDefault(l => !there.Contains(l)) is PoLine other ? (null, DecisionRefusal.NoSuchLine, $"The loading plan of {day:yyyy-MM-dd} contains no PO line {other.PONUM}-{other.POLINE}.") : (book, null, null);
+    }
 }

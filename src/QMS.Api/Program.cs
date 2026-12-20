@@ -52,6 +52,14 @@ builder.Services.AddSingleton<BacktestDesk>();
 builder.Services.AddSingleton<ParameterDesk>();
 builder.Services.AddSingleton<DataSummaryDesk>();
 builder.Services.AddSingleton<ItemDesk>();
+// The acts on a plan and what scenarios are given: the desks the pages ask too.
+builder.Services.AddSingleton(services => new LoadingAgreements(Overrides()));
+builder.Services.AddSingleton(services => new PlanReleases(Overrides()));
+builder.Services.AddSingleton(services => new ProductionOverrides(Overrides()));
+builder.Services.AddSingleton<OrdersDesk>();
+builder.Services.AddSingleton<ApprovalDesk>();
+builder.Services.AddSingleton<LoadingDesk>();
+builder.Services.AddSingleton<InputDesk>();
 // Who may ask: the planners' accounts, each with a token of its own (qms user token).
 builder.Services.AddSingleton(services => new AccountStore(Overrides()));
 builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);
@@ -72,6 +80,8 @@ app.MapGet("/api/worklist", Decisions.Worklist);
 app.MapGet("/api/decisions", Decisions.List);
 app.MapPost("/api/decisions", Decisions.Post).Takes(Right.Orders);
 ApproverRoutes.Map(app);
+OrderRoutes.Map(app);
+InputRoutes.Map(app);
 PlannerLists.Map(app);
 RunRoutes.Map(app);
 // The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words are among these.

@@ -53,6 +53,27 @@ public sealed class OrdersDesk(PlanLake lake, Worklist worklist, ProductionOverr
     public DecisionOutcome Order(Person by, ManualOrder order, long? seen) =>
         by.Lacks(Right.Orders) is string no ? new(null, DecisionRefusal.Invalid, no) : worklist.Order(order, seen, by.Login);
 
+    /// <summary>
+    /// The same by its route alone: the item's figures are the plan's, not the asker's, and a route planning may not take
+    /// is refused.
+    /// </summary>
+    public DecisionOutcome Order(Person by, PlanLineKey line, long quantity, string reason, string? note, long? seen)
+    {
+        DecisionOutcome No(DecisionRefusal refusal, string why) => new(null, refusal, why);
+        if (by.Lacks(Right.Orders) is string no) return No(DecisionRefusal.Invalid, no);
+        if (worklist.Version(line.PlanDate) is not long version) return No(DecisionRefusal.NotPublished, $"No published plan exists for {line.PlanDate:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return No(DecisionRefusal.Republished, $"The plan of {line.PlanDate:yyyy-MM-dd} has been republished. Reload it and try again.");
+        if (Find(line.ITEMNUM) is not ItemChoice item) return No(DecisionRefusal.NoSuchLine, $"Item {line.ITEMNUM} does not exist in the item master.");
+        if (item.Warehouses.All(w => w.Code != line.Warehouse)) return No(DecisionRefusal.Invalid, $"Item {line.ITEMNUM} cannot be ordered for warehouse {line.Warehouse}.");
+        (ItemQuote? quote, string? refusal) = Quote(line.PlanDate, line.ITEMNUM, line.Warehouse);
+        if (quote is not ItemQuote q) return No(DecisionRefusal.Invalid, refusal ?? $"No figures are available for item {line.ITEMNUM} at warehouse {line.Warehouse}.");
+        if (q.Routes.FirstOrDefault(r => r.VendorCode == line.VendorCode && r.TransportMode == line.TransportMode) is not ManualRoute r)
+            return No(DecisionRefusal.NoSuchLine, $"Item {line.ITEMNUM} has no route from {line.VendorCode} by {line.TransportMode} to warehouse {line.Warehouse}.");
+        if (r.Barred is string why) return No(DecisionRefusal.Invalid, $"The route from {line.VendorCode} by {line.TransportMode} is not available: {why}.");
+        return Order(by, new(line, quantity, q.ITEMDESC, q.CXPPLC, r.LeadDays, r.ArrivalDate, q.MOQ, q.AvailableStock, q.OnOrder, q.SafetyStock, r.Forecast, q.DemandType, q.ActivityLevel,
+            r.LeadTimeSource, reason, note), version);
+    }
+
     /// <summary>Records the decisions, all or none, on the plan version <paramref name="seen"/>.</summary>
     public DecisionsOutcome Decide(Person by, DateOnly day, IReadOnlyList<DecisionRequest> requests, long? seen) =>
         by.Lacks(Right.Orders) is string no ? new([], DecisionRefusal.Invalid, no) : worklist.DecideAll(day, requests, seen, by.Login);
