@@ -65,6 +65,13 @@ public sealed class InputPageTests : IDisposable
         page.InvokeAsync(() => Button(page, text).Click()).GetAwaiter().GetResult();
     }
 
+    /// <summary>The same of the first of several that say it.</summary>
+    private static void PressFirst<T>(IRenderedComponent<T> page, string text) where T : Microsoft.AspNetCore.Components.IComponent
+    {
+        page.WaitForState(() => page.FindAll("button").Any(b => b.TextContent.Trim() == text));
+        page.InvokeAsync(() => page.FindAll("button").First(b => b.TextContent.Trim() == text).Click()).GetAwaiter().GetResult();
+    }
+
     private static IElement Button<T>(IRenderedComponent<T> page, string text) where T : Microsoft.AspNetCore.Components.IComponent => page.FindAll("button").Single(b => b.TextContent.Trim() == text);
 
     private IRenderedComponent<InputScenarios> Open(long? scenario)
@@ -127,7 +134,7 @@ public sealed class InputPageTests : IDisposable
         Field(page, "Value").Input("9");
         Press(page, "Add");
         page.WaitForAssertion(() => Assert.Contains("VENDOR_MASTER has no such row", page.Find("[role=alert]").TextContent));
-        page.InvokeAsync(() => page.FindAll("button").First(b => b.TextContent == "Remove").Click()).GetAwaiter().GetResult();
+        PressFirst(page, "Remove");
         page.WaitForAssertion(() => Assert.Single(Store.Overlays(made.Id)));
     }
 
