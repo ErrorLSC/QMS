@@ -58,12 +58,13 @@ internal static class OverrideCommands
     {
         Argument<long> id = new("id") { Description = "the override (qms override list)" };
         Argument<DateOnly> on = Cli.Date("on", "the first as-of day that no longer takes it");
-        Option<string> note = new("--note") { Description = "why it ends early", Required = true };
+        Option<string?> note = new("--note") { Description = "why it ends early, by this or by --reason" };
+        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for end)", HelpName = "code" };
         Option<bool> priority = new("--priority") { Description = "the id is a route priority's, not a transport or prepare override's" };
         Option<FileInfo?> config = Cli.Config();
         Command command = new("end", "Ends a production override early, saying why: runs as of that day and after take the measured days (or the priorities as before) again.")
         {
-            id, on, note, priority, config,
+            id, on, reason, note, priority, config,
         };
         command.SetAction(parsed =>
         {
@@ -71,12 +72,14 @@ internal static class OverrideCommands
             Cli.Title("qms override end");
             try
             {
-                if (parsed.GetValue(priority)) kept.EndPriority(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName, parsed.GetRequiredValue(note));
-                else kept.End(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName, parsed.GetRequiredValue(note));
+                if (parsed.GetValue(priority))
+                    kept.EndPriority(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName,
+                        new InputReasons(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config)))).Say(InputReasons.End, parsed.GetValue(reason), parsed.GetValue(note)) ?? "");
+                else kept.End(parsed.GetValue(id), parsed.GetValue(on), Environment.UserName, parsed.GetValue(note), parsed.GetValue(reason));
                 AnsiConsole.MarkupLine($"[green]✔[/] Override {parsed.GetValue(id)} ends {parsed.GetValue(on):yyyy-MM-dd}.");
                 return 0;
             }
-            catch (InvalidOperationException e)
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
                 AnsiConsole.MarkupLine($"[red]✖[/] {Markup.Escape(e.Message)}");
                 return 1;

@@ -149,7 +149,7 @@ public sealed class PrepareOverrideTests : IDisposable
     [Fact]
     public void Published_they_hold_for_their_validity_and_then_the_measured_again()
     {
-        ScenarioOverlay truck = new("VENDOR_MASTER", null, null, "v", "Truck", "TransportLeadTimeDays", "3");
+        ScenarioOverlay truck = new("VENDOR_MASTER", null, null, "v", "Truck", "TransportLeadTimeDays", "3", "new carrier");
         long id = Published(Days("v", "240"), truck, Days("v", "300", item: "a"));
         ProductionOverrides overrides = new(File);
         Assert.Equal(3, overrides.Make(id, [.. new ScenarioStore(File).Overlays(id).Select(o => o.Overlay)], July11, 60, "planner").Count);
@@ -200,7 +200,7 @@ public sealed class PrepareOverrideTests : IDisposable
         foreach ((string sql, string why) in new[]
         {
             ("DELETE FROM scenario_overlay", "is published"), ("UPDATE scenario_overlay SET value = '9'", "is published"),
-            ("INSERT INTO scenario_overlay SELECT 8, scenario_id, 'VENDOR_PREPARE', NULL, NULL, 'v', NULL, 'PrepareDays', '240', 'n', 'p', set_at FROM scenario_overlay", "is published"),
+            ("INSERT INTO scenario_overlay SELECT 8, scenario_id, 'VENDOR_PREPARE', NULL, NULL, 'v', NULL, 'PrepareDays', '240', 'n', 'p', set_at, NULL FROM scenario_overlay", "is published"),
             ("DELETE FROM production_override", "never deleted"), ("UPDATE production_override SET end_note = 'x'", "kept as it was"),
             ("INSERT INTO production_override (scenario_id, table_name, VendorCode, column_name, value, valid_from, valid_until, created_by, created_at) "
                 + "VALUES (1, 'VENDOR_PREPARE', 'v', 'PrepareDays', '240', '2025-07-11', '2025-08-09', 'p', 'now')", "CHECK"), // no reason

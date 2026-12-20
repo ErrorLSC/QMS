@@ -16,10 +16,11 @@ public sealed record OverlayTable(string Name, IReadOnlyList<string> Key, IReadO
 
 /// <summary>
 /// A cell of master data as a scenario sets it: the table, the row by its key (the key columns the table lacks are null),
-/// the column and its value, written as text (<see cref="Overlays.Check"/> reads it as the column's type).
+/// the column and its value, written as text (<see cref="Overlays.Check"/> reads it as the column's type); why, and the
+/// reason chosen for it, if one was (<see cref="InputReasons"/>).
 /// </summary>
 public sealed record ScenarioOverlay(
-    string Table, string? ITEMNUM, string? Warehouse, string? VendorCode, string? TransportMode, string Column, string Value, string? Note = null)
+    string Table, string? ITEMNUM, string? Warehouse, string? VendorCode, string? TransportMode, string Column, string Value, string? Note = null, string? ReasonCode = null)
 {
     /// <summary>The value of a key column by name.</summary>
     public string? KeyValue(string column) => column switch
@@ -90,7 +91,7 @@ public static class Overlays
     /// <summary>
     /// What is wrong with each overlay, read against the master data of <paramref name="warehouse"/>: the table and the
     /// column are ones a scenario may set, the key is whole and names a row there, the value reads as the column's type and
-    /// is not negative (IS_ACTIVE: Y or N), prepare days say why, and no cell is set twice. Empty where all are right.
+    /// is not negative (IS_ACTIVE: Y or N), one that comes before the measured says why, and no cell is set twice. Empty where all are right.
     /// </summary>
     public static List<string> Check(IReadOnlyList<ScenarioOverlay> overlays, ITableStore warehouse)
     {
@@ -138,7 +139,7 @@ public static class Overlays
                 if (absent.Contains(o)) problems.Add($"{o.Cell}: {table.Rows ?? table.Name} has no such row.");
                 else if (itemless.Contains(o)) problems.Add($"{o.Cell}: {ItemMaster} has no item {o.ITEMNUM}.");
                 else if (Problem(o, table.Rows == null ? schema[o.Column] : DataType.Int64) is string wrong) problems.Add($"{o.Cell}: {wrong}");
-                else if (table.Rows != null && string.IsNullOrWhiteSpace(o.Note)) problems.Add($"{o.Cell}: say why (a note): the plan shows it.");
+                else if (Overrides(o) && string.IsNullOrWhiteSpace(o.Note)) problems.Add($"{o.Cell}: say why (a note): the plan shows it.");
         }
         return problems;
     }

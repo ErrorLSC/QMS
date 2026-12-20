@@ -6,10 +6,10 @@ namespace QMS.Api;
 /// <summary>A scenario as a client asks for it: a name and what it asks.</summary>
 public sealed record ScenarioPost(string Name, string? Note = null);
 
-/// <summary>A cell as a client sets it (see <see cref="ScenarioOverlay"/>): the key columns its table needs, the others left out.</summary>
+/// <summary>A cell as a client sets it (see <see cref="ScenarioOverlay"/>): the key columns its table needs, the others left out; why, as a reason chosen (<see cref="InputReasons"/>) or a note.</summary>
 public sealed record OverlayPost(
     string Table, string Column, string Value, string? ItemNum = null, string? Warehouse = null, string? VendorCode = null, string? TransportMode = null,
-    string? Note = null);
+    string? Note = null, string? Reason = null);
 
 /// <summary>A scenario as sent: its state, cells and the day its run was as of (none before it runs).</summary>
 public sealed record ScenarioView(long Id, string Name, string? Note, string State, string CreatedBy, DateTime CreatedAt, DateTime ChangedAt, int Cells, DateOnly? RunAsOf, string Branch);
@@ -54,7 +54,7 @@ public static class Scenarios
         if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"There is no scenario {id}.", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
         ScenarioOverlay[] overlays = [.. cells.Select(c => new ScenarioOverlay(
-            c.Table ?? "", Blank(c.ItemNum), Blank(c.Warehouse), Blank(c.VendorCode), Blank(c.TransportMode), c.Column ?? "", c.Value ?? "", c.Note))];
+            c.Table ?? "", Blank(c.ItemNum), Blank(c.Warehouse), Blank(c.VendorCode), Blank(c.TransportMode), c.Column ?? "", c.Value ?? "", c.Note, Blank(c.Reason)))];
         try
         {
             int added = store.Set(id, overlays, new LakeWarehouse(lake), Environment.UserName);

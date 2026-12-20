@@ -10,7 +10,7 @@ namespace QMS.Core.Scenarios;
 /// </summary>
 public sealed record ProductionOverride(
     long Id, long ScenarioId, string Scenario, ScenarioOverlay Cell, DateOnly From, DateOnly Until, string CreatedBy, DateTime CreatedAt,
-    DateOnly? EndedOn, string? EndedBy, string? EndNote)
+    DateOnly? EndedOn, string? EndedBy, string? EndNote, string? EndReasonCode = null)
 {
     /// <summary>Whether a run as of <paramref name="asOf"/> takes it.</summary>
     public bool ValidOn(DateOnly asOf) => From <= asOf && asOf <= Until && (EndedOn is not DateOnly ended || asOf < ended);
@@ -210,12 +210,13 @@ public sealed class ProductionOverrides(string path)
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO production_override (scenario_id, table_name, ITEMNUM, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at)
-                VALUES ($scenario, $table, $item, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at)
+                INSERT INTO production_override (scenario_id, table_name, ITEMNUM, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at, reason_code)
+                VALUES ($scenario, $table, $item, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at, $reason)
                 """;
             insert.Parameters.AddWithValue("$scenario", scenario);
             insert.Parameters.AddWithValue("$table", cell.Table);
             insert.Parameters.AddWithValue("$item", (object?)cell.ITEMNUM ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$reason", (object?)cell.ReasonCode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$vendor", (object?)cell.VendorCode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$mode", (object?)cell.TransportMode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$column", cell.Column);
@@ -238,7 +239,7 @@ public sealed class ProductionOverrides(string path)
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT o.id, o.scenario_id, s.name, o.table_name, o.VendorCode, o.TransportMode, o.column_name, o.value, o.note, o.valid_from, o.valid_until,
-                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM
+                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM, o.reason_code, o.end_reason_code
             FROM production_override o JOIN scenario s ON s.id = o.scenario_id ORDER BY o.id DESC
             """;
         using SqliteDataReader r = command.ExecuteReader();
@@ -246,10 +247,10 @@ public sealed class ProductionOverrides(string path)
         string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
         while (r.Read())
             found.Add(new(
-                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), Text(16), null, Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8)),
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), Text(16), null, Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8), Text(17)),
                 Day(r.GetString(9)), Day(r.GetString(10)), r.GetString(11),
                 DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(12), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc),
-                Text(13) is string ended ? Day(ended) : null, Text(14), Text(15)));
+                Text(13) is string ended ? Day(ended) : null, Text(14), Text(15), Text(18)));
         return found;
     }
 
@@ -342,16 +343,20 @@ public sealed class ProductionOverrides(string path)
     }
 
     /// <summary>Ends an override early: runs as of <paramref name="on"/> and after no longer take it.</summary>
+    /// <param name="reason">The reason chosen (<see cref="InputReasons.End"/>), which gives the note its words; none where only a note is given.</param>
+    /// <exception cref="ArgumentException">It does not say why, or there is no such reason.</exception>
     /// <exception cref="InvalidOperationException">There is no such override, or it is ended already.</exception>
-    public void End(long id, DateOnly on, string by, string note)
+    public void End(long id, DateOnly on, string by, string? note, string? reason = null)
     {
+        note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note);
         if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("An override ended early says why.", nameof(note));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note WHERE id = $id AND ended_on IS NULL";
+        command.CommandText = "UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL";
         command.Parameters.AddWithValue("$on", Day(on));
         command.Parameters.AddWithValue("$by", by);
         command.Parameters.AddWithValue("$note", note.Trim());
+        command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
         command.Parameters.AddWithValue("$id", id);
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no override {id} still running.");
     }

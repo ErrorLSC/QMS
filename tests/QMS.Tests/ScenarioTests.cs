@@ -215,7 +215,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(22, DecisionStore.Version);
+        Assert.Equal(23, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -373,7 +373,7 @@ public sealed class ScenarioTests : IDisposable
     {
         long id = PublishedWith(
             Iwi("a", "1", "MOQ", "6"), Iwi("b", "1", "WSAFE", "20"), new("IIM", "a", null, null, null, "NETWEIGHT_KG", "1.5"),
-            new("VENDOR_MASTER", null, null, "v", "Vessel", "TransportLeadTimeDays", "40"), new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "N"));
+            new("VENDOR_MASTER", null, null, "v", "Vessel", "TransportLeadTimeDays", "40", "port strike"), new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "N"));
         ChangeRequests requests = new(File);
         using RawTables master = Master();
 
@@ -437,7 +437,7 @@ public sealed class ScenarioTests : IDisposable
         Assert.Single(overrides.Ending(new(2025, 8, 2)));
 
         // A newer scenario's value of the same cell comes first; ended early, the older is back.
-        long second = PublishedWith(vessel with { Value = "35", Note = null });
+        long second = PublishedWith(vessel with { Value = "35", Note = "strike easing" });
         ProductionOverride newer = Assert.Single(overrides.Make(second, [.. new ScenarioStore(File).Overlays(second).Select(o => o.Overlay)], July18, 10, "planner"));
         Assert.Equal("35", Assert.Single(overrides.ValidOn(new(2025, 7, 20))).Value);
         Assert.Throws<ArgumentException>(() => overrides.End(newer.Id, new(2025, 7, 20), "planner", ""));

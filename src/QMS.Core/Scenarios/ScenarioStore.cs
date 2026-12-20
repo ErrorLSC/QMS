@@ -152,7 +152,7 @@ public sealed class ScenarioStore
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at
+            SELECT id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at, reason_code
             FROM scenario_overlay WHERE scenario_id = $id ORDER BY id
             """;
         command.Parameters.AddWithValue("$id", scenario);
@@ -160,13 +160,14 @@ public sealed class ScenarioStore
         List<KeptOverlay> found = [];
         string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
         while (r.Read())
-            found.Add(new(r.GetInt64(0), new(r.GetString(1), Text(2), Text(3), Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8)), r.GetString(9), Time(r.GetString(10))));
+            found.Add(new(r.GetInt64(0), new(r.GetString(1), Text(2), Text(3), Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8), Text(11)), r.GetString(9), Time(r.GetString(10))));
         return found;
     }
 
     /// <summary>
     /// Sets cells of a scenario, all or none: each checked against the master data of <paramref name="warehouse"/>
-    /// (<see cref="Scenarios.Overlays.Check"/>), a cell set before takes the new value. The scenario goes back to draft.
+    /// (<see cref="Scenarios.Overlays.Check"/>), a reason chosen is one of the list and gives the note its words
+    /// (<see cref="InputReasons.Say"/>), a cell set before takes the new value. The scenario goes back to draft.
     /// </summary>
     /// <returns>The cells set that were not set before.</returns>
     /// <exception cref="OverlayException">Some overlays break the rules: every one is named, none is set.</exception>
@@ -175,7 +176,14 @@ public sealed class ScenarioStore
     {
         if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("An overlay is set by someone.", nameof(setBy));
         Open(scenario);
-        List<string> problems = Scenarios.Overlays.Check(overlays, warehouse);
+        List<string> problems = [];
+        InputReasons reasons = new(Path);
+        List<ScenarioOverlay> said = [];
+        foreach (ScenarioOverlay o in overlays)
+            try { said.Add(o with { Note = reasons.Say(InputReasons.UseOf(o), o.ReasonCode, o.Note) }); }
+            catch (ArgumentException e) { problems.Add($"{o.Cell}: {e.Message}"); }
+        overlays = said;
+        problems.AddRange(Scenarios.Overlays.Check(overlays, warehouse));
         if (problems.Count > 0) throw new OverlayException(problems);
 
         using SqliteConnection connection = _file.Open();
@@ -196,12 +204,13 @@ public sealed class ScenarioStore
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at)
-                VALUES ($id, $table, $item, $warehouse, $vendor, $mode, $column, $value, $note, $by, $at)
+                INSERT INTO scenario_overlay (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at, reason_code)
+                VALUES ($id, $table, $item, $warehouse, $vendor, $mode, $column, $value, $note, $by, $at, $reason)
                 """;
             Cell(insert.Parameters, scenario, o);
             insert.Parameters.AddWithValue("$value", o.Value.Trim());
             insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(o.Note) ? DBNull.Value : o.Note.Trim());
+            insert.Parameters.AddWithValue("$reason", (object?)o.ReasonCode ?? DBNull.Value);
             insert.Parameters.AddWithValue("$by", setBy);
             insert.Parameters.AddWithValue("$at", at);
             insert.ExecuteNonQuery();

@@ -71,8 +71,8 @@ internal static class ScenarioCommands
             new("--vendor") { Description = "the vendor (VENDOR_MASTER, VENDOR_PREPARE)", HelpName = "code" },
             new("--mode") { Description = "the transport mode (VENDOR_MASTER)", HelpName = "Vessel|Air|…" });
 
-        public ScenarioOverlay Cell(ParseResult parsed, string table, string column, string value, string? note) =>
-            new(table, parsed.GetValue(Item), parsed.GetValue(Warehouse), parsed.GetValue(Vendor), parsed.GetValue(Mode), column, value, note);
+        public ScenarioOverlay Cell(ParseResult parsed, string table, string column, string value, string? note, string? reason = null) =>
+            new(table, parsed.GetValue(Item), parsed.GetValue(Warehouse), parsed.GetValue(Vendor), parsed.GetValue(Mode), column, value, note, reason);
     }
 
     private static Argument<string> TableArgument() =>
@@ -85,13 +85,14 @@ internal static class ScenarioCommands
     {
         Argument<string> which = Which(), table = TableArgument(), column = ColumnArgument();
         Argument<string> value = new("value") { Description = "the value the scenario gives the cell" };
-        Option<string?> note = new("--note") { Description = "why (a vendor's prepare days must say)" };
+        Option<string?> note = new("--note") { Description = "why: days that come before the measured (prepare, transport) must say, by this or by --reason" };
+        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for prepare|transport|master)", HelpName = "code" };
         CellOptions cell = CellOptions.Make();
         return On("set", "Sets a cell of the master data in the scenario (again: the new value); the row is named by its key options. The scenario goes back to draft.",
-            [which, table, column, value], [.. cell.All, note], (parsed, _, lake, store) =>
+            [which, table, column, value], [.. cell.All, reason, note], (parsed, _, lake, store) =>
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-                ScenarioOverlay overlay = cell.Cell(parsed, parsed.GetRequiredValue(table), parsed.GetRequiredValue(column), parsed.GetRequiredValue(value), parsed.GetValue(note));
+                ScenarioOverlay overlay = cell.Cell(parsed, parsed.GetRequiredValue(table), parsed.GetRequiredValue(column), parsed.GetRequiredValue(value), parsed.GetValue(note), parsed.GetValue(reason));
                 int added = store.Set(scenario.Id, [overlay], new LakeWarehouse(lake), Environment.UserName);
                 AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(overlay.Cell)} = {Markup.Escape(overlay.Value.Trim())} {(added == 1 ? "set" : "set again")} in {Markup.Escape(scenario.Name)}.");
                 return 0;
