@@ -53,13 +53,13 @@ public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, 
         using Sources source = new(store);
         IReadOnlyList<SupplyLane> lanes = source.Network;
         Dictionary<string, SupplyLane> inside = lanes.ToDictionary(l => l.VendorCode);
-        List<Moved> moved = Received(source.Deliveries(), volumes, day).ToList();
+        List<Moved> moved = [.. Received(source.Deliveries(), volumes, day)];
         Dictionary<string, string> sellers = source.Table("VENDOR_MASTER", "VendorCode", "VendorName").AsQueryable<Seller>().Distinct().ToList().DistinctBy(v => v.VendorCode).ToDictionary(v => v.VendorCode, v => v.VendorName ?? v.VendorCode);
-        List<Held> held = (
+        List<Held> held = [.. (
             from s in source.Table("STKOH_IWI_AVAIL", "Warehouse", "ITEMNUM", "QTYOH", "STOCKVAL").AsQueryable<Priced>()
             where s.QTYOH > 0
             group s by s.Warehouse into g
-            select new Held(g.Key, g.Sum(s => s.STOCKVAL ?? 0), g.LongCount())).ToList();
+            select new Held(g.Key, g.Sum(s => s.STOCKVAL ?? 0), g.LongCount()))];
 
         string[] large = [.. moved.Where(m => !inside.ContainsKey(m.VendorCode)).GroupBy(m => m.VendorCode).OrderByDescending(g => g.Sum(m => m.Litres)).ThenBy(g => g.Key, StringComparer.Ordinal).Take(Named).Select(g => g.Key)];
         string Node(string vendor) => inside.TryGetValue(vendor, out SupplyLane? lane) ? lane.FromWarehouse : large.Contains(vendor) ? vendor : Others;
