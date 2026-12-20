@@ -21,7 +21,7 @@ public static class SafetyTable
     public static IQueryable<WarehouseItem> PlannedItems(Sources source, QMS.Core.Fcl.CargoRules? cargo)
     {
         IQueryable<WarehouseItem> items = source.WarehouseItems();
-        RouteMasters routes = source.Routes();
+        RouteMasters routes = source.Routes(cargo ?? QMS.Core.Fcl.CargoRules.None);
         if (cargo != null) routes = routes with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(source.Goods(), cargo) };
         IQueryable<ItemLead> leads = SmartMrp.PlannedLeads(items.Select(w => new ItemPlace(w.ITEMNUM, w.Warehouse)), routes);
         return

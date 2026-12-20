@@ -347,7 +347,7 @@ internal static class ScenarioCommands
                     AnsiConsole.Write(shown);
                 }
 
-                List<KpiComparison> kpis = Cli.Spin("The figures…", () => ScenarioRuns.Figures(lake, store, scenario, run.BaseDay));
+                List<KpiComparison> kpis = Cli.Spin("The figures…", () => ScenarioRuns.Figures(lake, scenario, run.BaseDay));
                 Table figures = Cli.Table($"Figures as of {run.BaseDay:yyyy-MM-dd}", "Figure", "Part", "Published", "Scenario", "Change");
                 figures.Columns[1].LeftAligned();
                 foreach (KpiComparison k in kpis)

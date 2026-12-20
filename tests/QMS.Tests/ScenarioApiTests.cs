@@ -8,6 +8,7 @@ using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using QMS.Api;
 using QMS.Core.Demand;
+using QMS.Core.Fcl;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 
@@ -35,6 +36,7 @@ public sealed class ScenarioApiTests : IDisposable
         using (DataFrame items = DataFrame.From<Item>([new("a", "v", 100, 2), new("b", "v", 10, 1)])) lake.Seed("IIM", items, byDay: false);
         using (DataFrame iwi = DataFrame.From<WarehouseRow>([new("a", "1", 30, 0, 1, 1), new("b", "1", 30, 0, 1, 1)])) lake.Seed("IWI", iwi, byDay: false);
         using (DataFrame lines = DataFrame.From<Line>([new("a", "1", "v", "Vessel", "Sea", 10, Friday.AddDays(30))])) lake.Write(MrpTable.Name, lines, Friday);
+        using (DataFrame weights = DataFrame.From<ItemVolume>([new("a", 2.5, 10, Cargo.FromMaster, Friday)])) lake.Write(Cargo.Name, weights, Friday);
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Lake).UseSetting("Qms:Overrides", File));
     }
 
@@ -95,6 +97,8 @@ public sealed class ScenarioApiTests : IDisposable
             JsonElement all = kpis.RootElement.GetProperty("figures").EnumerateArray()
                 .Single(k => k.GetProperty("kpi").GetString() == ScenarioKpis.OrderValue && k.GetProperty("part").GetString() == ScenarioKpis.All);
             Assert.Equal((1000.0, 5000.0), (all.GetProperty("main").GetDouble(), all.GetProperty("scenario").GetDouble()));
+            JsonElement kg = kpis.RootElement.GetProperty("figures").EnumerateArray().Single(k => k.GetProperty("kpi").GetString() == ScenarioKpis.OrderKg);
+            Assert.Equal((25.0, 125.0), (kg.GetProperty("main").GetDouble(), kg.GetProperty("scenario").GetDouble())); // gross
         }
 
         // A run begun again and not finished: no figures until it is.

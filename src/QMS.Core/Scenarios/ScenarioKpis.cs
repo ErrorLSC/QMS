@@ -22,8 +22,8 @@ public sealed record KpiComparison(string Kpi, string Part, double Main, double 
 /// stock projected some weeks on.
 /// </summary>
 /// <remarks>
-/// Values are at the item's cost (IIM.ISCST), the same for both: a scenario never changes the cost. Kilograms are by the
-/// side's own weights (a scenario may change them). The projected stock adds the planned orders by their arrival to what
+/// Values are at the item's cost (IIM.ISCST), the same for both: a scenario never changes the cost. Kilograms are gross,
+/// by the side's own weights (a scenario may change them). The projected stock adds the planned orders by their arrival to what
 /// INVENTORY_PLAN holds (the open POs' ETAs in, the forecast out): the inventory plan alone leaves them out, and then would
 /// not show what a scenario's orders do.
 /// </remarks>
@@ -45,7 +45,7 @@ public static class ScenarioKpis
 
     private sealed record Safety(string ITEMNUM, string Warehouse, double FinalSafetyStock);
 
-    private sealed record Weight(string ITEMNUM, double? NETWEIGHT_KG);
+    private sealed record Weight(string ITEMNUM, double GrossKg);
 
     private sealed record Move(string ITEMNUM, string Warehouse, DateOnly BucketEnd, double QtyChange);
 
@@ -53,10 +53,10 @@ public static class ScenarioKpis
 
     /// <summary>
     /// The figures of <paramref name="day"/>'s plan on <paramref name="branch"/> (main, or a scenario's, which reads main
-    /// where it has no table of its own), each table as of the newest day kept at or before it, the weights by <paramref name="warehouse"/> (the scenario's, overlaid), the costs
-    /// and stock by <paramref name="costs"/> (the warehouse's as imported).
+    /// where it has no table of its own), each table as of the newest day kept at or before it, the weights gross, as the plan
+    /// kept them (<see cref="Cargo"/>), the costs and stock by <paramref name="costs"/> (the warehouse's as imported).
     /// </summary>
-    public static List<KpiRow> Of(PlanLake lake, DateOnly day, string branch, ITableStore warehouse, ITableStore costs)
+    public static List<KpiRow> Of(PlanLake lake, DateOnly day, string branch, ITableStore costs)
     {
         DataFrame Day(string table, params string[] columns)
         {
@@ -84,26 +84,30 @@ public static class ScenarioKpis
         if (lake.Has(MrpTable.Name))
         {
             using DataFrame orderFrame = Day(MrpTable.Name, "ITEMNUM", "Warehouse", "TransportMode", "Plan", "OrderQty", "ArrivalDate");
-            using DataFrame weightFrame = warehouse.Read("IIM", "ITEMNUM", "NETWEIGHT_KG");
             IQueryable<OrderLine> orders = orderFrame.AsQueryable<OrderLine>();
             var priced =
                 from o in orders
                 join c in cost on o.ITEMNUM equals c.ITEMNUM into cs
                 from c in cs.DefaultIfEmpty()
-                join w in weightFrame.AsQueryable<Weight>() on o.ITEMNUM equals w.ITEMNUM into ws
-                from w in ws.DefaultIfEmpty()
-                select new { o.Plan, o.TransportMode, Value = o.OrderQty * (c.ISCST ?? 0), Kg = o.OrderQty * (w.NETWEIGHT_KG ?? 0) };
+                select new { o.Plan, Value = o.OrderQty * (c.ISCST ?? 0) };
             rows.AddRange(
                 from p in priced
                 group p.Value by p.Plan into g
                 orderby g.Key
                 select new KpiRow(OrderValue, g.Key, g.Sum()));
             rows.Add(new(OrderValue, All, priced.Sum(p => p.Value)));
-            rows.AddRange(
-                from p in priced
-                group p.Kg by p.TransportMode into g
-                orderby g.Key
-                select new KpiRow(OrderKg, g.Key, g.Sum()));
+            // A lake whose plans were made before they kept the weights has none to tell.
+            if (lake.Has(Cargo.Name))
+            {
+                using DataFrame weightFrame = Day(Cargo.Name, "ITEMNUM", "GrossKg");
+                rows.AddRange(
+                    from o in orders
+                    join w in weightFrame.AsQueryable<Weight>() on o.ITEMNUM equals w.ITEMNUM into ws
+                    from w in ws.DefaultIfEmpty()
+                    group o.OrderQty * (w == null ? 0 : w.GrossKg) by o.TransportMode into g
+                    orderby g.Key
+                    select new KpiRow(OrderKg, g.Key, g.Sum()));
+            }
         }
 
         if (lake.Has(Consolidation.Name))

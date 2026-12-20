@@ -28,7 +28,7 @@ internal sealed class Inputs : IDisposable
         {
             if (!_leads.TryGetValue(cut, out Polars.CSharp.DataFrame? kept))
             {
-                RouteMasters masters = LeadTimeTables.MastersAt(_sources, cut);
+                RouteMasters masters = LeadTimeTables.MastersAt(_sources, cut, cargo);
                 if (cargo != QMS.Core.Fcl.CargoRules.None) masters = masters with { NeverFly = QMS.Core.Fcl.Cargo.NeverFly(_sources.Goods(), cargo) };
                 _leads[cut] = kept = SmartMrp.PlannedLeads(places, masters).ToDataFrame();
             }
@@ -47,7 +47,7 @@ internal sealed class Inputs : IDisposable
     public BacktestData Data { get; }
 
     /// <summary>The routes' master data and the items' ordering rules, for the simulation.</summary>
-    public (RouteMasters Masters, IQueryable<WarehouseOrdering> Orderings) Routes() => (_sources.Routes(), _sources.Orderings());
+    public (RouteMasters Masters, IQueryable<WarehouseOrdering> Orderings) Routes(QMS.Core.Fcl.CargoRules cargo) => (_sources.Routes(cargo), _sources.Orderings());
 
     /// <summary>The items' goods, for their weight and volume as freight.</summary>
     public IQueryable<QMS.Core.Fcl.ItemGoods> Goods() => _sources.Goods();

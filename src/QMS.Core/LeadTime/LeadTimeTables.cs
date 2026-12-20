@@ -88,13 +88,13 @@ public static class LeadTimeTables
     /// invoices up to that day (not the tables stored): what a backtest plans by at a cut. Today's vendors, items and
     /// switched-off routes.
     /// </summary>
-    public static RouteMasters MastersAt(Sources source, DateOnly asOf)
+    public static RouteMasters MastersAt(Sources source, DateOnly asOf, QMS.Core.Fcl.CargoRules cargo)
     {
         IQueryable<Delivery> delivered = source.Deliveries();
         IQueryable<TransportStats> stats = TransportLeadTimes.Of(delivered, Array.Empty<TransportStats>().AsPolarsQueryable(), asOf);
         IQueryable<TransportStats> transport = WithFreight(stats, FreightCharges.Of(source.Invoices(), source.Rates(), source.VendorCodes(), asOf), asOf);
         return new RouteMasters(
-            TransportPreferences.Of(delivered, stats, asOf), source.Weights(), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, source.OpenLines(), asOf),
+            TransportPreferences.Of(delivered, stats, asOf), source.Weights(cargo), transport, source.Vendors(activeOnly: true), PrepareLeadTimes.Of(delivered, source.OpenLines(), asOf),
             source.WarehouseItems(), source.Inactive(), source.TransportOverrides(), Priorities: source.Priorities(), PrepareOverrides: source.PrepareOverrides());
     }
 

@@ -60,14 +60,13 @@ public static class ScenarioRuns
             production.MakeForecasts(id, run.BaseDay, by));
     }
 
-    /// <summary>Main's figures and the scenario's of <paramref name="day"/>, the scenario's weights overlaid.</summary>
-    public static List<KpiComparison> Figures(PlanLake lake, ScenarioStore store, Scenario scenario, DateOnly day)
+    /// <summary>Main's figures and the scenario's of <paramref name="day"/>.</summary>
+    public static List<KpiComparison> Figures(PlanLake lake, Scenario scenario, DateOnly day)
     {
         LakeWarehouse warehouse = new(lake);
-        ScenarioWarehouse laid = new(warehouse, [.. store.Overlays(scenario.Id).Select(o => o.Overlay)]);
         return ScenarioKpis.Compare(
-            ScenarioKpis.Of(lake, day, PlanLake.Main, warehouse, warehouse),
-            ScenarioKpis.Of(lake, day, scenario.Branch, laid, warehouse));
+            ScenarioKpis.Of(lake, day, PlanLake.Main, warehouse),
+            ScenarioKpis.Of(lake, day, scenario.Branch, warehouse));
     }
 
     private static Scenario Find(ScenarioStore store, long id) => store.Find($"{id}") ?? throw new ArgumentException($"There is no scenario {id}.");

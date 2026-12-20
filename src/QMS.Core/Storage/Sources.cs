@@ -209,7 +209,9 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     public IQueryable<ItemDescription> Descriptions() => Table("IIM", "ITEMNUM", "IDESC", "IVEND", "VNDNAM", "CXPPLC").AsQueryable<ItemDescription>();
 
-    public IQueryable<ItemWeight> Weights() => Table("IIM", "ITEMNUM", "IVEND", "NETWEIGHT_KG").AsQueryable<ItemWeight>();
+    /// <summary>Each item's main vendor and gross weight by <paramref name="cargo"/>'s packing, computed once: the routes read it in many branches.</summary>
+    public IQueryable<ItemWeight> Weights(CargoRules cargo) =>
+        Keep(Cargo.Weights(Table("IIM", "ITEMNUM", "IVEND").AsQueryable<ItemVendor>(), Cargo.Of(Goods(), cargo)).ToDataFrame()).AsQueryable<ItemWeight>();
 
     public IQueryable<ItemGoods> Goods() => Table("IIM", "ITEMNUM", "CXPPLC", "PGC", "IDESC", "NETWEIGHT_KG", "ISCST").AsQueryable<ItemGoods>();
 
@@ -228,11 +230,12 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     /// <summary>
     /// The routes' master data: preferences, weights, transport and prepare stats, the active vendors' lead times, the
-    /// warehouse items, the routes switched off, and the transport days that come before the measured.
+    /// warehouse items, the routes switched off, and the transport days that come before the measured. Every step ranks an
+    /// item's routes by the same weight: the gross, by <paramref name="cargo"/>.
     /// </summary>
-    public RouteMasters Routes() =>
+    public RouteMasters Routes(CargoRules cargo) =>
         new(
-            Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
+            Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(cargo), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
             Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities(),
             Network: Network.Count == 0 ? null : Network.AsPolarsQueryable(), PrepareOverrides: PrepareOverrides());
 

@@ -186,7 +186,7 @@ public sealed class ManualOrders(string path)
         ItemCargo weighed = Cargo.Of(source.Goods(), cargo).Where(c => c.ITEMNUM == item).ToList()[0];
         Dictionary<(string, string), WaitingCargo> waiting = Waiting(source.OpenLines(), Cargo.Of(source.Goods(), cargo), warehouse).ToList().ToDictionary(w => (w.VendorCode, w.TransportMode));
         IQueryable<ItemPlace> place = new[] { new ItemPlace(item, warehouse) }.AsPolarsQueryable();
-        List<RouteCandidate> candidates = Routes.Candidates(place, source.Routes() with { NeverFly = Cargo.NeverFly(source.Goods(), cargo) }).ToList();
+        List<RouteCandidate> candidates = Routes.Candidates(place, source.Routes(cargo) with { NeverFly = Cargo.NeverFly(source.Goods(), cargo) }).ToList();
         // What another warehouse sends is a transfer the plan makes, no order of a vendor's.
         Dictionary<string, string> lanes = source.Network.Where(l => l.ToWarehouse == warehouse).GroupBy(l => l.VendorCode).ToDictionary(g => g.Key, g => g.First().FromWarehouse);
         Dictionary<string, string?> names = source.Table("VENDOR_MASTER", "VendorCode", "VendorName").AsQueryable<Vendor>().ToList().DistinctBy(v => v.VendorCode).ToDictionary(v => v.VendorCode, v => v.VendorName?.Trim());

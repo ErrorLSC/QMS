@@ -96,7 +96,7 @@ public static class SmartMrp
     /// </para>
     /// <para>
     /// The vendors are their group's logistics centres and factories and quote alike: routes differ by freight, base
-    /// charge plus cost per kilogram times the item's net weight and the quantity.
+    /// charge plus cost per kilogram times the item's gross weight and the quantity, as invoiced.
     /// </para>
     /// </remarks>
     /// <param name="horizonWeeks">The weeks the stock is projected over to find when it falls short: the planning horizon (<see cref="ForecastParams.HorizonWeeks"/>).</param>

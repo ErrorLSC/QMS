@@ -256,7 +256,7 @@ public static class ConsolidationTable
             IQueryable<VendorGlobalCode> codes = source.VendorCodes();
             IQueryable<DemandClass> kinds = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
             using DataFrame forecast = PlannedForecast.Planned(source, asOf, s.Forecast).ToDataFrame(); // as MRP planned it
-            RouteMasters masters = source.Routes();
+            RouteMasters masters = source.Routes(s.Cargo ?? CargoRules.None);
 
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))

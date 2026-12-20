@@ -51,7 +51,7 @@ public static class MrpTable
             NetForecast net = PlannedForecast.Net(source, asOf, forecastSettings);
             MrpData data = new(
                 lines, replacements, kinds, net.Planned, source.Table(SafetyTable.Name).AsQueryable<ItemSafety>(), source.Descriptions(), source.Orderings(),
-                source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(), source.Goods(), cargo);
+                source.Stock(), source.Table(EtaTable.Name).AsQueryable<EtaRow>(), source.Routes(cargo ?? QMS.Core.Fcl.CargoRules.None), source.Goods(), cargo);
             // The warehouses others supply first: what they are to be sent is demand of those that send it.
             Transfers.Result sent = new([], []);
             if (source.Network.Count > 0)

@@ -39,7 +39,7 @@ public sealed class ScenarioTests : IDisposable
     /// <summary>Master data of two items, two warehouses' rows, two vendors.</summary>
     private static RawTables Master() => new(
         ("IWI", DataFrame.From<WarehouseOrdering>([new("a", "1", 30, 2, 5, 1), new("b", "1", 20, null, 1, 1), new("a", "2", 40, 0, 1, 1)])),
-        ("IIM", DataFrame.From<ItemWeight>([new("a", "v", 1.5), new("b", "v", null)])),
+        ("IIM", DataFrame.From<Weighed>([new("a", "v", 1.5), new("b", "v", null)])),
         ("VENDOR_MASTER", DataFrame.From<Vendor>([new("v", "Vessel", 30, "Y", "G"), new("v", "Air", 7, "Y", "G")])));
 
     private static ScenarioOverlay Iwi(string item, string warehouse, string column, string value) => new("IWI", item, warehouse, null, null, column, value);
@@ -73,6 +73,8 @@ public sealed class ScenarioTests : IDisposable
         using (DataFrame codes = laid.Read("VENDOR_MASTER", "VendorCode", "GlobalCode"))
             Assert.Equal(["VendorCode", "GlobalCode"], codes.Columns);
     }
+
+    private sealed record Weighed(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG);
 
     private sealed record ItemWeight2(string ITEMNUM, double? NETWEIGHT_KG);
 
@@ -557,8 +559,8 @@ public sealed class ScenarioTests : IDisposable
 
         LakeWarehouse warehouse = new(lake);
         List<KpiComparison> kpis = ScenarioKpis.Compare(
-            ScenarioKpis.Of(lake, July18, PlanLake.Main, warehouse, warehouse),
-            ScenarioKpis.Of(lake, July18, moq.Branch, new ScenarioWarehouse(warehouse, [.. store.Overlays(moq.Id).Select(o => o.Overlay)]), warehouse));
+            ScenarioKpis.Of(lake, July18, PlanLake.Main, warehouse),
+            ScenarioKpis.Of(lake, July18, moq.Branch, warehouse));
         KpiComparison all = kpis.Single(k => k.Kpi == ScenarioKpis.OrderValue && k.Part == ScenarioKpis.All);
         Assert.True(all.Scenario > all.Main);
         // Its sea line arrives within the eight weeks; the safety stock hangs not on the MOQ.

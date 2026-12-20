@@ -91,7 +91,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         return new(scenario, scenarios.Overlays(id),
             [.. scenarios.Priorities(id).Select(p => p with { Why = Because(p.Why, $"scenario '{scenario.Name}'") })],
             [.. scenarios.Forecasts(id).Select(f => f with { Why = Because(f.Why, $"scenario '{scenario.Name}'") ?? f.Why })], run, moved,
-            run != null && scenario.State == ScenarioStore.Computed && moved.Count == 0 ? ScenarioRuns.Figures(lake, scenarios, scenario, run.BaseDay) : null);
+            run != null && scenario.State == ScenarioStore.Computed && moved.Count == 0 ? ScenarioRuns.Figures(lake, scenario, run.BaseDay) : null);
     }
 
     private sealed record VendorLine(string VendorCode, string? VendorName, string TransportMode);

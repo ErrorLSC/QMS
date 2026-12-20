@@ -1,5 +1,6 @@
 using Polars.CSharp.Linq;
 using QMS.Core.Fcl;
+using QMS.Core.Route;
 
 namespace QMS.Tests;
 
@@ -175,6 +176,23 @@ public sealed class LotSizingTests
 
     /// <summary>Neutral rules: lines HEAVY and DENSE consolidated; a BAR of groups A1 and B2 never flies.</summary>
     internal static readonly CargoRules Rules = new(["HEAVY", "DENSE"], ["A1", "B2"], "bar");
+
+    [Fact]
+    public void Freight_is_counted_on_the_gross_weight_and_none_where_no_weight_is_known_natively()
+    {
+        IQueryable<ItemGoods> goods = new ItemGoods[]
+        {
+            new("own", "LIGHT", "500", "FILTER", 2, 1), new("blank", "LIGHT", "500", "FILTER", null, 1), new("zero", "LIGHT", "500", "FILTER", 0, 1), new("lost", "LIGHT", "999", "?", 0, 1),
+        }.AsPolarsQueryable();
+        IQueryable<ItemVendor> vendors = new ItemVendor[] { new("own", "v"), new("blank", null), new("zero", "v"), new("lost", "v") }.AsPolarsQueryable();
+
+        IQueryable<ItemWeight> query = Cargo.Weights(vendors, Cargo.Of(goods, Rules));
+
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Assert.Equal(
+            [("blank", null, 2.3), ("lost", "v", null), ("own", "v", 2.3), ("zero", "v", 2.3)],
+            query.ToList().OrderBy(w => w.ITEMNUM).Select(w => (w.ITEMNUM, w.IVEND, w.GrossKg == null ? (double?)null : Math.Round(w.GrossKg.Value, 9))));
+    }
 
     [Fact]
     public void Cargo_takes_gross_weight_and_volume_by_its_rules_natively()

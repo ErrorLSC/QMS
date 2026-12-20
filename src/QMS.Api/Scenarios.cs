@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 
@@ -77,12 +78,7 @@ public static class Scenarios
             return Results.Problem($"The cells of {scenario.Name} changed since it ran, or its last run did not finish: run it again (qms scenario run {id}).", statusCode: 409);
         if (ScenarioLake.Moved(lake, run) is { Count: > 0 } moved)
             return Results.Problem($"What is published moved since {scenario.Name} ran ({string.Join(", ", moved)}): run it again.", statusCode: 409);
-        LakeWarehouse warehouse = new(lake);
-        ScenarioWarehouse laid = new(warehouse, [.. store.Overlays(id).Select(o => o.Overlay)]);
-        List<KpiComparison> kpis = ScenarioKpis.Compare(
-            ScenarioKpis.Of(lake, run.BaseDay, PlanLake.Main, warehouse, warehouse),
-            ScenarioKpis.Of(lake, run.BaseDay, scenario.Branch, laid, warehouse));
-        return Results.Ok(new { Day = run.BaseDay, Figures = kpis });
+        return Results.Ok(new { Day = run.BaseDay, Figures = ScenarioRuns.Figures(lake, scenario, run.BaseDay) });
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

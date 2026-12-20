@@ -6,8 +6,11 @@ using QMS.Core.LeadTime;
 
 namespace QMS.Core.Route;
 
-/// <summary>An item's main vendor and net weight, from IIM.</summary>
-public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG);
+/// <summary>An item's main vendor, from IIM.</summary>
+public sealed record ItemVendor(string ITEMNUM, string? IVEND);
+
+/// <summary>An item's main vendor (IIM) and what a piece weighs packed, as freight is charged (<see cref="Cargo"/>); null where no weight is known.</summary>
+public sealed record ItemWeight(string ITEMNUM, string? IVEND, double? GrossKg);
 
 /// <summary>
 /// What the routes of an item are found in; <paramref name="Inactive"/>, the routes the master data switched off (none
@@ -26,7 +29,7 @@ public sealed record ItemPlace(string ITEMNUM, string Warehouse);
 
 /// <summary>
 /// A route an item can come to a warehouse by: its days, and its freight per shipment, <paramref name="BaseCharge"/> plus
-/// <paramref name="CostPerKg"/> times <paramref name="Weight"/> (a piece's, in kilograms) and the quantity; null where not known.
+/// <paramref name="CostPerKg"/> times <paramref name="Weight"/> (a piece's gross, in kilograms: the charges are fitted to gross weights) and the quantity; null where not known.
 /// <paramref name="TransportSource"/> says which tier the transport days came from (<see cref="Routes.Overridden"/>,
 /// <see cref="Routes.FromStats"/>, <see cref="Routes.FromMaster"/>); a route <paramref name="Excluded"/> may not be taken,
 /// and says why (<see cref="Routes.SwitchedOff"/>, <see cref="Routes.NeverFlies"/>): kept to say why an item has no route,
@@ -151,7 +154,7 @@ public static class Routes
             let prepare = p.Days == null ? 0 : (long)Math.Ceiling(p.Days!.Value)
             select new RouteCandidate(
                 r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, prepare, p.Source,
-                transport!.Value, prepare + transport!.Value, s == null ? null : s.BaseCharge, s == null ? null : s.CostPerKg, i == null ? null : i.NETWEIGHT_KG,
+                transport!.Value, prepare + transport!.Value, s == null ? null : s.BaseCharge, s == null ? null : s.CostPerKg, i == null ? null : i.GrossKg,
                 i != null && i.IVEND == r.VendorCode, t.Source,
                 x != null ? SwitchedOff
                     : n != null && (r.TransportMode == TransportModes.Air || r.TransportMode == TransportModes.Courier) ? NeverFlies

@@ -38,7 +38,7 @@ public sealed class MergedTableTests
             lake.Show(ForecastTable.Name, AsOf, "ITEMNUM", "Forecast_monthly", "ForecastDate", "ForecastModel", "ForecastSeriesJSON"));
     }
 
-    private sealed record Item(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG, double? ISCST);
+    private sealed record Item(string ITEMNUM, string? IVEND, double? NETWEIGHT_KG, double? ISCST, string? CXPPLC = null, string? PGC = null, string? IDESC = null);
 
     private sealed record Vendor(string VendorCode, string TransportMode, long? TransportLeadTimeDays, string? IS_ACTIVE, string? GlobalCode);
 

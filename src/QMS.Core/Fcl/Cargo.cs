@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Route;
 
 namespace QMS.Core.Fcl;
 
@@ -65,6 +66,12 @@ public static class Cargo
     /// <summary>The goods of <paramref name="items"/> that may never fly.</summary>
     public static IQueryable<ItemKey> NeverFly(IQueryable<ItemGoods> items, CargoRules rules) =>
         Of(items, rules).Where(c => c.SeaOnly).Select(c => new ItemKey(c.ITEMNUM));
+
+    /// <summary>What the freight of each of <paramref name="items"/> is counted on: its gross weight, null where nothing tells it (no freight then, not the base charge alone).</summary>
+    public static IQueryable<ItemWeight> Weights(IQueryable<ItemVendor> items, IQueryable<ItemCargo> cargo) =>
+        from i in items
+        join c in cargo on i.ITEMNUM equals c.ITEMNUM
+        select new ItemWeight(i.ITEMNUM, i.IVEND, c.GrossKg > 0 ? (double?)c.GrossKg : null);
 
     /// <summary>How long a piece is by its description, in metres ("T38 3.66M", "3660MM", "3660", "12 FT"); null where it does not say.</summary>
     public static double? LengthOf(string? description)

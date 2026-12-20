@@ -418,7 +418,7 @@ internal static class MeasureCommands
             const int warmup = 13;
             Cli.Title("qms simulate", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(scaled ? ", safety stock scaled" : "")}");
             using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(file));
-            var (masters, orderings) = inputs.Routes();
+            var (masters, orderings) = inputs.Routes(file.CargoRules);
             List<PolicyOutcome> outcomes = AnsiConsole.Status().Spinner(Spinner.Known.Dots).SpinnerStyle(Style.Parse("cyan")).Start("Planning…", context =>
                 RouteSimulation.Run(inputs.Data, masters, orderings, firstCut, dataEnd, warmup, cut => context.Status($"Planning the week of [cyan]{cut:yyyy-MM-dd}[/]…"), scaleSafety: scaled,
                     safety: file.SafetyParams, forecastSettings: file.ForecastParams));
@@ -500,7 +500,7 @@ internal static class MeasureCommands
             const int warmup = 13;
             Cli.Title("qms fcl", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(through == null ? "" : ", all through " + through)}");
             using Inputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new Inputs(file));
-            var (masters, orderings) = inputs.Routes();
+            var (masters, orderings) = inputs.Routes(file.CargoRules);
             double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
             double? targetFill = parsed.GetValue(fill);
             using DataFrame fitted = inputs.PortFreight(dataEnd).ToDataFrame();
