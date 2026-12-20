@@ -97,7 +97,7 @@ public sealed class AccountTests : IDisposable
         Right[] May(Role role) => [.. Enum.GetValues<Right>().Where(new Person(Ada, "Ada", role).May)];
         Assert.Empty(May(Role.Viewer));
         Assert.Equal([Right.Scenarios, Right.Orders, Right.AskApproval, Right.Requests, Right.Items], May(Role.Planner));
-        Assert.Equal([.. May(Role.Planner), Right.Publish, Right.EndInForce, Right.Reasons], May(Role.Manager));
+        Assert.Equal([.. May(Role.Planner), Right.Publish, Right.EndInForce, Right.Run, Right.Reasons], May(Role.Manager));
         Assert.Equal(Enum.GetValues<Right>(), May(Role.Admin));
         Assert.All(Enum.GetValues<Right>(), r => Assert.Contains("Please sign in again", Person.Nobody.Lacks(r)));
     }

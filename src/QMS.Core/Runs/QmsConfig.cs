@@ -25,6 +25,9 @@ public sealed record LakeConfig(string? Path, bool? Review = null);
 /// </summary>
 public sealed record OverridesConfig(string? Path);
 
+/// <summary>[warehouse]: the warehouse's SQLite database (relative to the settings file), which is imported into the lake and only read.</summary>
+public sealed record WarehouseConfig(string? Path);
+
 /// <summary>[cargo]: which goods are consolidated and which may never fly, the packing factor and the densities.</summary>
 public sealed record CargoConfig(
     IReadOnlyList<string>? ConsolidatedLines, IReadOnlyList<string>? NeverFlyGroups, string? NeverFlyWord, double? GrossFactor, double? NeverFlyDensity,
@@ -193,7 +196,7 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
     ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
-    RtfConfig? Rtf = null, NettingConfig? Netting = null, NetworkConfig? Network = null)
+    RtfConfig? Rtf = null, NettingConfig? Netting = null, NetworkConfig? Network = null, WarehouseConfig? Warehouse = null)
 {
     /// <summary>The trucks to charter between the warehouses; without [[network.trucks]], the common ones.</summary>
     public IReadOnlyList<TruckType> Fleet => Network?.Trucks ?? TruckType.Common;
@@ -201,6 +204,10 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
     public string? OverridesPath =>
         Overrides?.Path is string path ? System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path) : null;
+
+    /// <summary>The warehouse's database, its path taken from the settings file's directory; none without [warehouse].</summary>
+    public string? WarehousePath =>
+        Warehouse?.Path is string path ? System.IO.Path.Combine(string.IsNullOrEmpty(Source) ? "" : System.IO.Path.GetDirectoryName(Source) ?? "", path) : null;
 
     /// <summary>How the plan's calendar is cut; without [calendar], weeks from Monday.</summary>
     public CalendarSettings CalendarSettings => Calendar?.ToSettings() ?? new();
@@ -249,7 +256,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "network");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "network", "warehouse");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -331,6 +338,12 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(ov, "overrides.", "path");
             overrides = new(Text(ov, "path"));
         }
+        WarehouseConfig? warehouse = null;
+        if (Table(root, "warehouse") is TomlTable wh)
+        {
+            Known(wh, "warehouse.", "path");
+            warehouse = new(Text(wh, "path"));
+        }
         CalendarConfig? calendar = null;
         if (Table(root, "calendar") is TomlTable cl)
         {
@@ -342,7 +355,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, network);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, network, warehouse);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

@@ -22,7 +22,7 @@ else if (_plan == null)
 }
 else if (_plan.Case.Doubts.Count == 0)
 {
-    <p>The plan of @Day has no data issues and can be published with <code>qms lake publish @Day</code>.</p>
+    <p>The plan of @Day has no data issues and can be published under <a href="run">Planning run</a>.</p>
 }
 else
 {
@@ -48,9 +48,9 @@ else
             </div>
             <h3>Next steps</h3>
             <ol>
-                <li>Check whether orders were lost during import. If so, repeat the import and run the plan again: <code>qms lake import</code>, <code>qms run @Day</code>. The order history is then checked again.</li>
+                <li>Check whether orders were lost during import. If so, repeat the import and run the plan again under <a href="run">Planning run</a>. The order history is then checked again.</li>
                 <li>If the orders are complete (for example, holidays or a lost customer), request approval and record the response.</li>
-                <li>After approval, publish the plan: <code>qms lake publish @Day</code>. If the data changes, a new approval is required.</li>
+                <li>After approval, publish the plan under <a href="run">Planning run</a>. If the data changes, a new approval is required.</li>
             </ol>
         </section>
         <aside class="detail" aria-label="Approval">

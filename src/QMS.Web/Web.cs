@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication;
 using Polars.CSharp;
 using QMS.Core.Accounts;
 using QMS.Core.Decisions;
+using QMS.Core.Runs;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 using QMS.Web.Components;
@@ -77,6 +78,8 @@ public sealed class Web
         services.AddSingleton<ReasonDesk>();
         services.AddSingleton<InactiveDesk>();
         services.AddSingleton(new RunSettings(lake, overrides, settings));
+        services.AddSingleton(new LakeJobs(lake, overrides));
+        services.AddSingleton<RunDesk>();
         services.AddSingleton<ScenarioDesk>();
         services.AddSingleton(_ => new AccountStore(overrides));
         services.AddSingleton<AccountDesk>();

@@ -1,0 +1,55 @@
+@implements IDisposable
+@inject RunDesk Runs
+
+@* The job that writes the lake now, whatever process began it; whoever draws this is told when it changes. *@
+@if (_job is LakeJob job)
+{
+    <p class="notice" role="status">@LakeJobs.Say(job) is running@(job.Of == 0 ? "" : $": step {job.Step} of {job.Of}, {job.Doing}"). Started by @job.By at @job.StartedAt.ToLocalTime().ToString("HH:mm"). It continues in the background.</p>
+}
+
+@code {
+    /// <summary>The job begun or ended: the one running now, null where none is.</summary>
+    [Parameter] public EventCallback<LakeJob?> OnChange { get; set; }
+
+    /// <summary>How often other processes' jobs are looked for; those of this one are told at once.</summary>
+    private static readonly TimeSpan Every = TimeSpan.FromSeconds(3);
+
+    private readonly CancellationTokenSource _gone = new();
+    private LakeJob? _job;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Runs.Progressed += Look;
+        _ = Watch();
+        await Read();
+    }
+
+    private async Task Watch()
+    {
+        using PeriodicTimer timer = new(Every);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_gone.Token)) await InvokeAsync(Read);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void Look() => _ = InvokeAsync(Read);
+
+    private async Task Read()
+    {
+        LakeJob? now = await Task.Run(Runs.Current);
+        if (_gone.IsCancellationRequested || now == _job) return;
+        bool another = now?.Id != _job?.Id;
+        _job = now;
+        StateHasChanged();
+        if (another) await OnChange.InvokeAsync(now);
+    }
+
+    public void Dispose()
+    {
+        Runs.Progressed -= Look;
+        _gone.Cancel();
+        _gone.Dispose();
+    }
+}

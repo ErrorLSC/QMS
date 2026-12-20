@@ -27,8 +27,11 @@ internal static class ChainCommands
                 QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
                 Cli.Title($"qms {step.Name}", $"as of {day:yyyy-MM-dd}");
                 LakeStore store = Stores.Open(file, day);
-                Show(Cli.Spin($"{step.Name}…", () => step.Work(store, day, file).ToList()));
-                return Finish(store, file);
+                return LakeTurn.Take(file, LakeJobs.Plan, $"{day:yyyy-MM-dd}, {step.Name}", _ =>
+                {
+                    Show(Cli.Spin($"{step.Name}…", () => step.Work(store, day, file).ToList()));
+                    return Finish(store, file);
+                }, day);
             });
             yield return command;
         }
@@ -60,18 +63,22 @@ internal static class ChainCommands
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
-            TableReplacement replaced, open, proposed, lanes;
-            ConsolidationPlan plan;
-            try { (replaced, open, proposed, lanes, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
-            catch (ArgumentException e)
+            return LakeTurn.Take(file, LakeJobs.Plan, $"{day:yyyy-MM-dd}, consolidate", job =>
             {
-                AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
-                return 1;
-            }
-            ShowShipments(plan);
-            Show([Chain.Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Chain.Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
-                Chain.Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Chain.Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
-            return Finish(store, file);
+                TableReplacement replaced, open, proposed, lanes;
+                ConsolidationPlan plan;
+                try { (replaced, open, proposed, lanes, plan) = Cli.Spin("Projecting MRP and sizing the lots…", () => ConsolidationTable.Update(store, day, settings)); }
+                catch (ArgumentException e)
+                {
+                    AnsiConsole.MarkupLine($"[red]{Markup.Escape(e.Message)}[/]");
+                    job.End(e.Message);
+                    return 1;
+                }
+                ShowShipments(plan);
+                Show([Chain.Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Chain.Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),
+                    Chain.Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Chain.Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")]);
+                return Finish(store, file);
+            }, day);
         });
         return command;
     }
@@ -123,8 +130,11 @@ internal static class ChainCommands
                 : $"Settings from {file.Source}{(file.Consolidation == null ? "; no [consolidation]: consolidate does not run" : "")}.");
             LakeStore store = Stores.Open(file, day);
             if (store.Inactive.Count > 0) Cli.Note($"{store.Inactive.Count} inactive items are left out (qms item list).");
-            Show(Told(told => Chain.Run(steps, store, file, told)));
-            int done = Finish(store, file);
+            int done = LakeTurn.Take(file, LakeJobs.Plan, $"{day:yyyy-MM-dd}{(start == null ? "" : $", from {start}")}", job =>
+            {
+                Show(Told(told => Chain.Run(steps, store, file, p => { job.Step(p); told(p); })));
+                return Finish(store, file);
+            }, day);
             Warnings.Pending(file);
             Warnings.Ending(file, day);
             return done;

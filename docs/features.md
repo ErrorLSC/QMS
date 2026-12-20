@@ -76,5 +76,6 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
 - **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
+- **Planning run.** The warehouse's data imported, the plan run as of a day, and its draft set against the published plan, in key figures and table by table, before it is published or discarded. One job runs at a time, whoever started it and from where; everyone sees how far it is, and the page keeps the history of them.
 - **Excluded items.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
 - **Reason codes.** The lists planners choose from when they say why, kept by a manager.

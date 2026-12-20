@@ -59,12 +59,14 @@ public sealed class RightsTests : IDisposable
                 scenarios.Remove(nobody, 1, (QMS.Core.Route.RoutePriority)null!), scenarios.End(nobody, standing, Friday, "r", null),
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),
+                The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody),
                 The<AccountDesk>().Add(nobody, "x@example.org", "X", Role.Admin, "a long enough one"), The<AccountDesk>().Retire(nobody, "x@example.org"),
             }, r => Assert.Matches("^(You are not authorized|Your session has ended)", r));
         Assert.Empty(The<ScenarioStore>().List());
 
         Assert.Null(scenarios.Create(Someone.Planner, "s", null).Refusal);
         Assert.Equal(Someone.Planner.Login, Assert.Single(The<ScenarioStore>().List()).CreatedBy);
+        Assert.All(Enum.GetValues<Right>(), r => Assert.NotNull(Someone.Viewer.Lacks(r))); // each is placed, and said
         Assert.Contains("Required role: Manager", scenarios.Publish(Someone.Planner, 1, 30).Refusal);
         Assert.Contains("Required role: Manager", scenarios.End(Someone.Planner, standing, Friday, "r", null));
         Assert.Contains("Required role: Admin", The<AccountDesk>().Change(Someone.Manager, "x@example.org", "X", Role.Admin));

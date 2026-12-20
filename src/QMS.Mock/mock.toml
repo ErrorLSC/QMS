@@ -27,6 +27,9 @@ scale = 1.0
 use_moq = true
 bridge_to = 0.5
 
+[warehouse]
+path = "warehouse.db"
+
 [lake]
 path = "lake"
 review = false

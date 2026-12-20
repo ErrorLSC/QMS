@@ -10,23 +10,6 @@ using QMS.Core.Storage;
 
 namespace QMS.Web;
 
-/// <summary>The stores the pages work on, and the settings file their runs take: the one the command line reads (Qms:Settings).</summary>
-public sealed record RunSettings(string Lake, string Overrides, string? File)
-{
-    /// <summary>The settings file's, on the pages' own lake and planners' file.</summary>
-    /// <exception cref="InvalidOperationException">There is none.</exception>
-    public QmsConfig Config()
-    {
-        if (File is not string file || !System.IO.File.Exists(file))
-            throw new InvalidOperationException($"Settings file {File ?? "(Qms:Settings)"} not found. The web application uses the same file as the command line.");
-        QmsConfig read = QmsConfig.Load(file);
-        return read with { Lake = new(Lake, read.Lake?.Review), Overrides = new(Overrides) };
-    }
-}
-
-/// <summary>A scenario's run started from a page: how far it is, then when it <paramref name="Ended"/> and why it failed, if it did.</summary>
-public sealed record RunState(long Scenario, string Name, int Step, int Of, string Doing, DateTime Since, DateTime? Ended = null, string? Failure = null);
-
 /// <summary>A scenario as its page shows it: its cells, its run, the tables published anew since, and its figures where they are those of its cells and of the plan now published.</summary>
 public sealed record ScenarioBook(Scenario Scenario, List<KeptOverlay> Cells, List<RoutePriority> Priorities, List<ForecastAdjustment> Forecasts, ScenarioRun? Run, List<string> Moved, List<KpiComparison>? Figures)
 {
@@ -69,21 +52,15 @@ public sealed record Standing(long Id, string Kind, string What, string Subject,
 
 /// <summary>
 /// What the Input pages do: scenarios made, given cells, run in the background, published, and what they left in production
-/// ended. One for everyone: a run goes on when its page is left, and there is one at a time, for it takes the whole machine.
+/// ended. One for everyone: a run goes on when its page is left (<see cref="RunDesk"/>).
 /// </summary>
-public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, InactiveItems inactive, RunSettings settings)
+public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, InactiveItems inactive, RunSettings settings, RunDesk runs)
 {
-    private readonly Lock _gate = new();
-    private bool _working;
-
     /// <summary>Scenarios, or what they left in production, changed on this server.</summary>
     public event Action? Changed;
 
-    /// <summary>The run is a step further.</summary>
-    public event Action? Progressed;
-
-    /// <summary>The run going on, or the last one; null where none was started since the server was.</summary>
-    public RunState? Running { get; private set; }
+    /// <summary>Why the scenario's last run failed; null where it did not.</summary>
+    public string? Failure(long id) => runs.LastOf(id)?.Failure;
 
     public DateOnly? PlanDay() => desk.Days() is [DateOnly day, ..] ? day : null;
 
@@ -262,46 +239,14 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     private static string? Because(string? why, string whose) => why == null || !why.StartsWith(whose + ": ", StringComparison.Ordinal) ? null : why[(whose.Length + 2)..];
 
     /// <summary>Starts the scenario's run in the background; what keeps it from starting, else null.</summary>
-    public string? Start(Person by, long id)
-    {
-        if (by.Lacks(Right.Scenarios) is string no) return no;
-        if (scenarios.Find($"{id}") is not Scenario scenario) return $"Scenario {id} does not exist.";
-        if (!Enter()) return Busy;
-        Tell(new(id, scenario.Name, 0, 0, "", DateTime.UtcNow));
-        _ = Task.Factory.StartNew(() =>
-        {
-            string? failure = null;
-            try
-            {
-                ScenarioRuns.Run(settings.Config(), lake, scenarios, id, by.Login, told: p => { if (p.Took == null) Tell(Running! with { Step = p.Number, Of = p.Of, Doing = p.Step }); });
-            }
-            // Whatever it is, the planner is told: nobody else watches a run in the background.
-            catch (Exception e) { failure = Said(e); }
-            finally
-            {
-                // Over and free in one: the next run's state is never taken for this one's.
-                lock (_gate) (Running, _working) = (Running! with { Ended = DateTime.UtcNow, Failure = failure }, false);
-                Progressed?.Invoke();
-                Changed?.Invoke();
-            }
-        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return null;
-    }
+    public string? Start(Person by, long id) => runs.RunScenario(by, id).Refusal;
 
     /// <summary>Publishes the scenario's run as the plan of its day; held, or refused, it says why.</summary>
     /// <param name="seen">When the run was made whose figures the planner saw; another since is not published unseen.</param>
     public (ScenarioPublication? Done, string? Refusal) Publish(Person by, long id, int days, DateTime? seen = null)
     {
-        if (by.Lacks(Right.Publish) is string no) return (null, no);
-        if (!Enter()) return (null, Busy);
-        ScenarioPublication? done = null;
-        string? refusal;
-        try
-        {
-            if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "The scenario has been run again since. Review the new results before publishing.");
-            refusal = Try(() => done = ScenarioRuns.Publish(settings.Config(), lake, scenarios, id, days, by.Login));
-        }
-        finally { Leave(); }
+        (ScenarioPublication? done, string? refusal) = runs.PublishScenario(by, id, days, seen);
+        if (refusal == null) Changed?.Invoke();
         if (done is { Held: false }) desk.Republished(done.Day);
         return (done, refusal);
     }
@@ -309,17 +254,9 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     /// <summary>Gives the scenario up: kept as a record, its branch dropped.</summary>
     public string? Discard(Person by, long id)
     {
-        if (by.Lacks(Right.Scenarios) is string no) return no;
-        if (!Enter()) return Busy;
-        try
-        {
-            return Try(() =>
-            {
-                scenarios.Discard(id);
-                ScenarioLake.Drop(lake, scenarios.Find($"{id}")!);
-            });
-        }
-        finally { Leave(); }
+        string? refusal = runs.DiscardScenario(by, id);
+        if (refusal == null) Changed?.Invoke();
+        return refusal;
     }
 
     /// <summary>What published scenarios left in production, the newest first.</summary>
@@ -398,24 +335,6 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, by.Login, reasons.Say(InputReasons.End, reason, note)!);
         else production.End(standing.Id, on, by.Login, note, reason);
     });
-
-    private string Busy => Running is { Ended: null } r ? $"{r.Name} is currently running. Only one run is possible at a time; please wait a few minutes." : "A plan is being published. Please try again shortly.";
-
-    private bool Enter()
-    {
-        lock (_gate) return !_working && (_working = true);
-    }
-
-    private void Leave()
-    {
-        lock (_gate) _working = false;
-    }
-
-    private void Tell(RunState state)
-    {
-        Running = state;
-        Progressed?.Invoke();
-    }
 
     private string? Try(Action work)
     {

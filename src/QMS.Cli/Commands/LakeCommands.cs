@@ -18,7 +18,14 @@ internal static class LakeCommands
     /// <summary>A command on the settings' lake: none without [lake] is an error, as is a table the lake does not have yet.</summary>
     private static Command On(
         string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work,
-        bool empty = false, Action<QmsConfig, PlanLake>? after = null, Func<ParseResult, QmsConfig, bool>? stopped = null)
+        bool empty = false, Func<ParseResult, QmsConfig, bool>? stopped = null, string? writes = null, Func<ParseResult, string>? subject = null) =>
+        With(name, description, arguments, options, (parsed, file, lake, tables) =>
+            writes == null ? work(parsed, lake, tables) : LakeTurn.Take(file, writes, subject?.Invoke(parsed) ?? name, _ => work(parsed, lake, tables)), empty, stopped);
+
+    /// <summary>The same, for a command that needs the settings too.</summary>
+    private static Command With(
+        string name, string description, Argument[] arguments, Option[] options, Func<ParseResult, QmsConfig, PlanLake, IEnumerable<(string Table, IReadOnlyList<string> Key)>, int> work,
+        bool empty = false, Func<ParseResult, QmsConfig, bool>? stopped = null)
     {
         Option<FileInfo?> config = Cli.Config();
         Command command = new(name, description);
@@ -43,23 +50,31 @@ internal static class LakeCommands
                 return 0;
             }
             if (stopped?.Invoke(parsed, file) == true) return 1;
-            int done = work(parsed, lake, tables);
-            if (done == 0) after?.Invoke(file, lake);
-            return done;
+            return work(parsed, file, lake, tables);
         });
         return command;
     }
 
     private static Command Import()
     {
-        Argument<FileInfo> source = new Argument<FileInfo>("source") { Description = "the warehouse's SQLite database, opened read-only", HelpName = "WHMaster.db" }.AcceptExistingOnly();
-        return On("import", "Imports the warehouse into the lake: its raw tables in place of what they held, the chain's own only where the lake has none; every cell compared.", [source], [],
-            (parsed, lake, _) =>
+        Argument<FileInfo?> source = new("source") { Description = "the warehouse's SQLite database, opened read-only; else the settings' [warehouse] path", HelpName = "WHMaster.db", Arity = ArgumentArity.ZeroOrOne };
+        return With("import", "Imports the warehouse into the lake: its raw tables in place of what they held, the chain's own only where the lake has none; every cell compared.", [source], [],
+            (parsed, file, lake, _) =>
             {
-                FileInfo from = parsed.GetRequiredValue(source);
-                IReadOnlyList<LakeImported> done = Cli.Spin("Importing and comparing every cell…", () => LakeImport.Run(from.FullName, lake));
+                string? from = parsed.GetValue(source)?.FullName ?? file.WarehousePath;
+                if (from == null || !File.Exists(from))
+                {
+                    AnsiConsole.MarkupLine(from == null ? "[red]✖[/] No database: name it, or set [[warehouse]] path in the settings." : $"[red]✖[/] {Markup.Escape(from)} is not there.");
+                    return 1;
+                }
+                ImportDone done = LakeTurn.Take(file, LakeJobs.Import, Path.GetFileName(from), job =>
+                {
+                    ImportDone imported = Cli.Spin("Importing and comparing every cell…", () => WarehouseImport.Run(lake, from, file.OverridesPath, Environment.UserName, job.Step));
+                    job.End(null, imported.Said);
+                    return imported;
+                });
                 Table shown = Cli.Table(null, "Table", "Rows", "Columns", "");
-                foreach (LakeImported t in done)
+                foreach (LakeImported t in done.Tables)
                     shown.AddRow(t.Name, t.Done == LakeImport.Kept ? "[grey]-[/]" : $"{t.Rows:N0}", $"{t.Columns}",
                         t.Done switch
                         {
@@ -69,17 +84,12 @@ internal static class LakeCommands
                             _ => "[green]imported[/]",
                         });
                 AnsiConsole.Write(shown);
-                AnsiConsole.MarkupLine($"[green]✔[/] {done.Count(t => t.Done is LakeImport.Imported or LakeImport.Seeded)} tables written; every cell compared with the source.");
-                return 0;
-            }, empty: true, after: (file, lake) =>
-            {
-                // What the ERP holds now settles the published scenarios' change requests.
-                if (file.OverridesPath is not string path || !File.Exists(path)) return;
-                var (applied, superseded) = new QMS.Core.Scenarios.ChangeRequests(path).Reconcile(new LakeWarehouse(lake), Environment.UserName);
-                if (applied + superseded > 0)
-                    AnsiConsole.MarkupLine($"[green]✔[/] Change requests: {applied} applied in the ERP, {superseded} superseded by another value (qms request list --all).");
+                AnsiConsole.MarkupLine($"[green]✔[/] {done.Written} tables written; every cell compared with the source.");
+                if (done.Applied + done.Superseded > 0)
+                    AnsiConsole.MarkupLine($"[green]✔[/] Change requests: {done.Applied} applied in the ERP, {done.Superseded} superseded by another value (qms request list --all).");
                 Warnings.Pending(file);
-            });
+                return 0;
+            }, empty: true);
     }
 
     private static Command Migrate() => On("migrate", "Brings a lake an earlier QMS wrote to this one's tables, in place where Iceberg allows; again, it does nothing.", [], [],
@@ -95,7 +105,7 @@ internal static class LakeCommands
             foreach (LakeMigrated m in done) shown.AddRow(m.Table.ToLowerInvariant(), Markup.Escape(m.Done));
             AnsiConsole.Write(shown);
             return 0;
-        }, empty: true);
+        }, empty: true, writes: LakeJobs.Upkeep);
 
     private static Command History() => On("history", "Each table's snapshots, branches and tagged days.", [], [], (_, lake, tables) =>
     {
@@ -167,7 +177,7 @@ internal static class LakeCommands
                     ? $"[green]✔[/] {table.ToLowerInvariant()} published, tagged {PlanLake.Tag(day)}"
                     : $"[grey]· {table.ToLowerInvariant()}: nothing in the draft to publish[/]");
             return 0;
-        }, stopped: (parsed, file) => ReleaseCommands.Held(Stores.Open(file, parsed.GetValue(asOf)), file));
+        }, writes: LakeJobs.Publish, subject: parsed => $"{parsed.GetValue(asOf):yyyy-MM-dd}", stopped: (parsed, file) => ReleaseCommands.Held(Stores.Open(file, parsed.GetValue(asOf)), file));
     }
 
     private static Command Discard() => On("discard", "Discards the draft: it goes back to what is published.", [], [], (_, lake, tables) =>
@@ -177,7 +187,7 @@ internal static class LakeCommands
                 ? $"[green]✔[/] {table.ToLowerInvariant()}: draft discarded"
                 : $"[grey]· {table.ToLowerInvariant()}: nothing in the draft to discard[/]");
         return 0;
-    });
+    }, writes: LakeJobs.Discard, subject: _ => "");
 
     private static Command Maintain()
     {
@@ -193,6 +203,6 @@ internal static class LakeCommands
             }
             AnsiConsole.Write(shown);
             return 0;
-        });
+        }, writes: LakeJobs.Upkeep);
     }
 }

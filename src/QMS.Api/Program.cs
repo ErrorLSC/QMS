@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.ResponseCompression;
 using QMS.Api;
 using QMS.Core.Accounts;
 using QMS.Core.Decisions;
+using QMS.Core.Runs;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 
@@ -28,6 +29,11 @@ builder.Services.AddSingleton(services => new InputReasons(Overrides()));
 builder.Services.AddSingleton(services => new InactiveItems(Overrides()));
 builder.Services.AddSingleton<ReasonDesk>();
 builder.Services.AddSingleton<InactiveDesk>();
+// The import and the runs, by the settings file the command line reads, relative to the content root.
+builder.Services.AddSingleton(services => new RunSettings(Path.Combine(builder.Environment.ContentRootPath, lake), Overrides(),
+    builder.Configuration["Qms:Settings"] is string file ? Path.Combine(builder.Environment.ContentRootPath, file) : null));
+builder.Services.AddSingleton(services => new LakeJobs(Path.Combine(builder.Environment.ContentRootPath, lake), Overrides()));
+builder.Services.AddSingleton<RunDesk>();
 // Who may ask: the planners' accounts, each with a token of its own (qms user token).
 builder.Services.AddSingleton(services => new AccountStore(Overrides()));
 builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);
@@ -49,6 +55,7 @@ app.MapGet("/api/decisions", Decisions.List);
 app.MapPost("/api/decisions", Decisions.Post).Takes(Right.Orders);
 ApproverRoutes.Map(app);
 PlannerLists.Map(app);
+RunRoutes.Map(app);
 // The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words here.
 app.MapGet("/api/causes", (CauseLabels labels) => Results.Ok(labels.All()));
 app.MapGet("/api/scenarios", Scenarios.List);

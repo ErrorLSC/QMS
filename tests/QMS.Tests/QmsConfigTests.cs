@@ -24,6 +24,8 @@ public sealed class QmsConfigTests
         Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0, 2, 35), config.Consolidation);
         Assert.Equal(new LakeConfig("data/lake", false), config.Lake);
         Assert.False(config.PlanLake!.Review);
+        Assert.Equal("data/WHMaster.db", config.WarehousePath);
+        Assert.Null(QmsConfig.Parse("").WarehousePath);
         Assert.Equal(new Holding(300, 0.05, 52), config.Holding!.ToHolding());
         CargoRules cargo = config.CargoRules;
         Assert.Equal(["LINE_A", "LINE_B"], cargo.ConsolidatedLines);

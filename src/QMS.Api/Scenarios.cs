@@ -17,8 +17,8 @@ public sealed record OverlayPost(
 public sealed record ScenarioView(long Id, string Name, string? Note, string State, string CreatedBy, DateTime CreatedAt, DateTime ChangedAt, int Cells, DateOnly? RunAsOf, string Branch);
 
 /// <summary>
-/// The planners' what-if scenarios (<see cref="ScenarioStore"/>): made and given cells here, run from the CLI
-/// (<c>qms scenario run</c>); their plans read with GET /api/plans/{table}?ref=scenario-{id}.
+/// The planners' what-if scenarios (<see cref="ScenarioStore"/>): made and given cells here, run and published by
+/// <see cref="RunRoutes"/>; their plans read with GET /api/plans/{table}?ref=scenario-{id}.
 /// </summary>
 public static class Scenarios
 {
@@ -73,13 +73,13 @@ public static class Scenarios
     public static IResult Kpis(long id, ScenarioStore store, PlanLake lake)
     {
         if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"Scenario {id} does not exist.", statusCode: 404);
-        if (store.LastRun(id) is not ScenarioRun run) return Results.Problem($"Scenario {scenario.Name} has not run (qms scenario run {id}).", statusCode: 404);
+        if (store.LastRun(id) is not ScenarioRun run) return Results.Problem($"Scenario {scenario.Name} has not been run yet.", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
         if (scenario.State == ScenarioStore.Draft)
             return Results.Problem($"Scenario {scenario.Name} has changed since the last run, or the run did not complete. Run it again.", statusCode: 409);
         if (ScenarioLake.Moved(lake, run) is { Count: > 0 } moved)
             return Results.Problem($"The published plan has changed since {scenario.Name} was run ({string.Join(", ", moved)}). Run it again.", statusCode: 409);
-        return Results.Ok(new { Day = run.BaseDay, Figures = ScenarioRuns.Figures(lake, scenario, run.BaseDay) });
+        return Results.Ok(new { Day = run.BaseDay, run.RunAt, Figures = ScenarioRuns.Figures(lake, scenario, run.BaseDay) });
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

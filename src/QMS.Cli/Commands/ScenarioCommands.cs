@@ -310,8 +310,8 @@ internal static class ScenarioCommands
             [which], [], (parsed, file, lake, store) =>
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-                List<Written> written = ChainCommands.Told(told => ScenarioRuns.Run(file, lake, store, scenario.Id, Environment.UserName,
-                    (s, cells, run) => Cli.Note($"{s.Name}: {cells} cells, as of {run.BaseDay:yyyy-MM-dd} (the newest published day), on branch {s.Branch}."), told));
+                List<Written> written = LakeTurn.Take(file, LakeJobs.Scenario, scenario.Name, job => ChainCommands.Told(told => ScenarioRuns.Run(file, lake, store, scenario.Id, Environment.UserName,
+                    (s, cells, run) => Cli.Note($"{s.Name}: {cells} cells, as of {run.BaseDay:yyyy-MM-dd} (the newest published day), on branch {s.Branch}."), p => { job.Step(p); told(p); })), scenario: scenario.Id);
                 ChainCommands.Show(written);
                 AnsiConsole.MarkupLine($"[green]✔[/] Run kept on {scenario.Branch}: qms scenario diff {scenario.Id} compares it with what is published.");
                 return 0;
@@ -379,7 +379,7 @@ internal static class ScenarioCommands
                 int days = parsed.GetValue(validDays);
                 if (days < 1) throw new ArgumentException($"--valid-days is {days}: an override is valid a day at least.");
                 long id = Find(store, parsed.GetRequiredValue(which)).Id;
-                ScenarioPublication done = Cli.Spin("Looking whether the order history is whole, and publishing…", () => ScenarioRuns.Publish(file, lake, store, id, days, Environment.UserName));
+                ScenarioPublication done = Cli.Spin("Looking whether the order history is whole, and publishing…", () => LakeTurn.Take(file, LakeJobs.PublishScenario, Find(store, $"{id}").Name, _ => ScenarioRuns.Publish(file, lake, store, id, days, Environment.UserName), scenario: id));
                 if (ReleaseCommands.Refused(done.Release)) return 1;
                 (Scenario scenario, DateOnly day, IReadOnlyList<string> moved) = (done.Scenario, done.Day, done.Moved);
                 AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} published as the plan of {day:yyyy-MM-dd} (tag {PlanLake.Tag(day)}): "
@@ -428,11 +428,14 @@ internal static class ScenarioCommands
     private static Command Discard()
     {
         Argument<string> which = Which();
-        return On("discard", "Gives a scenario up: its branch dropped from the lake, the scenario and its cells kept as a record.", [which], [], (parsed, _, lake, store) =>
+        return On("discard", "Gives a scenario up: its branch dropped from the lake, the scenario and its cells kept as a record.", [which], [], (parsed, file, lake, store) =>
         {
             Scenario scenario = Find(store, parsed.GetRequiredValue(which));
-            store.Discard(scenario.Id);
-            int dropped = ScenarioLake.Drop(lake, scenario);
+            int dropped = LakeTurn.Take(file, LakeJobs.DiscardScenario, scenario.Name, _ =>
+            {
+                store.Discard(scenario.Id);
+                return ScenarioLake.Drop(lake, scenario);
+            }, scenario: scenario.Id);
             AnsiConsole.MarkupLine($"[green]✔[/] {Markup.Escape(scenario.Name)} discarded; its branch dropped from {dropped} tables.");
             return 0;
         });

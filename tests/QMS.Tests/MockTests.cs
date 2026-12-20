@@ -155,6 +155,8 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     public void The_demand_page_shows_what_surges_and_is_one_of_the_BI_pages()
     {
         using BunitContext page = new();
+        page.JSInterop.Mode = JSRuntimeMode.Loose; // the grid loads its script once drawn, sooner or later than the test looks
+        page.JSInterop.SetupModule(_ => true).Mode = JSRuntimeMode.Loose;
         AddDesk(page.Services);
         page.Services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationManager());
         page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");

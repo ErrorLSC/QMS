@@ -12,11 +12,15 @@ dotnet test
 The warehouse's data come from a SQLite database, which is only read. `qms lake import` copies its tables into the lake (Iceberg tables under `[lake] path`), comparing every cell. The chain then reads and writes the lake: there is no other database. Each step takes an as-of date (yyyy-MM-dd); `run` does them all in order. A run's tables go to the lake's draft when `[lake] review` is on, and `qms lake publish` makes them the plan of record (a lake an earlier version wrote is brought up to date with `qms lake migrate`):
 
 ```
-qms lake import <WHMaster.db>
+qms lake import [<WHMaster.db>]
 qms run <as-of> [--from <step>] [--config <qms.toml>]
 qms lake diff <as-of>
 qms lake publish <as-of>
 ```
+
+Without a file named, `lake import` takes the settings' `[warehouse] path`. The same is done from the [Planning run page](features.md#the-planners-pages) and by the API, which import that file and no other, and leave every plan in the draft until someone publishes it.
+
+Whatever writes the lake takes turns, be it a command, the pages or the API: one job at a time, the others refused until it is over. The turn is a lock on a file in the lake (`.writing`), which the system gives back when its process ends, so a process killed blocks nobody. The jobs are kept in the planners' file. One that was interrupted is shown so: an import is then to be repeated before the pages or the API run a plan, the draft of a run is not published, and a publication is completed by publishing again.
 
 The steps are `classify`, `forecast`, `safety`, `leadtime`, `eta`, `mrp`, `consolidate`, `inventory` and `alerts`; `backtest`, `explain`, `simulate` and `fcl` measure and print without writing. `qms --help` lists the commands, `qms <command> --help` explains one (System.CommandLine, drawn with Spectre.Console). Run them with `dotnet run --project src/QMS.Cli -- <command> ...`.
 
@@ -24,7 +28,7 @@ Settings live in `qms.toml` in the working directory (or the file given with `--
 
 `dotnet run --project src/QMS.Web` opens the [planners' pages](features.md#the-planners-pages) on http://localhost:5080. They ask who you are: see [accounts](#accounts).
 
-The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) their decisions (`GET`/`POST /api/decisions`), who may approve what (`/api/approvers`), the lists of reasons (`/api/reasons`) and the items left out (`/api/inactive-items`). Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file. Each request brings an account's token, `Authorization: Bearer <token>` (`qms user token <e-mail>`), and may do what the account's role may.
+The HTTP API (`src/QMS.Api`), for other systems, serves the lake's plans as Arrow IPC streams (`GET /api/plans/{table}`), the planners' worklist (`GET /api/worklist?day=`) their decisions (`GET`/`POST /api/decisions`), who may approve what (`/api/approvers`), the lists of reasons (`/api/reasons`) and the items left out (`/api/inactive-items`). It also does the heavy work: `POST /api/imports`, `POST /api/runs` (`{"asOf": "yyyy-MM-dd"}`) and `POST /api/scenarios/{id}/run` answer 202 with a job, followed at `GET /api/jobs/{id}` until it has an `endedAt`; what cannot be done now is a 409 that says why. `GET /api/draft` is the draft against the plan in force; `POST /api/draft/publish` takes the `run.id` it showed, so that another run since is not published unseen; `DELETE /api/draft` discards it. `POST /api/scenarios/{id}/publish` and `DELETE /api/scenarios/{id}` do the same of a scenario. Its settings `Qms:Lake` and `Qms:Overrides` name the lake and the decisions' SQLite file, `Qms:Settings` the settings file its runs take. Each request brings an account's token, `Authorization: Bearer <token>` (`qms user token <e-mail>`), and may do what the account's role may.
 
 ## Accounts
 
@@ -40,8 +44,8 @@ Each role may do what the one before it may, and more:
 |---|---|
 | viewer | look at every page, and download |
 | planner | work on scenarios and try them, decide on orders and place others, settle loadings, leave items out of planning, ask approvers and record what they answered by e-mail |
-| manager | publish a scenario, and end early what one left in force, and keep the lists of reasons |
-| admin | keep the accounts, and say who approves what |
+| manager | run a plan, publish or discard it, publish a scenario, and end early what one left in force, and keep the lists of reasons |
+| admin | import the warehouse's data, keep the accounts, and say who approves what |
 
 To approve is no matter of the role. The Approvers page (or `qms approver`) says who may approve what, up to how much, and how large an order needs it; an approver with an account of the same e-mail approves on the page, in their own name. Nobody approves an order they decided on, or a flight or plan release they asked for, themselves.
 

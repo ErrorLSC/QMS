@@ -329,9 +329,9 @@ public sealed class InputPageTests : IDisposable
         IRenderedComponent<InputScenarios> page = Open(id);
         page.WaitForAssertion(() => Assert.Contains("The scenario has changed since the last run", page.Markup));
         Button(page, "Run again").Click(); // no order history in this lake: the first step fails
-        page.WaitForAssertion(() => Assert.Contains("The run of v is slow failed:", page.Find("[role=alert]").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("The last simulation failed:", page.Find("[role=alert]").TextContent));
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
-        Assert.NotNull(desk.Running!.Failure);
+        Assert.NotNull(desk.Failure(id));
         Assert.Equal(ScenarioStore.Draft, Store.Find($"{id}")!.State);
         Assert.Null(desk.Discard(Someone.Admin, id)); // not held busy
     }

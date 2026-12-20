@@ -2,9 +2,14 @@
 # A command's option wins over this file, this file over the code's defaults; a key left out takes the default.
 # Every command reads ./qms.toml, or the file given with --config.
 
+[warehouse]
+# The warehouse's SQLite database, relative to this file: only read, and imported into the lake by `qms lake import`, the
+# Planning run page or the API. The page and the API import this file and no other.
+path = "data/WHMaster.db"
+
 [lake]
 # Where QMS keeps its tables as Iceberg tables, relative to this file: the warehouse's raw tables, imported with
-# `qms lake import <WHMaster.db>`, and the chain's, each by the day planned as of (a day planned again replaces that day).
+# `qms lake import`, and the chain's, each by the day planned as of (a day planned again replaces that day).
 # The chain's commands need it.
 path = "data/lake"
 # Whether a run's plans go to the lake's draft and wait for `qms lake publish` (or `discard`); false: published at once.

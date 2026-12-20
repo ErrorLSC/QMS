@@ -30,10 +30,14 @@ public enum Right
     Publish,
     /// <summary>To end early what a scenario left in force.</summary>
     EndInForce,
+    /// <summary>To run the planning chain, and to discard the draft it left.</summary>
+    Run,
     /// <summary>To keep the lists of reasons.</summary>
     Reasons,
     /// <summary>To make accounts, give them roles and retire them.</summary>
     Accounts,
+    /// <summary>To import the warehouse's data.</summary>
+    Import,
     /// <summary>To say who may approve what, and how large an order needs it.</summary>
     Approvers,
 }
@@ -61,8 +65,9 @@ public static class Rights
     public static Role Least(Right right) => right switch
     {
         Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items => Role.Planner,
-        Right.Publish or Right.EndInForce or Right.Reasons => Role.Manager,
-        _ => Role.Admin,
+        Right.Publish or Right.EndInForce or Right.Run or Right.Reasons => Role.Manager,
+        Right.Import or Right.Accounts or Right.Approvers => Role.Admin,
+        _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
 
     internal static string Said(Right right) => right switch
@@ -75,7 +80,10 @@ public static class Rights
         Right.Reasons => "manage reason codes",
         Right.Publish => "publish plans",
         Right.EndInForce => "end active overrides",
+        Right.Run => "run or discard plans",
+        Right.Import => "import data",
         Right.Accounts => "manage accounts",
-        _ => "manage approvers",
+        Right.Approvers => "manage approvers",
+        _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
 }

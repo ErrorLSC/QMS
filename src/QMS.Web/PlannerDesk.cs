@@ -1,3 +1,4 @@
+using QMS.Core.Runs;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Accounts;
@@ -71,7 +72,7 @@ public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made.
 /// Every page open hears of a decision (<see cref="Changed"/>).
 /// </summary>
-public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, ProductionOverrides production, RunSettings settings)
+public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, BuyerOrders buyers, CauseLabels labels, FlightApprovals approvals, Approvers approvers, PlanReleases releases, OrderApprovals large, LoadingAgreements loadings, InactiveItems inactive, ProductionOverrides production, RunSettings settings, RunDesk runs)
 {
     private sealed record Name(string ITEMNUM, string? IDESC);
 
@@ -210,6 +211,14 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>Another plan of the day is published now: the pages read it anew.</summary>
     public void Republished(DateOnly day) => Changed?.Invoke(day);
 
+    /// <summary>Publishes the draft that waits as the plan of its day (<see cref="RunDesk.PublishDraft"/>); what keeps it from it, else null.</summary>
+    public string? PublishDraft(Person by, long? seen)
+    {
+        (DateOnly? done, string? refusal) = runs.PublishDraft(by, seen);
+        if (done is DateOnly day) Republished(day);
+        return refusal;
+    }
+
     private string? Told(DateOnly day, string? refusal)
     {
         if (refusal == null) Changed?.Invoke(day);
@@ -317,9 +326,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>The plan that waits in the draft, whether it may be published, and how big it is beside the one published before; null where none waits.</summary>
     public PlanWaiting? NextPlan()
     {
-        // The alerts are written last: a draft of them is of a whole run. Else the orders', of a step run alone.
-        if (new[] { DemandAlerts.Name, MrpTable.Name }.FirstOrDefault(t => lake.SnapshotOf(t, PlanLake.Draft) is long d && d != lake.SnapshotOf(t, PlanLake.Main)) is not string table
-            || lake.LatestDay(table, DateOnly.MaxValue, PlanLake.Draft) is not DateOnly day) return null;
+        if (runs.Ready() is not { Day: DateOnly day }) return null;
         DateOnly? before = Days() is [DateOnly newest, ..] ? newest : null;
         return new(releases.Of(Store(day)), Size(day, PlanLake.Draft), before, before is DateOnly b ? Size(b, PlanLake.Tag(b)) : null);
     }

@@ -1,0 +1,220 @@
+@page "/run"
+@inject RunDesk Runs
+@inject PlannerDesk Desk
+@inject Session Me
+
+<PageTitle>Planning run · QMS</PageTitle>
+
+<section class="head">
+    <h1>Planning run</h1>
+    <p class="quiet">Import the current data, run the plan, review the draft against the published plan, and publish it.</p>
+</section>
+<JobWatch OnChange="Turned" />
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_jobs == null)
+{
+    <p class="quiet">Loading planning status…</p>
+}
+else
+{
+    <section class="sheet">
+        <div class="head">
+            <h3>1. Data import</h3>
+            @if (Me.May(Right.Import))
+            {
+                <button type="button" disabled="@(_busy || Running || _source == null)" @onclick="Import">Import data</button>
+            }
+        </div>
+        <p>@(_data is DateOnly data ? $"The imported data contain orders up to {Day(data)}." : "No order data has been imported yet.")@(_import is { Done: true } last ? $" Last import: {At(last.EndedAt!.Value)} by {last.By}. {last.Result}" : "")</p>
+        @if (_import is { Failure: string failed })
+        {
+            <p class="notice bad">The last import failed: @failed</p>
+        }
+        @if (_source is ImportSource source)
+        {
+            <p class="quiet">Source: @source.File, last modified @At(source.Written).@(Me.May(Right.Import) ? "" : " Importing data requires the Admin role.")</p>
+        }
+        else
+        {
+            <p class="quiet">@_noSource</p>
+        }
+    </section>
+    <section class="sheet">
+        <h3>2. Planning run</h3>
+        <p>@(_published is DateOnly published ? $"Published plan: {Day(published)}." : "No plan has been published yet.")</p>
+        @if (_run is { Failure: string failure })
+        {
+            <p class="notice bad">The last planning run failed: @failure</p>
+        }
+        @if (Me.May(Right.Run))
+        {
+            <form class="entry" @onsubmit="Run">
+                <label>Planning date <input type="date" @bind="_asOf" @bind:event="oninput" aria-label="Planning date" /></label>
+                <button type="submit" class="@(_draft == null ? "primary" : "")" disabled="@(_busy || Running || _asOf == null || _data == null)">Run plan</button>
+                <span class="quiet">Usually the last day of the imported data. The run takes a few minutes and creates a draft.@(_draft == null ? "" : " The current draft will be replaced.")</span>
+            </form>
+        }
+        else
+        {
+            <p class="quiet">Running the plan requires the Manager role.</p>
+        }
+    </section>
+    <section class="sheet">
+        <div class="head">
+            <h3>3. Draft</h3>
+            @if (_draft != null && Me.May(Right.Run))
+            {
+                <button type="button" class="plain small" disabled="@(_busy || Running)" @onclick="Discard">Discard draft</button>
+            }
+        </div>
+        @if (_draft == null)
+        {
+            <p class="quiet">No draft is awaiting publication.</p>
+        }
+        else if (_draft.Broken)
+        {
+            <p>@(Running ? "The draft will be shown when the run is complete." : "The draft is incomplete. Run the plan again.")</p>
+        }
+        else if (_review == null)
+        {
+            <p class="quiet">@(_reading ? "Comparing the draft with the published plan…" : "The draft will be shown when the current job is complete.")</p>
+        }
+        else
+        {
+            <p>Plan of @Day(_review.Draft.Day)@(_review.Draft.Run is LakeJob r ? $", run by {r.By} at {At(r.StartedAt)}" : "").</p>
+            <div class="grid">
+                <table aria-label="Key figures">
+                    <thead><tr><th>Key figure</th><th></th><th class="num">@(_review.Before is DateOnly b ? $"Published, {Day(b)}" : "Published")</th><th class="num">Draft</th><th class="num">Change</th></tr></thead>
+                    <tbody>
+                        @foreach (KpiComparison k in _review.Figures)
+                        {
+                            <tr><td>@k.Kpi</td><td>@k.Part</td><td class="num">@k.Main.ToString("N0")</td><td class="num">@k.Scenario.ToString("N0")</td><td class="num"><b>@(Math.Abs(k.Change) < 0.5 ? "" : k.Change.ToString("+#,0;−#,0"))</b></td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="quiet">Values in yen at standard cost.</p>
+            <details>
+                <summary>Changes by table</summary>
+                <div class="grid">
+                    <table aria-label="Changes by table">
+                        <thead><tr><th>Table</th><th class="num">Published</th><th class="num">Draft</th><th class="num">New</th><th class="num">Changed</th><th class="num">Removed</th></tr></thead>
+                        <tbody>
+                            @foreach (TableChange t in _review.Tables)
+                            {
+                                <tr><td>@t.Table</td><td class="num">@t.Published.ToString("N0")</td><td class="num">@t.Draft.ToString("N0")</td><td class="num">@Count(t.New)</td><td class="num">@Count(t.Changed)</td><td class="num">@Count(t.Removed)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            @if (_review.Release.Held)
+            {
+                <div class="notice bad">
+                    <p>The plan is on hold because the order history may be incomplete. Repeat the import, or request approval under <a href="release">Plan release</a>.</p>
+                    @foreach (DemandAlert doubt in _review.Release.Doubts)
+                    {
+                        <p>@DemandAlerts.Say(doubt)</p>
+                    }
+                </div>
+            }
+            <div class="entry">
+                <button type="button" class="primary" disabled="@(_busy || Running || _review.Release.Held || !Me.May(Right.Publish))" @onclick="Publish">Publish plan</button>
+                <span class="quiet">@(Me.May(Right.Publish) ? "Order decisions made on a previous version of the same day must be reviewed." : "Publishing requires the Manager role.")</span>
+            </div>
+        }
+    </section>
+    @if (_jobs.Count > 0)
+    {
+        <section class="sheet">
+            <h3>History</h3>
+            <div class="grid">
+                <table aria-label="History">
+                    <thead><tr><th>Job</th><th>Started by</th><th>Started</th><th class="num">Duration</th><th>Result</th></tr></thead>
+                    <tbody>
+                        @foreach (LakeJob j in _jobs)
+                        {
+                            <tr @key="j.Id"><td>@LakeJobs.Say(j)</td><td>@j.By</td><td>@At(j.StartedAt)</td><td class="num">@(j.EndedAt is DateTime end ? (end - j.StartedAt).ToString(@"h\:mm\:ss") : "")</td><td class="wrap">@(j.Running ? "Running" : j.Failure == null ? j.Result ?? "Completed" : $"Failed: {j.Failure}")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private List<LakeJob>? _jobs;
+    private LakeJob? _now, _import, _run;
+    private ImportSource? _source;
+    private string? _noSource, _refused, _said;
+    private DateOnly? _data, _published, _asOf;
+    private DraftPlan? _draft;
+    private DraftReview? _review;
+    private bool _busy, _reading;
+    private int _turn;
+
+    private bool Running => _now != null;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Turned(LakeJob? now)
+    {
+        _now = now;
+        await Read();
+    }
+
+    private async Task Read()
+    {
+        int turn = ++_turn;
+        var read = await Task.Run(() => (Jobs: Runs.Recent(), Import: Runs.Last(LakeJobs.Import), Run: Runs.Last(LakeJobs.Plan), Source: Runs.Source(), Data: Runs.DataDay(), Published: Runs.PublishedDay(), Draft: Runs.Draft()));
+        if (turn != _turn) return; // another reading began since
+        (_jobs, _import, _run, (_source, _noSource), _published, _draft) = (read.Jobs, read.Import, read.Run, read.Source, read.Published, read.Draft);
+        if (_asOf == null || _asOf == _data) _asOf = read.Data is DateOnly d && read.Published is DateOnly p && p > d ? p : read.Data;
+        (_data, _review) = (read.Data, null);
+        if (_draft is not { Broken: false } || Running) return;
+        // The comparison takes a while: the page shows the rest meanwhile.
+        _reading = true;
+        StateHasChanged();
+        try
+        {
+            DraftReview? review = await Task.Run(Runs.Review);
+            if (turn == _turn) _review = review;
+        }
+        finally { if (turn == _turn) _reading = false; }
+    }
+
+    private Task Import() => Do(() => Runs.Import(Me.Now).Refusal);
+
+    private Task Run() => _asOf is not DateOnly day ? Task.CompletedTask : Do(() => Runs.Run(Me.Now, day).Refusal);
+
+    private Task Discard() => Do(() => Runs.DiscardDraft(Me.Now), "The draft was discarded.");
+
+    private Task Publish() => _review is not DraftReview seen ? Task.CompletedTask : Do(() => Desk.PublishDraft(Me.Now, seen.Draft.Run?.Id), $"The plan of {Day(seen.Draft.Day)} was published.");
+
+    private async Task Do(Func<string?> work, string? said = null)
+    {
+        if (_busy) return;
+        (_busy, _refused, _said) = (true, null, null);
+        try
+        {
+            _refused = await Task.Run(work);
+            if (_refused == null) _said = said;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private static string Count(long lines) => lines == 0 ? "" : lines.ToString("N0");
+
+    private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd");
+
+    private static string At(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+}

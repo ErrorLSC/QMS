@@ -10,17 +10,7 @@
     <h1>Scenarios</h1>
     <p class="quiet">Enter planning changes, simulate them against the published plan, and publish the scenario to put them into effect.</p>
 </section>
-@if (Desk.Running is RunState run)
-{
-    @if (run.Ended == null)
-    {
-        <p class="notice" role="status">@run.Name is running@(run.Of == 0 ? "…" : $": step {run.Step} of {run.Of}, {run.Doing}."). The run continues in the background.</p>
-    }
-    else if (run.Failure != null)
-    {
-        <p class="notice bad" role="alert">The run of @run.Name failed: @run.Failure</p>
-    }
-}
+<JobWatch OnChange="Turned" />
 @if (_refused != null)
 {
     <p class="notice bad" role="alert">@_refused</p>
@@ -66,7 +56,7 @@ else
         </section>
         @if (_book is ScenarioBook book)
         {
-            bool open = book.Scenario.State is ScenarioStore.Draft or ScenarioStore.Computed && Me.May(Right.Scenarios), running = Desk.Running is { Ended: null };
+            bool open = book.Scenario.State is ScenarioStore.Draft or ScenarioStore.Computed && Me.May(Right.Scenarios), running = _job != null;
             <section>
                 <header class="head">
                     <h2>@book.Scenario.Name</h2>
@@ -77,6 +67,10 @@ else
                         <button type="button" class="plain small" disabled="@(_busy || running)" @onclick="Discard">Discard</button>
                     }
                 </header>
+                @if (_failed != null && !running)
+                {
+                    <p class="notice bad" role="alert">The last simulation failed: @_failed</p>
+                }
                 @if (_done is { Held: false } done)
                 {
                     <p class="notice good" role="status">Published as the plan of @Day(done.Day).@(done.Overrides.Count + done.Priorities.Count > 0 ? $" {done.Overrides.Count + done.Priorities.Count} {(done.Overrides.Count + done.Priorities.Count == 1 ? "override remains" : "overrides remain")} active until {Day(done.Overrides.Select(o => o.Until).Concat(done.Priorities.Select(p => p.Until)).Max())}." : "")@(done.Forecasts.Count > 0 ? $" {done.Forecasts.Count} {(done.Forecasts.Count == 1 ? "forecast remains" : "forecasts remain")} active until the end of {(done.Forecasts.Count == 1 ? "its" : "their")} last month." : "")@if (done.Requests.Count(r => r.State == ChangeRequests.Pending) is > 0 and int asked) { <text> @asked <a href="requests">ERP change @(asked == 1 ? "request" : "requests")</a> created.</text> }</p>
@@ -155,7 +149,7 @@ else
                         }
                         else if (book.Figures == null)
                         {
-                            <p class="quiet">@(running && Desk.Running!.Scenario == book.Scenario.Id ? "Results will be shown when the run is complete." : book.Scenario.State == ScenarioStore.Draft ? "The scenario has changed since the last run, or the run did not complete. Run the simulation again." : "A new plan has been published since the last run. Run the simulation again.")</p>
+                            <p class="quiet">@(running && _job!.Scenario == book.Scenario.Id ? "Results will be shown when the run is complete." : book.Scenario.State == ScenarioStore.Draft ? "The scenario has changed since the last run, or the run did not complete. Run the simulation again." : "A new plan has been published since the last run. Run the simulation again.")</p>
                         }
                         else
                         {
@@ -208,6 +202,8 @@ else
     private ScenarioBook? _book;
     private ScenarioPublication? _done;
     private DateOnly? _day;
+    private LakeJob? _job;
+    private string? _failed;
     private string? _name, _refused;
     private int? _days = ProductionOverrides.DefaultDays;
     private bool _busy, _gone;
@@ -215,7 +211,6 @@ else
     protected override void OnInitialized()
     {
         Desk.Changed += OnChanged;
-        Desk.Progressed += OnProgress;
     }
 
     protected override async Task OnParametersSetAsync()
@@ -228,9 +223,9 @@ else
     private async Task Read()
     {
         long? id = Scenario;
-        var (list, book, day) = await Task.Run(() => (Desk.List(), id is long i ? Desk.Open(i) : null, Desk.PlanDay()));
+        var (list, book, day, failed) = await Task.Run(() => (Desk.List(), id is long i ? Desk.Open(i) : null, Desk.PlanDay(), id is long f ? Desk.Failure(f) : null));
         if (_gone || id != Scenario) return;
-        (_list, _book, _day) = (list, book, day);
+        (_list, _book, _day, _failed) = (list, book, day, failed);
         if (id != null && book == null) _refused = $"Scenario {id} does not exist.";
     }
 
@@ -267,7 +262,11 @@ else
         }
     }
 
-    private void OnProgress() => _ = InvokeAsync(() => { if (!_gone) StateHasChanged(); });
+    private async Task Turned(LakeJob? now)
+    {
+        _job = now;
+        await Read();
+    }
 
     private void OnChanged() => _ = InvokeAsync(async () =>
     {
@@ -288,6 +287,5 @@ else
     {
         _gone = true;
         Desk.Changed -= OnChanged;
-        Desk.Progressed -= OnProgress;
     }
 }

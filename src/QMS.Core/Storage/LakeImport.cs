@@ -29,7 +29,8 @@ public static class LakeImport
 
     private static readonly Dictionary<string, string[]> RetiredColumns = new() { [Eta.EtaTable.Name] = [LakeMigration.EtaWeek] };
 
-    public static IReadOnlyList<LakeImported> Run(string sourcePath, PlanLake lake)
+    /// <param name="told">Told each table as it is begun: its number, of how many, and what is done with it.</param>
+    public static IReadOnlyList<LakeImported> Run(string sourcePath, PlanLake lake, Action<int, int, string>? told = null)
     {
         using SqliteConnection source = WarehouseSource.Open(sourcePath);
         IReadOnlyList<SourceTable> tables = SourceTable.ReadAll(source);
@@ -37,8 +38,9 @@ public static class LakeImport
         List<LakeImported> done = [];
         try
         {
-            foreach (SourceTable found in tables)
+            foreach (var (found, number) in tables.Select((t, i) => (t, i + 1)))
             {
+                told?.Invoke(number, 2 * tables.Count, $"import {found.Name}");
                 if (RetiredTables.Contains(found.Name))
                 {
                     done.Add(new(found.Name, 0, found.Columns.Count, Retired));
@@ -79,8 +81,9 @@ public static class LakeImport
                 }
             }
 
-            foreach (var (table, reference, how) in written)
+            foreach (var ((table, reference, how), number) in written.Select((w, i) => (w, i + 1)))
             {
+                told?.Invoke(tables.Count + number, 2 * tables.Count, $"verify {table.Name}");
                 // A table made of no rows has no snapshot, so no main: it is read as it is.
                 using DataFrame stored = DataFrame.ReadIceberg(lake.Location(table.Name), reference: reference == PlanLake.Main ? null : reference);
                 using DataFrame columns = stored.Select([.. table.Columns.Select(c => c.Name)]);
