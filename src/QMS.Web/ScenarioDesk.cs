@@ -29,11 +29,16 @@ public sealed record RunState(long Scenario, string Name, int Step, int Of, stri
 /// <summary>A scenario as its page shows it: its cells, its run, the tables published anew since, and its figures where they are those of its cells and of the plan now published.</summary>
 public sealed record ScenarioBook(Scenario Scenario, List<KeptOverlay> Cells, List<RoutePriority> Priorities, List<ForecastAdjustment> Forecasts, ScenarioRun? Run, List<string> Moved, List<KpiComparison>? Figures)
 {
-    public int Entries => Cells.Count + Priorities.Count + Forecasts.Count;
+    public List<ForecastEntry> Foreseen { get; } = ForecastEntry.Of(Forecasts);
+
+    public int Entries => Cells.Count + Priorities.Count + Foreseen.Count;
 
     /// <summary>Whether something of it stays in production for as long as the planner says once published; a forecast does until its last month is over.</summary>
     public bool Lasts => Priorities.Count > 0 || Cells.Any(c => Overlays.Overrides(c.Overlay));
 }
+
+/// <summary>A forecast to take into a scenario, month by month, with what it was worked out from (null: by hand) and the safety stock of a new product.</summary>
+public sealed record NewForecast(string Item, string Warehouse, IReadOnlyList<MonthPieces> Months, ForecastBasis? Basis, double? Safety, string? Reason, string? Note);
 
 /// <summary>A vendor and the modes it ships by.</summary>
 public sealed record VendorChoice(string Code, string? Name, IReadOnlyList<string> Modes);
@@ -47,6 +52,12 @@ public sealed record MonthOutlook(DateOnly Month, double Statistic, double Plann
 /// <summary>Something a published scenario left in production (<paramref name="Kind"/>): an override, a route priority or a forecast.</summary>
 public sealed record Standing(long Id, string Kind, string What, string Subject, string Value, string? Why, string Scenario, DateOnly From, DateOnly Until, DateOnly? EndedOn, string? EndNote)
 {
+    /// <summary>The records it is of: a forecast has one for each run of months alike.</summary>
+    public IReadOnlyList<long> Ids { get; init; } = [Id];
+
+    /// <summary>How it goes: what a forecast sold of what it said, and what follows it.</summary>
+    public string? Progress { get; init; }
+
     public const string Override = "override", Priority = "priority", Forecast = "forecast";
 
     public bool ValidOn(DateOnly day) => From <= day && day <= Until && (EndedOn is not DateOnly ended || day < ended);
@@ -59,7 +70,7 @@ public sealed record Standing(long Id, string Kind, string What, string Subject,
 /// What the Input pages do: scenarios made, given cells, run in the background, published, and what they left in production
 /// ended. One for everyone: a run goes on when its page is left, and there is one at a time, for it takes the whole machine.
 /// </summary>
-public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, RunSettings settings)
+public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, InactiveItems inactive, RunSettings settings)
 {
     private readonly Lock _gate = new();
     private bool _working;
@@ -78,7 +89,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
 
     public DateOnly? PlanDay() => desk.Days() is [DateOnly day, ..] ? day : null;
 
-    public List<(Scenario Scenario, int Cells, DateOnly? Run)> List() => [.. scenarios.List().Select(s => (s, scenarios.Overlays(s.Id).Count + scenarios.Priorities(s.Id).Count + scenarios.Forecasts(s.Id).Count, scenarios.LastRun(s.Id)?.BaseDay))];
+    public List<(Scenario Scenario, int Cells, DateOnly? Run)> List() => [.. scenarios.List().Select(s => (s, scenarios.Overlays(s.Id).Count + scenarios.Priorities(s.Id).Count + ForecastEntry.Of(scenarios.Forecasts(s.Id)).Count, scenarios.LastRun(s.Id)?.BaseDay))];
 
     public List<Reason> Reasons(string use) => reasons.List(use);
 
@@ -142,17 +153,82 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         return (made, refusal);
     }
 
-    /// <summary>Sets a cell, a route priority (<see cref="InputKinds.RoutePriority"/>), or a forecast of the months given (<see cref="InputKinds.Forecast"/>).</summary>
-    public string? Set(long id, ScenarioOverlay cell, DateOnly? from = null, DateOnly? to = null) => Try(() =>
+    /// <summary>The store that reads what is published of a day, whatever waits in the draft (a branch no table has), as a run would: the items left out, the overrides in force.</summary>
+    private LakeStore Published(DateOnly day) => new(lake, new LakeWarehouse(lake), day, "published-only") { Inactive = inactive.Now(), Standing = production.ValidOn(day), Manual = production.PrioritiesOn(day) };
+
+    /// <summary>What there is to know of an item before its forecast is entered.</summary>
+    public ForecastCase Case(string item, string warehouse)
+    {
+        if (PlanDay() is not DateOnly day) return new([], false, [], "No plan is published yet: there is nothing to plan against.");
+        if (Refused(item, warehouse, DateOnly.MaxValue) is string refusal) return new([], false, [], refusal);
+        List<MonthOutlook> outlook = Outlook(item, warehouse);
+        using Sources source = new(Published(day));
+        if (lake.Has(DemandTypeTable.Name) ? !ForecastBases.NeedsSafety(ForecastBases.ClassOf(source, item, warehouse)) : outlook.Count > 0) return new(outlook, false, [], null);
+        return new(outlook, true, Checks(source, day, item, warehouse), null);
+    }
+
+    private string? Refused(string item, string warehouse, DateOnly to) =>
+        inactive.Now().Any(i => i.ITEMNUM == item && (i.Warehouse == null || i.Warehouse == warehouse)) ? $"Item {item} is left out of planning (qms item): take it back in first."
+            : ForecastAdjustments.Refusal(lake, item, warehouse, to);
+
+    /// <summary>What to see to of a new product before it can be bought well; nothing where all is there.</summary>
+    private List<string> Checks(Sources source, DateOnly day, string item, string warehouse)
+    {
+        List<string> checks = [];
+        if (desk.Quote(day, item, warehouse).Quote is ItemQuote quote)
+        {
+            if (quote.FromWarehouse is string from) checks.Add($"It comes from warehouse {from}, which is planned to have it too.");
+            else if (quote.Routes.Where(r => r.Excluded == null).ToList() is { Count: > 0 } open)
+                checks.Add("It can come " + string.Join(", or ", open.Take(3).Select(r => $"from {r.VendorCode} by {r.TransportMode} in {r.LeadDays} days")) + ".");
+            else checks.Add("No route brings it: it has no vendor in the ERP, or none with a lead time. It is planned, but cannot be ordered until that is mended: the vendor in the ERP, or its days here.");
+            if (quote.Cargo.GrossKg <= 0) checks.Add("Nobody knows what it weighs: its freight is not counted.");
+            else if (quote.Cargo.WeightSource == Core.Fcl.Cargo.FromGroup) checks.Add("The ERP has no weight for it: its product group's is taken.");
+        }
+        if (!lake.Has("DPS")) return checks;
+        string[] before = [.. source.Replacements().Where(r => r.ITEMNUM_CHILD == item && r.TYPE == "1" && r.USING_EXISTING == "Y").Select(r => r.ITEMNUM_PARENT).Distinct().ToList().Order(StringComparer.Ordinal)];
+        if (before.Length > 0) checks.Add($"It replaces {string.Join(", ", before)}, planned by its own demand until this one has its first order: a forecast here comes on top of that until then, and takes its place after.");
+        return checks;
+    }
+
+    /// <summary>Works a forecast out of its basis on the plan published, for the planner to look at; or says why it cannot.</summary>
+    public (ForecastDraft? Draft, string? Refusal) Draft(string item, string warehouse, DateOnly from, DateOnly to, ForecastBasis basis)
+    {
+        try
+        {
+            if (PlanDay() is not DateOnly day) return (null, "No plan is published yet.");
+            QmsConfig file = settings.Config();
+            using Sources source = new(Published(day));
+            return (ForecastBases.Of(source, day, item, warehouse, from, to, basis, file.SafetyParams, file.ForecastParams, file.CargoRules), null);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException) { return (null, Said(e)); }
+    }
+
+    /// <summary>Takes a forecast into the scenario, in place of what it has of those months.</summary>
+    public string? Set(long id, NewForecast f) => Try(() =>
+    {
+        if (Refused(f.Item, f.Warehouse, f.Months[^1].Month) is string refusal) throw new ArgumentException(refusal);
+        scenarios.SetForecast(id, f.Item, f.Warehouse, f.Months, f.Basis, f.Safety, f.Note, Environment.UserName, f.Reason, lake);
+    });
+
+    /// <summary>Works an entry out again from the same basis, on the plan published now: in place of its numbers, and of what was changed in them by hand.</summary>
+    public string? Again(long id, ForecastEntry entry)
+    {
+        if (entry.Basis is not ForecastBasis basis) return "It was written by hand: there is nothing to work it out from.";
+        (ForecastDraft? draft, string? refusal) = Draft(entry.Item, entry.Warehouse, entry.From, entry.To, basis);
+        if (draft == null) return refusal;
+        // The reason gives the note its words again: only what was written beside them is the planner's.
+        string? words = reasons.List(InputReasons.Forecast, retired: true).FirstOrDefault(r => r.Code == entry.Reason)?.Label;
+        string? note = words != null && entry.Why.StartsWith(words + ": ", StringComparison.Ordinal) ? entry.Why[(words.Length + 2)..] : entry.Why;
+        return Set(id, new NewForecast(entry.Item, entry.Warehouse, draft.Months, basis, draft.Safety ?? entry.Safety, entry.Reason, note));
+    }
+
+    public string? Remove(long id, ForecastEntry entry) => Try(() => scenarios.UnsetForecasts(id, entry.Item, entry.Warehouse, entry.From, entry.To));
+
+    /// <summary>Sets a cell, or a route priority (<see cref="InputKinds.RoutePriority"/>).</summary>
+    public string? Set(long id, ScenarioOverlay cell) => Try(() =>
     {
         LakeWarehouse masters = new(lake);
-        if (cell.Table == InputKinds.Forecast)
-        {
-            if (!double.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out double pieces)) throw new ArgumentException($"'{cell.Value}' is no number of pieces.");
-            if (from is not DateOnly first || to is not DateOnly last) throw new ArgumentException("A forecast is of one month to another.");
-            scenarios.SetForecast(id, cell.ITEMNUM ?? "", cell.Warehouse ?? "", first, last, pieces, cell.Note, Environment.UserName, cell.ReasonCode, lake);
-        }
-        else if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, Environment.UserName);
+        if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, Environment.UserName);
         else if (!long.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out long priority)) throw new ArgumentException($"A priority is a whole number, not '{cell.Value}'.");
         else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, Environment.UserName, cell.ReasonCode, masters);
     });
@@ -160,8 +236,6 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     public string? Remove(long id, ScenarioOverlay cell) => Try(() => scenarios.Remove(id, [cell]));
 
     public string? Remove(long id, RoutePriority p) => Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
-
-    public string? Remove(long id, ForecastAdjustment f) => Try(() => scenarios.UnsetForecast(id, f.ITEMNUM, f.Warehouse, f.From, f.To));
 
     /// <summary>The changes published scenarios ask of the ERP, the oldest first: those it has still to take, or the <paramref name="settled"/> too.</summary>
     public List<ChangeRequest> Requests(bool settled) => requests.List(state: settled ? null : ChangeRequests.Pending);
@@ -238,15 +312,45 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         .. production.Priorities().Select(p => new Standing(
             p.Id, Standing.Priority, "Route priority", InputKinds.Subject(p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode), $"{p.Priority.Priority}",
             Because(p.Priority.Why, $"scenario '{p.Scenario}' until {p.Until:yyyy-MM-dd}"), p.Scenario, p.From, p.Until, p.EndedOn, p.EndNote)),
-        .. production.Forecasts().Select(f => new Standing(
-            f.Id, Standing.Forecast, "Forecast", $"item {f.Forecast.ITEMNUM}, warehouse {f.Forecast.Warehouse}, {InputKinds.Months(f.Forecast.From, f.Forecast.To)}", $"{f.Forecast.Quantity:#,0.##} pieces a month",
-            f.Note, f.Scenario, f.From, f.Forecast.To, f.EndedOn, f.EndNote)),
+        .. Foreseen(),
     ];
+
+    private List<Standing> Foreseen()
+    {
+        // As entered: the months of one scenario, ended alike.
+        var entries = production.Forecasts().GroupBy(f => (f.ScenarioId, f.Scenario, f.From, f.EndedOn, f.EndNote, f.Note))
+            .SelectMany(g => ForecastEntry.Of(g.Select(f => f.Forecast with { Why = f.Note })).Select(e => (g.Key, Entry: e,
+                Ids: g.Where(f => f.Forecast.ITEMNUM == e.Item && f.Forecast.Warehouse == e.Warehouse && f.Forecast.From >= e.From && f.Forecast.To <= e.To).Select(f => f.Id).ToList()))).ToList();
+        DateOnly? day = PlanDay();
+        Dictionary<(string, string), ForecastFollow> follows = day is DateOnly now ? Follows(now, [.. entries.Where(e => e.Key.EndedOn == null && e.Entry.To >= now).Select(e => e.Entry)]) : [];
+        return [.. entries.Select(e => new Standing(
+            e.Ids[0], Standing.Forecast, "Forecast", e.Entry.Subject, e.Entry.Pieces + (e.Entry.Stock == null ? "" : ", " + e.Entry.Stock), e.Key.Note + (e.Entry.Basis == null ? "" : $" ({e.Entry.Basis.Said})"),
+            e.Key.Scenario, e.Key.From, e.Entry.To, e.Key.EndedOn, e.Key.EndNote)
+        {
+            Ids = e.Ids,
+            Progress = e.Key.EndedOn == null && day is DateOnly d && e.Entry.To >= d && follows.TryGetValue((e.Entry.Item, e.Entry.Warehouse), out ForecastFollow? f) ? f.Said(e.Entry, e.Key.From, d) : null,
+        })];
+    }
+
+    private sealed record Followed(string ITEMNUM, string Warehouse, string ForecastModel, double Forecast_monthly, double? Statistic_monthly);
+
+    /// <summary>What was ordered of the items since their forecasts, and what their history says of them.</summary>
+    private Dictionary<(string, string), ForecastFollow> Follows(DateOnly day, IReadOnlyList<ForecastEntry> entries)
+    {
+        if (entries.Count == 0 || !lake.Has(ForecastTable.Name) || !lake.Has(DemandTypeTable.Name) || !lake.Has("DEMANDHISTORY_RAW")) return [];
+        string[] items = [.. entries.Select(e => e.Item).Distinct()];
+        using Sources source = new(Published(day));
+        ILookup<(string, string), OrderLine> orders = source.CustomerOrders().Where(o => items.Contains(o.ITEMNUM) && o.Ordered <= day).ToList().ToLookup(o => (o.ITEMNUM, o.Warehouse));
+        using DataFrame forecasts = lake.Published(ForecastTable.Name, day) ?? lake.Shape(ForecastTable.Name);
+        Dictionary<(string, string), Followed> said = forecasts.AsQueryable<Followed>().Where(f => items.Contains(f.ITEMNUM)).ToList().ToDictionary(f => (f.ITEMNUM, f.Warehouse));
+        return entries.Select(e => (e.Item, e.Warehouse)).Distinct().ToDictionary(k => k, k => new ForecastFollow([.. orders[k]],
+            said.GetValueOrDefault(k) is Followed f && f.ForecastModel is not (DemandForecast.ColdStart or DemandForecast.Empty) ? f.Statistic_monthly ?? f.Forecast_monthly : null));
+    }
 
     /// <summary>Ends it early: plans of <paramref name="on"/> and after no longer take it.</summary>
     public string? End(Standing standing, DateOnly on, string reason, string? note) => Try(() =>
     {
-        if (standing.Kind == Standing.Forecast) production.EndForecast(standing.Id, on, Environment.UserName, note, reason);
+        if (standing.Kind == Standing.Forecast) production.EndForecasts(standing.Ids, on, Environment.UserName, note, reason);
         else if (standing.Kind == Standing.Priority) production.EndPriority(standing.Id, on, Environment.UserName, reasons.Say(InputReasons.End, reason, note)!);
         else production.End(standing.Id, on, Environment.UserName, note, reason);
     });

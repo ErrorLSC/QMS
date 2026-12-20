@@ -146,7 +146,7 @@ public static class InventoryPlan
         {
             using Sources source = new(store);
             using DataFrame calendar = PlanCalendar.Of(asOf, p.HorizonWeeks, calendarSettings);
-            IQueryable<ForecastWeek> forecast = PlannedForecast.Planned(source, asOf, p); // as MRP planned it
+            IQueryable<ForecastWeek> forecast = PlannedForecast.Planned(source, asOf, p, stocking: false); // as MRP planned it; a first stock does not leave
             IQueryable<EtaRow> etas = source.Table(EtaTable.Name).AsQueryable<EtaRow>();
             using DataFrame moves = Of(etas, forecast, calendar.AsQueryable<CalendarDay>(), asOf).ToDataFrame();
 

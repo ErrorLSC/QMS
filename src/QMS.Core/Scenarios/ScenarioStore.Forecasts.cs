@@ -73,6 +73,18 @@ public sealed partial class ScenarioStore
         ON CONFLICT (use, code) DO NOTHING;
         """;
 
+    /// <summary>
+    /// The file's twenty-seventh migration: what a planner's forecast was worked out from (<see cref="ForecastBasis"/>, as JSON; null: by hand), and
+    /// the safety stock given with it for a product its own demand gives none yet. Never edit it: add the next.
+    /// </summary>
+    public const string BasisSchema = """
+        ALTER TABLE scenario_forecast ADD COLUMN basis TEXT CHECK (basis IS NULL OR json_valid(basis));
+        ALTER TABLE scenario_forecast ADD COLUMN safety REAL CHECK (safety IS NULL OR safety >= 0);
+        ALTER TABLE production_forecast ADD COLUMN basis TEXT CHECK (basis IS NULL OR json_valid(basis));
+        ALTER TABLE production_forecast ADD COLUMN safety REAL CHECK (safety IS NULL OR safety >= 0);
+        INSERT INTO input_reason (use, code, label, needs_note, sort) VALUES ('forecast', 'new_product', 'A new product', 0, 5) ON CONFLICT (use, code) DO NOTHING;
+        """;
+
     private const string MonthFormat = "yyyy-MM";
 
     internal static string Month(DateOnly day) => day.ToString(MonthFormat, CultureInfo.InvariantCulture);
@@ -89,27 +101,49 @@ public sealed partial class ScenarioStore
     /// <param name="reason">The reason chosen (<see cref="InputReasons.Forecast"/>), which gives the note its words.</param>
     /// <param name="lake">The published forecast it is to take the place of; without it, that there is one is not looked at.</param>
     /// <exception cref="ArgumentException">It is not whole, overlaps another of the item, says no reason, or there is no forecast to adjust.</exception>
-    public void SetForecast(long scenario, string item, string warehouse, DateOnly from, DateOnly to, double quantity, string? note, string setBy, string? reason = null, PlanLake? lake = null)
+    public void SetForecast(
+        long scenario, string item, string warehouse, DateOnly from, DateOnly to, double quantity, string? note, string setBy, string? reason = null, PlanLake? lake = null, double? safety = null) =>
+        SetForecast(scenario, item, warehouse, [.. ForecastBases.MonthsOf(from, to).Select(m => new MonthPieces(m, quantity))], null, safety, note, setBy, reason, lake);
+
+    /// <summary>
+    /// Sets the planner's own forecast of an item at a warehouse month by month, in place of what the scenario has of those months: as worked out
+    /// from <paramref name="basis"/>, or changed by hand since.
+    /// </summary>
+    /// <param name="months">Each month once, none left out between the first and the last.</param>
+    /// <param name="safety">The safety stock of a product its own demand gives none yet.</param>
+    /// <exception cref="ArgumentException">As for a forecast the same each month.</exception>
+    public void SetForecast(
+        long scenario, string item, string warehouse, IReadOnlyList<MonthPieces> months, ForecastBasis? basis, double? safety, string? note, string setBy, string? reason = null, PlanLake? lake = null)
     {
         (item, warehouse) = (item?.Trim() ?? "", warehouse?.Trim() ?? "");
         if (item == "" || warehouse == "") throw new ArgumentException("A forecast is of an item at a warehouse.");
-        if (Month(to).CompareTo(Month(from), StringComparison.Ordinal) < 0) throw new ArgumentException($"The forecast ends in {Month(to)}, before it begins in {Month(from)}.");
-        if (!double.IsFinite(quantity) || quantity < 0) throw new ArgumentException($"A forecast is 0 pieces a month or more, not {quantity}.");
+        if (months.Count == 0) throw new ArgumentException("A forecast is of a month at least.");
+        (DateOnly from, DateOnly to) = (months[0].Month, months[^1].Month);
+        if (!months.Select(m => m.Month).SequenceEqual(ForecastBases.MonthsOf(from, to))) throw new ArgumentException("A forecast is of months one after another, each once.");
+        if (months.FirstOrDefault(m => !double.IsFinite(m.Quantity) || m.Quantity < 0) is MonthPieces wrong) throw new ArgumentException($"A forecast is 0 pieces a month or more, not {wrong.Quantity}.");
+        if (safety is double stock && (!double.IsFinite(stock) || stock < 0)) throw new ArgumentException($"A safety stock is 0 pieces or more, not {stock}.");
         if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("A forecast is set by someone.", nameof(setBy));
         Open(scenario);
         note = new InputReasons(Path).Say(InputReasons.Forecast, reason, note) ?? throw new ArgumentException("A forecast in place of the statistical one says why.");
         if (lake != null && ForecastAdjustments.Refusal(lake, item, warehouse, MonthEnd(to)) is string refused) throw new ArgumentException(refused);
         Edit(scenario, connection =>
         {
-            RemoveForecast(connection, scenario, item, warehouse, from, to);
+            connection.Run("DELETE FROM scenario_forecast WHERE scenario_id = $id AND ITEMNUM = $item AND Warehouse = $warehouse AND month_from >= $from AND month_to <= $to",
+                Months(scenario, item, warehouse, from, to));
             using SqliteCommand overlaps = connection.Command(
                 "SELECT month_from || ' to ' || month_to FROM scenario_forecast WHERE scenario_id = $id AND ITEMNUM = $item AND Warehouse = $warehouse AND month_from <= $to AND month_to >= $from",
                 Months(scenario, item, warehouse, from, to));
             if (overlaps.ExecuteScalar() is string other) throw new ArgumentException($"Item {item} at warehouse {warehouse} has a forecast of {other} already: take it out, or choose other months.");
-            connection.Run("""
-                INSERT INTO scenario_forecast (scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, set_by, set_at)
-                VALUES ($id, $item, $warehouse, $from, $to, $quantity, $note, $reason, $by, $at)
-                """, [.. Months(scenario, item, warehouse, from, to), ("$quantity", quantity), ("$note", note), ("$reason", reason), ("$by", setBy), ("$at", PlannersSql.Now())]);
+            // A row for the months one after another with the same pieces.
+            for (int i = 0, next; i < months.Count; i = next)
+            {
+                for (next = i + 1; next < months.Count && months[next].Quantity == months[i].Quantity;) next++;
+                connection.Run("""
+                    INSERT INTO scenario_forecast (scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, set_by, set_at, basis, safety)
+                    VALUES ($id, $item, $warehouse, $from, $to, $quantity, $note, $reason, $by, $at, $basis, $safety)
+                    """, [.. Months(scenario, item, warehouse, months[i].Month, months[next - 1].Month), ("$quantity", months[i].Quantity), ("$note", note), ("$reason", reason), ("$by", setBy),
+                        ("$at", PlannersSql.Now()), ("$basis", basis?.ToJson()), ("$safety", safety)]);
+            }
             return true;
         });
     }
@@ -123,11 +157,16 @@ public sealed partial class ScenarioStore
     {
         Scenario found = Find(scenario);
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code FROM scenario_forecast WHERE scenario_id = $id ORDER BY id",
+        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, safety, basis FROM scenario_forecast WHERE scenario_id = $id ORDER BY id",
             ("$id", scenario));
         return command.Rows(r => new ForecastAdjustment(r.GetString(0), r.GetString(1), MonthStart(r.GetString(2)), MonthEnd(MonthStart(r.GetString(3))), r.GetDouble(4),
-                $"scenario '{found.Name}': {r.GetString(5)}", r.TextOrNull(6)));
+                $"scenario '{found.Name}': {r.GetString(5)}", r.TextOrNull(6), r.NumberOrNull(7), ForecastBasis.Parse(r.TextOrNull(8))));
     }
+
+    /// <summary>Takes the forecasts of an item at a warehouse out of the scenario, those of the months within these. False where it had none; else back to draft.</summary>
+    public bool UnsetForecasts(long scenario, string item, string warehouse, DateOnly from, DateOnly to) => Edit(scenario, connection =>
+        connection.Run("DELETE FROM scenario_forecast WHERE scenario_id = $id AND ITEMNUM = $item AND Warehouse = $warehouse AND month_from >= $from AND month_to <= $to",
+            Months(scenario, item, warehouse, from, to)) > 0);
 
     private static bool RemoveForecast(SqliteConnection connection, long scenario, string item, string warehouse, DateOnly from, DateOnly to) =>
         connection.Run("DELETE FROM scenario_forecast WHERE scenario_id = $id AND ITEMNUM = $item AND Warehouse = $warehouse AND month_from = $from AND month_to = $to",

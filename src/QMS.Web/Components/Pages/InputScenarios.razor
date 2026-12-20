@@ -106,11 +106,19 @@ else
                                             <td class="num">@if (open) { <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove {InputKinds.Name(c.Overlay)} of {InputKinds.Subject(c.Overlay)}")" @onclick="() => Change(() => Desk.Remove(book.Scenario.Id, c.Overlay))">Remove</button> }</td>
                                         </tr>
                                     }
-                                    @foreach (ForecastAdjustment f in book.Forecasts)
+                                    @foreach (ForecastEntry f in book.Foreseen)
                                     {
-                                        string of = $"item {f.ITEMNUM}, warehouse {f.Warehouse}, {InputKinds.Months(f.From, f.To)}";
-                                        <tr><td>Forecast</td><td>@of</td><td class="num"><b>@f.Quantity.ToString("#,0.##") pieces a month</b></td><td class="wrap">@f.Why</td>
-                                            <td class="num">@if (open) { <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove forecast of {of}")" @onclick="() => Change(() => Desk.Remove(book.Scenario.Id, f))">Remove</button> }</td></tr>
+                                        <tr><td>Forecast</td><td class="wrap">@f.Subject</td><td class="num wrap"><b>@f.Pieces</b>@if (f.Stock != null) { <span class="sub">@f.Stock</span> }</td><td class="wrap">@f.Why@(f.Basis == null ? "" : $" ({f.Basis.Said})")</td>
+                                            <td class="num">
+                                                @if (open)
+                                                {
+                                                    @if (f.Basis != null)
+                                                    {
+                                                        <button type="button" class="plain small" disabled="@_busy" title="From the same, on the plan published now; what was changed by hand is lost" aria-label="@($"Work out forecast of {f.Subject} again")" @onclick="() => Change(() => Desk.Again(book.Scenario.Id, f))">Work out again</button>
+                                                    }
+                                                    <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove forecast of {f.Subject}")" @onclick="() => Change(() => Desk.Remove(book.Scenario.Id, f))">Remove</button>
+                                                }
+                                            </td></tr>
                                     }
                                     @foreach (QMS.Core.Route.RoutePriority p in book.Priorities)
                                     {
@@ -123,7 +131,7 @@ else
                     }
                     @if (open)
                     {
-                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" OutlookOf="Desk.Outlook" OnAdd="(cell, from, to) => Change(() => Desk.Set(book.Scenario.Id, cell, from, to))" />
+                        <EntryForm @key="book.Scenario.Id" Choices="_choices" ReasonsFor="Desk.Reasons" Busy="_busy" CaseOf="Desk.Case" DraftOf="Desk.Draft" OnForecast="f => Change(() => Desk.Set(book.Scenario.Id, f))" OnAdd="cell => Change(() => Desk.Set(book.Scenario.Id, cell))" />
                     }
                 </section>
                 @if (open)

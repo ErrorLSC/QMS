@@ -30,7 +30,7 @@ else
                 @foreach (Standing s in Shown)
                 {
                     <tr @key="(s.Kind, s.Id)" class="@(s == _ending ? "current" : null)">
-                        <td>@s.What</td><td>@s.Subject</td><td class="num"><b>@s.Value</b></td><td>@s.Why</td><td>@s.Scenario</td>
+                        <td>@s.What</td><td>@s.Subject</td><td class="num"><b>@s.Value</b>@if (s.Progress != null) { <span class="sub">@s.Progress</span> }</td><td>@s.Why</td><td>@s.Scenario</td>
                         <td>@Day(s.From) to @Day(s.Until)</td>
                         <td>
                             @if (s.EndedOn is DateOnly ended)

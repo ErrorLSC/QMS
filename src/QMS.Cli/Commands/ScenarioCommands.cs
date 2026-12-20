@@ -251,9 +251,10 @@ internal static class ScenarioCommands
             }
             if (store.Forecasts(scenario.Id) is { Count: > 0 } forecasts)
             {
-                Table own = Cli.Table($"{forecasts.Count} forecasts in place of the statistical", "Item", "Warehouse", "Months", "A month", "Why");
+                Table own = Cli.Table($"{forecasts.Count} forecasts in place of the statistical", "Item", "Warehouse", "Months", "A month", "Safety stock", "Why");
                 foreach (ForecastAdjustment f in forecasts)
-                    own.AddRow(Markup.Escape(f.ITEMNUM), Markup.Escape(f.Warehouse), $"{f.From:yyyy-MM} to {f.To:yyyy-MM}", $"{f.Quantity:N0}", Markup.Escape(f.Why));
+                    own.AddRow(Markup.Escape(f.ITEMNUM), Markup.Escape(f.Warehouse), $"{f.From:yyyy-MM} to {f.To:yyyy-MM}", $"{f.Quantity:#,0.##}", f.Safety == null ? "" : $"{f.Safety:#,0.##}",
+                        Markup.Escape(f.Why + (f.Basis == null ? "" : $" ({f.Basis.Said})")));
                 AnsiConsole.Write(own);
             }
             RunNote(lake, store.LastRun(scenario.Id));

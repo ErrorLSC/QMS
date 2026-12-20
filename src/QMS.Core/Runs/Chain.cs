@@ -26,7 +26,7 @@ public static class Chain
 {
     public static readonly IReadOnlyList<ChainStep> Steps =
     [
-        new("classify", "Classifies each item's weekly demand and how active it is (ITEM_DEMAND_TYPE, its changes logged).", (db, asOf, _) => Classify(db, asOf)),
+        new("classify", "Classifies each item's weekly demand and how active it is (ITEM_DEMAND_TYPE, its changes logged).", (db, asOf, config) => Classify(db, asOf, config.ForecastParams.HorizonWeeks)),
         new("forecast", "Forecasts each item by the method of its demand type (ITEM_FORECAST).", (db, asOf, config) =>
         {
             var (added, changed) = ForecastTable.Update(db, asOf, config.ForecastParams);
@@ -78,9 +78,9 @@ public static class Chain
                 Replaced(Loading.Lanes, lanes, "vendors' sea charges"), Replaced(ProposedOrders.Name, proposed, "lines for the planners, those replaced with them")];
         });
 
-    private static IEnumerable<Written> Classify(ITableStore db, DateOnly asOf)
+    private static IEnumerable<Written> Classify(ITableStore db, DateOnly asOf, int horizonWeeks)
     {
-        using TableDelta delta = DemandTypeTable.Update(db, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified));
+        using TableDelta delta = DemandTypeTable.Update(db, asOf, DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified), horizonWeeks: horizonWeeks);
         return [new Written(DemandTypeTable.Name, null, delta.New.Height, delta.Changed.Height, null, $"{delta.Log.Height:N0} changes logged")];
     }
 

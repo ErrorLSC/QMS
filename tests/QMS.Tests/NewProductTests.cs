@@ -1,0 +1,236 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Polars.CSharp;
+using Polars.CSharp.Linq;
+using QMS.Core.Changes;
+using QMS.Core.Demand;
+using QMS.Core.Fcl;
+using QMS.Core.Network;
+using QMS.Core.Route;
+using QMS.Core.Runs;
+using QMS.Core.Scenarios;
+using QMS.Core.Storage;
+using QMS.Web;
+
+namespace QMS.Tests;
+
+public sealed class ForecastBasisTests
+{
+    private static readonly DateOnly July21 = new(2025, 7, 21);
+
+    private static IReadOnlyList<DateOnly> Months(int from, int to) => ForecastBases.MonthsOf(new(2025, from, 15), new(2025, to, 2));
+
+    [Theory]
+    [InlineData(ForecastBasis.Even, 100, new[] { 33.33, 33.33, 33.34 })]
+    [InlineData(ForecastBasis.Rising, 60, new[] { 10.0, 20, 30 })]
+    [InlineData(ForecastBasis.Falling, 60, new[] { 30.0, 20, 10 })]
+    public void A_total_is_spread_and_comes_to_the_total(string shape, double total, double[] expected)
+    {
+        IReadOnlyList<MonthPieces> spread = ForecastBases.Spread(total, Months(8, 10), shape);
+        Assert.Equal(expected, spread.Select(m => m.Quantity));
+        Assert.Equal(total, spread.Sum(m => m.Quantity), 9);
+        Assert.Equal(new DateOnly(2025, 8, 1), spread[0].Month);
+    }
+
+    [Fact]
+    public void Like_another_a_month_is_whole_before_the_forecast_begins_and_after_it_ends()
+    {
+        // 7 a week, then 14: 1 a day, 2 a day from the 28th on. July begins before the forecast, September after its end.
+        IReadOnlyList<MonthPieces> months = ForecastBases.Scaled([7, 14], July21, Months(7, 9), 1.5);
+        Assert.Equal([1.5 * (27 + 2 * 4), 1.5 * 62, 1.5 * 60], months.Select(m => m.Quantity));
+    }
+
+    [Fact]
+    public void A_basis_says_what_it_is_and_is_kept_whole()
+    {
+        ForecastBasis like = new(ForecastBasis.Like, "x", "1", 1.5), total = new(ForecastBasis.Total, Pieces: 1200, Shape: ForecastBasis.Even);
+        Assert.Equal(("like item x at warehouse 1, × 1.5", "1,200 in all, the same each month"), (like.Said, total.Said));
+        Assert.Equal((like, total), (ForecastBasis.Parse(like.ToJson()), ForecastBasis.Parse(total.ToJson())));
+        Assert.Throws<ArgumentException>(() => Months(9, 8));
+        Assert.Throws<ArgumentException>(() => ForecastBases.Spread(-1, Months(8, 8), ForecastBasis.Even));
+    }
+
+    [Fact]
+    public void A_planners_safety_stock_counts_only_where_the_formula_has_none_natively()
+    {
+        DateOnly day = new(2025, 7, 18);
+        DemandClass Class(string item, string type) => new(item, "1", type, 1, 0, 1, null, null, "Active", day);
+        ItemSafety Computed(string item, double? level, double pieces) => new(item, "1", level, pieces, pieces, day);
+        IQueryable<ItemSafety> laid = NewProducts.Laid(
+            new[] { Computed("new", null, 0), Computed("hand", null, 9), Computed("grown", 0.9, 3), Computed("single", null, 0), Computed("none", null, 0) }.AsPolarsQueryable(),
+            new[] { Class("new", "New Item"), Class("hand", "New Item"), Class("grown", "Steady Demand"), Class("single", "Single Demand"), Class("none", "New Item") }.AsPolarsQueryable(),
+            new[] { "new", "hand", "grown", "single" }.Select(i => new GivenSafety(i, "1", 5, 0)).AsPolarsQueryable());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", laid.Explain());
+        Assert.Equal(["grown 3 3", "hand 5 9", "new 5 5", "none 0 0", "single 0 0"], laid.ToList().OrderBy(s => s.ITEMNUM).Select(s => $"{s.ITEMNUM} {s.DynamicSafetyStock} {s.FinalSafetyStock}"));
+    }
+
+    [Fact]
+    public void A_first_stock_is_wanted_when_the_forecast_begins_not_before_natively()
+    {
+        DateOnly friday = new(2025, 7, 18); // the forecast's first week begins on the 21st
+        static ForecastAdjustment From(string item, int month, double? safety) => new(item, "1", new(2025, month, 1), new DateOnly(2025, month, 1).AddMonths(2).AddDays(-1), 30, "why", Safety: safety);
+        List<GivenSafety> given = ForecastAdjustments.Safeties([From("begun", 7, 4), From("autumn", 10, 5), From("autumn", 12, 5), From("none", 9, null), From("far", 12, 6)], friday, 12);
+        // October the 1st is a Wednesday of the week from 29 September: the 11th after that of the 14th of July. December is beyond.
+        Assert.Equal([new("begun", "1", 4, 0), new("autumn", "1", 5, 11)], given);
+
+        ForecastWeek[] weeks = [.. new[] { "autumn", "begun" }.SelectMany(i => Enumerable.Range(1, 12).Select(s => new ForecastWeek(i, "1", DemandForecast.ColdStart, s, s == 12 ? 7 : null)))];
+        NetForecast net = new(weeks.AsPolarsQueryable(), [], new HashSet<(string, string)>(), [], weeks.AsPolarsQueryable());
+        IQueryable<ForecastWeek> planned = net.Stocked([.. given.Where(g => g.Step > 0)]).Planned;
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", planned.Explain());
+        Assert.Equal(["autumn 11 5", "autumn 12 7", "begun 12 7"], planned.ToList().Where(w => w.Quantity != null).Select(w => $"{w.ITEMNUM} {w.Step} {w.Quantity}").Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_forecast_says_how_it_does_and_what_follows_it()
+    {
+        ForecastEntry entry = Assert.Single(ForecastEntry.Of([
+            new("n", "1", new(2025, 9, 1), new(2025, 9, 30), 60, "why"), new("n", "1", new(2025, 8, 1), new(2025, 8, 31), 31, "why")]));
+        Assert.Equal((new DateOnly(2025, 8, 1), new DateOnly(2025, 9, 30), "31 to 60 pieces a month, 91 in all"), (entry.From, entry.To, entry.Pieces));
+        OrderLine Ordered(int month, int day, double pieces) => new("n", "1", new(2025, month, day), new(2025, month, day), pieces);
+        DateOnly since = new(2025, 7, 18);
+        Assert.Null(new ForecastFollow([], null).Said(entry, since, new(2025, 7, 25)));
+        // To the 11th, ten days after its first: 10 foreseen. An order before it began is not of it.
+        Assert.Equal("Ordered 7 of 10 foreseen since 2025-08-01.", new ForecastFollow([Ordered(7, 20, 5), Ordered(8, 5, 7), Ordered(8, 12, 9)], null).Said(entry, since, new(2025, 8, 11)));
+        Assert.EndsWith("Over in 15 days: then by its history, 22 in four weeks.", new ForecastFollow([Ordered(8, 5, 7)], 22).Said(entry, since, new(2025, 9, 15)));
+        Assert.EndsWith("it will have no forecast.", new ForecastFollow([Ordered(8, 5, 7)], null).Said(entry, since, new(2025, 9, 15)));
+        Assert.EndsWith("it will be planned no more.", new ForecastFollow([], null).Said(entry, since, new(2025, 9, 15)));
+    }
+}
+
+/// <summary>A product nobody ordered yet, at a branch, through the whole chain: worked out, tried, published, ordered, ended.</summary>
+public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEnvironment>
+{
+    /// <summary>This class's own: it changes it.</summary>
+    private string Root => mock.Root;
+
+    private sealed record Sold(string ITEMNUM, string Warehouse, string ForecastModel, double Forecast_monthly, double? Statistic_monthly, string? AdjustedWhy);
+
+    [Fact]
+    public void It_is_planned_like_another_taken_over_by_its_orders_and_leaves_nothing_behind()
+    {
+        Assert.True(mock.ExitCode == 0, mock.Output);
+        QmsConfig config = QmsConfig.Load(Path.Combine(Root, "qms.toml"));
+        PlanLake lake = config.PlanLake!;
+        ScenarioStore store = new(config.OverridesPath!);
+        ServiceCollection services = new();
+        QMS.Web.Web.AddDesk(services, Path.Combine(Root, "lake"), config.OverridesPath!, Path.Combine(Root, "qms.toml"));
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ScenarioDesk desk = provider.GetRequiredService<ScenarioDesk>();
+        DateOnly day = desk.PlanDay()!.Value;
+
+        // One that sells at the branch, and one new in the ERP: kept by both warehouses, ordered by nobody.
+        const string item = "NEW1";
+        string like;
+        SupplyLane lane;
+        using (Sources source = new(Stores.Reading(config)))
+        {
+            lane = source.Network.First();
+            HashSet<string> sent = [.. source.WarehouseItems().Where(w => w.Warehouse == lane.FromWarehouse).Select(w => w.ITEMNUM).ToList()];
+            like = source.Table(SafetyTable.Name).AsQueryable<ItemSafety>().Where(s => s.Warehouse == lane.ToWarehouse && s.RecommendedServiceLevel != null && s.DynamicSafetyStock > 0).ToList()
+                .Select(s => s.ITEMNUM).Where(sent.Contains).Order(StringComparer.Ordinal).First(i => desk.Outlook(i, lane.ToWarehouse).Sum(m => m.Statistic) > 10);
+        }
+        foreach (string table in new[] { "IIM", "IWI" })
+        {
+            using DataFrame all = new LakeWarehouse(lake).Read(table), one = all.Filter(Polars.CSharp.Polars.Col("ITEMNUM") == Polars.CSharp.Polars.Lit(like));
+            using DataFrame fresh = one.WithColumns(Polars.CSharp.Polars.Lit(item).Alias("ITEMNUM"));
+            fresh.WriteIceberg(lake.Location(table), IcebergSaveMode.Append);
+        }
+        string branch = lane.ToWarehouse, main = lane.FromWarehouse;
+        Assert.Contains("does not keep", desk.Case(item, "9").Refusal);
+
+        List<T> Rows<T>(string table, string reference)
+        {
+            using DataFrame rows = lake.ReadDay(table, day, reference);
+            return rows.AsQueryable<T>().ToList();
+        }
+        Dictionary<string, string> Plan(string reference) => PlanTables.All.Where(t => lake.Has(t.Name) && lake.SnapshotOf(t.Name, reference) != null).ToDictionary(t => t.Name, t =>
+        {
+            using DataFrame rows = lake.ReadDay(t.Name, day, reference), sorted = rows.Sort([.. t.Key]);
+            string file = Path.Combine(Root, "rows.csv");
+            sorted.WriteCsv(file);
+            // Sums made in parallel differ in their last bits from run to run.
+            return Regex.Replace(File.ReadAllText(file), @"-?\d+\.\d{10,}(e-?\d+)?", n => double.Parse(n.Value, CultureInfo.InvariantCulture).ToString("G10", CultureInfo.InvariantCulture));
+        });
+        // With it in the ERP, which tells its product group's weight too, and nobody's forecast.
+        Chain.Run(Chain.Of(config), Stores.Open(config, day), config);
+        Dictionary<string, string> before = Plan(PlanLake.Draft);
+
+        // Worked out: twice the other's, with a safety stock over the way from the vendor, not only the truck's.
+        ForecastCase asked = desk.Case(item, branch);
+        Assert.True(asked.New);
+        Assert.Contains(asked.Checks, c => c.Contains($"from warehouse {main}"));
+        DateOnly from = new DateOnly(day.Year, day.Month, 1).AddMonths(1), to = from.AddMonths(5);
+        ForecastBasis basis = new(ForecastBasis.Like, like, branch, 2);
+        (ForecastDraft? draft, string? refusal) = desk.Draft(item, branch, from, to, basis);
+        Assert.True(refusal == null, refusal);
+        MonthOutlook whole = desk.Outlook(like, branch).First(m => m.Whole && m.Month >= from); // one the plan has every day of
+        Assert.Equal(2 * whole.Statistic, draft!.Months.Single(m => m.Month == whole.Month).Quantity, 0.05);
+        Assert.True(draft.Safety > 0, draft.SafetyWhy);
+        (ForecastDraft? single, _) = desk.Draft(item, branch, from, to, basis with { Ratio = 1 });
+        Assert.Equal(single!.Safety!.Value * 2, draft.Safety!.Value, 0.011);
+        Assert.Null(desk.Draft(like, branch, from, to, basis with { ITEMNUM = like }).Draft!.Safety); // it has its own
+        Assert.Contains("never ordered", desk.Draft(item, branch, from, to, basis with { ITEMNUM = item }).Refusal);
+
+        Scenario launch = store.Create("launch", null, "planner");
+        Assert.Null(desk.Set(launch.Id, new NewForecast(item, branch, draft.Months, basis, draft.Safety, "new_product", null)));
+        ScenarioRuns.Run(config, lake, store, launch.Id, "planner");
+        string tried = store.Find("launch")!.Branch;
+        Assert.Equal([main, branch], Rows<DemandClass>(DemandTypeTable.Name, tried).Where(c => c.ITEMNUM == item && c.DemandType == NewProducts.Type).Select(c => c.Warehouse).Order());
+        Sold planned = Rows<Sold>(ForecastTable.Name, tried).Single(f => f.ITEMNUM == item && f.Warehouse == branch);
+        Assert.True(planned.Forecast_monthly > 0);
+        Assert.Equal((0.0, "scenario 'launch': A new product"), (planned.Statistic_monthly!.Value, planned.AdjustedWhy));
+        Assert.Equal(draft.Safety, Rows<ItemSafety>(SafetyTable.Name, tried).Single(s => s.ITEMNUM == item && s.Warehouse == branch).FinalSafetyStock);
+        // The branch is sent it, and who sends it buys it.
+        Assert.Contains(Rows<PlannedTransfer>(Transfers.Name, tried), t => t.ITEMNUM == item && t.ToWarehouse == branch);
+        Assert.Contains(Rows<SmartOrder>(MrpTable.Name, tried), o => o.ITEMNUM == item && o.Warehouse == main && o.OrderQty > 0);
+        // Nobody else's forecast or safety stock moved.
+        static string Others(string csv, string item) => string.Join('\n', csv.Split('\n').Where(l => !l.Contains(item)));
+        Dictionary<string, string> trial = Plan(tried);
+        Assert.All(new[] { DemandTypeTable.Name, ForecastTable.Name, SafetyTable.Name }, t => Assert.Equal(Others(before[t], item), Others(trial[t], item)));
+
+        // In production it holds; once ordered, the order's class counts, and forecast and safety stock stay the planner's.
+        ForecastAdjustment[] standing = [.. store.Forecasts(launch.Id)];
+        LakeWarehouse warehouse = new(lake);
+        LakeStore Store(string at, params ForecastAdjustment[] adjustments) => new(lake, new FirstOrder(warehouse, at == "ordered" ? item : null, branch, day), day, at)
+        {
+            ForecastAdjustments = adjustments, Planners = Stores.Planners(config), Inactive = Stores.Inactive(config), DemandDate = config.DemandDate,
+        };
+        LakeStore ordered = Store("ordered", standing);
+        Chain.Run([.. Chain.Of(config).Take(4)], ordered, config);
+        Assert.Equal("New Item", Rows<DemandClass>(DemandTypeTable.Name, "ordered").Single(c => c.ITEMNUM == item && c.Warehouse == branch).DemandType);
+        Sold sold = Rows<Sold>(ForecastTable.Name, "ordered").Single(f => f.ITEMNUM == item && f.Warehouse == branch);
+        Assert.Equal((planned.Forecast_monthly, 0.0), (sold.Forecast_monthly, sold.Statistic_monthly!.Value));
+        Assert.Equal(draft.Safety, Rows<ItemSafety>(SafetyTable.Name, "ordered").Single(s => s.ITEMNUM == item && s.Warehouse == branch).FinalSafetyStock);
+
+        // Over, on the branch that has it: the plan is the one before, to the last row.
+        Chain.Run(Chain.Of(config), Store(tried), config);
+        Dictionary<string, string> after = Plan(tried);
+        Assert.Equal(before.Keys.Order(), after.Keys.Order());
+        Assert.All(before.Keys, t => Assert.True(before[t] == after[t], $"{t} differs"));
+    }
+
+    /// <summary>The warehouse with one order more: the first of an item.</summary>
+    private sealed class FirstOrder(LakeWarehouse warehouse, string? item, string at, DateOnly day) : ITableStore
+    {
+        public DataFrame Read(string table, params string[] columns)
+        {
+            DataFrame rows = warehouse.Read(table, columns);
+            if (table != "DEMANDHISTORY_RAW" || item == null) return rows;
+            using (rows)
+            using (DataFrame one = rows.Head(1))
+            using (DataFrame first = one.WithColumns([.. new (string, Expr)[]
+                {
+                    ("LORD", Polars.CSharp.Polars.Lit("FIRST")), ("ITEMNUM", Polars.CSharp.Polars.Lit(item)), ("Warehouse", Polars.CSharp.Polars.Lit(at)), ("LODTE", Polars.CSharp.Polars.Lit(day)),
+                    ("LRDTE", Polars.CSharp.Polars.Lit(day)), ("LQORD", Polars.CSharp.Polars.Lit(3.0)),
+                }.Where(c => rows.Columns.Contains(c.Item1)).Select(c => (IntoExprColumn)c.Item2.Alias(c.Item1))]))
+                return DataFrame.Concat([rows, first]);
+        }
+
+        public void Step(Action work) => work();
+        public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules) => throw new NotSupportedException();
+        public TableDelta Update(string table, DataFrame incoming, DeltaRules rules, DateTime changedAt, string changeReason, string? logTable = null) => throw new NotSupportedException();
+        public void Overwrite(string table, DataFrame rows) => throw new NotSupportedException();
+    }
+}

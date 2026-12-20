@@ -1,13 +1,11 @@
 @* One thing a planner enters: what, of what, its value, and why. *@
+@if (Kind.Table == InputKinds.Forecast)
+{
+    <ForecastForm Switch="What" Choices="Choices" Reasons="_reasons" Busy="Busy" CaseOf="CaseOf" DraftOf="DraftOf" OnAdd="OnForecast" />
+    return;
+}
 <form class="entry" @onsubmit="Add">
-    <label>What
-        <select value="@Index" @onchange="Switch" aria-label="What">
-            @foreach (var (kind, i) in InputKinds.All.Select((k, i) => (k, i)))
-            {
-                <option value="@i">@kind.Name</option>
-            }
-        </select>
-    </label>
+    @What
     @if (Kind.Has(InputKinds.Vendor))
     {
         <label>Vendor
@@ -35,38 +33,17 @@
     @if (Kind.Has(InputKinds.Item))
     {
         <label>Item
-            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" @onblur="Look" placeholder="@(!Kind.MayLack(InputKinds.Item) ? "" : Kind.Table == InputKinds.RoutePriority ? "Any" : "All of the vendor's")" aria-label="Item" />
+            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="@(!Kind.MayLack(InputKinds.Item) ? "" : Kind.Table == InputKinds.RoutePriority ? "Any" : "All of the vendor's")" aria-label="Item" />
         </label>
     }
     @if (Kind.Has(InputKinds.Warehouse))
     {
         <label>Warehouse
-            <select @bind="_warehouse" @bind:after="Look" aria-label="Warehouse">
+            <select @bind="_warehouse" aria-label="Warehouse">
                 <option value="">@(Kind.MayLack(InputKinds.Warehouse) ? "Any" : "Choose…")</option>
                 @foreach (var (code, name) in Choices.Warehouses)
                 {
                     <option value="@(code)">@(code) @name</option>
-                }
-            </select>
-        </label>
-    }
-    @if (Kind.Table == InputKinds.Forecast)
-    {
-        <label>From
-            <select value="@Text(_from)" @onchange="e => { _from = Month(e.Value); if (_to == null || _to < _from) _to = _from; }" aria-label="From">
-                <option value="">Choose…</option>
-                @foreach (DateOnly m in Choices.Months)
-                {
-                    <option value="@Text(m)">@Text(m)</option>
-                }
-            </select>
-        </label>
-        <label>To, with it
-            <select value="@Text(_to)" @onchange="e => _to = Month(e.Value)" aria-label="To">
-                <option value="">Choose…</option>
-                @foreach (DateOnly m in Choices.Months.Where(m => _from == null || m >= _from))
-                {
-                    <option value="@Text(m)">@Text(m)</option>
                 }
             </select>
         </label>
@@ -80,32 +57,12 @@
     else
     {
         <label>@(char.ToUpperInvariant(Kind.Unit[0]) + Kind.Unit[1..])
-            <input type="number" min="@(Kind.Table == InputKinds.RoutePriority ? 1 : 0)" step="@(Kind.Unit == "kg" || Kind.Table == InputKinds.Forecast ? "any" : "1")" @bind="_value" @bind:event="oninput" aria-label="Value" />
+            <input type="number" min="@(Kind.Table == InputKinds.RoutePriority ? 1 : 0)" step="@(Kind.Unit == "kg" ? "any" : "1")" @bind="_value" @bind:event="oninput" aria-label="Value" />
         </label>
     }
     <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
     <button type="submit" class="primary" disabled="@(Busy || !Ready)">Add</button>
 </form>
-@if (Kind.Table == InputKinds.Forecast && _outlook is { Count: > 0 } months)
-{
-    bool adjusted = months.Any(m => Math.Abs(m.Planned - m.Statistic) > 0.05);
-    <div class="grid">
-        <table>
-            <thead><tr><th>@_seen.Item, pieces</th>@foreach (MonthOutlook m in months) { <th class="num">@Text(m.Month)@(m.Whole ? "" : "*")</th> }</tr></thead>
-            <tbody>
-                <tr><td>By its history</td>@foreach (MonthOutlook m in months) { <td class="num">@m.Statistic.ToString("N1")</td> }</tr>
-                @if (adjusted)
-                {
-                    <tr><td>In the plan now</td>@foreach (MonthOutlook m in months) { <td class="num"><b>@m.Planned.ToString("N1")</b></td> }</tr>
-                }
-            </tbody>
-        </table>
-    </div>
-    @if (months.Any(m => !m.Whole))
-    {
-        <p class="quiet">* The plan has only some of its days.</p>
-    }
-}
 
 @code {
     [Parameter, EditorRequired] public InputChoices Choices { get; set; } = null!;
@@ -115,33 +72,27 @@
 
     [Parameter] public bool Busy { get; set; }
 
-    /// <summary>An item's forecast at a warehouse in the published plan.</summary>
-    [Parameter, EditorRequired] public Func<string, string, List<MonthOutlook>> OutlookOf { get; set; } = null!;
+    /// <summary>For a forecast (<see cref="ForecastForm"/>): what there is to know of an item, working one out, and taking it.</summary>
+    [Parameter, EditorRequired] public Func<string, string, ForecastCase> CaseOf { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<string, string, DateOnly, DateOnly, ForecastBasis, (ForecastDraft? Draft, string? Refusal)> DraftOf { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<NewForecast, Task<bool>> OnForecast { get; set; } = null!;
 
-    /// <summary>Sets the cell, a forecast of its months; whether it was taken.</summary>
-    [Parameter, EditorRequired] public Func<ScenarioOverlay, DateOnly?, DateOnly?, Task<bool>> OnAdd { get; set; } = null!;
+    /// <summary>Sets the cell; whether it was taken.</summary>
+    [Parameter, EditorRequired] public Func<ScenarioOverlay, Task<bool>> OnAdd { get; set; } = null!;
+
+    private RenderFragment What =>
+        @<label>What
+            <select value="@Index" @onchange="Switch" aria-label="What">
+                @foreach (var (kind, i) in InputKinds.All.Select((k, i) => (k, i)))
+                {
+                    <option value="@i">@kind.Name</option>
+                }
+            </select>
+        </label>;
 
     private int Index;
     private string? _vendor, _mode, _item, _warehouse, _value, _reason, _note;
     private List<Reason> _reasons = [];
-    private DateOnly? _from, _to;
-    private List<MonthOutlook>? _outlook;
-    private (string? Item, string? Warehouse) _seen;
-
-    private static string Text(DateOnly? month) => month?.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "";
-
-    private static DateOnly? Month(object? value) => value is string { Length: > 0 } text ? DateOnly.ParseExact(text + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
-
-    /// <summary>The forecast of the item named is looked up once it and its warehouse are there, and the item is left.</summary>
-    private async Task Look()
-    {
-        (string? Item, string? Warehouse) now = (Cell.ITEMNUM, Cell.Warehouse);
-        if (Kind.Table != InputKinds.Forecast || now == _seen) return;
-        (_seen, _outlook) = (now, null);
-        if (now is not (string item, string warehouse)) return;
-        List<MonthOutlook> found = await Task.Run(() => OutlookOf(item, warehouse));
-        if (now == _seen) _outlook = found;
-    }
 
     private InputKind Kind => InputKinds.All[Index];
 
@@ -159,8 +110,7 @@
     }
 
     private bool Ready => !string.IsNullOrWhiteSpace(_value) && ReasonPick.Ready(_reasons, _reason, _note)
-        && Kind.Fields.All(f => Kind.MayLack(f) || Cell.KeyValue(f) != null) && Kind.Fields.Any(f => Cell.KeyValue(f) != null)
-        && (Kind.Table != InputKinds.Forecast || _from != null && _to >= _from);
+        && Kind.Fields.All(f => Kind.MayLack(f) || Cell.KeyValue(f) != null) && Kind.Fields.Any(f => Cell.KeyValue(f) != null);
 
     protected override void OnInitialized() => _reasons = ReasonsFor(Kind.Reasons);
 
@@ -173,8 +123,8 @@
 
     private async Task Add()
     {
-        if (Busy || !Ready || !await OnAdd(Cell, _from, _to)) return;
+        if (Busy || !Ready || !await OnAdd(Cell)) return;
         // The next is often another item of the same vendor, for the same reason.
-        (_item, _value, _outlook, _seen) = (null, null, null, default);
+        (_item, _value) = (null, null);
     }
 }

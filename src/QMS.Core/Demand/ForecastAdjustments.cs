@@ -1,5 +1,6 @@
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Route;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Demand;
@@ -8,7 +9,13 @@ namespace QMS.Core.Demand;
 /// A planner's own forecast of an item at a warehouse: <paramref name="Quantity"/> pieces in each whole month from
 /// <paramref name="From"/> (its first day) to <paramref name="To"/> (its last), in place of the statistical one, and why.
 /// </summary>
-public sealed record ForecastAdjustment(string ITEMNUM, string Warehouse, DateOnly From, DateOnly To, double Quantity, string Why, string? ReasonCode = null);
+/// <param name="Safety">The safety stock that goes with it, for an item its own demand gives none yet (<see cref="NewProducts"/>); null: none is given.</param>
+/// <param name="Basis">Where the pieces come from; null: written by hand.</param>
+public sealed record ForecastAdjustment(
+    string ITEMNUM, string Warehouse, DateOnly From, DateOnly To, double Quantity, string Why, string? ReasonCode = null, double? Safety = null, ForecastBasis? Basis = null);
+
+/// <summary>A safety stock a planner gave a new product, to be there by the week <paramref name="Step"/> (the forecast's; 0: now).</summary>
+public sealed record GivenSafety(string ITEMNUM, string Warehouse, double Pieces, int Step);
 
 /// <summary>
 /// The planners' adjustments of the forecast, laid over the statistical one, which is never overwritten: ITEM_FORECAST keeps
@@ -62,6 +69,38 @@ public static class ForecastAdjustments
         return adjustments.Where(a => a.From <= last && a.To >= first).GroupBy(a => (a.ITEMNUM, a.Warehouse)).ToDictionary(g => g.Key, g => string.Join("; ", g.Select(a => a.Why).Distinct()));
     }
 
+    /// <summary>
+    /// The safety stocks given with the adjustments that reach the horizon, the first given counting, each with the week it is to be there by: that
+    /// its forecast begins in, 0 where it has begun or does next week.
+    /// </summary>
+    public static List<GivenSafety> Safeties(IReadOnlyList<ForecastAdjustment> adjustments, DateOnly asOf, int horizonWeeks)
+    {
+        DateOnly monday = WeeklyDemand.MondayOf(asOf), first = monday.AddDays(7), last = first.AddDays(7 * horizonWeeks - 1);
+        return [.. adjustments.Where(a => a.Safety != null && a.From <= last && a.To >= first).GroupBy(a => (a.ITEMNUM, a.Warehouse)).Select(g =>
+        {
+            int step = Math.Max((g.Min(a => a.From).DayNumber - monday.DayNumber) / 7, 0);
+            return new GivenSafety(g.Key.ITEMNUM, g.Key.Warehouse, g.First().Safety!.Value, step <= 1 ? 0 : step);
+        })];
+    }
+
+    private sealed record Master(string ITEMNUM, double? ISCST, string? RPFLAG);
+
+    private sealed record At(string ITEMNUM, string Warehouse);
+
+    /// <summary>Why an item never ordered at a warehouse cannot be planned there; null where it can: the ERP knows it, what it costs, and that the warehouse keeps it.</summary>
+    private static string? Unready(ITableStore masters, string item, string warehouse)
+    {
+        using DataFrame items = masters.Read("IIM", "ITEMNUM", "ISCST", "RPFLAG"), places = masters.Read("IWI", "ITEMNUM", "Warehouse");
+        return items.AsQueryable<Master>().Where(i => i.ITEMNUM == item).ToList().FirstOrDefault() switch
+        {
+            null => $"The ERP has no item {item}: it has to be there first.",
+            { RPFLAG: "Y" } => $"The ERP says item {item} is replaced: plan the one that replaces it.",
+            { ISCST: not > 0 } => $"The ERP has no cost for item {item}: without it nobody could tell a large first order. Have it entered first.",
+            _ => places.AsQueryable<At>().Where(p => p.ITEMNUM == item && p.Warehouse == warehouse).ToList().Count > 0 ? null
+                : $"Warehouse {warehouse} does not keep item {item} in the ERP (IWI): have it entered first.",
+        };
+    }
+
     /// <summary>Why the forecast of an item cannot be adjusted on the plan now published; null where it can.</summary>
     public static string? Refusal(PlanLake lake, string item, string warehouse, DateOnly to)
     {
@@ -70,7 +109,7 @@ public static class ForecastAdjustments
         using DataFrame rows = lake.ReadDay(ForecastTable.Name, day, PlanLake.Main);
         return rows.AsQueryable<Known>().Where(f => f.ITEMNUM == item && f.Warehouse == warehouse).ToList().FirstOrDefault() switch
         {
-            null => $"Item {item} has no forecast at warehouse {warehouse}: it was never ordered there.",
+            null => Unready(new LakeWarehouse(lake), item, warehouse),
             { ForecastModel: DemandForecast.Empty } => $"Item {item} has no demand of its own at warehouse {warehouse}: another item replaced it, and its orders count there.",
             _ => null,
         };

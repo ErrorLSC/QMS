@@ -21,10 +21,30 @@ public static class DemandTypeTable
     /// </summary>
     /// <param name="changedAt">See <see cref="TableDelta.Between"/>.</param>
     /// <returns>What was written.</returns>
-    public static TableDelta Update(ITableStore store, DateOnly asOf, DateTime changedAt, ClassifierParams? thresholds = null)
+    /// <param name="horizonWeeks">The weeks planned: a planner's forecast within them introduces an item nobody ordered (<see cref="NewProducts"/>).</param>
+    public static TableDelta Update(ITableStore store, DateOnly asOf, DateTime changedAt, ClassifierParams? thresholds = null, int horizonWeeks = ForecastParams.DefaultHorizonWeeks)
     {
         using Sources source = new(store);
-        using DataFrame classes = DemandClassification.Of(source.Lines(), source.Replacements(), source.ItemMasters(), asOf, thresholds).ToDataFrame();
+        using DataFrame ordered = DemandClassification.Of(source.Lines(), source.Replacements(), source.ItemMasters(), asOf, thresholds).ToDataFrame();
+        List<DemandClass> introduced = NewProducts.Classes(source, ordered.AsQueryable<DemandClass>(), asOf, horizonWeeks);
+        using DataFrame classes = introduced.Count == 0 ? ordered.Clone() : DataFrame.Concat([ordered, DataFrame.From<DemandClass>(introduced)]);
+        Forget(store, source, classes);
         return store.Update(Name, classes, Rules, changedAt, "Demand classification updated", Log);
+    }
+
+    /// <summary>
+    /// Takes out the items introduced before and not now, their forecast and safety stock with them: an item without orders keeps its
+    /// rows, as its history does, but these had never any, and would be planned on for good.
+    /// </summary>
+    private static void Forget(ITableStore store, Sources source, DataFrame classes)
+    {
+        DataFrame kept = source.Table(Name);
+        using DataFrame introduced = kept.AsQueryable<DemandClass>().Where(c => c.DemandType == NewProducts.Type).ToDataFrame(), over = introduced.Join(classes, Key, JoinType.Anti);
+        if (over.IsEmpty) return;
+        foreach (string table in new[] { Name, ForecastTable.Name, SafetyTable.Name })
+        {
+            using DataFrame rows = store.Read(table), left = rows.Join(over, Key, JoinType.Anti);
+            store.Overwrite(table, left);
+        }
     }
 }

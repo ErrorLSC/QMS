@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using QMS.Core.Decisions;
+using QMS.Core.Demand;
 
 namespace QMS.Core.Scenarios;
 
@@ -27,7 +28,7 @@ public sealed record ProductionPriority(long Id, long ScenarioId, string Scenari
 
 /// <summary>A planner's own forecast a published scenario left in production (<see cref="ProductionOverrides.MakeForecasts"/>), until its last month is over.</summary>
 public sealed record ProductionForecast(
-    long Id, long ScenarioId, string Scenario, Demand.ForecastAdjustment Forecast, string Note, DateOnly From, DateOnly? EndedOn, string? EndNote)
+    long Id, long ScenarioId, string Scenario, ForecastAdjustment Forecast, string Note, DateOnly From, DateOnly? EndedOn, string? EndNote)
 {
     /// <summary>Whether a run as of <paramref name="asOf"/> takes it.</summary>
     public bool ValidOn(DateOnly asOf) => From <= asOf && asOf <= Forecast.To && (EndedOn is not DateOnly ended || asOf < ended);
@@ -299,8 +300,8 @@ public sealed class ProductionOverrides(string path)
     {
         using SqliteConnection connection = _file.Open();
         connection.Run("""
-            INSERT INTO production_forecast (scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, valid_from, created_by, created_at)
-            SELECT scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, $from, $by, $at FROM scenario_forecast WHERE scenario_id = $scenario ORDER BY id
+            INSERT INTO production_forecast (scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, valid_from, created_by, created_at, basis, safety)
+            SELECT scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, $from, $by, $at, basis, safety FROM scenario_forecast WHERE scenario_id = $scenario ORDER BY id
             """, ("$scenario", scenario), ("$from", PlannersSql.Text(from)), ("$by", by), ("$at", PlannersSql.Now()));
         return [.. Forecasts().Where(f => f.ScenarioId == scenario)];
     }
@@ -310,32 +311,40 @@ public sealed class ProductionOverrides(string path)
     {
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("""
-            SELECT f.id, f.scenario_id, s.name, f.ITEMNUM, f.Warehouse, f.month_from, f.month_to, f.quantity, f.note, f.reason_code, f.valid_from, f.ended_on, f.end_note
+            SELECT f.id, f.scenario_id, s.name, f.ITEMNUM, f.Warehouse, f.month_from, f.month_to, f.quantity, f.note, f.reason_code, f.valid_from, f.ended_on, f.end_note, f.safety, f.basis
             FROM production_forecast f JOIN scenario s ON s.id = f.scenario_id ORDER BY f.id DESC
             """);
         return command.Rows(r =>
         {
             DateOnly until = ScenarioStore.MonthEnd(ScenarioStore.MonthStart(r.GetString(6)));
             return new ProductionForecast(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
-                new(r.GetString(3), r.GetString(4), ScenarioStore.MonthStart(r.GetString(5)), until, r.GetDouble(7), $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}: {r.GetString(8)}", r.TextOrNull(9)),
+                new(r.GetString(3), r.GetString(4), ScenarioStore.MonthStart(r.GetString(5)), until, r.GetDouble(7), $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}: {r.GetString(8)}", r.TextOrNull(9), r.NumberOrNull(13), ForecastBasis.Parse(r.TextOrNull(14))),
                 r.GetString(8), PlannersSql.Date(r.GetString(10)), r.TextOrNull(11) is string ended ? PlannersSql.Date(ended) : null, r.TextOrNull(12));
         });
     }
 
     /// <summary>The production forecasts a run as of <paramref name="asOf"/> takes, the newest first: of a month two of them cover, it counts.</summary>
-    public List<Demand.ForecastAdjustment> ForecastsOn(DateOnly asOf) => [.. Forecasts().Where(f => f.ValidOn(asOf)).Select(f => f.Forecast)];
+    public List<ForecastAdjustment> ForecastsOn(DateOnly asOf) => [.. Forecasts().Where(f => f.ValidOn(asOf)).Select(f => f.Forecast)];
+
+    /// <summary>Ends the forecasts early, all or none: those of one entry, month after month.</summary>
+    /// <exception cref="ArgumentException">It does not say why, or there is no such reason.</exception>
+    /// <exception cref="InvalidOperationException">One of them is not there, or ended already.</exception>
+    public void EndForecasts(IReadOnlyList<long> ids, DateOnly on, string by, string? note, string? reason = null)
+    {
+        note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note) ?? throw new ArgumentException("A forecast ended early says why.");
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        foreach (long id in ids)
+            if (connection.Run("UPDATE production_forecast SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
+                    ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note), ("$reason", reason), ("$id", id)) == 0)
+                throw new InvalidOperationException($"There is no forecast {id} still running.");
+        transaction.Commit();
+    }
 
     /// <summary>Ends a production forecast early: runs as of <paramref name="on"/> and after forecast the item by its history again.</summary>
     /// <exception cref="ArgumentException">It does not say why, or there is no such reason.</exception>
     /// <exception cref="InvalidOperationException">There is no such forecast, or it is ended already.</exception>
-    public void EndForecast(long id, DateOnly on, string by, string? note, string? reason = null)
-    {
-        note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note) ?? throw new ArgumentException("A forecast ended early says why.");
-        using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.Command("UPDATE production_forecast SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
-            ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note), ("$reason", reason), ("$id", id));
-        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no forecast {id} still running.");
-    }
+    public void EndForecast(long id, DateOnly on, string by, string? note, string? reason = null) => EndForecasts([id], on, by, note, reason);
 
     /// <summary>Ends a production priority early: runs as of <paramref name="on"/> and after no longer take it.</summary>
     /// <exception cref="InvalidOperationException">There is no such priority, or it is ended already.</exception>

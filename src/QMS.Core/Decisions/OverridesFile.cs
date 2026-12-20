@@ -20,7 +20,7 @@ public sealed class OverridesFile
         BinCodes.Schema, BinMeasures.Schema, Approvers.Schema, ApprovalLog.Schema,
         OrderApprovals.Schema, ApprovalLog.OrderSchema, Scenarios.ProductionOverrides.PrepareSchema,
         Scenarios.InputReasons.Schema, Scenarios.InputReasons.MoreSchema,
-        Scenarios.ScenarioStore.ForecastSchema, ManualOrders.Schema];
+        Scenarios.ScenarioStore.ForecastSchema, ManualOrders.Schema, Scenarios.ScenarioStore.BasisSchema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

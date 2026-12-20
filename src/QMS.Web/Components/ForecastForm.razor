@@ -1,0 +1,231 @@
+@* A planner's own forecast of an item, old or new: written by hand, like another item, or a total over the months. Worked out, it is looked at and changed before it is taken. *@
+<form class="entry" @onsubmit="Add">
+    @Switch
+    <label>Item
+        <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" @onblur="Look" aria-label="Item" />
+    </label>
+    <label>Warehouse
+        <select @bind="_warehouse" @bind:after="Look" aria-label="Warehouse">
+            <option value="">Choose…</option>
+            @foreach (var (code, name) in Choices.Warehouses)
+            {
+                <option value="@(code)">@(code) @name</option>
+            }
+        </select>
+    </label>
+    <label>From
+        <select value="@Text(_from)" @onchange="e => { _from = Month(e.Value); if (_to == null || _to < _from) _to = _from; _draft = null; }" aria-label="From">
+            <option value="">Choose…</option>
+            @foreach (DateOnly m in Choices.Months)
+            {
+                <option value="@Text(m)">@Text(m)</option>
+            }
+        </select>
+    </label>
+    <label>To, with it
+        <select value="@Text(_to)" @onchange="e => { _to = Month(e.Value); _draft = null; }" aria-label="To">
+            <option value="">Choose…</option>
+            @foreach (DateOnly m in Choices.Months.Where(m => _from == null || m >= _from))
+            {
+                <option value="@Text(m)">@Text(m)</option>
+            }
+        </select>
+    </label>
+    <label>How many
+        <select value="@_how" @onchange="e => (_how, _draft) = ((string)e.Value!, null)" aria-label="How many">
+            <option value="@ByHand">The same each month</option>
+            <option value="@ForecastBasis.Like">Like another item</option>
+            <option value="@ForecastBasis.Total">A total over the months</option>
+        </select>
+    </label>
+    @if (_how == ForecastBasis.Like)
+    {
+        <label>Like item
+            <input type="text" autocomplete="off" value="@_like" @oninput="e => (_like, _draft) = ((string?)e.Value, null)" aria-label="Like item" />
+        </label>
+        <label>At warehouse
+            <select value="@(_likeAt ?? _warehouse)" @onchange="e => (_likeAt, _draft) = ((string?)e.Value, null)" aria-label="At warehouse">
+                @foreach (var (code, name) in Choices.Warehouses)
+                {
+                    <option value="@(code)">@(code) @name</option>
+                }
+            </select>
+        </label>
+        <label>Times
+            <input type="number" min="0" step="any" value="@_ratio" @oninput="e => (_ratio, _draft) = ((string?)e.Value, null)" aria-label="Times" />
+        </label>
+    }
+    else if (_how == ForecastBasis.Total)
+    {
+        <label>Pieces in all
+            <input type="number" min="0" step="any" value="@_total" @oninput="e => (_total, _draft) = ((string?)e.Value, null)" aria-label="Pieces in all" />
+        </label>
+        <label>Spread
+            <select value="@_shape" @onchange="e => (_shape, _draft) = ((string)e.Value!, null)" aria-label="Spread">
+                <option value="@ForecastBasis.Even">the same each month</option>
+                <option value="@ForecastBasis.Rising">rising</option>
+                <option value="@ForecastBasis.Falling">falling</option>
+            </select>
+        </label>
+    }
+    else
+    {
+        <label>Pieces a month
+            <input type="number" min="0" step="any" @bind="_value" @bind:event="oninput" aria-label="Value" />
+        </label>
+    }
+    @if (_how != ByHand)
+    {
+        <button type="button" disabled="@(Busy || _working || Basis == null || Named == null || _from == null || _to == null)" @onclick="Work">@(_draft == null ? "Work it out" : "Work it out again")</button>
+    }
+    @if (_case is { New: true, Refusal: null })
+    {
+        <label>Safety stock, pieces
+            <input type="number" min="0" step="any" @bind="_safety" @bind:event="oninput" placeholder="none" aria-label="Safety stock" />
+        </label>
+    }
+    <ReasonPick Reasons="Reasons" @bind-Code="_reason" @bind-Note="_note" />
+    <button type="submit" class="primary" disabled="@(Busy || !Ready)">Add</button>
+</form>
+@if (_wrong != null)
+{
+    <p class="notice bad" role="alert">@_wrong</p>
+}
+@if (_case?.Refusal is string refusal)
+{
+    <p class="notice bad">@refusal</p>
+}
+@if (_case is { New: true, Refusal: null })
+{
+    <p class="notice">@_seen.Item is new at warehouse @_seen.Warehouse: it is planned from this forecast, until its own orders tell enough. @(_safetyWhy != null ? $"Its safety stock: {_safetyWhy}." : "Its safety stock is yours to say: there are no orders to tell.") It is ordered to be there by the first month.</p>
+}
+@if (_case is { Checks.Count: > 0 })
+{
+    <ul class="quiet" aria-label="To see to">
+        @foreach (string check in _case.Checks)
+        {
+            <li>@check</li>
+        }
+    </ul>
+}
+@if (_draft is { } draft)
+{
+    <div class="grid">
+        <table aria-label="Worked out">
+            <thead><tr><th>Worked out, pieces</th>@foreach (Cell m in draft) { <th class="num">@Text(m.Month)</th> }<th class="num">In all</th></tr></thead>
+            <tbody><tr><td>@Basis?.Said</td>@foreach (Cell m in draft) { <td class="num"><input type="number" min="0" step="any" @bind="m.Pieces" @bind:event="oninput" aria-label="@($"Pieces in {Text(m.Month)}")" /></td> }<td class="num"><b>@draft.Sum(m => m.Pieces ?? 0).ToString("#,0.##")</b></td></tr></tbody>
+        </table>
+    </div>
+}
+@if (_case?.Outlook is { Count: > 0 } months)
+{
+    bool adjusted = months.Any(m => Math.Abs(m.Planned - m.Statistic) > 0.05);
+    <div class="grid">
+        <table>
+            <thead><tr><th>@_seen.Item, pieces</th>@foreach (MonthOutlook m in months) { <th class="num">@Text(m.Month)@(m.Whole ? "" : "*")</th> }</tr></thead>
+            <tbody>
+                <tr><td>By its history</td>@foreach (MonthOutlook m in months) { <td class="num">@m.Statistic.ToString("N1")</td> }</tr>
+                @if (adjusted)
+                {
+                    <tr><td>In the plan now</td>@foreach (MonthOutlook m in months) { <td class="num"><b>@m.Planned.ToString("N1")</b></td> }</tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (months.Any(m => !m.Whole))
+    {
+        <p class="quiet">* The plan has only some of its days.</p>
+    }
+}
+
+@code {
+    private const string ByHand = "hand";
+
+    private sealed class Cell
+    {
+        public DateOnly Month { get; init; }
+        public double? Pieces { get; set; }
+    }
+
+    /// <summary>The choice of what is entered, first in the form.</summary>
+    [Parameter] public RenderFragment? Switch { get; set; }
+
+    [Parameter, EditorRequired] public InputChoices Choices { get; set; } = null!;
+    [Parameter, EditorRequired] public List<Reason> Reasons { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>What there is to know of an item at a warehouse.</summary>
+    [Parameter, EditorRequired] public Func<string, string, ForecastCase> CaseOf { get; set; } = null!;
+
+    /// <summary>Works the forecast of an item out of its basis, or says why it cannot.</summary>
+    [Parameter, EditorRequired] public Func<string, string, DateOnly, DateOnly, ForecastBasis, (ForecastDraft? Draft, string? Refusal)> DraftOf { get; set; } = null!;
+
+    /// <summary>Takes it; whether it was taken.</summary>
+    [Parameter, EditorRequired] public Func<NewForecast, Task<bool>> OnAdd { get; set; } = null!;
+
+    private string _how = ByHand, _shape = ForecastBasis.Even;
+    private string? _item, _warehouse, _value, _like, _likeAt, _ratio = "1", _total, _safety, _reason, _note, _wrong, _safetyWhy;
+    private DateOnly? _from, _to;
+    private List<Cell>? _draft;
+    private ForecastCase? _case;
+    private (string? Item, string? Warehouse) _seen;
+    private bool _working;
+
+    private static string Text(DateOnly? month) => month?.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "";
+
+    private static DateOnly? Month(object? value) => value is string { Length: > 0 } text ? DateOnly.ParseExact(text + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+
+    private static double? Number(string? text) => double.TryParse(text, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) ? number : null;
+
+    private (string Item, string Warehouse)? Named => string.IsNullOrWhiteSpace(_item) || string.IsNullOrWhiteSpace(_warehouse) ? null : (_item.Trim(), _warehouse);
+
+    /// <summary>As entered; null where by hand, or not whole.</summary>
+    private ForecastBasis? Basis => _how switch
+    {
+        ForecastBasis.Like when !string.IsNullOrWhiteSpace(_like) && (_likeAt ?? _warehouse) is { Length: > 0 } at && Number(_ratio) is > 0 and double ratio => new(ForecastBasis.Like, _like.Trim(), at, ratio),
+        ForecastBasis.Total when Number(_total) is >= 0 and double total => new(ForecastBasis.Total, Pieces: total, Shape: _shape),
+        _ => null,
+    };
+
+    private bool Ready => Named != null && _from != null && _to >= _from && _case?.Refusal == null && ReasonPick.Ready(Reasons, _reason, _note)
+        && (_how == ByHand ? Number(_value) is >= 0 : _draft?.All(m => m.Pieces is >= 0) == true) && (string.IsNullOrWhiteSpace(_safety) || Number(_safety) is >= 0);
+
+    /// <summary>The item is looked up once it and its warehouse are there, and the item is left.</summary>
+    private async Task Look()
+    {
+        (string?, string?) now = Named is (string i, string w) ? (i, w) : default;
+        if (now == _seen) return;
+        (_seen, _case, _draft, _safety, _safetyWhy, _wrong) = (now, null, null, null, null, null);
+        if (now is not (string item, string warehouse)) return;
+        ForecastCase found = await Task.Run(() => CaseOf(item, warehouse));
+        if (now == _seen) _case = found;
+    }
+
+    private async Task Work()
+    {
+        await Look();
+        if (_working || Named is not (string item, string warehouse) || Basis is not ForecastBasis basis || _from is not DateOnly from || _to is not DateOnly to) return;
+        (_working, _wrong) = (true, null);
+        try
+        {
+            (ForecastDraft? draft, string? refusal) = await Task.Run(() => DraftOf(item, warehouse, from, to, basis));
+            // Changed meanwhile: it is not the answer to what is asked now.
+            if (Named != (item, warehouse) || Basis != basis || _from != from || _to != to) return;
+            _wrong = refusal;
+            _draft = draft == null ? null : [.. draft.Months.Select(m => new Cell { Month = m.Month, Pieces = m.Quantity })];
+            _safetyWhy = draft?.SafetyWhy;
+            if (draft?.Safety is double stock) _safety = stock.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+        finally { _working = false; }
+    }
+
+    private async Task Add()
+    {
+        if (Busy || !Ready || Named is not (string item, string warehouse)) return;
+        IReadOnlyList<MonthPieces> months = _how == ByHand ? [.. ForecastBases.MonthsOf(_from!.Value, _to!.Value).Select(m => new MonthPieces(m, Number(_value)!.Value))]
+            : [.. _draft!.Select(m => new MonthPieces(m.Month, m.Pieces!.Value))];
+        if (!await OnAdd(new(item, warehouse, months, _how == ByHand ? null : Basis, _case?.New == true ? Number(_safety) : null, _reason, _note))) return;
+        // The next is often another item for the same reason.
+        (_item, _value, _draft, _case, _safety, _safetyWhy, _wrong, _seen) = (null, null, null, null, null, null, null, default);
+    }
+}

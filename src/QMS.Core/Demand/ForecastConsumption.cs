@@ -30,6 +30,21 @@ public sealed record NetForecast(
     /// <summary>What is to be sent to other warehouses (<see cref="Network.Transfers"/>), which <see cref="Planned"/> holds too.</summary>
     public IReadOnlyList<Network.PlannedTransfer> Transfers { get; init; } = [];
 
+    /// <summary>With the <paramref name="first"/> stock of new products as demand of the week it is to be there by (<see cref="NewProducts"/>).</summary>
+    public NetForecast Stocked(IReadOnlyList<GivenSafety> first)
+    {
+        if (first.Count == 0) return this;
+        IQueryable<GivenSafety> wanted = first.AsPolarsQueryable();
+        return this with
+        {
+            Planned =
+                from f in Planned
+                join s in wanted on new { f.ITEMNUM, f.Warehouse, f.Step } equals new { s.ITEMNUM, s.Warehouse, s.Step } into begins
+                from s in begins.DefaultIfEmpty()
+                select new ForecastWeek(f.ITEMNUM, f.Warehouse, f.ForecastModel, f.Step, s == null ? f.Quantity : (f.Quantity ?? 0) + s.Pieces),
+        };
+    }
+
     private sealed record Sending(string ITEMNUM, string Warehouse, int Step, double Quantity);
 
     /// <summary>With the transfers as demand of the warehouses that send them, in the week each is due (now: the first).</summary>

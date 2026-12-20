@@ -16,7 +16,7 @@ public sealed class InputPageTests : IDisposable
 {
     private sealed record Line(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, string Plan, long OrderQty, DateOnly ArrivalDate);
 
-    private sealed record Item(string ITEMNUM, string? IVEND, double? ISCST, double? NETWEIGHT_KG);
+    private sealed record Item(string ITEMNUM, string? IVEND, double? ISCST, double? NETWEIGHT_KG, string? RPFLAG = null, string? IDESC = null, string? CXPPLC = null, string? PGC = null);
 
     private sealed record WarehouseRow(string ITEMNUM, string Warehouse, long? WLEAD, long? WSAFE, long? MOQ, long? WLOTS);
 
@@ -36,7 +36,7 @@ public sealed class InputPageTests : IDisposable
         System.IO.File.WriteAllText(Path.Combine(_root, "qms.toml"), "");
         QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), File, Path.Combine(_root, "qms.toml"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
-        using DataFrame items = DataFrame.From<Item>([new("a", "v", 100, 2), new("b", "v", 10, 1)]), iwi = DataFrame.From<WarehouseRow>([new("a", "1", 30, 0, 1, 1)]),
+        using DataFrame items = DataFrame.From<Item>([new("a", "v", 100, 2), new("b", "v", 10, 1), new("n", "v", 500, 1), new("free", "v", null, 1), new("old", "v", 10, 1, "Y")]), iwi = DataFrame.From<WarehouseRow>([new("a", "1", 30, 0, 1, 1), new("n", "1", 30, 0, 1, 1)]),
             vendors = DataFrame.From<Vendor>([new("v", "Valley Works", "Vessel", 30, "Y", "G"), new("v", "Valley Works", "Air", 7, "Y", "G"), new("w", "Wold", "Truck", 2, "Y", "W")]);
         Lake.Seed("IIM", items, byDay: false);
         Lake.Seed("IWI", iwi, byDay: false);
@@ -145,7 +145,7 @@ public sealed class InputPageTests : IDisposable
         page.WaitForAssertion(() => Assert.Contains("+4,000", page.Markup)); // 40 more at 100 yen
         Assert.Contains("goes to the ERP as a request", page.Markup);
         Field(page, "Days").Input("60");
-        Assert.Contains("until 2025-09-15", page.Markup);
+        page.WaitForAssertion(() => Assert.Contains("until 2025-09-15", page.Markup));
         Button(page, "Publish").Click();
         page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in the active plan until 2025-09-15.", page.Markup));
         Assert.Contains("1 to change", page.Find("[role=status]").TextContent);
@@ -231,13 +231,59 @@ public sealed class InputPageTests : IDisposable
 
         // What cannot be: no forecast there, demand that counts elsewhere, months over, months taken.
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
-        string? Refused(string item, int from, int to) => desk.Set(s.Id, new(InputKinds.Forecast, item, "1", null, null, "Quantity", "5", null, "project"), new(2025, from, 1), new(2025, to, 1));
-        Assert.Contains("never ordered", Refused("zz", 8, 8));
+        string? Refused(string item, int from, int to) => desk.Set(s.Id, new NewForecast(item, "1", [.. ForecastBases.MonthsOf(new(2025, from, 1), new(2025, to, 1)).Select(m => new MonthPieces(m, 5))], null, null, "project", null));
+        // Never ordered: the ERP has to know it, what it costs, and that the warehouse keeps it.
+        Assert.Contains("has no item zz", Refused("zz", 8, 8));
+        Assert.Contains("no cost for item free", Refused("free", 8, 8));
+        Assert.Contains("old is replaced", Refused("old", 8, 8));
         Assert.Contains("another item replaced it", Refused("b", 8, 8));
         Assert.Contains("are over", Refused("a", 5, 6));
         Assert.Contains("2025-08 to 2025-09 already", Refused("a", 9, 10));
-        Assert.Null(desk.Remove(s.Id, kept));
+        Assert.Null(desk.Remove(s.Id, Assert.Single(desk.Open(s.Id)!.Foreseen)));
         Assert.Empty(Store.Forecasts(s.Id));
+    }
+
+    [Fact]
+    public void A_new_products_forecast_is_worked_out_looked_at_and_taken_with_its_safety_stock()
+    {
+        string weeks = "[" + string.Join(", ", Enumerable.Repeat("7.0", 26)) + "]";
+        Forecast(new ItemForecast("a", "1", 28, Friday, "Steady Demand", weeks));
+        Scenario s = Store.Create("launch", null, "planner");
+        IRenderedComponent<InputScenarios> page = Open(s.Id);
+        page.WaitForElement("[aria-label='What']");
+        Field(page, "Item").Input("free");
+        Field(page, "Warehouse").Change("1");
+        page.WaitForAssertion(() => Assert.Contains("no cost for item free", page.Markup));
+
+        Field(page, "Item").Input("n");
+        Field(page, "Item").Blur();
+        page.WaitForAssertion(() => Assert.Contains("n is new at warehouse 1", page.Markup));
+        Field(page, "From").Change("2025-08");
+        Field(page, "To").Change("2025-10");
+        Field(page, "How many").Change(ForecastBasis.Total);
+        Field(page, "Pieces in all").Input("60");
+        Field(page, "Spread").Change(ForecastBasis.Rising);
+        Field(page, "Because").Change("new_product");
+        Assert.True(Button(page, "Add").HasAttribute("disabled")); // not worked out yet
+        Button(page, "Work it out").Click();
+        page.WaitForAssertion(() => Assert.Equal(["10", "20", "30"], new[] { "2025-08", "2025-09", "2025-10" }.Select(m => Field(page, $"Pieces in {m}").GetAttribute("value"))));
+        Field(page, "Pieces in 2025-10").Input("35"); // the planner knows better
+        Field(page, "Safety stock").Input("4");
+        Button(page, "Add").Click();
+        page.WaitForAssertion(() => Assert.Contains("10 to 35 pieces a month, 65 in all", page.Markup));
+        Assert.Contains("safety stock 4", page.Markup);
+        Assert.Contains("A new product (60 in all, rising)", page.Markup);
+        List<ForecastAdjustment> kept = Store.Forecasts(s.Id);
+        Assert.Equal([10.0, 20, 35], kept.Select(f => f.Quantity));
+        Assert.All(kept, f => Assert.Equal((4.0, new ForecastBasis(ForecastBasis.Total, Pieces: 60, Shape: ForecastBasis.Rising)), (f.Safety!.Value, f.Basis)));
+
+        // Out of the same again: the change by hand is gone, the reason is said once.
+        page.FindAll("button").Single(b => b.TextContent == "Work out again").Click();
+        page.WaitForAssertion(() => Assert.Contains("10 to 30 pieces a month, 60 in all", page.Markup));
+        Assert.All(Store.Forecasts(s.Id), f => Assert.Equal(("scenario 'launch': A new product", 4.0), (f.Why, f.Safety!.Value)));
+        Assert.Single(_page.Services.GetRequiredService<ScenarioDesk>().Open(s.Id)!.Foreseen);
+        Button(page, "Remove").Click();
+        page.WaitForAssertion(() => Assert.Empty(Store.Forecasts(s.Id)));
     }
 
     [Fact]
