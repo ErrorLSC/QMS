@@ -8,7 +8,7 @@ public sealed record ChangeEntry(string What, string By, DateTime At);
 /// <summary>What was changed in the lists of the planners' file that keep no history of their own; append-only, written with the change itself.</summary>
 internal static class ChangeLog
 {
-    public const string Causes = "cause", Priorities = "route_priority";
+    public const string Causes = "cause", Priorities = "route_priority", Limits = "data_limit";
 
     /// <summary>The thirty-third migration: the changes, and the lines of each export to the buyers as they were told, to hand out again.</summary>
     public const string Schema = """

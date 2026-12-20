@@ -99,9 +99,9 @@ public sealed class PlanReleasesTests : IDisposable
     {
         Draft(Missing);
         // The one approver there is to begin with approves flights; so does this one, for now.
-        Assert.Contains("plan release authority", Releases.Record(Store, Approval.Approved, 1, Today, "ok", "planner").Message);
+        Assert.Contains("plan approval authority", Releases.Record(Store, Approval.Approved, 1, Today, "ok", "planner").Message);
         Assert.Empty(new Approvers(Planners).OfReleases());
-        Assert.Contains("plan release authority", Releases.Record(Store, Approval.Approved, Owner(releases: false), Today, "ok", "planner").Message);
+        Assert.Contains("plan approval authority", Releases.Record(Store, Approval.Approved, Owner(releases: false), Today, "ok", "planner").Message);
         long owner = Owner();
         Assert.Equal(["LSC"], new Approvers(Planners).OfFlights().Select(a => a.Name));
         Assert.Contains("the approver's comment", Releases.Record(Store, Approval.Approved, owner, Today, " ", "planner").Message);
@@ -120,7 +120,7 @@ public sealed class PlanReleasesTests : IDisposable
     [Fact]
     public void The_page_shows_the_doubts_writes_the_letter_and_records_the_answer()
     {
-        Assert.Contains("No plan is awaiting release", Shown().Markup);
+        Assert.Contains("No plan requires approval", Shown().Markup);
         Draft(Missing);
         Assert.Contains("No approver is configured", Shown().Markup);
         Owner();

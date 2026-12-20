@@ -118,7 +118,7 @@ public sealed class Approvers(string path)
         if (title.Length == 0) throw new ArgumentException("Job title is required.", nameof(title));
         if (amountLimit < 0) throw new ArgumentException($"The approval limit must be 0 yen or more, not {amountLimit}.", nameof(amountLimit));
         if (ordersLimit < 0) throw new ArgumentException($"The approval limit must be 0 yen or more, not {ordersLimit}.", nameof(ordersLimit));
-        if (!flights && !releases && ordersLimit == null) throw new ArgumentException("Assign at least one approval authority: air freight, orders or plan release.", nameof(flights));
+        if (!flights && !releases && ordersLimit == null) throw new ArgumentException("Assign at least one approval authority: air freight, orders or plan approval.", nameof(flights));
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         Approver? before = All(connection, retired: true).FirstOrDefault(a => Same(a, email));

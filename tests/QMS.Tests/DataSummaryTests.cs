@@ -50,12 +50,13 @@ public sealed class OrderRecordsTests
     }
 
     [Fact]
-    public void A_history_may_not_shrink_and_other_tables_not_by_a_fifth()
+    public void A_table_may_lack_as_much_as_is_allowed_and_no_more()
     {
-        static bool Lost(string table, long before, long now) => new TableCheck(table, "", now, now, now, before).Lost;
-        Assert.Equal((true, false, false, true), (Lost("DEMANDHISTORY_RAW", 1000, 980), Lost("DEMANDHISTORY_RAW", 1000, 995), Lost("PO_INTRANSIT_RAW", 1000, 850), Lost("PO_INTRANSIT_RAW", 1000, 700)));
-        Assert.False(new TableCheck("IWI", "", 10, 10, 9, null).Agrees);
-        Assert.Null(new TableCheck("IWI", "", null, null, 9, null).Agrees);
+        static bool Lost(double allowed, long before, long now) => new TableCheck("IWI", "", now, now, now, before, allowed).Lost;
+        Assert.Equal((true, false, false), (Lost(1, 1000, 980), Lost(1, 1000, 990), Lost(1, 1000, 1010)));
+        Assert.Equal((true, false), (Lost(0, 1000, 999), Lost(0, 1000, 1000)));
+        Assert.False(new TableCheck("IWI", "", 10, 10, 9, null, 1).Agrees);
+        Assert.Null(new TableCheck("IWI", "", null, null, 9, null, 1).Agrees);
     }
 }
 
@@ -144,6 +145,35 @@ public sealed class DataSummaryTests(MockEnvironment mock) : IClassFixture<MockE
         TableCheck gone = Assert.Single(lost.Tables, t => t.Lost);
         Assert.Equal(("DEMANDHISTORY_RAW", true), (gone.Table, gone.Agrees)); // as the source has it, which is the trouble
         Assert.NotEmpty(lost.Doubts);
+
+        // An administrator says from where it is marked, from the page or by the API; nobody else, and nothing senseless.
+        Assert.Equal(DataLimits.Default, lost.Limits);
+        Assert.Contains("Required role: Admin", desk.SetLimits(Someone.Manager, new(90, 20, 7)));
+        Assert.Contains("less than 100%", desk.SetLimits(Someone.Admin, new(100, 20, 7)));
+        Assert.Contains("between 0 and 365", desk.SetLimits(Someone.Admin, new(1, 20, -1)));
+        using (BunitContext admin = new())
+        {
+            admin.JSInterop.Mode = JSRuntimeMode.Loose;
+            Someone.AtDesk(admin.Services, Lake, Overrides, Settings, () => Someone.Admin);
+            admin.Services.AddSingleton<TimeProvider>(clock);
+            IRenderedComponent<DataSummaryPage> form = admin.Render<DataSummaryPage>();
+            form.WaitForElement("[aria-label='History tables, % lost']").Input("90");
+            form.WaitForElement("[aria-label='Age, days']").Input("3");
+            form.Find("form").Submit();
+            form.WaitForAssertion(() => Assert.Contains("Limits changed from history tables 1%, other tables 20%, 7 days to history tables 90%, other tables 20%, 3 days", form.Markup));
+        }
+        DataSummary allowed = desk.Open();
+        Assert.Equal(new DataLimits(90, 20, 3), allowed.Limits);
+        Assert.DoesNotContain(allowed.Tables, t => t.Lost);
+        Assert.Equal(Someone.Admin.Login, Assert.Single(desk.Limits().Changes).By);
+        using (WebApplicationFactory<Program> other = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Lake).UseSetting("Qms:Overrides", Overrides).UseSetting("Qms:Settings", Settings)))
+        {
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await other.Asking(Overrides, Role.Manager).PutAsJsonAsync("/api/data-summary/limits", new { HistoryLoss = 1 })).StatusCode);
+            HttpClient admin = other.Asking(Overrides, Role.Admin);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/data-summary/limits", new { StaleDays = 1000 })).StatusCode);
+            DataLimits set = (await (await admin.PutAsJsonAsync("/api/data-summary/limits", new { HistoryLoss = 1, StaleDays = 7 })).Content.ReadFromJsonAsync<DataLimits>())!;
+            Assert.Equal(DataLimits.Default, set); // the one left out as it was
+        }
         Assert.False(lost.Sound);
         IRenderedComponent<DataSummaryPage> alarmed = _page.Render<DataSummaryPage>();
         alarmed.WaitForAssertion(() => Assert.Contains("The data require attention", alarmed.Markup), TimeSpan.FromSeconds(30));

@@ -1,5 +1,6 @@
 @page "/data"
 @inject DataSummaryDesk Desk
+@inject Session Me
 
 <PageTitle>Data summary · QMS</PageTitle>
 
@@ -145,11 +146,40 @@ else
             </table>
         </div>
     </section>
+    <section class="sheet">
+        <h3>Check limits</h3>
+        <p>Data are marked if a history table has lost more than @data.Limits.HistoryLoss.ToString("0.##")% of its records since the previous import, any other table more than @data.Limits.OtherLoss.ToString("0.##")%, or if data are more than @(data.Limits.StaleDays == 1 ? "1 day" : $"{data.Limits.StaleDays} days") old.</p>
+        @if (Me.May(Right.DataLimits))
+        {
+            <form class="entry" @onsubmit="SetLimits">
+                <label>History tables, % lost <input type="number" min="0" max="99.99" step="any" @bind="_history" @bind:event="oninput" aria-label="History tables, % lost" /></label>
+                <label>Other tables, % lost <input type="number" min="0" max="99.99" step="any" @bind="_other" @bind:event="oninput" aria-label="Other tables, % lost" /></label>
+                <label>Age, days <input type="number" min="0" max="365" step="1" @bind="_days" @bind:event="oninput" aria-label="Age, days" /></label>
+                <button type="submit" class="primary" disabled="@(_busy || Entered is not DataLimits entered || entered == data.Limits)">Save</button>
+                <button type="button" disabled="@(_busy || Entered == DataLimits.Default)" @onclick="() => Fill(DataLimits.Default)">Use defaults</button>
+            </form>
+        }
+        else
+        {
+            <p class="quiet">The limits are maintained by administrators.</p>
+        }
+        @if (_refused != null)
+        {
+            <p class="notice bad" role="alert">@_refused</p>
+        }
+        <p class="quiet">History tables: customer order lines, received purchase order lines, freight invoices and changes of item settings.</p>
+        <ChangeHistory Entries="_changes" />
+    </section>
 }
 
 @code {
     private DataSummary? _data;
     private string _warehouse = "";
+    private List<ChangeEntry> _changes = [];
+    private double? _history, _other;
+    private int? _days;
+    private string? _refused;
+    private bool _busy;
     private int _turn;
 
     protected override Task OnInitializedAsync() => Read();
@@ -157,8 +187,27 @@ else
     private async Task Read()
     {
         int turn = ++_turn;
-        DataSummary read = await Task.Run(Desk.Open);
-        if (turn == _turn) _data = read;
+        (DataSummary read, List<ChangeEntry> changes) = await Task.Run(() => (Desk.Open(), Desk.Limits().Changes));
+        if (turn != _turn) return; // another reading began since
+        // What is being typed stays, unless the limits are others now.
+        if (read.Limits != _data?.Limits) Fill(read.Limits);
+        (_data, _changes) = (read, changes);
+    }
+
+    private DataLimits? Entered => _history is double h && _other is double o && _days is int d ? new(h, o, d) : null;
+
+    private void Fill(DataLimits limits) => (_history, _other, _days) = (limits.HistoryLoss, limits.OtherLoss, limits.StaleDays);
+
+    private async Task SetLimits()
+    {
+        if (_busy || Entered is not DataLimits limits) return;
+        (_busy, _refused) = (true, null);
+        try
+        {
+            _refused = await Task.Run(() => Desk.SetLimits(Me.Now, limits));
+            if (_refused == null) await Read();
+        }
+        finally { _busy = false; }
     }
 
     private bool Here(MonthTotal m) => _warehouse == "" || m.Warehouse == _warehouse;
@@ -173,7 +222,7 @@ else
         foreach (TableCheck t in d.Tables.Where(t => t.Lost)) yield return $"{Name(t)}: {-t.Change:N0} records fewer than in the previous import ({(double)-t.Change!.Value / t.Before!.Value:0%}). Check the source data before running a plan.";
         foreach (DemandAlert doubt in d.Doubts) yield return DemandAlerts.Say(doubt);
         foreach (DataReach r in d.Reach.Where(r => r.Late)) yield return $"{r.Content}: the latest date is {Day(r.Latest)}, {r.Behind} days behind the other data.";
-        if (d.DaysOld > DataSummaryDesk.StaleDays) yield return $"The latest data are {d.DaysOld:N0} days old. Import the current data before planning.";
+        if (d.DaysOld > d.Limits.StaleDays) yield return $"The latest data are {d.DaysOld:N0} days old. Import the current data before planning.";
         if (d.NewerSource is DateTime written) yield return $"A newer source file is available on the server, last modified on {At(written)}. Import it to plan with the latest data.";
         if (d.Import == null) yield return "Record counts of the last import were not stored. The comparison with the source is available after the next import.";
     }

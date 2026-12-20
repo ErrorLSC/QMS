@@ -11,6 +11,9 @@ public sealed record RunPost(DateOnly? AsOf);
 /// <summary>The analysis (<see cref="QMS.Core.Demand.BacktestStudy.Kinds"/>), how many cutoff dates, and the last of them, a Sunday; left out, as many and as late as usual.</summary>
 public sealed record BacktestPost(string? Analysis, int? Cutoffs = null, DateOnly? LastCutoff = null);
 
+/// <summary>The limits to change (<see cref="DataLimits"/>); those left out stay.</summary>
+public sealed record LimitsPost(double? HistoryLoss = null, double? OtherLoss = null, int? StaleDays = null);
+
 /// <summary>The run whose draft was looked at (the draft's <c>run.id</c>; null where it has none): another since is not published unseen.</summary>
 public sealed record DraftPublish(long? Run);
 
@@ -41,6 +44,13 @@ internal static class RunRoutes
                 : Results.Problem($"The field 'analysis' is required: {string.Join(", ", QMS.Core.Demand.BacktestStudy.Kinds)}.", statusCode: 400)).Takes(Right.Backtest);
         // What was imported, held against its source, the import before and the business's own totals.
         app.MapGet("/api/data-summary", (DataSummaryDesk desk) => Results.Ok(desk.Open()));
+        // From where it marks what it finds: in per cent of the records of the import before, and in days. One left out stays.
+        app.MapPut("/api/data-summary/limits", (LimitsPost post, DataSummaryDesk desk, ClaimsPrincipal user) =>
+        {
+            DataLimits now = desk.Limits().Now;
+            return desk.SetLimits(TokenSignIn.Of(user), new(post.HistoryLoss ?? now.HistoryLoss, post.OtherLoss ?? now.OtherLoss, post.StaleDays ?? now.StaleDays)) is string why
+                ? Results.Problem(why, statusCode: 400) : Results.Ok(desk.Limits().Now);
+        }).Takes(Right.DataLimits);
         // An item by its number (a query: numbers hold slashes), everything the published plan knew of it and how its order was come by.
         app.MapGet("/api/items", (string? search, QMS.Core.Decisions.ItemDesk desk) =>
             search?.Trim().Length >= 2 ? Results.Ok(desk.Search(search)) : Results.Problem("The parameter 'search' needs at least two characters.", statusCode: 400));

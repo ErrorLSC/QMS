@@ -59,7 +59,7 @@ public sealed class RightsTests : IDisposable
                 scenarios.Remove(nobody, 1, (QMS.Core.Route.RoutePriority)null!), scenarios.End(nobody, standing, Friday, "r", null),
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),
-                The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody), The<QMS.Core.Runs.BacktestDesk>().Run(nobody, "plan").Refusal,
+                The<QMS.Core.Runs.RunDesk>().Import(nobody).Refusal, The<QMS.Core.Runs.RunDesk>().Run(nobody, Friday).Refusal, The<QMS.Core.Runs.RunDesk>().PublishDraft(nobody, null).Refusal, The<QMS.Core.Runs.RunDesk>().DiscardDraft(nobody), The<QMS.Core.Runs.BacktestDesk>().Run(nobody, "plan").Refusal, The<QMS.Core.Runs.DataSummaryDesk>().SetLimits(nobody, new(2, 2, 2)),
                 The<AccountDesk>().Add(nobody, "x@example.org", "X", Role.Admin, "a long enough one"), The<AccountDesk>().Retire(nobody, "x@example.org"),
             }, r => Assert.Matches("^(You are not authorized|Your session has ended)", r));
         Assert.Empty(The<ScenarioStore>().List());
@@ -171,7 +171,7 @@ public sealed class RightsTests : IDisposable
         page.FindAll("button").Single(b => b.TextContent == "Deactivate approver").Click();
 
         List<ApproverEvent> events = desk.Events(Someone.Admin).Events;
-        Assert.Equal(["deactivated", "an order above 500000 yen of replenishment needs an approval", "changed: Sam, Director, orders up to ¥2,000,000, plan release", "added: Sam, Director, orders up to ¥2,000,000",
+        Assert.Equal(["deactivated", "an order above 500000 yen of replenishment needs an approval", "changed: Sam, Director, orders up to ¥2,000,000, plan approval", "added: Sam, Director, orders up to ¥2,000,000",
             "an order above 1000000 yen of replenishment needs an approval"], events.Select(e => e.What));
         Assert.All(events.SkipLast(1), e => Assert.Equal(Someone.Admin.Login, e.By));
     }

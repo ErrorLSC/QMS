@@ -217,7 +217,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(35, DecisionStore.Version);
+        Assert.Equal(36, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake

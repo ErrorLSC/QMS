@@ -46,6 +46,8 @@ public enum Right
     Import,
     /// <summary>To say who may approve what, and how large an order needs it.</summary>
     Approvers,
+    /// <summary>To say from where missing or old data are marked.</summary>
+    DataLimits,
 }
 
 /// <summary>Someone signed in: <paramref name="Login"/>, their e-mail, is who did it in every record; the name is for people to read.</summary>
@@ -72,7 +74,7 @@ public static class Rights
     {
         Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items or Right.Bins => Role.Planner,
         Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Backtest or Right.Reasons => Role.Manager,
-        Right.Import or Right.Accounts or Right.Approvers => Role.Admin,
+        Right.Import or Right.Accounts or Right.Approvers or Right.DataLimits => Role.Admin,
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
 
@@ -93,6 +95,7 @@ public static class Rights
         Right.Import => "import data",
         Right.Accounts => "manage accounts",
         Right.Approvers => "manage approvers",
+        Right.DataLimits => "change the data check limits",
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
 }

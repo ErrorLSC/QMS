@@ -68,10 +68,10 @@ public sealed class PlanReleases(string? overrides)
         if (seen != null && seen != found.Subject) return (null, "The data has changed. Reload the page.");
         if (state == Approval.Asked && found.State == Approval.Approved) return (null, "The plan is already approved. To revoke the approval, record it as declined.");
         if (new Approvers(overrides).OfReleases().FirstOrDefault(a => a.Id == approver) is not Approver who)
-            return (null, "Select an active approver with plan release authority.");
+            return (null, "Select an active approver with plan approval authority.");
         // Who asked last, whatever was answered since.
         string? asker = new ApprovalLog(overrides, ApprovalLog.Release).Of(store.AsOf).LastOrDefault(a => a.State == Approval.Asked && a.Subject == found.Subject)?.RecordedBy;
-        if (Approval.Own(state, who, asker, "requested the release") is string own) return (null, own);
+        if (Approval.Own(state, who, asker, "requested the approval") is string own) return (null, own);
         return (new ApprovalLog(overrides, ApprovalLog.Release).Insert(store.AsOf, [new(found.Subject)], state, who, null, on, note, by, now)[0], null);
     }
 }

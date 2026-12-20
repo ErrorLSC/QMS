@@ -43,6 +43,9 @@ public sealed class LayoutTests : IDisposable
         Assert.Equal(["Input", "Plan", "Orders", "Approvals", "Loading", "Order release", "BI"], orders.FindAll(".top nav a").Select(a => a.TextContent));
         Assert.Empty(orders.FindAll(".side")); // a page alone needs no list
 
+        navigation.NavigateTo("/release");
+        Assert.Equal(["Plan approval", "Large orders", "Air freight"], _page.Render<MainLayout>().FindAll(".side a").Select(a => a.TextContent));
+
         // The accounts are for administrators, the other lists for everyone to see.
         navigation.NavigateTo("/reasons");
         Assert.Equal(["Reason codes", "Exception texts", "Accounts", "Approvers"], _page.Render<MainLayout>().FindAll(".side a").Select(a => a.TextContent));

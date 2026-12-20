@@ -42,7 +42,7 @@ public sealed class ApproverDesk(Approvers approvers, OrderApprovals orders)
     public static string Say(Approver a) => string.Join(", ", new[]
     {
         a.Flights ? string.Create(CultureInfo.InvariantCulture, $"Air freight up to ¥{a.AmountLimit:N0}") : null,
-        a.OrdersLimit is long o ? string.Create(CultureInfo.InvariantCulture, $"orders up to ¥{o:N0}") : null, a.Releases ? "plan release" : null,
+        a.OrdersLimit is long o ? string.Create(CultureInfo.InvariantCulture, $"orders up to ¥{o:N0}") : null, a.Releases ? "plan approval" : null,
     }.Where(r => r != null));
 
     private static string? Try(Action work)

@@ -41,16 +41,16 @@ else
 
 @code {
     /// <summary>
-    /// The tabs, the work from left to right: what the plan is calculated with, the plan itself, the orders that follow, those
+    /// The tabs, the work from left to right: what the plan is calculated with, the plan itself, the orders that follow, what
     /// someone must approve, how they are loaded, and their release to the buyers; last what is to be looked at rather than
     /// decided on. A tab of several pages has a list of them at the side.
     /// </summary>
     private static readonly (string Name, (string Href, string Name)[] Pages)[] Tabs =
     [
         ("Input", [("data", "Data summary"), ("items", "Item data"), ("parameters", "Calculation parameters"), ("loading-rules", "Loading and freight rules"), ("priorities", "Route priorities"), ("left-out", "Excluded items"), ("bins", "Bin master data")]),
-        ("Plan", [("run", "Planning run"), ("release", "Plan approval"), ("input", "Scenarios"), ("overrides", "Active Plan"), ("requests", "ERP change requests")]),
+        ("Plan", [("run", "Planning run"), ("input", "Scenarios"), ("overrides", "Active Plan"), ("requests", "ERP change requests")]),
         ("Orders", [("", "Orders")]),
-        ("Approvals", [("large", "Large orders"), ("flights", "Air freight")]),
+        ("Approvals", [("release", "Plan approval"), ("large", "Large orders"), ("flights", "Air freight")]),
         ("Loading", [("loading", "Loading")]),
         ("Order release", [("purchasing", "Order release")]),
         ("BI", [("demand", "Demand"), ("score", "Forecast accuracy"), ("backtest", "Backtest"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
