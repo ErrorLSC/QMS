@@ -50,7 +50,9 @@ public sealed class OrdersPageTests : IDisposable
         using DataFrame rows = DataFrame.From<ProposedOrder>(lines);
         Lake.Write(ProposedOrders.Name, rows, day);
         // SmartMRP's table gives the days there are.
-        using DataFrame mrp = rows.Select("ITEMNUM", "Warehouse", "VendorCode", "TransportMode", "OrderQty");
+        using DataFrame mrp = DataFrame.From<SmartOrder>([.. lines.Where(o => o.Source == ProposedOrders.Mrp).Select(o => new SmartOrder(
+            o.ITEMNUM, o.Warehouse, o.VendorCode, o.TransportMode, o.Plan, o.OrderQty, o.LeadDays, o.ArrivalDate, o.NeedDate, o.InTime, null, o.OrderReason, o.DemandType, o.ActivityLevel,
+            o.AvailableStock, o.OnOrder, o.SafetyStock, o.Forecast_within_LT, o.NetRequirement, o.MOQ, o.ITEMDESC, o.CXPPLC, o.CalcDate))]);
         Lake.Write(MrpTable.Name, mrp, day);
     }
 

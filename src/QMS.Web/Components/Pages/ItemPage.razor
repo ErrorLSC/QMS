@@ -1,0 +1,263 @@
+@page "/items"
+@inject ItemDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Item data · QMS</PageTitle>
+
+<section class="head">
+    <h1>Item data</h1>
+    <p class="quiet">All data the published plan used for an item, where they come from, and how its order quantity was calculated.</p>
+</section>
+<form class="entry" role="search" @onsubmit="Search">
+    <label class="grow">Item number or description <input type="search" @bind="_text" @bind:event="oninput" aria-label="Item number or description" autocomplete="off" /></label>
+    <button type="submit" class="primary" disabled="@(_busy || _text.Trim().Length < 2)">Search</button>
+</form>
+@if (_found is { Count: 0 })
+{
+    <p>No item matches "@_searched".</p>
+}
+else if (_found != null)
+{
+    <div class="grid">
+        <table aria-label="Items found">
+            <thead><tr><th>Item</th><th>Description</th></tr></thead>
+            <tbody>
+                @foreach (ItemFound f in _found)
+                {
+                    <tr @key="f.ITEMNUM"><td><a href="@Link(f.ITEMNUM)">@f.ITEMNUM</a></td><td>@f.IDESC</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_found.Count == Most)
+    {
+        <p class="quiet">Only the first @Most items are shown. Enter more characters to narrow the search.</p>
+    }
+}
+@if (_busy)
+{
+    <p class="quiet">Loading item data…</p>
+}
+else if (_missing)
+{
+    <p class="notice">Item @ItemNumber does not exist, or no plan has been published yet.</p>
+}
+else if (_book is ItemBook b)
+{
+    <section class="head">
+        <h2>@b.ITEMNUM</h2><span>@b.Item.IDESC</span>
+        <label>Warehouse
+            <select value="@b.Warehouse" @onchange="e => Navigation.NavigateTo(Link(b.ITEMNUM, (string?)e.Value))" aria-label="Warehouse">
+                @foreach (string w in b.Warehouses.Union([b.Warehouse]))
+                {
+                    <option value="@w">@w</option>
+                }
+            </select>
+        </label>
+        <span class="quiet">Plan of @b.Day.ToString("yyyy-MM-dd")</span>
+    </section>
+    @if (b.Excluded != null)
+    {
+        <p class="notice">This item is excluded from planning: @b.Excluded. See <a href="left-out">Excluded items</a>.</p>
+    }
+    @if (b.ReplacedBy.Count > 0)
+    {
+        <p class="notice">This item has been replaced by @foreach (string r in b.ReplacedBy) { <a href="@Link(r, b.Warehouse)">@r</a> @(" ") }. Its demand and stock may be planned under the new item.</p>
+    }
+    @if (b.Replaces.Count > 0)
+    {
+        <p class="quiet">Replaces @foreach (string r in b.Replaces) { <a href="@Link(r, b.Warehouse)">@r</a> @(" ") }. Where the replacement is in effect, the demand and stock of the replaced item are included in the calculation.</p>
+    }
+    <section class="sheet">
+        <h3>Order calculation</h3>
+        @if (b.Order is OrderDerivation order)
+        {
+            <DerivationTable Order="order" />
+        }
+        else
+        {
+            <p>@(b.Demand == null ? "The item has no demand history at this warehouse and is not planned." : "This plan proposes no order: available stock and open purchase orders cover the requirement, or no supply route is available.")</p>
+        }
+    </section>
+    <div class="facts">
+        <section class="sheet">
+            <h3>Demand and forecast</h3>
+            @if (b.Demand is DemandFacts d)
+            {
+                <dl>
+                    <div><dt>Demand type</dt><dd>@d.DemandType, @d.ActivityLevel</dd></div>
+                    <div><dt>Weeks without demand</dt><dd>@d.ZeroRatio.ToString("0%")</dd></div>
+                    <div><dt>Coefficient of variation</dt><dd>@(d.CV?.ToString("0.00") ?? "–")</dd></div>
+                    <div><dt>Orders for later dates</dt><dd>@d.KnownPieces.ToString("#,0.#") pieces</dd></div>
+                    @if (b.Forecast is ForecastFacts f)
+                    {
+                        <div><dt>Forecast method</dt><dd>@Model(f.Model)</dd></div>
+                        <div><dt>Forecast per week</dt><dd>@(f.Weeks.Count == 0 ? "–" : f.Weeks.Average().ToString("#,0.##"))</dd></div>
+                    }
+                </dl>
+                @if (b.Forecast?.AdjustedWhy is string why)
+                {
+                    <p class="quiet">Changed by a planner: @why</p>
+                }
+                <div class="grid">
+                    <table aria-label="Monthly demand">
+                        <thead><tr><th>Month</th><th class="num">Order lines</th><th class="num">Pieces</th></tr></thead>
+                        <tbody>
+                            @foreach (ItemMonth m in d.Months)
+                            {
+                                <tr @key="m.Month" class="@(m.Lines == 0 ? "quiet" : null)"><td>@m.Month.ToString("yyyy-MM")</td><td class="num">@m.Lines.ToString("N0")</td><td class="num">@m.Pieces.ToString("#,0.##")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <p class="quiet">Customer orders by order date (DEMANDHISTORY_RAW), without orders of replaced items.</p>
+            }
+            else
+            {
+                <p class="quiet">No demand history.</p>
+            }
+        </section>
+        <section class="sheet">
+            <h3>Master data from the ERP</h3>
+            <div class="grid">
+                <table aria-label="Master data">
+                    <thead><tr><th>Field</th><th class="num">Value</th><th>ERP table</th></tr></thead>
+                    <tbody>
+                        @foreach (var (name, value, table) in Fields(b))
+                        {
+                            <tr><td>@name</td><td class="num">@value</td><td class="quiet">@table</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="quiet">Master data are maintained in the ERP only. To test other values, use a <a href="input">scenario</a>.@(b.Item.WeightSource == Cargo.FromGroup ? " The item has no weight in the ERP; the median of its product group is used." : b.Item.WeightSource == Cargo.Unknown ? " The weight of the item is unknown." : "")</p>
+            <h3>Safety stock</h3>
+            @if (b.Safety is SafetyFacts s)
+            {
+                <dl>
+                    <div><dt>Target service level</dt><dd>@(s.ServiceLevel?.ToString("0.0%") ?? "None")</dd></div>
+                    <div><dt>Calculated</dt><dd>@s.Calculated.ToString("#,0.#")</dd></div>
+                    <div><dt>Used in the plan</dt><dd>@s.Taken.ToString("#,0.#")</dd></div>
+                </dl>
+                <p class="quiet">The higher of the calculated value and the safety stock in the ERP is used. The formulas are listed under <a href="parameters">Calculation parameters</a>.</p>
+            }
+            else
+            {
+                <p class="quiet">No safety stock was calculated.</p>
+            }
+        </section>
+    </div>
+    <section class="sheet">
+        <h3>Supply routes</h3>
+        @if (b.RoutesRefusal != null)
+        {
+            <p class="notice bad">The routes cannot be shown: @b.RoutesRefusal</p>
+        }
+        else if (b.FromWarehouse is string from)
+        {
+            <p>Supplied from warehouse @from.</p>
+        }
+        @if (b.Routes.Count > 0)
+        {
+            <div class="grid">
+                <table aria-label="Supply routes">
+                    <thead><tr><th>Vendor</th><th>Transport</th><th class="num">Lead time</th><th>Source of the lead time</th><th class="num">Base charge</th><th class="num">Freight per kg</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (ManualRoute r in b.Routes)
+                        {
+                            <tr class="@(r.Excluded != null ? "quiet" : null)"><td>@r.VendorCode<span class="sub">@r.VendorName</span></td><td>@r.TransportMode</td><td class="num">@r.LeadDays days</td><td class="wrap">@LeadSource(r.LeadTimeSource)</td><td class="num">@Yen(r.BaseCharge)</td><td class="num">@Yen(r.CostPerKg)</td><td>@Status(r.Excluded)</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="quiet">Lead times are measured from past deliveries where available. The lead time in the ERP item settings is not used.</p>
+        }
+        else if (b.RoutesRefusal == null && b.FromWarehouse == null)
+        {
+            <p class="quiet">No supply route is known.</p>
+        }
+    </section>
+}
+
+@code {
+    private const int Most = 20;
+
+    [SupplyParameterFromQuery(Name = "item")] public string? ItemNumber { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouse")] public string? Warehouse { get; set; }
+
+    private string _text = "", _searched = "";
+    private List<ItemFound>? _found;
+    private ItemBook? _book;
+    private (string?, string?) _open;
+    private bool _busy, _missing;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_open == (ItemNumber, Warehouse)) return;
+        _open = (ItemNumber, Warehouse);
+        (_found, _book, _missing) = (null, null, false);
+        if (string.IsNullOrWhiteSpace(ItemNumber)) return;
+        (string item, string? at) = (_text, _) = (ItemNumber, Warehouse);
+        _busy = true;
+        try
+        {
+            ItemBook? book = await Task.Run(() => Desk.Open(item, at));
+            if (_open == (item, at)) (_book, _missing) = (book, book == null);
+        }
+        finally { if (_open == (item, at)) _busy = false; }
+    }
+
+    private async Task Search()
+    {
+        string text = _text.Trim();
+        if (_busy || text.Length < 2) return;
+        List<ItemFound> found = await Task.Run(() => Desk.Search(text, Most));
+        // The number typed whole, or only one that matches: that item itself.
+        if ((found.Count == 1 ? found[0] : found.FirstOrDefault(f => string.Equals(f.ITEMNUM, text, StringComparison.OrdinalIgnoreCase))) is ItemFound it)
+        {
+            _found = null;
+            Navigation.NavigateTo(Link(it.ITEMNUM));
+            return;
+        }
+        (_found, _searched, _book, _missing) = (found, text, null, false);
+        _open = default; // the same item may be asked for again
+    }
+
+    private static string Link(string item, string? warehouse = null) => $"items?item={Uri.EscapeDataString(item)}" + (warehouse == null ? "" : $"&warehouse={Uri.EscapeDataString(warehouse)}");
+
+    private static IEnumerable<(string Name, string Value, string Table)> Fields(ItemBook b)
+    {
+        static string N(double? v) => v?.ToString("#,0.###") ?? "–";
+        yield return ("Standard cost", Yen(b.Item.ISCST), "IIM");
+        yield return ("Business line", b.Item.CXPPLC ?? "–", "IIM");
+        yield return ("Product group", b.Item.PGC ?? "–", "IIM");
+        yield return ("Main vendor", $"{b.Item.IVEND} {b.Item.VNDNAM}".Trim() is { Length: > 0 } v ? v : "–", "IIM");
+        yield return ("Net weight, kg", N(b.Item.NETWEIGHT_KG), "IIM");
+        yield return ("Gross weight, kg", N(b.Item.GrossKg), "Calculated");
+        yield return ("Volume, litres", N(b.Item.Litres), "Calculated");
+        yield return ("Minimum order quantity", N(b.Place.MOQ), "IWI");
+        yield return ("Lot size", N(b.Place.WLOTS), "IWI");
+        yield return ("Safety stock", N(b.Place.WSAFE), "IWI");
+        yield return ("Lead time, days (not used)", N(b.Place.WLEAD), "IWI");
+        yield return ("Stock on hand", N(b.Place.QTYOH), "STKOH_IWI_AVAIL");
+        yield return ("Available stock", N(b.Place.AVAIL), "STKOH_IWI_AVAIL");
+        yield return ("On order", N(b.Place.IONOD), "STKOH_IWI_AVAIL");
+    }
+
+    private static string Model(string model) => model switch { DemandForecast.ColdStart => "None (too little history)", DemandForecast.Empty => "None", _ => model };
+
+    private static string Status(string? excluded) => excluded switch
+    {
+        null => "Available", QMS.Core.Route.Routes.SwitchedOff => "Inactive in the vendor master", QMS.Core.Route.Routes.NeverFlies => "Air freight not allowed", QMS.Core.Route.Routes.NoLeadTime => "No lead time known", _ => excluded,
+    };
+
+    /// <summary>"prepare VendorStats, transport Stats" as planners would say it; what else it says (an override's scenario and note) stays.</summary>
+    public static string LeadSource(string source) => System.Text.RegularExpressions.Regex.Replace(source, @"\b(prepare|transport) (Stats|VendorStats|OtherWarehouse|VendorMaster|Override|None)\b", m =>
+        (m.Groups[1].Value == "prepare" ? "Preparation: " : "Transport: ") + m.Groups[2].Value switch
+        {
+            "Stats" => "measured from deliveries", "VendorStats" => "measured for the vendor", "OtherWarehouse" => "measured at another warehouse", "VendorMaster" => "vendor master",
+            "Override" => "entered by a planner", _ => "unknown",
+        }).Replace(", Transport: ", "; transport: ");
+
+    private static string Yen(double? value) => value is double v ? $"¥{v:#,0.##}" : "–";
+}

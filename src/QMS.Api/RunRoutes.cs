@@ -41,6 +41,12 @@ internal static class RunRoutes
                 : Results.Problem($"The field 'analysis' is required: {string.Join(", ", QMS.Core.Demand.BacktestStudy.Kinds)}.", statusCode: 400)).Takes(Right.Backtest);
         // What was imported, held against its source, the import before and the business's own totals.
         app.MapGet("/api/data-summary", (DataSummaryDesk desk) => Results.Ok(desk.Open()));
+        // An item by its number (a query: numbers hold slashes), everything the published plan knew of it and how its order was come by.
+        app.MapGet("/api/items", (string? search, QMS.Core.Decisions.ItemDesk desk) =>
+            search?.Trim().Length >= 2 ? Results.Ok(desk.Search(search)) : Results.Problem("The parameter 'search' needs at least two characters.", statusCode: 400));
+        app.MapGet("/api/item", (string? number, string? warehouse, QMS.Core.Decisions.ItemDesk desk) =>
+            number == null ? Results.Problem("The parameter 'number' is required.", statusCode: 400)
+                : desk.Open(number, warehouse) is QMS.Core.Decisions.ItemBook book ? Results.Ok(book) : Results.Problem($"Item {number} does not exist, or no plan has been published yet.", statusCode: 404));
         // The parameters of the published plan beside the settings', and what containers and trucks are loaded by: to read, not to change.
         app.MapGet("/api/parameters", (ParameterDesk desk) => Results.Ok(desk.Open()));
         app.MapGet("/api/parameters/loading", (ParameterDesk desk) => Results.Ok(desk.Loading()));

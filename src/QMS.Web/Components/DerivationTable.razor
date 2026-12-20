@@ -1,0 +1,51 @@
+@* How an item's order quantity follows from its figures, as a sum. *@
+<table class="pegs sum" aria-label="Order calculation">
+    <tbody>
+        <tr><td>Forecast during the lead time@(Order.LeadDays is long days ? $" ({days} days, {Weeks(days)})" : "")</td><td class="num">@Number(Order.Forecast)</td></tr>
+        <tr><td>+ Safety stock</td><td class="num">@Number(Order.SafetyStock)</td></tr>
+        <tr><td>− Available stock@(Order.Available < 0 ? " (negative: backorders)" : "")</td><td class="num">@Number(Order.Available)</td></tr>
+        <tr><td>− On order</td><td class="num">@Number(Order.OnOrder)</td></tr>
+        <tr class="total"><td>= Requirement@(Order.Net <= 0 ? " (covered)" : "")</td><td class="num">@Number(Order.Net)</td></tr>
+        @if (Rounding is string rounding)
+        {
+            <tr><td>@rounding</td><td class="num">@Order.Quantity.ToString("N0")</td></tr>
+        }
+        @foreach (SmartOrder line in Order.Lines)
+        {
+            <tr><td>@Purpose(line)</td><td class="num"><b>@line.OrderQty.ToString("N0")</b></td></tr>
+        }
+    </tbody>
+</table>
+@if (Order.Lines.Any(l => l.Plan == SmartMrp.Bridge))
+{
+    <p class="quiet">The sea shipment arrives after the stock falls below the safety stock@(Order.NeedDate is DateOnly need ? $" in the week of {need:yyyy-MM-dd}" : ""). The shortage until then is shipped by air.</p>
+}
+@if (Consolidated)
+{
+    <p class="quiet">Container consolidation then adjusted the quantity: orders due later were added to fill the container.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public OrderDerivation Order { get; set; } = null!;
+    /// <summary>The line shown is the consolidation's, made of these.</summary>
+    [Parameter] public bool Consolidated { get; set; }
+
+    private string? Rounding => Order.Rounding switch
+    {
+        OrderDerivation.MinimumOrder => $"Raised to the minimum order quantity ({Order.MOQ:N0})",
+        OrderDerivation.WholePieces => "Rounded up to whole pieces",
+        OrderDerivation.Adjusted => "Adjusted to order quantity rules and shipments",
+        _ => null,
+    };
+
+    private static string Purpose(SmartOrder l) => l.Plan switch
+    {
+        SmartMrp.Bridge => $"Air freight until the sea shipment arrives: {l.VendorCode}, {l.TransportMode}",
+        SmartMrp.Transfer => l.OrderReason == "Fills the truck" ? "Transfer, to use free truck space" : "Transfer from another warehouse",
+        _ => $"Order: {l.VendorCode}, {l.TransportMode}",
+    };
+
+    private static string Weeks(long days) => Math.Max((days + 6) / 7, 1) is var w && w == 1 ? "1 week" : $"{w} weeks";
+
+    private static string Number(double value) => value.ToString("#,0.#;−#,0.#;0");
+}

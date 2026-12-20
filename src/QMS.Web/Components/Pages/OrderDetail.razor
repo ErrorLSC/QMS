@@ -1,9 +1,10 @@
 @inject PlannerDesk Desk
+@inject ItemDesk Items
 @inject Session Me
 
 <aside class="detail" aria-label="@Row.ITEMNUM">
     <header>
-        <div><h2>@Row.ITEMNUM</h2><p>@Row.ITEMDESC</p></div>
+        <div><h2>@Row.ITEMNUM</h2><p>@Row.ITEMDESC</p><p><a href="@($"items?item={Uri.EscapeDataString(Row.ITEMNUM)}&warehouse={Uri.EscapeDataString(Row.Warehouse)}")">Item data</a></p></div>
         <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
     </header>
 
@@ -59,6 +60,14 @@
         <div><dt>Volume</dt><dd>@(Row.PieceLitres is double litres ? $"approx. {Freight.Volume(litres * _quantity)}" : "Unknown")</dd></div>
         <div><dt>Demand</dt><dd>@Row.DemandType, @Row.ActivityLevel</dd></div>
     </dl>
+
+    @if (_derivation is OrderDerivation derivation && Row.Source != ProposedOrders.Manual)
+    {
+        <section>
+            <h3>How the quantity was calculated</h3>
+            <DerivationTable Order="derivation" Consolidated="Row.Source == ProposedOrders.Consolidated" />
+        </section>
+    }
 
     @if (_story == null)
     {
@@ -130,6 +139,7 @@
     private long _quantity;
     private string? _reason, _note;
     private ItemStory? _story;
+    private OrderDerivation? _derivation;
     private bool _whole;
 
     private bool NeedsNote => _quantity != Row.OrderQty && Reasons.Any(r => r.Code == _reason && r.NeedsNote);
@@ -141,7 +151,7 @@
         // As it was decided, unless that was on another plan.
         bool stands = Row.DecidedQty != null && Row.State != OrderState.Stale;
         (_quantity, _reason, _note) = stands ? (Row.DecidedQty!.Value, Row.ReasonCode, Row.Note) : (Row.OrderQty, null, null);
-        _story = await Task.Run(() => Desk.Story(Day, Row.ITEMNUM, Row.Warehouse));
+        (_story, _derivation) = await Task.Run(() => (Desk.Story(Day, Row.ITEMNUM, Row.Warehouse), Items.Derivation(Day, Row.ITEMNUM, Row.Warehouse)));
     }
 
     private void DueOnly() => (_quantity, _reason) = (Row.DueQty, Reasons.Any(r => r.Code == ReasonCodes.DueOnly) ? ReasonCodes.DueOnly : _reason);

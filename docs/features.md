@@ -67,6 +67,7 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 The tabs are the work from left to right: Input (what the plan is calculated with), Plan (the run, its approval, scenarios and what they left in force), Orders, Approvals, Loading, Order release and BI. The lists kept for them, the accounts and the approvers are under Settings, at the right.
 
 - **Data summary.** Whether the data can be relied on: every table's rows in the source database against those imported and those of the import before, a sudden loss marked; how far orders, deliveries and purchase orders go; order lines and pieces by month and the stock, to hold against an ERP report; and the order records that are no demand, with the reason.
+- **Item data.** One item at one warehouse: what the ERP says of it and in which table, its demand by month, how it is classified, its forecast, safety stock and routes, and how the quantity to order follows from them. The same derivation stands in the detail of each order.
 - **Calculation parameters.** Each parameter of the calculation, what it controls, its value in the published plan, and where the settings have changed since. Every run keeps the parameters it was made with (`PLAN_PARAMETERS`), drafted and published with the plan.
 - **Loading and freight rules.** What the container and truck loading minimize, as a formula, under which conditions, and the prices taken.
 - **Scenarios.** Entered one change at a time or from a CSV file, tried, published, and what they left in production ended.

@@ -94,6 +94,7 @@ public sealed class Web
         services.AddSingleton<BacktestDesk>();
         services.AddSingleton<ParameterDesk>();
         services.AddSingleton<DataSummaryDesk>();
+        services.AddSingleton<ItemDesk>();
         services.AddSingleton<ScenarioDesk>();
         services.AddSingleton(_ => new AccountStore(overrides));
         services.AddSingleton<AccountDesk>();
