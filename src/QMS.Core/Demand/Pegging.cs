@@ -363,11 +363,11 @@ public static class Pegging
         [
             .. late.Select(p => p.SupplyKind == ""
                 ? new ExceptionCause(Id(p), PlanExceptions.NoSupply, p.NeedDate!.Value, p.ITEMNUM, p.Warehouse, "", "", Parent(p, PlanExceptions.Unsourced),
-                    FormattableString.Invariant($"{p.Quantity:0.##} with no supply in the plan"))
+                    FormattableString.Invariant($"{p.Quantity:0.##} without planned supply"))
                 : new ExceptionCause(Id(p), PlanExceptions.SupplyLate, p.AvailableDate!.Value, p.ITEMNUM, p.VendorCode,
                     p.SupplyKind == PoLine ? PlanExceptions.PoLine : PlanExceptions.PlannedOrder, p.SupplyRef,
                     p.SupplyKind == Planned ? Parent(p, PlanExceptions.Late) : null,
-                    FormattableString.Invariant($"{p.Quantity:0.##} there {p.AvailableDate:yyyy-MM-dd}, {p.DaysLate} days after it is wanted"))),
+                    FormattableString.Invariant($"{p.Quantity:0.##} available on {p.AvailableDate:yyyy-MM-dd}, {p.DaysLate} days after the required date"))),
         ];
         return (symptoms, causes);
     }

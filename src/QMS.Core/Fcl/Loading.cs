@@ -95,7 +95,7 @@ public static class Loading
     public static Dictionary<string, int> Replan(IReadOnlyList<LoadLine> lines, Func<LoadLine, int?> week, Func<LoadLine, bool> keep, LaneRow lane)
     {
         if (lane is not { StoragePerM3Week: double storage, CapitalPerYear: double capital, MaxEarlyWeeks: long early, MaxWait: long wait, Sailings: long planned })
-            throw new InvalidOperationException("The plan was kept without the rules its sailings were planned by: run it again.");
+            throw new InvalidOperationException("The plan has no sailing rules. Run the plan again.");
         List<LoadLine> sailing = [.. lines.Where(l => week(l) != null)];
         if (sailing.Count == 0) return [];
         int[] now = [.. sailing.Select(l => week(l)!.Value)];

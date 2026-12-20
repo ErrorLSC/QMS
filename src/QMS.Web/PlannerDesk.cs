@@ -160,7 +160,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     private string? Barred(Person by, long approver, string state, out string? said, string? note)
     {
         bool own = state != Approval.Asked && approvers.All().Any(a => a.Id == approver && by.Is(a.Email));
-        said = own && string.IsNullOrWhiteSpace(note) ? "Answered here, signed in." : note;
+        said = own && string.IsNullOrWhiteSpace(note) ? "Decision recorded in QMS." : note;
         return own ? null : by.Lacks(Right.AskApproval);
     }
 

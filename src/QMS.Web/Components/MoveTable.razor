@@ -1,11 +1,11 @@
 @if (Moves.Count == 0)
 {
-    <p class="quiet">Nothing to move.</p>
+    <p class="quiet">No relocations suggested.</p>
 }
 else
 {
     <table class="pegs">
-        <thead><tr><th>Item</th><th>From</th><th>To</th><th class="num">Saves a year</th></tr></thead>
+        <thead><tr><th>Item</th><th>From</th><th>To</th><th class="num">Annual savings</th></tr></thead>
         <tbody>
             @foreach (SlotMove m in Moves.Take(_whole ? int.MaxValue : First))
             {
@@ -14,11 +14,11 @@ else
                         <button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(m)"><b>@m.Item.ITEMNUM</b><span>@m.Item.IDESC@(m.Item.Kg > 0 ? $", {m.Item.Kg:0.##} kg" : "")</span></button>
                         @if (m.Other != null)
                         {
-                            <span class="sub">@(m.OtherTo == m.From ? "changes places with" : "first") @m.Other.ITEMNUM@(m.Other.Kg > 0 ? $" ({m.Other.Kg:0.##} kg)" : "")@(m.OtherTo == m.From ? "" : $" to {m.OtherTo}")</span>
+                            <span class="sub">@(m.OtherTo == m.From ? "swap with" : "first move") @m.Other.ITEMNUM@(m.Other.Kg > 0 ? $" ({m.Other.Kg:0.##} kg)" : "")@(m.OtherTo == m.From ? "" : $" to {m.OtherTo}")</span>
                         }
                     </td>
                     <td>@m.From</td>
-                    <td>@m.To@(m.Residents > 0 ? $", with {m.Residents} more" : "")</td>
+                    <td>@m.To@(m.Residents > 0 ? $", shared with {m.Residents} other items" : "")</td>
                     <td class="num">@(m.Why == Slotting.Lift ? $"{m.Trucks:N0} by forklift" : $"{m.Metres:N0} m")</td>
                 </tr>
             }
@@ -26,7 +26,7 @@ else
     </table>
     @if (!_whole && Moves.Count > First)
     {
-        <button type="button" class="plain" @onclick="() => _whole = true">All @Moves.Count</button>
+        <button type="button" class="plain" @onclick="() => _whole = true">Show all @Moves.Count</button>
     }
 }
 

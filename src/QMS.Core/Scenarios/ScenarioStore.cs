@@ -96,15 +96,15 @@ public sealed partial class ScenarioStore
     public Scenario Create(string name, string? note, string createdBy)
     {
         name = name.Trim();
-        if (name.Length == 0) throw new ArgumentException("A scenario has a name.", nameof(name));
-        if (name.All(char.IsAsciiDigit)) throw new ArgumentException($"{name} is a number, as ids are: name it in words.", nameof(name));
+        if (name.Length == 0) throw new ArgumentException("A scenario name is required.", nameof(name));
+        if (name.All(char.IsAsciiDigit)) throw new ArgumentException($"A scenario name must not consist of digits only: {name}.", nameof(name));
         if (string.IsNullOrWhiteSpace(createdBy)) throw new ArgumentException("A scenario is made by someone.", nameof(createdBy));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("""
             INSERT INTO scenario (name, note, state, created_by, created_at, changed_at) VALUES ($name, $note, 'draft', $by, $at, $at)
             ON CONFLICT (name) DO NOTHING RETURNING id
             """, ("$name", name), ("$note", PlannersSql.Trimmed(note)), ("$by", createdBy), ("$at", PlannersSql.Now()));
-        if (command.ExecuteScalar() is not long id) throw new ArgumentException($"There is a scenario {name} already.", nameof(name));
+        if (command.ExecuteScalar() is not long id) throw new ArgumentException($"A scenario named {name} already exists.", nameof(name));
         return Find(id);
     }
 
@@ -117,7 +117,7 @@ public sealed partial class ScenarioStore
         Query("WHERE id = $id OR name = $name",
             ("$id", long.TryParse(idOrName, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : -1), ("$name", idOrName.Trim())).FirstOrDefault();
 
-    private Scenario Find(long id) => Find(id.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"There is no scenario {id}.");
+    private Scenario Find(long id) => Find(id.ToString(CultureInfo.InvariantCulture)) ?? throw new InvalidOperationException($"Scenario {id} does not exist.");
 
     private List<Scenario> Query(string where, params (string Name, object? Value)[] values)
     {
@@ -218,8 +218,8 @@ public sealed partial class ScenarioStore
     private Scenario Open(long scenario)
     {
         Scenario found = Find(scenario);
-        if (found.State == Discarded) throw new InvalidOperationException($"Scenario {found.Name} is discarded: it is kept as it was.");
-        if (found.State == PublishedState) throw new InvalidOperationException($"Scenario {found.Name} is published: it is kept as it was (a new scenario changes it).");
+        if (found.State == Discarded) throw new InvalidOperationException($"Scenario {found.Name} is discarded and cannot be changed.");
+        if (found.State == PublishedState) throw new InvalidOperationException($"Scenario {found.Name} is published and cannot be changed. Create a new scenario.");
         return found;
     }
 
@@ -267,7 +267,7 @@ public sealed partial class ScenarioStore
     {
         Scenario found = Open(scenario);
         if (found.State != Computed)
-            throw new InvalidOperationException($"Scenario {found.Name} is a draft: its cells changed since it ran, or its run did not finish (qms scenario run {found.Id}).");
+            throw new InvalidOperationException($"Scenario {found.Name} has changed since the last run, or the run did not complete. Run it again first.");
         ScenarioRun run = LastRun(scenario) ?? throw new InvalidOperationException($"Scenario {found.Name} has not run (qms scenario run {found.Id}).");
         return (found, run);
     }

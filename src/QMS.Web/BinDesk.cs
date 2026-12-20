@@ -84,8 +84,8 @@ public sealed class BinDesk(PlanLake lake, Worklist worklist, InactiveItems inac
         int step = 0;
         foreach (SlotMove m in Slotting.Of(Map(warehouse), liftKg).Moves)
         {
-            if (m.Other is HomedItem o) rows.Add(new(++step, o.ITEMNUM, o.IDESC, o.Kg, o.Quantity, o.WLOC, m.OtherTo, $"makes room for {m.Item.ITEMNUM}", null, null));
-            rows.Add(new(++step, m.Item.ITEMNUM, m.Item.IDESC, m.Item.Kg, m.Item.Quantity, m.From, m.To, m.Why == Slotting.Lift ? m.Residents > 0 ? $"light, needs no forklift below; shares the bin with {m.Residents}" : "light, needs no forklift below" : "shorter walk", m.Trucks, m.Metres));
+            if (m.Other is HomedItem o) rows.Add(new(++step, o.ITEMNUM, o.IDESC, o.Kg, o.Quantity, o.WLOC, m.OtherTo, $"clears space for {m.Item.ITEMNUM}", null, null));
+            rows.Add(new(++step, m.Item.ITEMNUM, m.Item.IDESC, m.Item.Kg, m.Item.Quantity, m.From, m.To, m.Why == Slotting.Lift ? m.Residents > 0 ? $"light item, no forklift needed at floor level; shares the bin with {m.Residents} other items" : "light item, no forklift needed at floor level" : "shorter walking distance", m.Trucks, m.Metres));
         }
         return DataFrame.From<MoveLine>(rows);
     }

@@ -88,7 +88,7 @@ public sealed class SmartMrpTests
         ItemGoods bar = new("a", "HEAVY", "A13", "LONG BAR", 2, 1000);
         Assert.Equal(["Main Courier 5 2025-07-31 Y 5100"], Plan(25, 20, bySea: false, goods: new("a", "HEAVY", "C21", "BLOCK", 2, 1000)));
         Assert.Equal(["Unsourced Default 125 2025-07-18 Y "], Plan(25, 20, bySea: false, goods: bar));
-        Assert.Equal(["a|1|Unsourced 2025-07-28 125", "  ROUTE_NOT_ALLOWED main constraint cargo never flies: main|Courier"],
+        Assert.Equal(["a|1|Unsourced 2025-07-28 125", "  ROUTE_NOT_ALLOWED main constraint air freight not permitted: main|Courier"],
             Exceptions(25, 20, bySea: false, goods: bar));
     }
 

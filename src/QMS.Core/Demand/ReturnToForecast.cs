@@ -166,11 +166,11 @@ public static class ReturnToForecast
                 string weeks = from == to ? from : from + ".." + to;
                 return first.SupplyKind == ""
                     ? new ExceptionCause(g.Key.Id, PlanExceptions.NoSupply, g.Min(p => p.NeedDate!.Value), first.ITEMNUM, first.Warehouse, "", "",
-                        Parent(first, PlanExceptions.Unsourced), FormattableString.Invariant($"{quantity:0.##} of the forecast {weeks} with no supply in the plan"))
+                        Parent(first, PlanExceptions.Unsourced), FormattableString.Invariant($"{quantity:0.##} of the forecast {weeks} without planned supply"))
                     : new ExceptionCause(g.Key.Id, PlanExceptions.SupplyLate, first.AvailableDate!.Value, first.ITEMNUM, first.VendorCode,
                         first.SupplyKind == Pegging.PoLine ? PlanExceptions.PoLine : PlanExceptions.PlannedOrder, first.SupplyRef,
                         first.SupplyKind == Pegging.Planned ? Parent(first, PlanExceptions.Late) : null,
-                        FormattableString.Invariant($"{quantity:0.##} of the forecast {weeks} there {first.AvailableDate:yyyy-MM-dd}, up to {g.Max(p => p.DaysLate)} days after it is wanted"));
+                        FormattableString.Invariant($"{quantity:0.##} of the forecast {weeks} available from {first.AvailableDate:yyyy-MM-dd}, up to {g.Max(p => p.DaysLate)} days after the required date"));
             }),
         ];
         return (symptoms, causes);

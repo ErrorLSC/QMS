@@ -69,9 +69,9 @@ public sealed class FlightApprovalsTests : IDisposable
     {
         long other = People.Save("test", "b@example.com", "Bee", "Line Manager", 5_000_000).Id;
         Assert.Null(Approvals.Record(new(Rod, Approval.Asked, 5, other, Today, null), null, "lsc@example.com").Message);
-        Assert.Contains("asked for rod themselves", Record(Approval.Approved).Message); // LSC's own answer
+        Assert.Contains("requested rod and cannot", Record(Approval.Approved).Message); // LSC's own answer
         Assert.Null(Record(Approval.Declined).Message);
-        Assert.Contains("asked for rod themselves", Record(Approval.Approved).Message); // nor by way of a refusal
+        Assert.Contains("requested rod and cannot", Record(Approval.Approved).Message); // nor by way of a refusal
         Assert.Null(Record(Approval.Approved, approver: other).Message);
     }
 
@@ -112,7 +112,7 @@ public sealed class FlightApprovalsTests : IDisposable
         Assert.Equal(("new", "rod", "Air", 3L, Worklist.Flight, $"LSC, Sales Manager, {Today:yyyy-MM-dd}"), (line.Action, line.ITEMNUM, line.TransportMode, line.Quantity, line.Source, line.ApprovedBy));
         Assert.Equal(1, held.Undecided); // the other line; a flight nobody approved is not the buyers' to wait for
 
-        Assert.Contains("approved already", Record(FlightApprovals.Asked).Message);
+        Assert.Contains("already approved", Record(FlightApprovals.Asked).Message);
 
         // Taken back after the buyers have it: they cancel.
         Buyers.Export(Friday, Path.Combine(_root, "1.csv"), (rows, path) => rows.WriteCsv(path), "planner");
@@ -125,7 +125,7 @@ public sealed class FlightApprovalsTests : IDisposable
     public void Nobody_approves_above_their_limit_nor_once_retired_nor_tomorrow()
     {
         Approver small = People.Save("test", "small@example.com", "Small", "Team Lead", 69_999);
-        Assert.Contains("may approve up to 69,999 yen, and this is 70,000", Record(FlightApprovals.Approved, approver: small.Id).Message);
+        Assert.Contains("is authorized up to 69,999 yen. The request totals 70,000", Record(FlightApprovals.Approved, approver: small.Id).Message);
         Assert.Null(Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal); // 60,000
         People.Retire("test", "small@example.com");
         Assert.Equal(DecisionRefusal.Invalid, Record(FlightApprovals.Approved, quantity: 4, approver: small.Id).Refusal);
@@ -163,9 +163,9 @@ public sealed class FlightApprovalsTests : IDisposable
         Waiting some = Waiting.Of([Late(200, new(2025, 9, 20)), Late(15, new(2025, 12, 16))], flight.ArrivalDate, 15), none = Waiting.Of([Late(200, new(2025, 9, 20))], flight.ArrivalDate, 15);
         Assert.Equal((215, 15, 0), (some.Pieces, some.Helped, none.Helped));
         string letter = FlightLetter.Body(flight, 15, some, "LSC", "planner");
-        Assert.Contains("here about 2025-10-24, sooner for 15 of the pieces that wait.", letter);
-        Assert.Contains("Amount: at least 75,000 yen, the goods 75,000 at standard cost and the air freight not known to us, to be added.", letter);
-        Assert.Contains("no sooner than what is on its way", FlightLetter.Body(flight, 15, none, "LSC", "planner"));
+        Assert.Contains("The expected arrival by air is 2025-10-24, earlier for 15 of the backordered pieces.", letter);
+        Assert.Contains("Amount: at least 75,000 yen, consisting of goods at standard cost of 75,000 yen and air freight of unknown amount (to be added).", letter);
+        Assert.Contains("not earlier than supply already in transit", FlightLetter.Body(flight, 15, none, "LSC", "planner"));
     }
 
     [Fact]
@@ -175,18 +175,18 @@ public sealed class FlightApprovalsTests : IDisposable
         page.WaitForElement(".item").Click();
         string letter = page.WaitForElement("textarea").GetAttribute("value")!;
         Assert.Contains("Dear LSC,", letter);
-        Assert.Contains("Without it 4 pieces wait until 2025-10-05:\n- customer order 77-2: 4, wanted 2025-07-21, there 2025-10-05 (76 days late)\nFlown, the 5 are here about 2025-07-29.", letter);
-        Assert.Contains("12.0 kg a piece, 60 kg together", letter);
-        Assert.Contains("Amount: 70,000 yen, the goods 50,000 at standard cost and the air freight about 20,000.", letter);
-        Assert.StartsWith("mailto:lsc%40example.com?subject=Approval%20to%20fly%205%20x%20rod", page.Find("a.button").GetAttribute("href"));
-        Assert.Contains("order 3 fewer by sea", page.Markup);
+        Assert.Contains("Without air freight, 4 pieces remain on backorder until 2025-10-05:\n- customer order 77-2: 4, required 2025-07-21, available 2025-10-05 (76 days late)\nThe expected arrival by air is 2025-07-29.", letter);
+        Assert.Contains("12.0 kg per piece, 60 kg in total", letter);
+        Assert.Contains("Amount: 70,000 yen, consisting of goods at standard cost of 50,000 yen and air freight of approx. 20,000 yen.", letter);
+        Assert.StartsWith("mailto:lsc%40example.com?subject=Approval%20request%3A%20air%20freight%20for%205%20x%20rod", page.Find("a.button").GetAttribute("href"));
+        Assert.Contains("reduce the sea order by 3 pieces", page.Markup);
 
         AngleSharp.Dom.IElement Button(string text) => page.FindAll("button").Single(b => b.TextContent.StartsWith(text));
-        Button("I have asked").Click();
-        page.WaitForAssertion(() => Assert.Contains("Asked LSC", page.Find("tbody").TextContent));
-        Assert.True(Button("Approved:").HasAttribute("disabled")); // not without what they wrote
+        Button("Mark as requested").Click();
+        page.WaitForAssertion(() => Assert.Contains("Requested from LSC", page.Find("tbody").TextContent));
+        Assert.True(Button("Approve 5").HasAttribute("disabled")); // not without what they wrote
         page.Find("input[type=text]").Input("Re: yes, go ahead");
-        Button("Approved:").Click();
+        Button("Approve 5").Click();
         page.WaitForAssertion(() => Assert.Contains("5 approved by LSC", page.Find("tbody").TextContent));
         Assert.Equal("Re: yes, go ahead", Row().Answer!.Note);
     }
@@ -205,7 +205,7 @@ public sealed class FlightApprovalsTests : IDisposable
 
         // Each within the limit, not both: an amount is not split under it.
         var refused = All(FlightApprovals.Approved, small.Id, new(Rod, 5), new(tube, 2));
-        Assert.Contains("may approve up to 100,000 yen, and this is 130,000", refused.Message);
+        Assert.Contains("is authorized up to 100,000 yen. The request totals 130,000", refused.Message);
         Assert.Equal(DecisionRefusal.Invalid, All(FlightApprovals.Approved, 1, new(Rod, 5), new(Rod, 5)).Refusal);
         Assert.Equal(DecisionRefusal.NoSuchLine, All(FlightApprovals.Approved, 1, new(Rod, 5), new(tube with { Warehouse = "9" }, 2)).Refusal);
         Assert.Equal(DecisionRefusal.Invalid, All(FlightApprovals.Approved, 1).Refusal);
@@ -227,17 +227,17 @@ public sealed class FlightApprovalsTests : IDisposable
     {
         Publish(5, Tube);
         IRenderedComponent<PlanFlights> page = _page.Render<PlanFlights>();
-        page.WaitForElement("[aria-label='Choose all']").Change(true);
+        page.WaitForElement("[aria-label='Select all']").Change(true);
         string letter = page.WaitForElement("textarea").GetAttribute("value")!;
-        Assert.Contains("From vendor v by air:\n- rod TAPERED ROD, warehouse 1: 5 pcs, 60 kg, 70,000 yen, here 2025-07-29 (sooner for 4, else 2025-10-05)", letter);
-        Assert.Contains("From vendor w by air:\n- tube LONG TUBE, warehouse 2: 2 pcs, 40 kg, at least 60,000 yen, here 2025-07-29 (no sooner than what is on its way)", letter);
-        Assert.Contains("Together: 100 kg packed, at least 130,000 yen, goods at standard cost and air freight where we know it.", letter);
+        Assert.Contains("From vendor v by air:\n- rod TAPERED ROD, warehouse 1: 5 pcs, 60 kg, 70,000 yen, arrival 2025-07-29 (earlier for 4 pieces, otherwise 2025-10-05)", letter);
+        Assert.Contains("From vendor w by air:\n- tube LONG TUBE, warehouse 2: 2 pcs, 40 kg, at least 60,000 yen, arrival 2025-07-29 (not earlier than supply in transit)", letter);
+        Assert.Contains("Total: 100 kg gross weight, at least 130,000 yen, goods at standard cost plus air freight where available.", letter);
 
-        page.Find("[aria-label='Choose tube 2']").Change(false); // only the rod: its own letter
-        page.WaitForAssertion(() => Assert.Contains("As a rule rod (TAPERED ROD) does not go by air", page.Find("textarea").GetAttribute("value")));
-        page.Find("[aria-label='Choose all']").Change(true);
+        page.Find("[aria-label='Select tube 2']").Change(false); // only the rod: its own letter
+        page.WaitForAssertion(() => Assert.Contains("rod (TAPERED ROD) is normally excluded from air freight", page.Find("textarea").GetAttribute("value")));
+        page.Find("[aria-label='Select all']").Change(true);
         page.WaitForElement("input[type=text]").Input("Re: both, fine");
-        page.FindAll("button").Single(b => b.TextContent.StartsWith("Approved: order all 2")).Click();
+        page.FindAll("button").Single(b => b.TextContent.StartsWith("Approve all 2")).Click();
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".state.approved").Count));
         Assert.All(Approvals.Of(Friday)!, r => Assert.Equal("Re: both, fine", r.Answer!.Note));
     }

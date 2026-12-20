@@ -7,8 +7,8 @@
 
 <section class="head">
     <h1>Active Plan</h1>
-    <p class="quiet">What published scenarios left for later plans to keep to, in place of what the system works out, and until when. How the forecasts did: <a href="score">Forecast score</a>.</p>
-    <label><input type="checkbox" @bind="_past" /> Those over too</label>
+    <p class="quiet">Overrides from published scenarios that replace calculated values in subsequent plans, with their validity. See also <a href="score">Forecast accuracy</a>.</p>
+    <label><input type="checkbox" @bind="_past" /> Show expired overrides</label>
 </section>
 @if (_refused != null)
 {
@@ -16,17 +16,17 @@
 }
 @if (_all == null)
 {
-    <p class="quiet">Reading them…</p>
+    <p class="quiet">Loading overrides…</p>
 }
 else if (Shown is { Count: 0 })
 {
-    <p>@(_all.Count == 0 ? "Nothing yet." : "Nothing is in force.") Forecasts, days and route priorities come here when their <a href="input">scenario</a> is published.</p>
+    <p>@(_all.Count == 0 ? "No overrides." : "No active overrides.") Forecasts, lead times and route priorities are listed here once their <a href="input">scenario</a> is published.</p>
 }
 else
 {
     <div class="grid">
         <table>
-            <thead><tr><th>What</th><th>Of</th><th class="num">Value</th><th>Because</th><th>Scenario</th><th>Plans of</th><th></th></tr></thead>
+            <thead><tr><th>Type</th><th>Applies to</th><th class="num">Value</th><th>Reason</th><th>Scenario</th><th>Validity</th><th></th></tr></thead>
             <tbody>
                 @foreach (Standing s in Shown)
                 {
@@ -36,15 +36,15 @@ else
                         <td>
                             @if (s.EndedOn is DateOnly ended)
                             {
-                                <span class="quiet">ended @Day(ended): @s.EndNote</span>
+                                <span class="quiet">Ended @Day(ended): @s.EndNote</span>
                             }
                             else if (!s.Open(_day))
                             {
-                                <span class="quiet">over</span>
+                                <span class="quiet">Expired</span>
                             }
                             else if (Me.May(Right.EndInForce))
                             {
-                                <button type="button" class="small" @onclick="() => Ask(s)">End early</button>
+                                <button type="button" class="small" @onclick="() => Ask(s)">End</button>
                             }
                         </td>
                     </tr>
@@ -56,12 +56,12 @@ else
 @if (_ending is Standing e)
 {
     <form class="sheet" @onsubmit="End">
-        <h3>End @e.What.ToLowerInvariant() of @e.Subject early</h3>
+        <h3>End override: @e.What.ToLowerInvariant(), @e.Subject</h3>
         <div class="entry">
-            <label>Plans no longer take it from <input type="date" min="@Day(e.From)" @bind="_on" aria-label="From" /></label>
+            <label>Effective from <input type="date" min="@Day(e.From)" @bind="_on" aria-label="From" /></label>
             <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
-            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">End it</button>
-            <button type="button" @onclick="() => _ending = null">Keep it</button>
+            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">End override</button>
+            <button type="button" @onclick="() => _ending = null">Cancel</button>
         </div>
     </form>
 }

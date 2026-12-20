@@ -60,14 +60,14 @@ public sealed class RightsTests : IDisposable
                 orders.Decide(nobody, none, []).Message, orders.Order(nobody, none, null!).Message, orders.Drop(nobody, line, "r", null, 1), orders.Settle(nobody, Friday, [], _ => 1), orders.Release(nobody, Friday, []),
                 orders.Answer(nobody, new OrderBatch(Friday, [], Approval.Approved, 1, Friday, "yes")), orders.Answer(nobody, new BatchRequest(Friday, [], Approval.Asked, 1, Friday, null), 1),
                 The<AccountDesk>().Add(nobody, "x@example.org", "X", Role.Admin, "a long enough one"), The<AccountDesk>().Retire(nobody, "x@example.org"),
-            }, r => Assert.Matches("^You (may not|are no longer)", r));
+            }, r => Assert.Matches("^(You are not authorized|Your session has ended)", r));
         Assert.Empty(The<ScenarioStore>().List());
 
         Assert.Null(scenarios.Create(Someone.Planner, "s", null).Refusal);
         Assert.Equal(Someone.Planner.Login, Assert.Single(The<ScenarioStore>().List()).CreatedBy);
-        Assert.Contains("takes a manager", scenarios.Publish(Someone.Planner, 1, 30).Refusal);
-        Assert.Contains("takes a manager", scenarios.End(Someone.Planner, standing, Friday, "r", null));
-        Assert.Contains("takes an admin", The<AccountDesk>().Change(Someone.Manager, "x@example.org", "X", Role.Admin));
+        Assert.Contains("Required role: Manager", scenarios.Publish(Someone.Planner, 1, 30).Refusal);
+        Assert.Contains("Required role: Manager", scenarios.End(Someone.Planner, standing, Friday, "r", null));
+        Assert.Contains("Required role: Admin", The<AccountDesk>().Change(Someone.Manager, "x@example.org", "X", Role.Admin));
     }
 
     [Fact]
@@ -81,10 +81,10 @@ public sealed class RightsTests : IDisposable
             return _page.Render<AnswerForm>(p => p.Add(f => f.Approvers, [sam]).Add(f => f.Subject, "s").Add(f => f.Letter, to => "Dear " + to).Add(f => f.Approve, "Yes"));
         }
         IRenderedComponent<AnswerForm> own = Form(Someone.Viewer), planner = Form(Someone.Planner), neither = Form(new("x@example.org", "X", Role.Viewer));
-        Assert.Contains("Your answer, Sam", own.Markup);
+        Assert.Contains("Your decision, Sam", own.Markup);
         Assert.Empty(own.FindAll("textarea"));
         Assert.False(own.Find("button.primary").HasAttribute("disabled"));
-        Assert.Contains("The e-mail to Sam", planner.Markup);
+        Assert.Contains("Email to Sam", planner.Markup);
         Assert.True(planner.Find("button.primary").HasAttribute("disabled")); // until it says what they wrote
         Assert.Empty(neither.FindAll("button"));
     }
@@ -93,23 +93,23 @@ public sealed class RightsTests : IDisposable
     public void An_administrator_makes_accounts_and_gives_passwords_to_be_changed()
     {
         The<AccountStore>().Save(Someone.Admin.Login, Someone.Admin.Name, Role.Admin, "test");
-        Assert.Contains("may not keep the accounts", _page.Render<AccountsPage>().Markup);
+        Assert.Contains("not authorized to manage accounts", _page.Render<AccountsPage>().Markup);
         _who = Someone.Admin;
         IRenderedComponent<AccountsPage> page = _page.Render<AccountsPage>();
-        page.Find("[aria-label='E-mail']").Input("bo@example.org");
+        page.Find("[aria-label='Email']").Input("bo@example.org");
         page.Find("[aria-label='Name']").Input("Bo");
         page.Find("[aria-label='Role']").Change("Planner");
-        page.Find("[aria-label='First password']").Input("a first long one");
+        page.Find("[aria-label='Initial password']").Input("a first long one");
         page.FindAll("form").Last().Submit();
-        Assert.Contains("Bo may sign in", page.Markup);
+        Assert.Contains("Account Bo was created", page.Markup);
         Account bo = The<AccountStore>().SignIn("bo@example.org", "a first long one").Account!;
         Assert.True(bo is { MustChange: true, Role: Role.Planner });
 
-        page.Find("[aria-label='Change Bo']").Click();
-        page.Find("[aria-label='Their role']").Change("Manager");
+        page.Find("[aria-label='Edit Bo']").Click();
+        page.Find("[aria-label='Account role']").Change("Manager");
         page.FindAll("form.entry").First().Submit();
         Assert.Equal(Role.Manager, The<AccountStore>().Find("bo@example.org")!.Role);
-        Assert.Contains("cannot retire your own", The<AccountDesk>().Retire(Someone.Admin, Someone.Admin.Login));
+        Assert.Contains("cannot deactivate your own", The<AccountDesk>().Retire(Someone.Admin, Someone.Admin.Login));
         Assert.Equal(Someone.Admin.Login, The<AccountStore>().Events("bo@example.org")[0].By);
     }
 
@@ -143,33 +143,33 @@ public sealed class RightsTests : IDisposable
             Assert.All(new[] { desk.Save(other, terms).Refusal, desk.Retire(other, "lsc@example.com"), desk.SetAbove(other, 1), desk.Events(other).Refusal }, Assert.NotNull);
         Assert.Equal(["LSC"], desk.List().Select(a => a.Name));
         Assert.Equal(1_000_000, desk.Above);
-        Assert.Contains("may approve something", desk.Save(Someone.Admin, terms with { FlightsLimit = null }).Refusal);
+        Assert.Contains("at least one approval authority", desk.Save(Someone.Admin, terms with { FlightsLimit = null }).Refusal);
 
         _who = Someone.Viewer;
         Assert.Empty(_page.Render<ApproversPage>().FindAll("form"));
         _who = Someone.Admin;
         _ = The<Session>().Now;
         IRenderedComponent<ApproversPage> page = _page.Render<ApproversPage>();
-        page.Find("[aria-label='E-mail']").Input("sam@example.org");
+        page.Find("[aria-label='Email']").Input("sam@example.org");
         page.Find("[aria-label='Name']").Input("Sam");
-        page.Find("[aria-label='Title']").Input("Director");
+        page.Find("[aria-label='Job title']").Input("Director");
         Assert.True(page.Find("button.primary").HasAttribute("disabled")); // they may approve nothing yet
-        page.Find("[aria-label='Orders up to']").Input("2000000");
+        page.Find("[aria-label='Order limit']").Input("2000000");
         page.FindAll("form").First().Submit();
         Assert.Equal(new ApproverTerms("sam@example.org", "Sam", "Director", null, 2_000_000), ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam")));
 
-        page.Find("[aria-label='Change Sam']").Click();
-        page.Find("[aria-label='Plans in doubt']").Change(true);
+        page.Find("[aria-label='Edit Sam']").Click();
+        page.Find("[aria-label='Plan release']").Change(true);
         page.FindAll("form").First().Submit();
         Assert.True(desk.List().Single(a => a.Name == "Sam") is { Releases: true, OrdersLimit: 2_000_000, Flights: false });
         Assert.Null(desk.Save(Someone.Admin, ApproverDesk.Terms(desk.List().Single(a => a.Name == "Sam"))).Refusal); // the same: nothing to keep
-        page.Find("[aria-label='Large above']").Input("500000");
+        page.Find("[aria-label='Approval threshold']").Input("500000");
         page.FindAll("form").Last().Submit();
-        page.Find("[aria-label='Change Sam']").Click();
-        page.FindAll("button").Single(b => b.TextContent == "Retire the approver").Click();
+        page.Find("[aria-label='Edit Sam']").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Deactivate approver").Click();
 
         List<ApproverEvent> events = desk.Events(Someone.Admin).Events;
-        Assert.Equal(["retired", "an order above 500000 yen of replenishment needs an approval", "changed: Sam, Director, orders to ¥2,000,000, plans in doubt", "added: Sam, Director, orders to ¥2,000,000",
+        Assert.Equal(["deactivated", "an order above 500000 yen of replenishment needs an approval", "changed: Sam, Director, orders up to ¥2,000,000, plan release", "added: Sam, Director, orders up to ¥2,000,000",
             "an order above 1000000 yen of replenishment needs an approval"], events.Select(e => e.What));
         Assert.All(events.SkipLast(1), e => Assert.Equal(Someone.Admin.Login, e.By));
     }
@@ -222,14 +222,14 @@ public sealed class RightsTests : IDisposable
         Assert.Equal([new("a", "Rod", 12, 2, false), new("b", "Bit", 0, 0, false), new("c", "Bolt", null, null, false)], desk.Look(["a", " b", "a", "c"], null).Found);
         Assert.Equal(new ItemGlance("a", "Rod", 7, 0, false), Assert.Single(desk.Look(["a"], "2").Found));
         Assert.Contains("item master: x, y", desk.LeaveOut(Someone.Planner, new(["a", "x", "y"], null, "discontinued")).Refusal);
-        Assert.Contains("no warehouse 9", desk.LeaveOut(Someone.Planner, new(["a"], "9", "discontinued")).Refusal);
-        Assert.Contains("Say why", desk.LeaveOut(Someone.Planner, new(["a"])).Refusal);
+        Assert.Contains("Warehouse 9 does not exist", desk.LeaveOut(Someone.Planner, new(["a"], "9", "discontinued")).Refusal);
+        Assert.Contains("A reason is required", desk.LeaveOut(Someone.Planner, new(["a"])).Refusal);
         Assert.NotNull(desk.LeaveOut(Someone.Planner, new(["a"], null, "other")).Refusal); // to be written out
         Assert.Empty(desk.Now());
 
         _who = Someone.Viewer;
         IRenderedComponent<LeftOutPage> seen = _page.Render<LeftOutPage>();
-        seen.WaitForAssertion(() => Assert.Contains("Every item is planned", seen.Markup));
+        seen.WaitForAssertion(() => Assert.Contains("No items are excluded", seen.Markup));
         Assert.Empty(seen.FindAll("form"));
         _who = Someone.Planner;
         _ = The<Session>().Now;
@@ -237,20 +237,20 @@ public sealed class RightsTests : IDisposable
         page.WaitForElement("[aria-label='Item numbers']").Input("a, b");
         page.WaitForElement("form button:not([disabled])");
         page.FindAll("form").First().Submit();
-        page.WaitForAssertion(() => Assert.Contains("Nobody plans the stock", page.Markup));
-        page.WaitForAssertion(() => Assert.False(page.FindAll("button").Single(b => b.TextContent == "Look at them").HasAttribute("disabled")));
-        page.Find("[aria-label='Because']").Change("direct_shipment");
+        page.WaitForAssertion(() => Assert.Contains("These items have stock or open orders", page.Markup));
+        page.WaitForAssertion(() => Assert.False(page.FindAll("button").Single(b => b.TextContent == "Check items").HasAttribute("disabled")));
+        page.Find("[aria-label='Reason']").Change("direct_shipment");
         page.FindAll("form").Last().Submit();
-        page.WaitForAssertion(() => Assert.Contains("2 left out from the next run on", page.Markup));
-        Assert.Equal([("a", "Goes straight to the customer, not through the warehouse", Someone.Planner.Login), ("b", "Goes straight to the customer, not through the warehouse", Someone.Planner.Login)],
+        page.WaitForAssertion(() => Assert.Contains("2 items excluded from the next planning run", page.Markup));
+        Assert.Equal([("a", "Direct shipment to customer", Someone.Planner.Login), ("b", "Direct shipment to customer", Someone.Planner.Login)],
             desk.Now().Select(i => (i.Item.ITEMNUM, i.Item.Reason, i.Item.SetBy)));
 
         // Out everywhere is out in each warehouse already, and is taken back as it was left out.
         Assert.Equal((0, null), desk.LeaveOut(Someone.Planner, new(["a"], "1", "discontinued")));
-        Assert.Contains("Not left out in warehouse 1: a", desk.TakeBack(Someone.Planner, ["a"], "1").Refusal);
-        page.WaitForAssertion(() => Assert.False(page.Find("[aria-label='Plan a again']").HasAttribute("disabled")));
-        page.Find("[aria-label='Plan a again']").Click();
-        page.WaitForAssertion(() => Assert.Contains("a is planned again", page.Markup));
+        Assert.Contains("Not excluded in warehouse 1: a", desk.TakeBack(Someone.Planner, ["a"], "1").Refusal);
+        page.WaitForAssertion(() => Assert.False(page.Find("[aria-label='Reinstate a']").HasAttribute("disabled")));
+        page.Find("[aria-label='Reinstate a']").Click();
+        page.WaitForAssertion(() => Assert.Contains("a will be included", page.Markup));
         Assert.Equal("b", Assert.Single(desk.Now()).Item.ITEMNUM);
         Assert.Equal(("a", Someone.Planner.Login), (Assert.Single(desk.Past()).ITEMNUM, desk.Past()[0].EndedBy));
     }
@@ -265,8 +265,8 @@ public sealed class RightsTests : IDisposable
         Assert.Equal([ReasonDesk.Order, .. InputReasons.Uses.Order()], ReasonDesk.Uses.Select(u => u.Use).OrderBy(u => u != ReasonDesk.Order).ThenBy(u => u));
         Assert.All(ReasonDesk.Uses, u =>
         {
-            Assert.Contains("keeps Other", desk.Retire(Someone.Manager, u.Use, ReasonCodes.Other));
-            Assert.Contains("keeps Other", desk.Save(Someone.Manager, new(u.Use, ReasonCodes.Other, "Other", NeedsNote: false)).Refusal);
+            Assert.Contains("is required in every category", desk.Retire(Someone.Manager, u.Use, ReasonCodes.Other));
+            Assert.Contains("is required in every category", desk.Save(Someone.Manager, new(u.Use, ReasonCodes.Other, "Other", NeedsNote: false)).Refusal);
             Assert.Null(desk.Save(Someone.Manager, new(u.Use, ReasonCodes.Other, desk.List(u.Use).Single(r => r.Code == ReasonCodes.Other).Label, NeedsNote: true)).Refusal);
         });
         Assert.Empty(desk.Events(Someone.Manager).Events); // nothing was changed
@@ -275,22 +275,22 @@ public sealed class RightsTests : IDisposable
         Assert.Equal("new_tooling_at_the_2", desk.Save(Someone.Manager, terms).Saved!.Code);
         Assert.Equal("reason", desk.Save(Someone.Manager, terms with { Label = "模具" }).Saved!.Code);
         Assert.All(ReasonDesk.Uses, u => Assert.Equal(ReasonCodes.Other, desk.List(u.Use)[^1].Code)); // last, whatever is added
-        Assert.Contains("Reasons are for", desk.Save(Someone.Manager, terms with { For = "nothing" }).Refusal);
+        Assert.Contains("Unknown reason category", desk.Save(Someone.Manager, terms with { For = "nothing" }).Refusal);
 
         _who = Someone.Planner;
         Assert.Empty(_page.Render<ReasonsPage>().FindAll("form"));
         _who = Someone.Manager;
         _ = The<Session>().Now;
         IRenderedComponent<ReasonsPage> page = _page.Render<ReasonsPage>();
-        page.Find("[aria-label='Label']").Input("The customer pays in advance");
+        page.Find("[aria-label='Description']").Input("The customer pays in advance");
         page.Find("form").Submit();
         Reason added = The<DecisionStore>().Reasons().Single(r => r.Label == "The customer pays in advance");
-        page.Find("[aria-label='Change The customer pays in advance']").Click();
-        page.FindAll("button").Single(b => b.TextContent == "Retire it").Click();
+        page.Find("[aria-label='Edit The customer pays in advance']").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Deactivate").Click();
         Assert.DoesNotContain(The<DecisionStore>().Reasons(), r => r.Code == added.Code);
-        Assert.Equal((ReasonDesk.Order, "the_customer_pays_in retired", Someone.Manager.Login), desk.Events(Someone.Manager).Events.Select(e => (e.Use, e.What, e.By)).First());
-        page.Find("[aria-label='Change Anything else: the note says what']").Click();
-        Assert.DoesNotContain("Retire it", page.Markup);
+        Assert.Equal((ReasonDesk.Order, "the_customer_pays_in deactivated", Someone.Manager.Login), desk.Events(Someone.Manager).Events.Select(e => (e.Use, e.What, e.By)).First());
+        page.Find("[aria-label='Edit Other']").Click();
+        Assert.DoesNotContain("Deactivate", page.Markup);
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class RightsTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/inactive-items/end", new { Items = new[] { "a" } })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await planner.PostAsJsonAsync("/api/inactive-items", leaving)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await planner.PostAsJsonAsync("/api/inactive-items", new { Reason = "discontinued" })).StatusCode);
-        Assert.Contains("No longer sold", await viewer.GetStringAsync("/api/inactive-items"));
+        Assert.Contains("Discontinued", await viewer.GetStringAsync("/api/inactive-items"));
         Assert.Equal(HttpStatusCode.OK, (await planner.PostAsJsonAsync("/api/inactive-items/end", new { Items = new[] { "a" }, Warehouse = "1" })).StatusCode);
         Assert.Empty(The<InactiveDesk>().Now());
 

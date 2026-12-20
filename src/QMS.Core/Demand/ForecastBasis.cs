@@ -31,20 +31,20 @@ public sealed record ForecastBasis(string Method, string? ITEMNUM = null, string
     /// <summary>What a method does, in a planner's words.</summary>
     public static string Named(string? method) => method switch
     {
-        DemandForecast.WeightedMean => "the mean, recent weeks first",
-        "Steady Demand" => "the level most weeks stay under",
-        "Seasonal Demand" => "the season of the year",
-        "Trended Demand" => "the trend carried on",
-        "Intermittent Demand" => "seldom orders (Croston)",
-        DemandForecast.Tsb => "seldom orders that may be dying out (TSB)",
-        "Burst Demand" => "the high weeks",
+        DemandForecast.WeightedMean => "Weighted moving average",
+        "Steady Demand" => "Steady demand",
+        "Seasonal Demand" => "Seasonal",
+        "Trended Demand" => "Trend",
+        "Intermittent Demand" => "Intermittent demand (Croston)",
+        DemandForecast.Tsb => "Intermittent demand with obsolescence (TSB)",
+        "Burst Demand" => "Peak demand",
         _ => method ?? "",
     };
 
     /// <summary>"like item X at warehouse 1, × 1.5"; "300 in all, rising"; "by its history: the trend carried on".</summary>
-    public string Said => Method == ByMethod ? $"by its history: {Named(Statistic)}" : Method == Like
-        ? FormattableString.Invariant($"like item {ITEMNUM} at warehouse {Warehouse}, × {Ratio:0.###}")
-        : FormattableString.Invariant($"{Pieces:#,0.##} in all, {(Shape is null or Even ? "the same each month" : Shape)}");
+    public string Said => Method == ByMethod ? $"Statistical model: {Named(Statistic)}" : Method == Like
+        ? FormattableString.Invariant($"Based on item {ITEMNUM} at warehouse {Warehouse}, factor {Ratio:0.###}")
+        : FormattableString.Invariant($"Total {Pieces:#,0.##}, {(Shape switch { Rising => "increasing", Falling => "decreasing", _ => "evenly distributed" })}");
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 
@@ -78,8 +78,8 @@ public static class ForecastBases
     public static IReadOnlyList<DateOnly> MonthsOf(DateOnly from, DateOnly to)
     {
         int count = (to.Year - from.Year) * 12 + to.Month - from.Month + 1;
-        if (count < 1) throw new ArgumentException($"The forecast ends in {to:yyyy-MM}, before it begins in {from:yyyy-MM}.");
-        if (count > MostMonths) throw new ArgumentException($"A forecast is of {MostMonths} months at the most, not {count}.");
+        if (count < 1) throw new ArgumentException($"The end month {to:yyyy-MM} is before the start month {from:yyyy-MM}.");
+        if (count > MostMonths) throw new ArgumentException($"A forecast can cover at most {MostMonths} months, not {count}.");
         DateOnly first = new(from.Year, from.Month, 1);
         return [.. Enumerable.Range(0, count).Select(first.AddMonths)];
     }
@@ -87,8 +87,8 @@ public static class ForecastBases
     /// <summary>A total over the months, to hundredths of a piece; the last takes what rounding leaves.</summary>
     public static IReadOnlyList<MonthPieces> Spread(double total, IReadOnlyList<DateOnly> months, string shape)
     {
-        if (!double.IsFinite(total) || total < 0) throw new ArgumentException($"A total is 0 pieces or more, not {total}.");
-        if (!ForecastBasis.Shapes.Contains(shape)) throw new ArgumentException($"A total is spread {string.Join(", ", ForecastBasis.Shapes)}, not {shape}.");
+        if (!double.IsFinite(total) || total < 0) throw new ArgumentException($"The total quantity must be 0 or more, not {total}.");
+        if (!ForecastBasis.Shapes.Contains(shape)) throw new ArgumentException($"Invalid distribution '{shape}'. Allowed: {string.Join(", ", ForecastBasis.Shapes)}.");
         int n = months.Count;
         double[] weights = [.. Enumerable.Range(1, n).Select(k => shape == ForecastBasis.Even ? 1.0 : shape == ForecastBasis.Rising ? k : n + 1 - k)];
         double all = weights.Sum(), given = 0;
@@ -120,20 +120,20 @@ public static class ForecastBases
     {
         IReadOnlyList<DateOnly> months = MonthsOf(from, to);
         if (basis.Method == ForecastBasis.Total)
-            return new(Spread(basis.Pieces ?? throw new ArgumentException("Say how many pieces in all."), months, basis.Shape ?? ForecastBasis.Even));
+            return new(Spread(basis.Pieces ?? throw new ArgumentException("Enter the total quantity."), months, basis.Shape ?? ForecastBasis.Even));
         DateOnly begins = WeeklyDemand.MondayOf(day).AddDays(7);
         if (basis.Method == ForecastBasis.ByMethod) return new(Scaled(ForecastTrials.By(source, day, item, warehouse, basis.Statistic, forecast), begins, months, 1));
-        if (basis.Method != ForecastBasis.Like) throw new ArgumentException($"A forecast is worked out {ForecastBasis.Like} another item, from a {ForecastBasis.Total} or by a {ForecastBasis.ByMethod}, not by {basis.Method}.");
+        if (basis.Method != ForecastBasis.Like) throw new ArgumentException($"Invalid forecast method '{basis.Method}'. Allowed: {ForecastBasis.Like}, {ForecastBasis.Total}, {ForecastBasis.ByMethod}.");
         (string like, string at) = (basis.ITEMNUM?.Trim() ?? "", basis.Warehouse?.Trim() ?? "");
-        if (like == "" || at == "") throw new ArgumentException("Say which item it is like, and at which warehouse.");
-        if (basis.Ratio is not double ratio || !double.IsFinite(ratio) || ratio <= 0) throw new ArgumentException("Say how much of the other item's: 1 is as much, 0.5 half.");
+        if (like == "" || at == "") throw new ArgumentException("Enter a reference item and warehouse.");
+        if (basis.Ratio is not double ratio || !double.IsFinite(ratio) || ratio <= 0) throw new ArgumentException("Enter a factor greater than 0 (1 = same demand as the reference item).");
         if (source.Table(ForecastTable.Name, "ITEMNUM", "Warehouse", "ForecastModel", "ForecastSeriesJSON", "StatisticSeriesJSON").AsQueryable<Kept>()
                 .Where(f => f.ITEMNUM == like && f.Warehouse == at).ToList().FirstOrDefault() is not Kept kept)
-            throw new ArgumentException($"Item {like} has no forecast at warehouse {at}: it was never ordered there. Choose one that sells.");
+            throw new ArgumentException($"Item {like} has no forecast at warehouse {at} because it has never been ordered there. Select another reference item.");
         // By its history: what a planner made of it is for its own reasons.
         double[] weeks = JsonSerializer.Deserialize<double[]>(kept.StatisticSeriesJSON ?? kept.ForecastSeriesJSON)!;
         if (kept.ForecastModel == DemandForecast.Empty || weeks.Sum() <= 0)
-            throw new ArgumentException($"Item {like} sells too seldom at warehouse {at} to have a forecast of its own: choose one that sells.");
+            throw new ArgumentException($"Item {like} has insufficient demand at warehouse {at} for a forecast. Select another reference item.");
         IReadOnlyList<MonthPieces> scaled = Scaled(weeks, begins, months, ratio);
         if (!NeedsSafety(ClassOf(source, item, warehouse))) return new(scaled);
         (double? stock, string why) = Safety(source, day, item, warehouse, like, at, ratio, safety, forecast, cargo);
@@ -154,7 +154,7 @@ public static class ForecastBases
         for (string? here = warehouse; here != null;)
         {
             if (SmartMrp.PlannedLeads(new[] { new ItemPlace(item, here) }.AsPolarsQueryable(), masters).ToList().Single().LeadDays is not long days)
-                return (null, $"no route with a lead time brings it to warehouse {here}: there is no time to cover");
+                return (null, $"no supply route with a lead time is available for warehouse {here}");
             lead += days;
             string to = here;
             string[] from = [.. source.Network.Where(l => l.ToWarehouse == to).Select(l => l.FromWarehouse)];
@@ -163,12 +163,12 @@ public static class ForecastBases
         // The other's weeks, what it took over from those it replaced among them, as orders of the item's.
         DemandLine[] lines = [.. WeeklyDemand.Of(source.Lines(), source.Replacements(), day).Where(w => w.ITEMNUM == like && w.Warehouse == at).ToList()
             .Select(w => new DemandLine(item, warehouse, w.Week, w.Quantity * ratio))];
-        if (lines.Length == 0) return (null, $"item {like} has no weeks of its own");
+        if (lines.Length == 0) return (null, $"item {like} has no demand history");
         ItemSafety found = SafetyStock.Of(
             lines.AsPolarsQueryable(), Array.Empty<Replacement>().AsPolarsQueryable(), new[] { other with { ITEMNUM = item, Warehouse = warehouse } }.AsPolarsQueryable(),
             source.Costs().Where(c => c.ITEMNUM == item), new[] { new WarehouseItem(item, warehouse, lead, null) }.AsPolarsQueryable(), day, settings, forecast).ToList().Single();
         return found.RecommendedServiceLevel is double level
-            ? (found.DynamicSafetyStock, string.Create(CultureInfo.InvariantCulture, $"as item {like}'s weeks vary, × {ratio:0.###}, over {lead} days, for {level:P0} of the time"))
-            : (null, $"item {like} has no safety stock by its own demand");
+            ? (found.DynamicSafetyStock, string.Create(CultureInfo.InvariantCulture, $"demand variability of item {like}, factor {ratio:0.###}, lead time {lead} days, service level {level:P0}"))
+            : (null, $"item {like} has no calculated safety stock");
     }
 }

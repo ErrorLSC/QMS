@@ -41,7 +41,7 @@ public sealed class DemandAlertsTests
         Assert.Equal((DemandAlerts.Surge, "rod", "NAME rod", 200, 20, 20, 20), (a.Kind, a.ITEMNUM, a.ITEMDESC, a.Recent, a.Usual, a.Most, a.Least));
         Assert.Equal((18_000, "mine", 1, 100), (a.ChangeValue, a.TopCustomer, a.TopShare, a.LargestLine));
         Assert.Equal((7, 60), (a.CoverDays, a.LeadDays)); // 50 pieces at 200 in 28 days
-        Assert.Equal("runs out in 7 days, a new order takes 60", DemandBook.Consequence(a));
+        Assert.Equal("Stockout in 7 days, lead time 60 days", DemandBook.Consequence(a));
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class DemandAlertsTests
         Assert.Null(a.CoverDays);
         Assert.Equal("500 still on order", DemandBook.Consequence(a));
         Assert.Equal("576 still on order", DemandBook.Consequence(a with { Recent = 3, Available = -11, OnOrder = 576 })); // a few wait, and far too many come
-        Assert.Equal("30 in stock, none sell", DemandBook.Consequence(a with { OnOrder = 0 }));
+        Assert.Equal("30 in stock, no demand", DemandBook.Consequence(a with { OnOrder = 0 }));
     }
 
     [Fact]

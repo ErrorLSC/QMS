@@ -10,8 +10,8 @@ public static class BinViews
 
     public static readonly IReadOnlyList<(string View, string Name)> All =
     [
-        (Stock, "Stock value"), (Picks, "Picks"), (Room, "How full"), (Ahead, "Week by week"), (Lines, "Business lines"), (Together, "Ordered together"),
-        (Moves, "Where to move"), (Places, "Without a place"),
+        (Stock, "Stock value"), (Picks, "Picks"), (Room, "Utilization"), (Ahead, "Weekly projection"), (Lines, "Business lines"), (Together, "Ordered together"),
+        (Moves, "Relocation"), (Places, "Unassigned items"),
     ];
 }
 
@@ -27,7 +27,7 @@ public sealed record BinPaint(BinScene Scene, string View, BinWeeks? Weeks, int 
 
     private static readonly double[] Fullness = [0.1, 0.25, 0.5, 0.8];
 
-    private static readonly string[] FullnessNames = ["nothing", "to 10%", "to 25%", "to 50%", "to 80%", "fuller"];
+    private static readonly string[] FullnessNames = ["Empty", "Up to 10%", "Up to 25%", "Up to 50%", "Up to 80%", "Over 80%"];
 
     private static int Level(double value, params double[] steps) => value <= 0 ? 0 : 1 + steps.Count(s => value > s);
 
@@ -36,17 +36,17 @@ public sealed record BinPaint(BinScene Scene, string View, BinWeeks? Weeks, int 
     {
         BinViews.Lines =>
         [
-            ("bin-0", "nothing in stock"), .. Scene.Lines.Take(BinScene.Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))),
-            .. Scene.Lines.Count > BinScene.Told ? [($"line-{BinScene.Told + 1}", "other lines")] : Array.Empty<(string, string)>(),
+            ("bin-0", "No stock"), .. Scene.Lines.Take(BinScene.Told).Select((l, i) => ($"line-{i + 1}", Called(l.Name))),
+            .. Scene.Lines.Count > BinScene.Told ? [($"line-{BinScene.Told + 1}", "Other lines")] : Array.Empty<(string, string)>(),
         ],
         BinViews.Room => Bins(FullnessNames),
-        BinViews.Ahead when Moved => [("bin-0", "nothing moves"), .. WeekBars.Kinds.Select((k, i) => ($"flow-{i + 1}", k))],
-        BinViews.Ahead => [.. Bins(FullnessNames), ("line-2", "more than it holds")],
-        BinViews.Places => [("bin-0", "in use"), ("bin-2", "free")],
-        BinViews.Moves => [("bin-3", "light goods above the first level"), ("bin-0", "the rest")],
-        BinViews.Stock => Bins("nothing", "to ¥50 k", "to ¥200 k", "to ¥500 k", "to ¥1 M", "above"),
-        BinViews.Picks => Bins("none", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"),
-        _ => Bins("in no group", "in a group"),
+        BinViews.Ahead when Moved => [("bin-0", "No movement"), .. WeekBars.Kinds.Select((k, i) => ($"flow-{i + 1}", k))],
+        BinViews.Ahead => [.. Bins(FullnessNames), ("line-2", "Over capacity")],
+        BinViews.Places => [("bin-0", "Occupied"), ("bin-2", "Empty")],
+        BinViews.Moves => [("bin-3", "Light items above floor level"), ("bin-0", "Other")],
+        BinViews.Stock => Bins("None", "Up to ¥50 k", "Up to ¥200 k", "Up to ¥500 k", "Up to ¥1 M", "Over ¥1 M"),
+        BinViews.Picks => Bins("None", "1 to 4", "5 to 14", "15 to 29", "30 to 99", "100 or more"),
+        _ => Bins("Not in a group", "In a group"),
     };
 
     private static IEnumerable<(string, string)> Bins(params string[] steps) => steps.Select((s, i) => ($"bin-{i}", s));
@@ -78,9 +78,9 @@ public sealed record BinPaint(BinScene Scene, string View, BinWeeks? Weeks, int 
             BinViews.Lines => string.Join(", ", Scene.Here(p).Select(l => $"{Called(l)} {Yen(Scene.StockAt[p].Where(s => (s.Line ?? "") == l).Sum(s => s.STOCKVAL))}").DefaultIfEmpty("empty")),
             BinViews.Room => Scene.StockAt[p].Any() ? $"{Percent(Scene.Full(p))} of {Freight.Cubic(Scene.Room(p))}" : "empty",
             BinViews.Ahead when Moved => Weeks != null && Weeks.MovedAt[Step].TryGetValue(p, out double[]? m)
-                ? string.Join("; ", WeekBars.Kinds.Zip(m).Where(k => k.Second > 0).Select(k => $"{k.First} {(k.Second < 1 ? "under 1 l" : Freight.Cubic(k.Second))}")) : "nothing moves",
+                ? string.Join("; ", WeekBars.Kinds.Zip(m).Where(k => k.Second > 0).Select(k => $"{k.First} {(k.Second < 1 ? "less than 1 l" : Freight.Cubic(k.Second))}")) : "no movement",
             BinViews.Ahead => Weeks == null ? "" : !HasGoods(Weeks, p) ? "empty"
-                : $"{(bins.Count > 1 ? "the fullest " : "")}{Percent(Weeks.FullAt[Step][p])} full, {Percent(Weeks.FullAt[Weeks.Plan.Now][p])} now",
+                : $"{(bins.Count > 1 ? "highest " : "")}{Percent(Weeks.FullAt[Step][p])} utilized, {Percent(Weeks.FullAt[Weeks.Plan.Now][p])} today",
             BinViews.Moves or BinViews.Places => Scene.StockAt[p].Any() ? ItemsIn(p) : "empty",
             _ => string.Join(", ", Scene.HomeAt[p].Where(i => i.Group != null).Select(i => $"group {i.Group + 1}").Distinct().DefaultIfEmpty("no group")),
         };

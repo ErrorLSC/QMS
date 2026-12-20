@@ -11,11 +11,11 @@
 }
 else if (_days is { Count: 0 })
 {
-    <p class="quiet">No plan is published yet: qms run, then qms lake publish.</p>
+    <p class="quiet">No plan has been published yet.</p>
 }
 else if (!_read)
 {
-    <p class="quiet">Reading the plan…</p>
+    <p class="quiet">Loading plan…</p>
 }
 else
 {
@@ -29,17 +29,17 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">What can be promised of each week's customer orders and forecast. Past-due orders and safety stock are not in it.</p>
+        <p class="quiet">Supply commitment for weekly customer orders and forecast. Past-due orders and safety stock are not included.</p>
     </section>
     @if (_book == null)
     {
-        <p class="quiet">This plan was kept before the return to forecast was: run it again.</p>
+        <p class="quiet">This plan has no return to forecast. Run the plan again.</p>
     }
     else
     {
         <section class="filters">
             <div class="states" role="group" aria-label="Items">
-                <button type="button" class="@(_missing ? "on" : "")" aria-pressed="@(_missing ? "true" : "false")" @onclick="() => Show(true)">Not all promised</button>
+                <button type="button" class="@(_missing ? "on" : "")" aria-pressed="@(_missing ? "true" : "false")" @onclick="() => Show(true)">Not fully covered</button>
                 <button type="button" class="@(_missing ? "" : "on")" aria-pressed="@(_missing ? "false" : "true")" @onclick="() => Show(false)">All items</button>
             </div>
             <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
@@ -56,30 +56,30 @@ else
             }
         </section>
         <section class="tiles">
-            <div><span>Promised</span><b>@(_total.Demand > 0 ? $"{_total.Rtf / _total.Demand * 100:0.0}%" : "–")</b><small>@_total.Rtf.ToString("N0") of @_total.Demand.ToString("N0") pieces</small></div>
-            <div><span>Not promised in time</span><b>@_total.Gap.ToString("N0")</b><small>pieces, of @_count items@(_missing ? "" : " shown")</small></div>
-            <div><span>What that is worth</span><b>@(_total.GapValue >= 1e6 ? $"¥{_total.GapValue / 1e6:N1} M" : $"¥{_total.GapValue:N0}")</b><small>at standard cost</small></div>
-            <div><span>Promised, not bought yet</span><b>@(_total.Rtf > 0 ? $"{(_total.Rtf - _total.Bought) / _total.Rtf * 100:0}%" : "–")</b><small>holds if those orders are placed in time</small></div>
+            <div><span>Coverage</span><b>@(_total.Demand > 0 ? $"{_total.Rtf / _total.Demand * 100:0.0}%" : "–")</b><small>@_total.Rtf.ToString("N0") of @_total.Demand.ToString("N0") pieces</small></div>
+            <div><span>Not covered on time</span><b>@_total.Gap.ToString("N0")</b><small>pieces, of @_count items@(_missing ? "" : " shown")</small></div>
+            <div><span>Uncovered value</span><b>@(_total.GapValue >= 1e6 ? $"¥{_total.GapValue / 1e6:N1} M" : $"¥{_total.GapValue:N0}")</b><small>at standard cost</small></div>
+            <div><span>Covered by planned orders</span><b>@(_total.Rtf > 0 ? $"{(_total.Rtf - _total.Bought) / _total.Rtf * 100:0}%" : "–")</b><small>provided these orders are placed on time</small></div>
         </section>
         <GapChart Weeks="_gaps" Chosen="_week" OnChoose="Choose" />
         <div class="split @(_open == null ? "" : "opened")">
             <div class="grid">
                 @if (_count == 0)
                 {
-                    <p class="quiet empty">@(_missing ? "All that is asked for here is promised in time." : "No item fits.")</p>
+                    <p class="quiet empty">@(_missing ? "All demand is covered on time." : "No matching items.")</p>
                 }
                 else
                 {
                     <QuickGrid Items="_shown" ItemKey="i => (i.ITEMNUM, i.Warehouse)" RowClass="RowClass">
                         <TemplateColumn Title="Item" SortBy="_byItem"><button type="button" class="item" @onclick="() => Open(context)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button></TemplateColumn>
                         <PropertyColumn Property="i => i.Warehouse" Title="Wh" Sortable="true" />
-                        <PropertyColumn Property="i => i.Demand" Title="Asked for" Format="N1" Align="Align.Right" Sortable="true" />
-                        <PropertyColumn Property="i => i.Rtf" Title="Promised" Format="N1" Align="Align.Right" Sortable="true" />
+                        <PropertyColumn Property="i => i.Demand" Title="Demand" Format="N1" Align="Align.Right" Sortable="true" />
+                        <PropertyColumn Property="i => i.Rtf" Title="Covered" Format="N1" Align="Align.Right" Sortable="true" />
                         <TemplateColumn Title="Late" SortBy="_byLate" Align="Align.Right">@Some(context.Late)</TemplateColumn>
-                        <TemplateColumn Title="Nothing planned" SortBy="_byShort" Align="Align.Right">@Some(context.Short)</TemplateColumn>
-                        <TemplateColumn Title="Worth, yen" SortBy="_byValue" Align="Align.Right">@(context.GapValue > 0 ? context.GapValue.ToString("N0") : "")</TemplateColumn>
-                        <TemplateColumn Title="Missed from" SortBy="_byFirst">@context.FirstGap?.ToString("MM-dd")</TemplateColumn>
-                        <TemplateColumn Title="Late ones there by" SortBy="_byUntil">@context.Until?.ToString("yyyy-MM-dd")</TemplateColumn>
+                        <TemplateColumn Title="No supply" SortBy="_byShort" Align="Align.Right">@Some(context.Short)</TemplateColumn>
+                        <TemplateColumn Title="Uncovered value, yen" SortBy="_byValue" Align="Align.Right">@(context.GapValue > 0 ? context.GapValue.ToString("N0") : "")</TemplateColumn>
+                        <TemplateColumn Title="First shortage" SortBy="_byFirst">@context.FirstGap?.ToString("MM-dd")</TemplateColumn>
+                        <TemplateColumn Title="Late supply by" SortBy="_byUntil">@context.Until?.ToString("yyyy-MM-dd")</TemplateColumn>
                     </QuickGrid>
                 }
             </div>
@@ -91,9 +91,9 @@ else
                         <button type="button" class="plain" aria-label="Close" @onclick="() => _open = null">✕</button>
                     </header>
                     <section>
-                        <h3>What can be promised, week by week</h3>
+                        <h3>Weekly supply commitment</h3>
                         <table class="pegs">
-                            <thead><tr><th>Week of</th><th class="num">Orders</th><th class="num">Forecast</th><th class="num">Promised</th><th>The rest</th></tr></thead>
+                            <thead><tr><th>Week of</th><th class="num">Orders</th><th class="num">Forecast</th><th class="num">Covered</th><th>Not covered</th></tr></thead>
                             <tbody>
                                 @foreach (PromiseWeek w in _weeks.Take(_whole ? int.MaxValue : First))
                                 {
@@ -109,9 +109,9 @@ else
                         </table>
                         @if (!_whole && _weeks.Count > First)
                         {
-                            <button type="button" class="plain" @onclick="() => _whole = true">All @_weeks.Count weeks</button>
+                            <button type="button" class="plain" @onclick="() => _whole = true">Show all @_weeks.Count weeks</button>
                         }
-                        <p class="quiet">Forecast: what the known orders have not taken of it.</p>
+                        <p class="quiet">Forecast: remaining forecast after consumption by open orders.</p>
                     </section>
                     @foreach (ItemIssue issue in _issues)
                     {
@@ -161,7 +161,7 @@ else
         DateOnly day = _days[0];
         if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
         {
-            _failure = $"No plan of {Plan} is published.";
+            _failure = $"No published plan exists for {Plan}.";
             return;
         }
         if (_read && day == _day) return;
@@ -204,7 +204,7 @@ else
 
     private static string Rest(PromiseWeek w) => string.Join("; ", new[]
     {
-        w.Late > 0 ? $"{Some(w.Late)} by {w.LateUntil:yyyy-MM-dd}" : null, w.Short > 0 ? $"{Some(w.Short)} nothing planned" : null,
+        w.Late > 0 ? $"{Some(w.Late)} by {w.LateUntil:yyyy-MM-dd}" : null, w.Short > 0 ? $"{Some(w.Short)} no supply" : null,
     }.Where(t => t != null));
 
     public void Dispose()

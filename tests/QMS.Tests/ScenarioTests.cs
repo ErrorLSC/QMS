@@ -217,7 +217,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(30, DecisionStore.Version);
+        Assert.Equal(31, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -286,7 +286,7 @@ public sealed class ScenarioTests : IDisposable
     {
         Scenario s = new ScenarioStore(File).Create("old", null, "planner");
         PlanLake empty = new(Path.Combine(_root, "empty"));
-        Assert.Contains("No plan is published", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Begin(empty, s, [], "planner")).Message);
+        Assert.Contains("No plan has been published", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Begin(empty, s, [], "planner")).Message);
 
         PlanLake lake = Planned();
         var (_, run) = ScenarioLake.Begin(lake, s, [], "planner");
@@ -301,7 +301,7 @@ public sealed class ScenarioTests : IDisposable
         PlanLake lake = Planned();
         ScenarioStore scenarios = new(File);
         Scenario s = scenarios.Create("published", null, "planner");
-        Assert.Contains("is a draft", Assert.Throws<InvalidOperationException>(() => scenarios.Publishable(s.Id)).Message);
+        Assert.Contains("has changed since the last run", Assert.Throws<InvalidOperationException>(() => scenarios.Publishable(s.Id)).Message);
 
         s = scenarios.Running(s.Id);
         var (store, run) = ScenarioLake.Begin(lake, s, [], "planner");
@@ -310,9 +310,9 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Ran(s.Id, s.ChangedAt, run);
         var (ready, kept) = scenarios.Publishable(s.Id);
 
-        // A draft waits unpublished: nothing moves.
+        // An unpublished draft exists unpublished: nothing moves.
         var before = Refs(lake);
-        Assert.Contains("A draft waits", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
+        Assert.Contains("An unpublished draft exists", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
         Assert.Equal(before, Refs(lake));
         foreach (string table in ScenarioLake.Tables) lake.Discard(table);
 
@@ -357,7 +357,7 @@ public sealed class ScenarioTests : IDisposable
         lake.Publish(MrpTable.Name, July18);
 
         var (ready, kept) = scenarios.Publishable(s.Id);
-        Assert.Contains("run it again", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
+        Assert.Contains("Run the scenario again", Assert.Throws<InvalidOperationException>(() => ScenarioLake.Publish(lake, ready, kept)).Message);
     }
 
     /// <summary>A scenario published in the file (its run as of the 11th), its cells set against <see cref="Master"/>.</summary>

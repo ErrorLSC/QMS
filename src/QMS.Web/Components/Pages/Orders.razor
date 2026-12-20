@@ -12,12 +12,12 @@
 }
 else if (_book == null)
 {
-    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the plan…")</p>
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan has been published yet." : "Loading plan…")</p>
 }
 else
 {
     <section class="head">
-        <h1>Orders to decide</h1>
+        <h1>Order proposals</h1>
         <label>Plan of
             <select value="@_book.Day.ToString("yyyy-MM-dd")" @onchange="Another">
                 @foreach (DateOnly d in _days!)
@@ -30,30 +30,30 @@ else
             @_all.Count lines, @BinWords.Yen(_all.Sum(r => r.Value ?? 0)) at standard cost.
             @if (_book.Replaced > 0)
             {
-                <span>@_book.Replaced sea lines of MRP are replaced by the box's.</span>
+                <span>@_book.Replaced MRP sea orders replaced by container consolidation.</span>
             }
             @if (_flights > 0)
             {
-                <a href="flights?plan=@_book.Day.ToString("yyyy-MM-dd")">@_flights flights would help and need an approval</a>
+                <a href="flights?plan=@_book.Day.ToString("yyyy-MM-dd")">@_flights beneficial air shipments require approval</a>
             }
         </p>
         @if (Me.May(Right.Orders))
         {
-            <button type="button" disabled="@_busy" @onclick="() => (_adding, _open, _asking) = (true, null, null)">Add an order</button>
+            <button type="button" disabled="@_busy" @onclick="() => (_adding, _open, _asking) = (true, null, null)">Create manual order</button>
         }
     </section>
 
     @if (_heldDay is DateOnly held)
     {
-        <p class="notice bad">A newer plan, of @held.ToString("yyyy-MM-dd"), is held: its order history looks incomplete. <a href="release">What is in doubt</a></p>
+        <p class="notice bad">The plan of @held.ToString("yyyy-MM-dd") is on hold because its order history may be incomplete. <a href="release">View details</a></p>
     }
     @if (_book.Held.Unapproved.Count > 0)
     {
-        <p class="notice">@_book.Held.Unapproved.Count decided @(_book.Held.Unapproved.Count == 1 ? "order waits" : "orders wait") for an approval, @BinWords.Yen(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment: the buyers do not have @(_book.Held.Unapproved.Count == 1 ? "it" : "them") yet. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
+        <p class="notice">@_book.Held.Unapproved.Count @(_book.Held.Unapproved.Count == 1 ? "order is" : "orders are") pending approval, @BinWords.Yen(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment, and not yet released to purchasing. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
     }
     @foreach (LightSailing s in _book.Held.Light)
     {
-        <p class="notice">The box from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") no longer pays: @Tonnes(s.DecidedKg) t as decided, @Tonnes(s.PlannedKg) planned. LCL is cheaper under @Tonnes(s.BoxFromKg).</p>
+        <p class="notice">The container from @s.VendorCode in the week of @s.ShipWeekStart.ToString("yyyy-MM-dd") is no longer cost-effective: @Tonnes(s.DecidedKg) t decided, @Tonnes(s.PlannedKg) t planned. LCL is cheaper below @Tonnes(s.BoxFromKg) t.</p>
     }
 
     <section class="filters">
@@ -70,10 +70,10 @@ else
         </div>
         <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
         <select aria-label="Source" value="@_source" @onchange="e => { _source = e.Value?.ToString(); Apply(); }">
-            <option value="">Every source</option>
+            <option value="">All sources</option>
             <option value="@ProposedOrders.Mrp">MRP</option>
-            <option value="@ProposedOrders.Consolidated">Box (consolidation)</option>
-            <option value="@ProposedOrders.Manual">By hand</option>
+            <option value="@ProposedOrders.Consolidated">Container (consolidation)</option>
+            <option value="@ProposedOrders.Manual">Manual</option>
         </select>
         <select aria-label="Vendor" value="@_vendor" @onchange="e => { _vendor = e.Value?.ToString(); Apply(); }">
             <option value="">All vendors</option>
@@ -96,22 +96,22 @@ else
         <section class="bulk" aria-live="polite">
             @if (_chosen.Count == 0)
             {
-                <span class="quiet">@(_said ?? "Choose lines to decide on them together, or open one for its story.")</span>
+                <span class="quiet">@(_said ?? "Select lines for bulk decisions, or open an item for details.")</span>
             }
             else
             {
-                <b>@_chosen.Count chosen</b>
+                <b>@_chosen.Count selected</b>
                 <span class="quiet">@BinWords.Yen(Chosen().Sum(r => r.Value ?? 0))</span>
-                <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
-                <select aria-label="Reason to reject" @bind="_rejectFor">
-                    <option value="">Reject because…</option>
+                <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended ({toAsk} require further approval)" : "Approve as recommended")</button>
+                <select aria-label="Rejection reason" @bind="_rejectFor">
+                    <option value="">Reason for rejection…</option>
                     @foreach (Reason r in _reasons.Where(r => !r.NeedsNote))
                     {
                         <option value="@r.Code">@r.Label</option>
                     }
                 </select>
                 <button type="button" disabled="@(_busy || string.IsNullOrEmpty(_rejectFor))" @onclick="() => Decide(Chosen().Select(r => Ask(r, 0, _rejectFor)))">Reject</button>
-                <button type="button" class="plain" @onclick="_chosen.Clear">Clear</button>
+                <button type="button" class="plain" @onclick="_chosen.Clear">Clear selection</button>
             }
         </section>
     }
@@ -126,8 +126,8 @@ else
                 @if (Me.May(Right.Orders))
                 {
                     <TemplateColumn Class="pick">
-                        <HeaderTemplate><input type="checkbox" aria-label="Choose all shown" checked="@AllChosen" @onchange="e => ChooseAll(e.Value is true)" /></HeaderTemplate>
-                        <ChildContent><input type="checkbox" aria-label="@($"Choose {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
+                        <HeaderTemplate><input type="checkbox" aria-label="Select all shown" checked="@AllChosen" @onchange="e => ChooseAll(e.Value is true)" /></HeaderTemplate>
+                        <ChildContent><input type="checkbox" aria-label="@($"Select {context.ITEMNUM}")" checked="@_chosen.Contains(context.Key(_book.Day))" @onchange="e => Choose(context, e.Value is true)" /></ChildContent>
                     </TemplateColumn>
                 }
                 <TemplateColumn Title="Item" SortBy="_byItem">
@@ -135,19 +135,19 @@ else
                 </TemplateColumn>
                 <PropertyColumn Property="r => r.Warehouse" Title="Wh" Sortable="true" />
                 <PropertyColumn Property="r => r.VendorCode" Title="Vendor" Sortable="true" />
-                <TemplateColumn Title="By" SortBy="_byMode">
+                <TemplateColumn Title="Mode" SortBy="_byMode">
                     @context.TransportMode
                     @if (context.Source == ProposedOrders.Consolidated)
                     {
-                        <span class="tag box" title="@context.Why">box</span>
+                        <span class="tag box" title="@context.Why">container</span>
                     }
                     else if (context.Source == ProposedOrders.Manual)
                     {
-                        <span class="tag" title="Placed by a planner, not proposed by the plan">by hand</span>
+                        <span class="tag" title="Created manually by a planner">manual</span>
                     }
                     else if (context.Plan == SmartMrp.Bridge)
                     {
-                        <span class="tag" title="Flown to last until the sea order comes">bridge</span>
+                        <span class="tag" title="Air shipment to bridge the gap until the sea order arrives">bridge</span>
                     }
                 </TemplateColumn>
                 <TemplateColumn Title="Recommended" SortBy="_byQuantity" Align="Align.Right">
@@ -159,7 +159,7 @@ else
                 </TemplateColumn>
                 <TemplateColumn Title="Value" SortBy="_byValue" Align="Align.Right">@(context.Value is double v ? v.ToString("N0") : "–")</TemplateColumn>
                 <TemplateColumn Title="Needed" SortBy="_byNeed">@(context.NeedDate?.ToString("MM-dd") ?? "–")</TemplateColumn>
-                <TemplateColumn Title="Arrives" SortBy="_byArrival"><span class="@(context.InTime == "N" ? "late" : "")" title="@(context.InTime == "N" ? "After it is needed" : null)">@context.ArrivalDate.ToString("MM-dd")</span></TemplateColumn>
+                <TemplateColumn Title="Arrives" SortBy="_byArrival"><span class="@(context.InTime == "N" ? "late" : "")" title="@(context.InTime == "N" ? "Arrives after the required date" : null)">@context.ArrivalDate.ToString("MM-dd")</span></TemplateColumn>
                 <TemplateColumn Title="Decision" SortBy="_byState">
                     @if (context.State == OrderState.Open && !Me.May(Right.Orders))
                     {
@@ -174,14 +174,14 @@ else
                         <span class="state @context.State">@StateName(context.State)@(context.State == OrderState.Changed ? $" {context.DecidedQty:N0}" : "")</span>
                         @if (_book.Held.Unapproved.Any(o => o.Line == context.Key(_book.Day)))
                         {
-                            <button type="button" class="small" aria-label="@($"Approval of {context.ITEMNUM}")" @onclick="() => _asking = context.Key(_book.Day)">@(Waits(context).State switch { Approval.Asked => "Asked: the answer", Approval.Declined => "Declined: ask again", _ => "Request approval" })</button>
+                            <button type="button" class="small" aria-label="@($"Approval status of {context.ITEMNUM}")" @onclick="() => _asking = context.Key(_book.Day)">@(Waits(context).State switch { Approval.Asked => "Record response", Approval.Declined => "Declined: request again", _ => "Request approval" })</button>
                         }
                     }
                 </TemplateColumn>
             </QuickGrid>
             @if (_count == 0)
             {
-                <p class="quiet empty">No line is like that.</p>
+                <p class="quiet empty">No matching order lines.</p>
             }
         </div>
         @if (Asking is LargeOrder large)
@@ -245,7 +245,7 @@ else
         DateOnly day = _days[0];
         if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
         {
-            _failure = $"{Plan} is no day: yyyy-MM-dd.";
+            _failure = $"Invalid date: {Plan}. Use the format yyyy-MM-dd.";
             return;
         }
         if (_book?.Day == day) return;
@@ -265,8 +265,8 @@ else
     private LargeOrder? Asking => _asking == null ? null : _book?.Held.Unapproved.FirstOrDefault(o => o.Line == _asking);
 
     /// <summary>What the button does of a line worth more than the amount: it asks, or says why it need not.</summary>
-    private string? Told(OrderRow row) => Large(row) ? $"Replenishment above ¥{_above:N0}: decided now, and ordered once approved"
-        : row.Value > _above && row.Plan != SmartMrp.Transfer ? $"Above ¥{_above:N0}, but customers wait for {Math.Min(WaitedFor(row), row.OrderQty):N0} of the {row.OrderQty:N0}: no approval needed" : null;
+    private string? Told(OrderRow row) => Large(row) ? $"Replenishment value above ¥{_above:N0}: approval is required before release to purchasing"
+        : row.Value > _above && row.Plan != SmartMrp.Transfer ? $"Above ¥{_above:N0}, but {Math.Min(WaitedFor(row), row.OrderQty):N0} of {row.OrderQty:N0} pieces cover backorders: no approval required" : null;
 
     private bool Large(OrderRow row) => row.IsLarge(row.OrderQty, WaitedFor(row), _above);
 
@@ -281,7 +281,7 @@ else
         try
         {
             _refused = await Task.Run(() => Desk.Answer(Me.Now, answer));
-            if (_refused == null) _said = $"{answer.Orders[0].Line.ITEMNUM}: {answer.State}.";
+            if (_refused == null) _said = $"{answer.Orders[0].Line.ITEMNUM}: {(answer.State == Approval.Asked ? "approval requested" : answer.State)}.";
             await Read(answer.Day);
         }
         finally { _busy = false; }
@@ -291,7 +291,7 @@ else
     {
         (OrderBook? book, int flights) = await Task.Run(() => (Desk.Open(day), Desk.FlightsOpen(day)));
         if (_gone) { book?.Dispose(); return; }
-        if (book == null) { _failure = $"No plan of {day:yyyy-MM-dd} is published."; return; }
+        if (book == null) { _failure = $"No published plan exists for {day:yyyy-MM-dd}."; return; }
         _failure = null;
         _flights = flights;
         // The grid may still be reading the frame it shows: only the one before that goes.
@@ -347,7 +347,7 @@ else
             _refused = outcome.Message;
             if (outcome.Refusal == null)
             {
-                _said = requests.Count == 1 ? $"{requests[0].Line.ITEMNUM} decided: {requests[0].DecidedQty:N0}." : $"{requests.Count} lines decided.";
+                _said = requests.Count == 1 ? $"{requests[0].Line.ITEMNUM}: decision saved, quantity {requests[0].DecidedQty:N0}." : $"Decisions saved for {requests.Count} lines.";
                 _chosen.Clear();
                 _rejectFor = null;
             }
@@ -371,7 +371,7 @@ else
             if (outcome.Refusal == null)
             {
                 // It is shown among the item's lines, and its approval asked for at once where it needs one.
-                _said = $"{order.Line.ITEMNUM} ordered: {order.Quantity:N0} from {order.Line.VendorCode} by {order.Line.TransportMode}.";
+                _said = $"Order created: {order.Line.ITEMNUM}, {order.Quantity:N0} pieces from {order.Line.VendorCode} by {order.Line.TransportMode}.";
                 (_adding, _asking, _state, _source, _vendor, _mode, _text) = (false, order.Line, null, null, null, null, order.Line.ITEMNUM);
             }
             await Read(book.Day);
@@ -391,7 +391,7 @@ else
 
     internal static string StateName(string state) => state switch
     {
-        OrderState.Open => "Undecided", OrderState.Stale => "Decide again", OrderState.Approved => "Approved", OrderState.Changed => "Changed to", _ => "Rejected",
+        OrderState.Open => "Open", OrderState.Stale => "Review required", OrderState.Approved => "Approved", OrderState.Changed => "Changed to", _ => "Rejected",
     };
 
     private static string Tonnes(double kg) => (kg / 1000).ToString("N1");

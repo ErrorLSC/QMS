@@ -1,6 +1,6 @@
 @* What to move so that the year's picks are lighter and nearer. *@
-<header><div><h2>What to move</h2><p>so that light goods need no forklift, and what is picked often is near</p></div></header>
-<label>One person lifts up to
+<header><div><h2>Relocation suggestions</h2><p>to reduce forklift picks and walking distance</p></div></header>
+<label>Manual lifting limit
     <select value="@Kg" @onchange="e => OnWeigh.InvokeAsync((string)e.Value!)">
         @foreach (int kg in new[] { 5, 10, 15, 20, 25 })
         {
@@ -10,30 +10,30 @@
 </label>
 @if (Plan == null)
 {
-    <p class="quiet">Walking the year's orders again…</p>
+    <p class="quiet">Calculating pick routes for the year's orders…</p>
 }
 else
 {
     <section>
-        <h3>Light goods down to the first level</h3>
-        <p>@Plan.LightUp.Count items of @Kg kg or less lie above it: @Plan.TrucksYear.ToString("N0") forklift picks a year. These moves save @Plan.Moves.Sum(m => m.Trucks).ToString("N0").@(Plan.NoRoom > 0 ? $" {Plan.NoRoom} find no room below." : "")@(Plan.Unknown > 0 ? $" {Plan.Unknown} more up there have no weight on file." : "")</p>
+        <h3>Move light items to floor level</h3>
+        <p>@Plan.LightUp.Count items of @Kg kg or less are stored above floor level, causing @Plan.TrucksYear.ToString("N0") forklift picks per year. These relocations would save @Plan.Moves.Sum(m => m.Trucks).ToString("N0").@(Plan.NoRoom > 0 ? $" {Plan.NoRoom} items have no available location at floor level." : "")@(Plan.Unknown > 0 ? $" {Plan.Unknown} further items have no recorded weight." : "")</p>
         <MoveTable Moves="Plan.Moves.Where(m => m.Why == Slotting.Lift).ToList()" Chosen="Move" OnChoose="OnMove" />
     </section>
     <section>
-        <h3>Nearer to the picking point</h3>
+        <h3>Move fast-moving items closer to the picking point</h3>
         @if (Plan.MetresYear is double metres)
         {
             double less = Plan.Moves.Where(m => m.Why == Slotting.Walk).Sum(m => m.Metres);
-            <p>The year's orders, each walked on its own, take @((metres / 1000).ToString("N0")) km. These moves save @((less / 1000).ToString("N1")) km, @((less / Math.Max(metres, 1) * 100).ToString("0.0"))%.</p>
+            <p>Picking the year's orders individually requires @((metres / 1000).ToString("N0")) km of walking. These relocations would save @((less / 1000).ToString("N1")) km, @((less / Math.Max(metres, 1) * 100).ToString("0.0"))%.</p>
             <MoveTable Moves="Plan.Moves.Where(m => m.Why == Slotting.Walk).ToList()" Chosen="Move" OnChoose="OnMove" />
         }
         else
         {
-            <p class="quiet">The map has no picking point to walk from.</p>
+            <p class="quiet">No picking point is defined on the map.</p>
         }
     </section>
-    <div><DownloadDialog Text="Download all…" Title="What to move" Link="@(kind => $"warehouse/moves/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
-    <p class="quiet">Goods stay in racks of their kind. Sizes and volumes are estimates: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
+    <div><DownloadDialog Text="Download all…" Title="Relocation suggestions" Link="@(kind => $"warehouse/moves/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
+    <p class="quiet">Items are only moved between compatible storage types. Sizes and volumes are estimates; verify the fit before moving. Home bins must be updated in the ERP.</p>
 }
 
 @code {

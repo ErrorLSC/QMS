@@ -17,7 +17,7 @@ internal static class PlannerLists
         app.MapGet("/api/reasons", (string? @for, bool? retired, ReasonDesk desk) =>
         {
             string use = @for ?? ReasonDesk.Order;
-            return ReasonDesk.Uses.Any(u => u.Use == use) ? Results.Ok(desk.List(use, retired == true)) : Wrong($"Reasons are for {string.Join(", ", ReasonDesk.Uses.Select(u => u.Use))}, not '{use}'.");
+            return ReasonDesk.Uses.Any(u => u.Use == use) ? Results.Ok(desk.List(use, retired == true)) : Wrong($"Unknown reason category '{use}'. Available: {string.Join(", ", ReasonDesk.Uses.Select(u => u.Use))}.");
         });
         app.MapGet("/api/reasons/events", (ReasonDesk desk, ClaimsPrincipal user) => Results.Ok(desk.Events(TokenSignIn.Of(user)).Events)).Takes(Right.Reasons);
         app.MapPost("/api/reasons", (ReasonTerms terms, ReasonDesk desk, ClaimsPrincipal user) =>

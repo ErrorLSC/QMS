@@ -48,11 +48,11 @@ public sealed class InactiveDesk(PlanLake lake, InactiveItems inactive, InputRea
     public (List<ItemGlance> Found, string? Refusal) Look(IReadOnlyList<string> items, string? warehouse)
     {
         string[] chosen = Chosen(items);
-        if (chosen.Length == 0) return ([], "Name the items.");
-        if (warehouse != null && Warehouses().All(w => w.Code != warehouse)) return ([], $"There is no warehouse {warehouse}.");
+        if (chosen.Length == 0) return ([], "Enter at least one item number.");
+        if (warehouse != null && Warehouses().All(w => w.Code != warehouse)) return ([], $"Warehouse {warehouse} does not exist.");
         Dictionary<string, string?> names = Names(chosen);
         string[] unknown = [.. chosen.Where(i => !names.ContainsKey(i))];
-        if (unknown.Length > 0) return ([], $"Not in the item master: {string.Join(", ", unknown)}.");
+        if (unknown.Length > 0) return ([], $"The following items do not exist in the item master: {string.Join(", ", unknown)}.");
         Dictionary<string, Held> held = [];
         if (lake.Has("STKOH_IWI_AVAIL"))
         {
@@ -81,7 +81,7 @@ public sealed class InactiveDesk(PlanLake lake, InactiveItems inactive, InputRea
         if (refusal != null) return (0, refusal);
         try
         {
-            string why = reasons.Say(InputReasons.Inactive, asked.Reason, asked.Note) ?? throw new ArgumentException("Say why the items are left out.");
+            string why = reasons.Say(InputReasons.Inactive, asked.Reason, asked.Note) ?? throw new ArgumentException("A reason is required.");
             // One left out everywhere is so here too: nothing is to be added, or it would stay out here once it is taken back.
             return (inactive.Set(found.Where(i => !i.Already).Select(i => i.ITEMNUM), warehouse, why, by.Login, asked.Reason), null);
         }
@@ -93,11 +93,11 @@ public sealed class InactiveDesk(PlanLake lake, InactiveItems inactive, InputRea
     {
         if (by.Lacks(Right.Items) is string no) return (0, no);
         string[] chosen = Chosen(items ?? []);
-        if (chosen.Length == 0) return (0, "Name the items.");
+        if (chosen.Length == 0) return (0, "Enter at least one item number.");
         warehouse = PlannersSql.Trimmed(warehouse);
         HashSet<string> there = [.. inactive.Now().Where(i => i.Warehouse == warehouse).Select(i => i.ITEMNUM)];
         string[] not = [.. chosen.Where(i => !there.Contains(i))];
-        return not.Length > 0 ? (0, $"Not left out {(warehouse == null ? "everywhere" : $"in warehouse {warehouse}")}: {string.Join(", ", not)}.") : (inactive.End(chosen, warehouse, by.Login), null);
+        return not.Length > 0 ? (0, $"Not excluded {(warehouse == null ? "for all warehouses" : $"in warehouse {warehouse}")}: {string.Join(", ", not)}.") : (inactive.End(chosen, warehouse, by.Login), null);
     }
 
     private static string[] Chosen(IReadOnlyList<string> items) => [.. items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).Distinct()];

@@ -2,7 +2,7 @@
 @inject Session Me
 @if (!Me.May(Right.AskApproval) && Approvers.FirstOrDefault(a => Me.Person.Is(a.Email)) == null)
 {
-    <p class="quiet">A planner asks for the approval, or an approver gives it here.</p>
+    <p class="quiet">Approval must be requested by a planner or granted by an authorized approver.</p>
     return;
 }
 <section class="decide">
@@ -17,14 +17,14 @@
 </section>
 @if (Who is not Approver who)
 {
-    <p class="notice bad">@(Approvers.Count == 0 ? "There is no approver for this yet: an administrator adds one." : $"Nobody chosen may approve ¥{Amount:N0}.")</p>
+    <p class="notice bad">@(Approvers.Count == 0 ? "No approver is configured for this type of approval. Contact an administrator." : $"No approver is authorized for ¥{Amount:N0}.")</p>
 }
 else if (Me.Person.Is(who.Email))
 {
     <section class="decide">
-        <h3 class="wide">Your answer, @who.Name</h3>
+        <h3 class="wide">Your decision, @who.Name</h3>
         @ChildContent
-        <label class="wide">A word on it <input type="text" @bind="_note" @bind:event="oninput" placeholder="If it helps" /></label>
+        <label class="wide">Comment <input type="text" @bind="_note" @bind:event="oninput" placeholder="Optional" /></label>
         <button type="button" class="primary" disabled="@Busy" @onclick="() => Answer(Approval.Approved)">@Approve</button>
         <button type="button" disabled="@Busy" @onclick="() => Answer(Approval.Declined)">@Decline</button>
     </section>
@@ -34,22 +34,22 @@ else
     string subject = Subject, mail = MailLink.Of(who.Email, subject, _body);
     bool tooLong = mail.Length > MailLink.Limit;
     <section class="letter">
-        <h3>The e-mail to @who.Name</h3>
-        <textarea rows="14" aria-label="E-mail" @bind="_body" @bind:event="oninput"></textarea>
+        <h3>Email to @who.Name</h3>
+        <textarea rows="14" aria-label="Email" @bind="_body" @bind:event="oninput"></textarea>
         <div class="bulk">
-            <a class="button" href="@(tooLong ? MailLink.Of(who.Email, subject, "") : mail)">Open in my mail</a>
-            <button type="button" disabled="@(Busy || State == Approval.Approved)" @onclick="() => Answer(Approval.Asked)">I have asked</button>
+            <a class="button" href="@(tooLong ? MailLink.Of(who.Email, subject, "") : mail)">Open in email client</a>
+            <button type="button" disabled="@(Busy || State == Approval.Approved)" @onclick="() => Answer(Approval.Asked)">Mark as requested</button>
         </div>
         @if (tooLong)
         {
-            <p class="quiet">Too long for a link: the mail opens with its subject, copy the text above into it.</p>
+            <p class="quiet">The message is too long for an email link. Only the subject will be filled in; copy the text above into the email.</p>
         }
     </section>
     <section class="decide">
-        <h3 class="wide">The answer</h3>
+        <h3 class="wide">Response</h3>
         @ChildContent
-        <label>On <input type="date" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind="_on" /></label>
-        <label class="wide">What they wrote <input type="text" @bind="_note" @bind:event="oninput" placeholder="Or the e-mail's subject, to find it again" /></label>
+        <label>Response date <input type="date" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind="_on" /></label>
+        <label class="wide">Approver comment <input type="text" @bind="_note" @bind:event="oninput" placeholder="Comment, or the subject of the reply email" /></label>
         <button type="button" class="primary" disabled="@(Busy || string.IsNullOrWhiteSpace(_note))" @onclick="() => Answer(Approval.Approved)">@Approve</button>
         <button type="button" disabled="@Busy" @onclick="() => Answer(Approval.Declined)">@Decline</button>
     </section>

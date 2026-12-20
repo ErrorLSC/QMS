@@ -1,7 +1,7 @@
 @* A reason chosen from a list; only one that needs it (Other) is written out. *@
-<label>Because
-    <select value="@Code" @onchange="e => Choose(e.Value as string)" aria-label="Because">
-        <option value="">Choose a reason…</option>
+<label>Reason
+    <select value="@Code" @onchange="e => Choose(e.Value as string)" aria-label="Reason">
+        <option value="">Select a reason…</option>
         @foreach (Reason r in Reasons)
         {
             <option value="@r.Code">@r.Label</option>
@@ -10,8 +10,8 @@
 </label>
 @if (Reasons.Any(r => r.Code == Code && r.NeedsNote))
 {
-    <label class="grow">What it is
-        <input type="text" value="@Note" @oninput="e => NoteChanged.InvokeAsync(e.Value as string)" aria-label="What it is" />
+    <label class="grow">Details
+        <input type="text" value="@Note" @oninput="e => NoteChanged.InvokeAsync(e.Value as string)" aria-label="Details" />
     </label>
 }
 

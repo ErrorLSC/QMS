@@ -1,33 +1,33 @@
 @* Goods without a bin of their own, and where each may go. *@
-<header><div><h2>@Scene.Map.Placeless.Count.ToString("N0") items without a place</h2><p>in stock, on order or ordered within the year, with no home bin</p></div></header>
+<header><div><h2>@Scene.Map.Placeless.Count.ToString("N0") unassigned items</h2><p>in stock, on order or ordered in the last year, without a home bin</p></div></header>
 <form class="decide" @onsubmit="OnAsk">
-    <label class="wide">Where would this go?<input type="text" placeholder="Item number" @bind:get="Asked" @bind:set="AskedChanged.InvokeAsync" /></label>
-    <label>Weighs, if you know better <input type="number" min="0" step="any" aria-label="Kilograms a piece" @bind:get="AskedKg" @bind:set="AskedKgChanged.InvokeAsync" /> kg</label>
-    <button type="submit" disabled="@(Placings == null)">Find a place</button>
+    <label class="wide">Suggest a location for<input type="text" placeholder="Item number" @bind:get="Asked" @bind:set="AskedChanged.InvokeAsync" /></label>
+    <label>Weight override <input type="number" min="0" step="any" aria-label="Kilograms per piece" @bind:get="AskedKg" @bind:set="AskedKgChanged.InvokeAsync" /> kg</label>
+    <button type="submit" disabled="@(Placings == null)">Find location</button>
 </form>
 @if (Placings == null)
 {
-    <p class="quiet">Looking where goods alike lie…</p>
+    <p class="quiet">Analyzing locations of similar items…</p>
 }
 else
 {
     @if (Unknown != null)
     {
-        <p class="notice bad" role="alert">The item master has no @Unknown.</p>
+        <p class="notice bad" role="alert">Item @Unknown does not exist in the item master.</p>
     }
     @if (Placing != null)
     {
         <section>
             <h3>@Placing.Item.ITEMNUM @Placing.Item.IDESC</h3>
-            <p class="quiet">@(Placing.Item.Line ?? "no line")@(Placing.Item.Kg > 0 ? $", {Placing.Item.Kg:0.##} kg" : ", weight not known")</p>
+            <p class="quiet">@(Placing.Item.Line ?? "no line")@(Placing.Item.Kg > 0 ? $", {Placing.Item.Kg:0.##} kg" : ", weight unknown")</p>
             @if (Placing.Choices.Count == 0)
             {
-                <p>@(Placing.Alike.Count == 0 ? "Nothing of it is on file, neither name nor line nor weight: no advice." : "No bin of a kind that suits has room.")</p>
+                <p>@(Placing.Alike.Count == 0 ? "No suggestion available: the item has no description, business line or weight." : "No suitable bin has sufficient capacity.")</p>
             }
             else
             {
                 <table class="pegs">
-                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">There now</th><th class="num">Full with it</th><th class="num">Alike lie in such</th><th class="num">From them</th></tr></thead>
+                    <thead><tr><th>Bin</th><th>Kind</th><th class="num">Current items</th><th class="num">Utilization after</th><th class="num">Similar items in this type</th><th class="num">Distance to similar</th></tr></thead>
                     <tbody>
                         @foreach (BinChoice c in Placing.Choices)
                         {
@@ -38,18 +38,18 @@ else
             }
             @if (Placing.Choices.Any(c => !c.Fits))
             {
-                <p class="notice">No bin takes all @((Placing.Item.Quantity + Placing.Item.OnOrder).ToString("N0")) pieces by our estimate: these are the roomiest.</p>
+                <p class="notice">No single bin can hold all @((Placing.Item.Quantity + Placing.Item.OnOrder).ToString("N0")) pieces (estimated). The bins with the most available space are shown.</p>
             }
             @if (Placing.Alike.Count > 0)
             {
-                <p class="quiet">Most like it: @string.Join(", ", Placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
+                <p class="quiet">Most similar items: @string.Join(", ", Placing.Alike.Select(a => $"{a.ITEMNUM} in {a.WLOC}")).</p>
             }
         </section>
     }
     <section>
-        <h3>Where they may go</h3>
+        <h3>Suggested locations</h3>
         <table class="pegs">
-            <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">To come</th><th class="num">Orders</th><th>Bin</th></tr></thead>
+            <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">On order</th><th class="num">Orders</th><th>Bin</th></tr></thead>
             <tbody>
                 @foreach (Placing p in Placings.Take(Whole ? int.MaxValue : 15))
                 {
@@ -65,8 +65,8 @@ else
             <button type="button" class="plain" @onclick="() => WholeChanged.InvokeAsync(true)">All @Placings.Count</button>
         }
     </section>
-    <div><DownloadDialog Text="Download all…" Title="Where goods without a bin may go" Link="@(kind => $"warehouse/places/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
-    <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(Scene.Map.OffTheMap > 0 ? $" {Scene.Map.OffTheMap:N0} more items have a bin that is not on the map: they are not here." : "")</p>
+    <div><DownloadDialog Text="Download all…" Title="Suggested locations for unassigned items" Link="@(kind => $"warehouse/places/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}&kg={Kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
+    <p class="quiet">Based on the current locations of items with the same business line, product group, description and weight. Verify the available space on site.@(Scene.Map.OffTheMap > 0 ? $" {Scene.Map.OffTheMap:N0} further items are assigned to bins not shown on the map and are not listed." : "")</p>
 }
 
 @code {

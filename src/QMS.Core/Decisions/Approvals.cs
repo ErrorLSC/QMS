@@ -30,20 +30,20 @@ public static class Approval
     public const string Open = "open", Asked = "asked", Approved = "approved", Declined = "declined";
 
     /// <summary>An approval without a word of the approver's.</summary>
-    internal const string Unsaid = "An approval says what the approver wrote, or which e-mail it is in.";
+    internal const string Unsaid = "An approval requires the approver's comment or a reference to the email.";
 
     /// <summary>Who put the answer down: the approver themselves, signed in, or someone for them, from what they wrote.</summary>
     public static string Recorded(string state, string approverEmail, string by) =>
-        state == Asked ? $"Asked by {by}." : string.Equals(approverEmail, by, StringComparison.OrdinalIgnoreCase) ? "Answered here themselves." : $"Recorded for them by {by}.";
+        state == Asked ? $"Requested by {by}." : string.Equals(approverEmail, by, StringComparison.OrdinalIgnoreCase) ? "Decided in QMS by the approver." : $"Recorded on behalf of the approver by {by}.";
 
     /// <summary>Why this approver may not approve what <paramref name="asker"/> wants, else null: nobody approves what they asked for themselves.</summary>
     internal static string? Own(string state, Approver approver, string? asker, string what) =>
-        state == Approved && string.Equals(approver.Email, asker, StringComparison.OrdinalIgnoreCase) ? $"{approver.Name} {what}: someone else is to approve it." : null;
+        state == Approved && string.Equals(approver.Email, asker, StringComparison.OrdinalIgnoreCase) ? $"{approver.Name} {what} and cannot approve it. Select another approver." : null;
 
     /// <summary>What is wrong with an answer, else null: it is one of the states, and not given tomorrow.</summary>
     public static string? Broken(string state, DateOnly on, DateTime now) =>
-        state is not (Asked or Approved or Declined) ? $"An answer is {Asked}, {Approved} or {Declined}, not {state}."
-        : on > DateOnly.FromDateTime(now.ToLocalTime()) ? $"{on:yyyy-MM-dd} is still to come." : null;
+        state is not (Asked or Approved or Declined) ? $"Invalid response '{state}'. Allowed: {Asked}, {Approved}, {Declined}."
+        : on > DateOnly.FromDateTime(now.ToLocalTime()) ? $"The response date {on:yyyy-MM-dd} is in the future." : null;
 }
 
 /// <summary>Who may approve what, in the planners' file.</summary>
@@ -113,12 +113,12 @@ public sealed class Approvers(string path)
     {
         (email, name, title) = (email.Trim(), name.Trim(), title.Trim());
         int at = email.IndexOf('@');
-        if (at < 1 || at == email.Length - 1 || email.Any(char.IsWhiteSpace)) throw new ArgumentException($"'{email}' is no e-mail address.", nameof(email));
-        if (name.Length == 0) throw new ArgumentException("An approver has a name.", nameof(name));
-        if (title.Length == 0) throw new ArgumentException("An approver has a title.", nameof(title));
-        if (amountLimit < 0) throw new ArgumentException($"The most an approver may approve is 0 yen or more, not {amountLimit}.", nameof(amountLimit));
-        if (ordersLimit < 0) throw new ArgumentException($"The most an approver may approve is 0 yen or more, not {ordersLimit}.", nameof(ordersLimit));
-        if (!flights && !releases && ordersLimit == null) throw new ArgumentException("An approver may approve something, flights, orders or releases: retire one who may not.", nameof(flights));
+        if (at < 1 || at == email.Length - 1 || email.Any(char.IsWhiteSpace)) throw new ArgumentException($"'{email}' is not a valid email address.", nameof(email));
+        if (name.Length == 0) throw new ArgumentException("Name is required.", nameof(name));
+        if (title.Length == 0) throw new ArgumentException("Job title is required.", nameof(title));
+        if (amountLimit < 0) throw new ArgumentException($"The approval limit must be 0 yen or more, not {amountLimit}.", nameof(amountLimit));
+        if (ordersLimit < 0) throw new ArgumentException($"The approval limit must be 0 yen or more, not {ordersLimit}.", nameof(ordersLimit));
+        if (!flights && !releases && ordersLimit == null) throw new ArgumentException("Assign at least one approval authority: air freight, orders or plan release.", nameof(flights));
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         Approver? before = All(connection, retired: true).FirstOrDefault(a => Same(a, email));
@@ -128,7 +128,7 @@ public sealed class Approvers(string path)
                 releases = excluded.releases, orders_limit = excluded.orders_limit, retired_at = NULL
             """, ("$orders", ordersLimit), ("$name", name), ("$email", email), ("$title", title), ("$limit", amountLimit), ("$flights", flights ? 1 : 0), ("$releases", releases ? 1 : 0));
         Approver saved = All(connection, retired: false).Single(a => Same(a, email));
-        if (saved != before) Note(connection, email, $"{(before == null ? "added" : before.RetiredAt != null ? "taken back" : "changed")}: {saved.Name}, {saved.Title}, {ApproverDesk.Say(saved)}", by);
+        if (saved != before) Note(connection, email, $"{(before == null ? "added" : before.RetiredAt != null ? "reactivated" : "changed")}: {saved.Name}, {saved.Title}, {ApproverDesk.Say(saved)}", by);
         transaction.Commit();
         return saved;
     }
@@ -143,12 +143,12 @@ public sealed class Approvers(string path)
             ("$email", email.Trim()), ("$at", PlannersSql.Text(DateTime.UtcNow)));
         if (command.ExecuteNonQuery() == 1)
         {
-            Note(connection, email.Trim(), "retired", by);
+            Note(connection, email.Trim(), "deactivated", by);
             transaction.Commit();
             return true;
         }
         if (All(connection, retired: true).Any(a => Same(a, email.Trim()))) return false;
-        throw new ArgumentException($"There is no approver {email}.", nameof(email));
+        throw new ArgumentException($"Approver {email} does not exist.", nameof(email));
     }
 
     private static bool Same(Approver approver, string email) => string.Equals(approver.Email, email, StringComparison.OrdinalIgnoreCase);

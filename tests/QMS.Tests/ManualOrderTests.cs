@@ -93,7 +93,7 @@ public sealed class ManualOrderTests : IDisposable
     {
         IRenderedComponent<Orders> page = _page.Render<Orders>();
         page.WaitForElement("table");
-        Click(page, "Add an order");
+        Click(page, "Create manual order");
         page.WaitForElement("[aria-label='Item to order']").Input(item);
         Click(page, "Find");
         return page;
@@ -106,37 +106,37 @@ public sealed class ManualOrderTests : IDisposable
         IRenderedComponent<Orders> page = Adding("pump"); // one warehouse keeps it: chosen
         page.WaitForElement("[aria-label='v by Air']");
         Assert.True(page.Find("[aria-label='v by Vessel']").HasAttribute("disabled"));
-        Assert.Contains("12 in the list already, change that line", page.Markup);
+        Assert.Contains("an order for 12 already exists; change that line instead", page.Markup);
         Assert.True(page.Find("[aria-label='v by Truck']").HasAttribute("disabled"));
-        Assert.Contains("switched off in the ERP", page.Markup);
+        Assert.Contains("inactive in the ERP", page.Markup);
         Assert.Contains("2025-08-08", page.Markup); // 14 to prepare, 7 to fly
 
         page.Find("[aria-label='v by Air']").Change(true);
         page.Find("[aria-label='Pieces']").Input("2");
-        page.WaitForAssertion(() => Assert.Contains("below the minimum of 3", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("below the minimum order quantity of 3", page.Markup));
         // 2 kg a piece and the packing, light goods; 1,000 yen a shipment and 900 a kilogram by air, nothing known of the sea's.
-        Assert.Contains("about 2.3 kg", page.Markup);
-        Assert.Contains("about 9.2 l", page.Markup);
-        Assert.Contains("Not shipped yet: 2 lines, 23 kg, 92 l, 1 of unknown weight", page.Markup);
-        Assert.Contains("the oldest ordered 2025-06-28", page.Markup);
-        Assert.Equal("Together about 4.6 kg, 18.4 l. Freight ¥5,140 on its own, 3% of its worth; ¥4,140 more if it goes with what waits.", page.Find("[aria-label=Together]").TextContent);
-        Assert.Contains("¥4,140 along", page.Markup);
-        Assert.DoesNotContain("Is it worth flying?", page.Markup);
+        Assert.Contains("approx. 2.3 kg", page.Markup);
+        Assert.Contains("approx. 9.2 l", page.Markup);
+        Assert.Contains("Awaiting shipment: 2 lines, 23 kg, 92 l, 1 without weight", page.Markup);
+        Assert.Contains("oldest order date 2025-06-28", page.Markup);
+        Assert.Equal("Total: approx. 4.6 kg, 18.4 l. Freight ¥5,140 if shipped separately, 3% of goods value; ¥4,140 incremental if combined.", page.Find("[aria-label='Shipment totals']").TextContent);
+        Assert.Contains("¥4,140 incremental", page.Markup);
+        Assert.DoesNotContain("Confirm that air freight is justified", page.Markup);
         page.Find("[aria-label='Pieces']").Input("5"); // 11.5 kg, above the 10 the plan flies
-        page.WaitForAssertion(() => Assert.Contains("Is it worth flying?", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Confirm that air freight is justified", page.Markup));
         page.Find("[aria-label='Pieces']").Input("2");
         Assert.True(Button(page, "Order 2").HasAttribute("disabled")); // no reason yet
-        Assert.DoesNotContain("The forecast is higher", page.Find("[aria-label=Because]").TextContent); // no reason to order more
-        page.Find("[aria-label=Because]").Change(ReasonCodes.KnownDemand);
+        Assert.DoesNotContain("Forecast higher", page.Find("[aria-label=Reason]").TextContent); // no reason to order more
+        page.Find("[aria-label=Reason]").Change(ReasonCodes.KnownDemand);
         Click(page, "Order 2");
-        page.WaitForAssertion(() => Assert.Contains("pump ordered: 2 from v by Air", page.Markup));
-        Assert.Contains("by hand", page.Markup);
+        page.WaitForAssertion(() => Assert.Contains("Order created: pump, 2 pieces from v by Air", page.Markup));
+        Assert.Contains("manual", page.Markup);
         Assert.Equal(["new pump v Air 2"], ForBuyers());
         BuyerLine sent = Buyers.Open(Friday)!.Value.Lines.Single();
         Assert.Equal((4.6, 18.4, Cargo.FromMaster), (sent.GrossKg, sent.Litres, sent.WeightFrom));
 
         // Again by the same route: that line is there now. Changed and cancelled as any other line is.
-        Assert.Contains("2 pieces: change that line", List.Order(Flown(5), null, "planner").Message);
+        Assert.Contains("2 pieces. Change that line", List.Order(Flown(5), null, "planner").Message);
         Assert.Null(List.Decide(new(Flown(1).Line, 4, ReasonCodes.KnownDemand, null), null, "planner").Refusal);
         Assert.Equal(["new pump v Air 4"], ForBuyers());
         Assert.Null(List.Decide(new(Flown(1).Line, 0, ReasonCodes.Budget, null), null, "planner").Refusal);
@@ -159,22 +159,22 @@ public sealed class ManualOrderTests : IDisposable
         IRenderedComponent<Orders> page = Adding("rod");
         page.WaitForElement("[aria-label='v by Air']");
         Assert.True(page.Find("[aria-label='v by Air']").HasAttribute("disabled"));
-        Assert.Contains("these goods do not fly", page.Markup);
-        Assert.Contains("Its weight is not known", page.Markup);
+        Assert.Contains("air freight not permitted", page.Markup);
+        Assert.Contains("No weight is available", page.Markup);
         Assert.Contains("3.66 m long", page.Markup);
         Assert.False(page.Find("[aria-label='v by Vessel']").HasAttribute("disabled"));
         page.Find("[aria-label='Item to order']").Input("lost");
         Click(page, "Find");
-        page.WaitForAssertion(() => Assert.Contains("No vendor is known to bring it here", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("No supply route is defined", page.Markup));
         page.Find("[aria-label='Item to order']").Input("nothing");
         Click(page, "Find");
-        page.WaitForAssertion(() => Assert.Contains("The item master has no nothing", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Item nothing does not exist", page.Markup));
 
-        Assert.Contains("say why", List.Order(Flown(2, reason: ""), null, "planner").Message);
-        Assert.Contains("needs a note", List.Order(Flown(2, reason: ReasonCodes.Other), null, "planner").Message);
-        Assert.Contains("a piece at least", List.Order(Flown(0), null, "planner").Message);
+        Assert.Contains("A reason is required", List.Order(Flown(2, reason: ""), null, "planner").Message);
+        Assert.Contains("requires a note", List.Order(Flown(2, reason: ReasonCodes.Other), null, "planner").Message);
+        Assert.Contains("at least 1", List.Order(Flown(0), null, "planner").Message);
         Assert.Equal(DecisionRefusal.Republished, List.Order(Flown(2), seen: 1, "planner").Refusal);
-        Assert.Contains("12 pieces: change that line", List.Order(Flown(2, mode: "Vessel"), null, "planner").Message);
+        Assert.Contains("12 pieces. Change that line", List.Order(Flown(2, mode: "Vessel"), null, "planner").Message);
         Assert.Empty(new ManualOrders(Planners).Of(Friday));
     }
 
@@ -188,7 +188,7 @@ public sealed class ManualOrderTests : IDisposable
         page.Find("[aria-label='Pieces']").Input("10"); // a million: not above it
         page.WaitForAssertion(() => Assert.Contains("Order 10", page.Markup));
         page.Find("[aria-label='Pieces']").Input("11");
-        page.Find("[aria-label=Because]").Change(ReasonCodes.KnownDemand);
+        page.Find("[aria-label=Reason]").Change(ReasonCodes.KnownDemand);
         Click(page, "Request approval for 11");
         page.WaitForElement("aside[aria-label='Approval of large orders']");
         Assert.Empty(ForBuyers());

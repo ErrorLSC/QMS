@@ -45,11 +45,11 @@ public static class ForecastTrials
     /// <exception cref="ArgumentException">There is no such method, the item was never ordered there, or the method finds no demand in its orders.</exception>
     internal static IReadOnlyList<double> By(Sources source, DateOnly day, string item, string warehouse, string? method, ForecastParams settings)
     {
-        if (method == null || !DemandForecast.Methods.Contains(method)) throw new ArgumentException($"Choose a method: {string.Join(", ", DemandForecast.Methods)}.");
+        if (method == null || !DemandForecast.Methods.Contains(method)) throw new ArgumentException($"Select a statistical model: {string.Join(", ", DemandForecast.Methods)}.");
         List<DemandWeek> history = History(source, item, warehouse, day);
-        if (history.Count == 0) throw new ArgumentException($"Item {item} was never ordered at warehouse {warehouse}: no method has anything to go by.");
+        if (history.Count == 0) throw new ArgumentException($"Item {item} has no order history at warehouse {warehouse}. No statistical model can be applied.");
         double[] weeks = [.. Foresee(history, [method], day, settings)[method]];
-        return weeks.Sum() > 0 ? weeks : throw new ArgumentException($"By this method item {item} sells nothing at warehouse {warehouse}: its orders are too few. Choose another, or write the pieces by hand.");
+        return weeks.Sum() > 0 ? weeks : throw new ArgumentException($"This model projects no demand for item {item} at warehouse {warehouse} due to insufficient orders. Select another model or enter quantities manually.");
     }
 
     /// <summary>Every method on the item: what it foresees now, and how it did at the last cuts. None where it was never ordered there.</summary>

@@ -203,7 +203,7 @@ public sealed class ProductionOverrides(string path)
     /// </summary>
     public List<ProductionOverride> Make(long scenario, IReadOnlyList<ScenarioOverlay> cells, DateOnly from, int days, string by)
     {
-        if (days < 1) throw new ArgumentException($"An override is valid a day at least, not {days}.", nameof(days));
+        if (days < 1) throw new ArgumentException($"The validity must be at least one day, not {days}.", nameof(days));
         if (string.IsNullOrWhiteSpace(by)) throw new ArgumentException("An override is made by someone.", nameof(by));
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
@@ -254,7 +254,7 @@ public sealed class ProductionOverrides(string path)
     /// </summary>
     public List<ProductionPriority> MakePriorities(long scenario, IReadOnlyList<Route.RoutePriority> priorities, DateOnly from, int days, string by)
     {
-        if (days < 1) throw new ArgumentException($"A priority is valid a day at least, not {days}.", nameof(days));
+        if (days < 1) throw new ArgumentException($"The validity must be at least one day, not {days}.", nameof(days));
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (Route.RoutePriority p in priorities)
@@ -331,13 +331,13 @@ public sealed class ProductionOverrides(string path)
     /// <exception cref="InvalidOperationException">One of them is not there, or ended already.</exception>
     public void EndForecasts(IReadOnlyList<long> ids, DateOnly on, string by, string? note, string? reason = null)
     {
-        note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note) ?? throw new ArgumentException("A forecast ended early says why.");
+        note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note) ?? throw new ArgumentException("A reason is required to end a forecast.");
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (long id in ids)
             if (connection.Run("UPDATE production_forecast SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
                     ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note), ("$reason", reason), ("$id", id)) == 0)
-                throw new InvalidOperationException($"There is no forecast {id} still running.");
+                throw new InvalidOperationException($"Active forecast {id} does not exist.");
         transaction.Commit();
     }
 
@@ -350,11 +350,11 @@ public sealed class ProductionOverrides(string path)
     /// <exception cref="InvalidOperationException">There is no such priority, or it is ended already.</exception>
     public void EndPriority(long id, DateOnly on, string by, string note)
     {
-        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A priority ended early says why.", nameof(note));
+        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A reason is required to end a priority.", nameof(note));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("UPDATE production_priority SET ended_on = $on, ended_by = $by, end_note = $note WHERE id = $id AND ended_on IS NULL",
             ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note.Trim()), ("$id", id));
-        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no priority {id} still running.");
+        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"Active priority {id} does not exist.");
     }
 
     /// <summary>Ends an override early: runs as of <paramref name="on"/> and after no longer take it.</summary>
@@ -364,10 +364,10 @@ public sealed class ProductionOverrides(string path)
     public void End(long id, DateOnly on, string by, string? note, string? reason = null)
     {
         note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note);
-        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("An override ended early says why.", nameof(note));
+        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A reason is required to end an override.", nameof(note));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
             ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
-        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no override {id} still running.");
+        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"Active override {id} does not exist.");
     }
 }

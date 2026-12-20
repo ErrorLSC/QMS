@@ -231,7 +231,7 @@ public static class ForecastConsumption
         [
             .. net.Unallocated.Select(u => new ExceptionCause(
                 Id(u), PlanExceptions.OrderNotAllocated, u.Requested, u.ITEMNUM, u.Warehouse, PlanExceptions.OrderLineObject, u.LORD + "|" + u.LLINE, null,
-                FormattableString.Invariant($"{u.Quantity:0.##} not allocated in the stock, wanted {u.Requested:yyyy-MM-dd}: planned as demand"))),
+                FormattableString.Invariant($"{u.Quantity:0.##} not allocated, requested for {u.Requested:yyyy-MM-dd}; planned as demand"))),
         ];
         return (symptoms, causes);
     }
@@ -257,7 +257,7 @@ public static class ForecastConsumption
             .. over.Select(c => new ExceptionCause(
                 c.ITEMNUM + "|" + c.Warehouse + "|" + PlanExceptions.OverConsumed, PlanExceptions.OrderAboveForecast, c.Requested, c.ITEMNUM, c.Warehouse,
                 PlanExceptions.OrderLineObject, c.LORD + "|" + c.LLINE, null,
-                FormattableString.Invariant($"{c.Quantity:0.##} above the forecast of its window, wanted {c.Requested:yyyy-MM-dd}"))),
+                FormattableString.Invariant($"{c.Quantity:0.##} above the forecast of the consumption window, requested for {c.Requested:yyyy-MM-dd}"))),
         ];
         return (symptoms, causes);
     }

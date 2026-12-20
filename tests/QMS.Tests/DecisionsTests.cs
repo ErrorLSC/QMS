@@ -187,7 +187,7 @@ public sealed class DecisionsTests : IDisposable
         Assert.True(store.RetireReason("planner", "shelf_life"));
         Assert.False(store.RetireReason("planner", "shelf_life"));
         Assert.DoesNotContain(store.Reasons(), r => r.Code == "shelf_life");
-        Assert.Contains("retired", list.Decide(Ask(Friday, "b", 1, "shelf_life", "old"), null, "planner").Message);
+        Assert.Contains("inactive", list.Decide(Ask(Friday, "b", 1, "shelf_life", "old"), null, "planner").Message);
         using (DataFrame current = store.Decisions(Friday)) Assert.Equal("shelf_life", current.GetValue<string>(0, "ReasonCode"));
         Assert.Throws<ArgumentException>(() => store.SaveReason("planner", "Shelf Life", "x"));
         Assert.Throws<ArgumentException>(() => store.RetireReason("planner", "no_such"));

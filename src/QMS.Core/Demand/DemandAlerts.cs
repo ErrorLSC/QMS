@@ -175,8 +175,8 @@ public static class DemandAlerts
     /// <summary>A doubt in words.</summary>
     public static string Say(DemandAlert doubt) => doubt.Kind switch
     {
-        HistoryLost => FormattableString.Invariant($"Order history is missing: {doubt.Recent:#,0} order lines in the weeks where the plan published last counted {doubt.Usual:#,0}."),
-        LinesMissing => FormattableString.Invariant($"Order lines are missing: the orders number {doubt.Usual:#,0} lines and {doubt.Recent:#,0} are here."),
+        HistoryLost => FormattableString.Invariant($"Order history is missing: {doubt.Recent:#,0} order lines in the period for which the previous plan counted {doubt.Usual:#,0}."),
+        LinesMissing => FormattableString.Invariant($"Order lines are missing: {doubt.Recent:#,0} of {doubt.Usual:#,0} numbered lines are present."),
         _ => FormattableString.Invariant($"{(doubt.Warehouse == "" ? "All warehouses" : $"Warehouse {doubt.Warehouse}")}: {doubt.Recent:#,0} order lines in the last two weeks, where {doubt.Usual:#,0} are usual. Holidays do this too; else the import lost orders."),
     };
 

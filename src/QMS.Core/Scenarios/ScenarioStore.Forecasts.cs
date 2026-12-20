@@ -116,15 +116,15 @@ public sealed partial class ScenarioStore
         long scenario, string item, string warehouse, IReadOnlyList<MonthPieces> months, ForecastBasis? basis, double? safety, string? note, string setBy, string? reason = null, PlanLake? lake = null)
     {
         (item, warehouse) = (item?.Trim() ?? "", warehouse?.Trim() ?? "");
-        if (item == "" || warehouse == "") throw new ArgumentException("A forecast is of an item at a warehouse.");
-        if (months.Count == 0) throw new ArgumentException("A forecast is of a month at least.");
+        if (item == "" || warehouse == "") throw new ArgumentException("Item and warehouse are required.");
+        if (months.Count == 0) throw new ArgumentException("At least one month is required.");
         (DateOnly from, DateOnly to) = (months[0].Month, months[^1].Month);
-        if (!months.Select(m => m.Month).SequenceEqual(ForecastBases.MonthsOf(from, to))) throw new ArgumentException("A forecast is of months one after another, each once.");
-        if (months.FirstOrDefault(m => !double.IsFinite(m.Quantity) || m.Quantity < 0) is MonthPieces wrong) throw new ArgumentException($"A forecast is 0 pieces a month or more, not {wrong.Quantity}.");
-        if (safety is double stock && (!double.IsFinite(stock) || stock < 0)) throw new ArgumentException($"A safety stock is 0 pieces or more, not {stock}.");
+        if (!months.Select(m => m.Month).SequenceEqual(ForecastBases.MonthsOf(from, to))) throw new ArgumentException("Forecast months must be consecutive and unique.");
+        if (months.FirstOrDefault(m => !double.IsFinite(m.Quantity) || m.Quantity < 0) is MonthPieces wrong) throw new ArgumentException($"The monthly forecast must be 0 or more, not {wrong.Quantity}.");
+        if (safety is double stock && (!double.IsFinite(stock) || stock < 0)) throw new ArgumentException($"The safety stock must be 0 or more, not {stock}.");
         if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("A forecast is set by someone.", nameof(setBy));
         Open(scenario);
-        note = new InputReasons(Path).Say(InputReasons.Forecast, reason, note) ?? throw new ArgumentException("A forecast in place of the statistical one says why.");
+        note = new InputReasons(Path).Say(InputReasons.Forecast, reason, note) ?? throw new ArgumentException("A reason is required for planner forecasts.");
         if (lake != null && ForecastAdjustments.Refusal(lake, item, warehouse, MonthEnd(to)) is string refused) throw new ArgumentException(refused);
         Edit(scenario, connection =>
         {
@@ -133,7 +133,7 @@ public sealed partial class ScenarioStore
             using SqliteCommand overlaps = connection.Command(
                 "SELECT month_from || ' to ' || month_to FROM scenario_forecast WHERE scenario_id = $id AND ITEMNUM = $item AND Warehouse = $warehouse AND month_from <= $to AND month_to >= $from",
                 Months(scenario, item, warehouse, from, to));
-            if (overlaps.ExecuteScalar() is string other) throw new ArgumentException($"Item {item} at warehouse {warehouse} has a forecast of {other} already: take it out, or choose other months.");
+            if (overlaps.ExecuteScalar() is string other) throw new ArgumentException($"Item {item} at warehouse {warehouse} already has a forecast for {other}. Remove it or select other months.");
             // A row for the months one after another with the same pieces.
             for (int i = 0, next; i < months.Count; i = next)
             {

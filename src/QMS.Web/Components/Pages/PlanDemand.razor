@@ -10,11 +10,11 @@
 }
 else if (_days is { Count: 0 })
 {
-    <p class="quiet">No plan is published yet: qms run, then qms lake publish.</p>
+    <p class="quiet">No plan has been published yet.</p>
 }
 else if (!_read)
 {
-    <p class="quiet">Reading the orders…</p>
+    <p class="quiet">Loading orders…</p>
 }
 else
 {
@@ -28,17 +28,17 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">What customers ordered, by the day they ordered it: changes show here before the forecast knows.</p>
+        <p class="quiet">Customer orders by order date, for early detection of demand changes before they affect the forecast.</p>
     </section>
     @if (_book == null)
     {
-        <p class="quiet">This plan was kept before the demand alerts were: run it again.</p>
+        <p class="quiet">This plan has no demand alerts. Run the plan again.</p>
     }
     else
     {
         @foreach (DemandAlert doubt in _book.Doubts)
         {
-            <p class="notice bad doubt" role="alert">@DemandAlerts.Say(doubt) This plan was published all the same.</p>
+            <p class="notice bad doubt" role="alert">@DemandAlerts.Say(doubt) The plan was published despite this warning.</p>
         }
         <section class="filters">
             <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
@@ -62,25 +62,25 @@ else
                 }
             </div>
         </section>
-        <WeekChart Weeks="_trend" Title="@($"Ordered a week, {Unit}; this week to date")" Unit="@Unit" />
+        <WeekChart Weeks="_trend" Title="@($"Weekly orders, {Unit} (current week to date)")" Unit="@Unit" />
         <section class="filters">
             <div class="states" role="group" aria-label="Alerts">
                 <button type="button" class="@(_kind == DemandAlerts.Surge ? "on" : "")" aria-pressed="@(_kind == DemandAlerts.Surge ? "true" : "false")" @onclick="() => Show(DemandAlerts.Surge)">▲ Surges @_surges</button>
                 <button type="button" class="@(_kind == DemandAlerts.Drop ? "on" : "")" aria-pressed="@(_kind == DemandAlerts.Drop ? "true" : "false")" @onclick="() => Show(DemandAlerts.Drop)">▼ Drops @_drops</button>
             </div>
             <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
-            <select aria-label="Worth" value="@_worth.ToString(CultureInfo.InvariantCulture)" @onchange="e => { _worth = double.Parse(e.Value!.ToString()!, CultureInfo.InvariantCulture); Apply(); }">
-                <option value="100000">Worth ¥100,000 or more</option>
-                <option value="1000000">Worth ¥1 M or more</option>
-                <option value="0">Of any worth</option>
+            <select aria-label="Value" value="@_worth.ToString(CultureInfo.InvariantCulture)" @onchange="e => { _worth = double.Parse(e.Value!.ToString()!, CultureInfo.InvariantCulture); Apply(); }">
+                <option value="100000">Value ¥100,000 or more</option>
+                <option value="1000000">Value ¥1 M or more</option>
+                <option value="0">Any value</option>
             </select>
-            <span class="quiet">The last four weeks @(_kind == DemandAlerts.Surge ? "above" : "below") any four of the year before, and @(_kind == DemandAlerts.Surge ? "twice" : "half") the usual.</span>
+            <span class="quiet">Items whose last four weeks were @(_kind == DemandAlerts.Surge ? "above" : "below") every four-week period of the previous year and @(_kind == DemandAlerts.Surge ? "at least twice" : "at most half") the average.</span>
         </section>
         <div class="split @(_open == null ? "" : "opened")">
             <div class="grid">
                 @if (_shown.Count == 0)
                 {
-                    <p class="quiet empty">@(_kind == DemandAlerts.Surge ? "Nothing surges here." : "Nothing drops here.")</p>
+                    <p class="quiet empty">@(_kind == DemandAlerts.Surge ? "No demand surges." : "No demand drops.")</p>
                 }
                 else
                 {
@@ -88,10 +88,10 @@ else
                         <TemplateColumn Title="Item"><button type="button" class="item" @onclick="() => Open(context)"><b>@context.ITEMNUM</b><span>@context.ITEMDESC</span></button></TemplateColumn>
                         <PropertyColumn Property="a => a.Warehouse" Title="Wh" Sortable="true" />
                         <PropertyColumn Property="a => a.Recent" Title="Last 4 weeks" Format="N0" Align="Align.Right" Sortable="true" />
-                        <PropertyColumn Property="a => a.Usual" Title="Usual" Format="N1" Align="Align.Right" Sortable="true" />
+                        <PropertyColumn Property="a => a.Usual" Title="Average" Format="N1" Align="Align.Right" Sortable="true" />
                         <TemplateColumn Title="Change, yen" SortBy="_byValue" Align="Align.Right">@context.ChangeValue.ToString("+#,0;−#,0")</TemplateColumn>
-                        <TemplateColumn Title="Mostly by">@(context.TopShare >= 0.5 ? context.TopCustomer : "several")</TemplateColumn>
-                        <TemplateColumn Title="So"><span class="@(_kind == DemandAlerts.Surge ? "late" : null)">@DemandBook.Consequence(context)</span></TemplateColumn>
+                        <TemplateColumn Title="Main customer">@(context.TopShare >= 0.5 ? context.TopCustomer : "Several")</TemplateColumn>
+                        <TemplateColumn Title="Impact"><span class="@(_kind == DemandAlerts.Surge ? "late" : null)">@DemandBook.Consequence(context)</span></TemplateColumn>
                     </QuickGrid>
                 }
             </div>
@@ -108,19 +108,19 @@ else
                     }
                     <dl>
                         <div><dt>Last four weeks</dt><dd>@_open.Recent.ToString("N0")</dd></div>
-                        <div><dt>Usual</dt><dd>@_open.Usual.ToString("N1")</dd></div>
-                        <div><dt>Year's most</dt><dd>@_open.Most.ToString("N0")</dd></div>
-                        <div><dt>Year's least</dt><dd>@_open.Least.ToString("N0")</dd></div>
+                        <div><dt>Average</dt><dd>@_open.Usual.ToString("N1")</dd></div>
+                        <div><dt>12-month maximum</dt><dd>@_open.Most.ToString("N0")</dd></div>
+                        <div><dt>12-month minimum</dt><dd>@_open.Least.ToString("N0")</dd></div>
                         <div><dt>Available</dt><dd>@_open.Available?.ToString("N0")</dd></div>
                         <div><dt>On order</dt><dd>@_open.OnOrder?.ToString("N0")</dd></div>
-                        <div><dt>Lasts, at this pace</dt><dd>@(_open.CoverDays is double days ? days > 999 ? "years" : $"{days:N0} days" : "nothing sells")</dd></div>
-                        <div><dt>A new order takes</dt><dd>@(_open.LeadDays is long lead ? $"{lead} days" : "no route")</dd></div>
+                        <div><dt>Days of supply</dt><dd>@(_open.CoverDays is double days ? days > 999 ? "More than 999" : $"{days:N0} days" : "No demand")</dd></div>
+                        <div><dt>Replenishment lead time</dt><dd>@(_open.LeadDays is long lead ? $"{lead} days" : "No route")</dd></div>
                     </dl>
                     @if (_item != null)
                     {
-                        <WeekChart Weeks="_item.Weeks" Title="Pieces ordered a week" Unit="pieces" Every="13" />
+                        <WeekChart Weeks="_item.Weeks" Title="Weekly orders, pieces" Unit="pieces" Every="13" />
                         <section>
-                            <h3>Orders of the last four weeks</h3>
+                            <h3>Orders in the last four weeks</h3>
                             @if (_item.Orders.Count == 0)
                             {
                                 <p class="quiet">None.</p>
@@ -128,7 +128,7 @@ else
                             else
                             {
                                 <table class="pegs">
-                                    <thead><tr><th>Ordered</th><th>Wanted</th><th>Order</th><th>Customer</th><th class="num">Pieces</th></tr></thead>
+                                    <thead><tr><th>Order date</th><th>Requested date</th><th>Order</th><th>Customer</th><th class="num">Pieces</th></tr></thead>
                                     <tbody>
                                         @foreach (AskedLine o in _item.Orders.Take(30))
                                         {
@@ -138,7 +138,7 @@ else
                                 </table>
                                 @if (_item.Orders.Count > 30)
                                 {
-                                    <p class="quiet">The 30 largest of @_item.Orders.Count.</p>
+                                    <p class="quiet">Showing the 30 largest of @_item.Orders.Count orders.</p>
                                 }
                             }
                         </section>
@@ -179,7 +179,7 @@ else
         DateOnly day = _days[0];
         if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
         {
-            _failure = $"No plan of {Plan} is published.";
+            _failure = $"No published plan exists for {Plan}.";
             return;
         }
         if (_read && day == _day) return;

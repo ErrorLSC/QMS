@@ -6,7 +6,7 @@
 
 <section class="head">
     <h1>Plan release</h1>
-    <p class="quiet">A plan made of an order history in doubt is not published, as orders would be placed on it, until someone entitled to has approved it.</p>
+    <p class="quiet">Plans based on potentially incomplete order history are put on hold and require approval before publication.</p>
 </section>
 @if (_refused != null)
 {
@@ -14,21 +14,21 @@
 }
 @if (!_read)
 {
-    <p class="quiet">Looking whether the order history is whole…</p>
+    <p class="quiet">Checking the order history…</p>
 }
 else if (_plan == null)
 {
-    <p>No plan waits to be published.</p>
+    <p>No plan is awaiting release.</p>
 }
 else if (_plan.Case.Doubts.Count == 0)
 {
-    <p>The plan of @Day waits, and nothing is in doubt of its history: <code>qms lake publish @Day</code>.</p>
+    <p>The plan of @Day has no data issues and can be published with <code>qms lake publish @Day</code>.</p>
 }
 else
 {
     <section class="head">
-        <h2>The plan of @Day</h2>
-        <span class="state @Style">@(_plan.Case.State switch { Approval.Approved => "approved", Approval.Asked => "held, asked", Approval.Declined => "held, declined", _ => "held" })</span>
+        <h2>Plan of @Day</h2>
+        <span class="state @Style">@(_plan.Case.State switch { Approval.Approved => "Approved", Approval.Asked => "On hold, approval requested", Approval.Declined => "On hold, declined", _ => "On hold" })</span>
     </section>
     @foreach (DemandAlert doubt in _plan.Case.Doubts)
     {
@@ -38,28 +38,28 @@ else
         <section class="release">
             <div class="grid">
                 <table>
-                    <thead><tr><th></th><th class="num">This plan</th><th class="num">@(_plan.Before is DateOnly b ? $"Published, {b:yyyy-MM-dd}" : "Published before")</th></tr></thead>
+                    <thead><tr><th></th><th class="num">This plan</th><th class="num">@(_plan.Before is DateOnly b ? $"Published plan, {b:yyyy-MM-dd}" : "Previous plan")</th></tr></thead>
                     <tbody>
-                        <tr><td>Lines ordered now</td><td class="num">@_plan.Size.Lines.ToString("N0")</td><td class="num">@_plan.Earlier?.Lines.ToString("N0")</td></tr>
-                        <tr><td>Their worth, yen</td><td class="num">@_plan.Size.Ordered.ToString("N0")</td><td class="num">@_plan.Earlier?.Ordered.ToString("N0")</td></tr>
-                        <tr><td>Forecast of four weeks, yen</td><td class="num">@_plan.Size.Forecast.ToString("N0")</td><td class="num">@_plan.Earlier?.Forecast.ToString("N0")</td></tr>
+                        <tr><td>Order lines</td><td class="num">@_plan.Size.Lines.ToString("N0")</td><td class="num">@_plan.Earlier?.Lines.ToString("N0")</td></tr>
+                        <tr><td>Order value, yen</td><td class="num">@_plan.Size.Ordered.ToString("N0")</td><td class="num">@_plan.Earlier?.Ordered.ToString("N0")</td></tr>
+                        <tr><td>Four-week forecast, yen</td><td class="num">@_plan.Size.Forecast.ToString("N0")</td><td class="num">@_plan.Earlier?.Forecast.ToString("N0")</td></tr>
                     </tbody>
                 </table>
             </div>
-            <h3>What to do</h3>
+            <h3>Next steps</h3>
             <ol>
-                <li>Find out whether the import lost orders. If it did, import them again and run the plan again: <code>qms lake import</code>, <code>qms run @Day</code>. It is looked at anew.</li>
-                <li>If the orders are right (holidays, a customer gone), ask an approver and record what they answered.</li>
-                <li>Once approved: <code>qms lake publish @Day</code>. Other data than these are another question.</li>
+                <li>Check whether orders were lost during import. If so, repeat the import and run the plan again: <code>qms lake import</code>, <code>qms run @Day</code>. The order history is then checked again.</li>
+                <li>If the orders are complete (for example, holidays or a lost customer), request approval and record the response.</li>
+                <li>After approval, publish the plan: <code>qms lake publish @Day</code>. If the data changes, a new approval is required.</li>
             </ol>
         </section>
-        <aside class="detail" aria-label="The approval">
+        <aside class="detail" aria-label="Approval">
             @if (_plan.Case.Answer is ApprovalAnswer last)
             {
-                <p class="why">@last.State: @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(_plan.Case.Earlier ? " That was about other data: ask again." : "")</p>
+                <p class="why">@last.State: @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(_plan.Case.Earlier ? " The data has changed since. Request approval again." : "")</p>
             }
             <AnswerForm Approvers="_approvers" Subject="@ReleaseLetter.Subject(_plan)" Letter="to => ReleaseLetter.Body(_plan, to, Me.Person.Name)" Asked="_plan.Case.Answer?.ApproverId" State="@_plan.Case.State"
-                        Approve="Approved: it may be published" Busy="_busy" OnAnswer="Answer" />
+                        Approve="Approve publication" Busy="_busy" OnAnswer="Answer" />
         </aside>
     </div>
 }

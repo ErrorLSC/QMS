@@ -17,9 +17,9 @@ public sealed class ReasonDesk(DecisionStore decisions, InputReasons input)
     /// <summary>What there are reasons for, and how it is called.</summary>
     public static readonly IReadOnlyList<(string Use, string Name)> Uses =
     [
-        (Order, "Another quantity than recommended"), (InputReasons.Forecast, "A forecast of one's own"), (InputReasons.Prepare, "A vendor's prepare days"), (InputReasons.Transport, "Transport days"),
-        (InputReasons.Master, "Master data"), (InputReasons.Priority, "A route's priority"), (InputReasons.End, "Ending early what is in force"), (InputReasons.Withdraw, "Withdrawing a change asked of the ERP"),
-        (InputReasons.Inactive, "Leaving an item out of planning"),
+        (Order, "Order quantity changes"), (InputReasons.Forecast, "Planner forecasts"), (InputReasons.Prepare, "Vendor preparation time"), (InputReasons.Transport, "Transport time"),
+        (InputReasons.Master, "Master data changes"), (InputReasons.Priority, "Route priorities"), (InputReasons.End, "Ending active overrides"), (InputReasons.Withdraw, "Withdrawing ERP change requests"),
+        (InputReasons.Inactive, "Excluding items"),
     ];
 
     /// <exception cref="ArgumentException">There is no such list.</exception>

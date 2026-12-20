@@ -101,7 +101,7 @@ public sealed class ForecastAdjustmentTests : IDisposable
         Assert.Equal([40.0], production.ForecastsOn(July18).Select(f => f.Quantity));
         Assert.Equal([50.0, 40], production.ForecastsOn(new(2025, 9, 30)).Select(f => f.Quantity));
         Assert.Empty(production.ForecastsOn(new(2025, 10, 1)));
-        Assert.Equal("scenario 'first' until 2025-09-30: A project or campaign of a customer", production.ForecastsOn(July18).Single().Why);
+        Assert.Equal("scenario 'first' until 2025-09-30: Customer project or campaign", production.ForecastsOn(July18).Single().Why);
 
         Assert.Throws<ArgumentException>(() => production.EndForecast(second, new(2025, 8, 15), "planner", null));
         production.EndForecast(second, new(2025, 8, 15), "planner", null, "mistake");

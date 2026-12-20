@@ -2,20 +2,20 @@
 @* To ask for one large order or several in one e-mail, and record the answer: on the orders themselves, and on the page of them all. *@
 <aside class="detail" aria-label="Approval of large orders">
     <header>
-        <div><h2>@(Orders.Count == 1 ? Orders[0].Line.ITEMNUM : $"{Orders.Count} orders in one request")</h2><p>@(Orders.Count == 1 ? $"{Orders[0].Quantity:N0} pieces, " : "")¥@Together.ToString("N0") of replenishment@(Orders.Count == 1 ? "" : " together")</p></div>
+        <div><h2>@(Orders.Count == 1 ? Orders[0].Line.ITEMNUM : $"{Orders.Count} orders in this request")</h2><p>@(Orders.Count == 1 ? $"{Orders[0].Quantity:N0} pieces, " : "")¥@Together.ToString("N0") of replenishment@(Orders.Count == 1 ? "" : " in total")</p></div>
         <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
     </header>
-    <p class="why">@(Orders.Count == 1 && Orders[0].Waited > 0 ? $"Customers wait for {Orders[0].Waited:N0} of the {Orders[0].Quantity:N0}; the others are replenishment" : "Replenishment") above ¥@Above.ToString("N0"): the buyers have it once it is approved.@(Orders.Count == 1 && Orders[0].Waited > 0 ? $" Ordered at {Orders[0].Waited:N0}, it needs none." : "")</p>
+    <p class="why">@(Orders.Count == 1 && Orders[0].Waited > 0 ? $"{Orders[0].Waited:N0} of {Orders[0].Quantity:N0} pieces cover backorders; the remaining replenishment is" : "The replenishment value is") above ¥@Above.ToString("N0"). The order is released to purchasing once approved.@(Orders.Count == 1 && Orders[0].Waited > 0 ? $" No approval is required for a quantity of {Orders[0].Waited:N0}." : "")</p>
     @if (Orders.Count == 1 && Orders[0].Answer is ApprovalAnswer last)
     {
-        <p class="quiet">@last.State: @last.Quantity?.ToString("N0") for ¥@last.Amount?.ToString("N0"), @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(Orders[0].Earlier ? " It is decided at another quantity since: ask again." : "")</p>
+        <p class="quiet">@last.State: @last.Quantity?.ToString("N0") for ¥@last.Amount?.ToString("N0"), @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}"). @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(Orders[0].Earlier ? " The order quantity has changed since. Request approval again." : "")</p>
     }
     <AnswerForm Approvers="Approvers" Amount="Together" Limit="a => a.OrdersLimit ?? 0" Subject="@LargeOrderLetter.Subject(Orders)" Letter="to => LargeOrderLetter.Body(Orders, Above, to, Me.Person.Name)"
-                Asked="@(Orders.Count == 1 ? Orders[0].Answer?.ApproverId : null)" State="@(Orders.Count == 1 ? Orders[0].State : null)" Approve="@(Orders.Count == 1 ? "Approved: order it" : $"Approved: order all {Orders.Count}")"
-                Decline="@(Orders.Count == 1 ? "Declined" : "All declined")" Busy="Busy" OnAnswer="Answer">
+                Asked="@(Orders.Count == 1 ? Orders[0].Answer?.ApproverId : null)" State="@(Orders.Count == 1 ? Orders[0].State : null)" Approve="@(Orders.Count == 1 ? "Approve order" : $"Approve all {Orders.Count} orders")"
+                Decline="@(Orders.Count == 1 ? "Decline" : "Decline all")" Busy="Busy" OnAnswer="Answer">
         @if (Orders.Count > 1)
         {
-            <p class="quiet wide">For all that are chosen. Where only some may go, leave those chosen, record it, then choose the others.</p>
+            <p class="quiet wide">The response applies to all selected orders. To record a partial approval, select and record the approved orders first, then the others.</p>
         }
     </AnswerForm>
 </aside>

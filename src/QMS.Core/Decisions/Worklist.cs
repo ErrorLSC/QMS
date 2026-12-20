@@ -88,13 +88,13 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     public DecisionOutcome Order(ManualOrder order, long? seen, string by)
     {
         PlanLineKey key = order.Line;
-        if (Version(key.PlanDate) is not long version) return new(null, DecisionRefusal.NotPublished, $"No plan of {key.PlanDate:yyyy-MM-dd} is published.");
-        if (seen is long s && s != version) return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
-        if (order.Quantity < 1) return new(null, DecisionRefusal.Invalid, "An order is of a piece at least.");
-        if (string.IsNullOrEmpty(order.ReasonCode)) return new(null, DecisionRefusal.Invalid, "The plan does not propose it: say why it is ordered.");
+        if (Version(key.PlanDate) is not long version) return new(null, DecisionRefusal.NotPublished, $"No published plan exists for {key.PlanDate:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} has been republished. Reload it and try again.");
+        if (order.Quantity < 1) return new(null, DecisionRefusal.Invalid, "The order quantity must be at least 1.");
+        if (string.IsNullOrEmpty(order.ReasonCode)) return new(null, DecisionRefusal.Invalid, "A reason is required for manual orders.");
         using (DataFrame lines = Lines(key.PlanDate))
             if (Recommended(lines.AsQueryable<PlanLine>(), key).ToList() is [long there, ..])
-                return new(null, DecisionRefusal.Invalid, $"{key.ITEMNUM} from {key.VendorCode} by {key.TransportMode} is in the list already, {there} pieces: change that line.");
+                return new(null, DecisionRefusal.Invalid, $"{key.ITEMNUM} from {key.VendorCode} by {key.TransportMode} already exists with {there} pieces. Change that line instead.");
         if (decisions.Check(new(key, order.Quantity, order.ReasonCode, order.Note), order.Quantity) is string broken) return new(null, DecisionRefusal.Invalid, broken);
         return new(_manual.Insert(order, version, by), null, null);
     }
@@ -183,8 +183,8 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     {
         if (requests.FirstOrDefault(r => r.Line.PlanDate != day) is DecisionRequest other)
             throw new ArgumentException($"The decisions are on the plan of {day:yyyy-MM-dd}, not {other.Line.PlanDate:yyyy-MM-dd}.", nameof(requests));
-        if (Version(day) is not long version) return new([], DecisionRefusal.NotPublished, $"No plan of {day:yyyy-MM-dd} is published.");
-        if (seen is long s && s != version) return new([], DecisionRefusal.Republished, $"The plan of {day:yyyy-MM-dd} was published again since: read it again.");
+        if (Version(day) is not long version) return new([], DecisionRefusal.NotPublished, $"No published plan exists for {day:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return new([], DecisionRefusal.Republished, $"The plan of {day:yyyy-MM-dd} has been republished. Reload it and try again.");
         using DataFrame plan = Lines(day);
         Dictionary<PlanLineKey, long> recommended = plan.AsQueryable<PlanLine>().ToList()
             .ToDictionary(l => new PlanLineKey(day, l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode), l => l.OrderQty);
@@ -193,7 +193,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         {
             PlanLineKey key = request.Line;
             if (!recommended.TryGetValue(key, out long quantity))
-                return new([], DecisionRefusal.NoSuchLine, $"The plan of {day:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode} to decide on.");
+                return new([], DecisionRefusal.NoSuchLine, $"The plan of {day:yyyy-MM-dd} contains no order line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.");
             if (decisions.Check(request, quantity) is string broken) return new([], DecisionRefusal.Invalid, $"{key.ITEMNUM}: {broken}");
             made.Add((request, quantity));
         }
@@ -208,9 +208,9 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     {
         PlanLineKey key = request.Line;
         if (Version(key.PlanDate) is not long version)
-            return new(null, DecisionRefusal.NotPublished, $"No plan of {key.PlanDate:yyyy-MM-dd} is published.");
+            return new(null, DecisionRefusal.NotPublished, $"No published plan exists for {key.PlanDate:yyyy-MM-dd}.");
         if (seen is long s && s != version)
-            return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
+            return new(null, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} has been republished. Reload it and try again.");
 
         using DataFrame plan = Lines(key.PlanDate);
         long[] recommended = [.. Recommended(plan.AsQueryable<PlanLine>(), key)];
@@ -221,7 +221,7 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
                 .Where(l => l.ITEMNUM == key.ITEMNUM && l.Warehouse == key.Warehouse && l.VendorCode == key.VendorCode && l.TransportMode == key.TransportMode)
                 .Select(l => l.ReplacedBy).ToList().FirstOrDefault();
             return new(null, DecisionRefusal.NoSuchLine,
-                $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}{(by == null ? "" : $" to decide on, replaced by {by}")}.");
+                $"The plan of {key.PlanDate:yyyy-MM-dd} has no line {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}{(by == null ? "" : $" open for decision; it was replaced by {by}")}.");
         }
         if (decisions.Check(request, recommended[0]) is string broken) return new(null, DecisionRefusal.Invalid, broken);
         return new(decisions.Record(request, version, recommended[0], decidedBy), null, null);

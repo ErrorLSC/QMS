@@ -1,11 +1,11 @@
-@* A bin to go to, or that there is none on the map. *@
+@* A bin to go to, or that there is not on map. *@
 @if (Bin != null && Scene.At.TryGetValue(Bin, out int place))
 {
     <button type="button" class="item" @onclick="() => OnChoose.InvokeAsync(place)"><b>@Bin</b></button>
 }
 else
 {
-    <span class="quiet">none on the map</span>
+    <span class="quiet">not on map</span>
 }
 
 @code {

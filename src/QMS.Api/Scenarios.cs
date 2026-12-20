@@ -41,11 +41,11 @@ public static class Scenarios
 
     /// <summary>GET /api/scenarios/{id}: a scenario (404 where there is none).</summary>
     public static IResult Get(long id, ScenarioStore store) =>
-        store.Find($"{id}") is Scenario s ? Results.Ok(View(s, store)) : Results.Problem($"There is no scenario {id}.", statusCode: 404);
+        store.Find($"{id}") is Scenario s ? Results.Ok(View(s, store)) : Results.Problem($"Scenario {id} does not exist.", statusCode: 404);
 
     /// <summary>GET /api/scenarios/{id}/overlays: its cells, in the order set.</summary>
     public static IResult Overlays(long id, ScenarioStore store) =>
-        store.Find($"{id}") is null ? Results.Problem($"There is no scenario {id}.", statusCode: 404) : Results.Ok(store.Overlays(id));
+        store.Find($"{id}") is null ? Results.Problem($"Scenario {id} does not exist.", statusCode: 404) : Results.Ok(store.Overlays(id));
 
     /// <summary>
     /// POST /api/scenarios/{id}/overlays: sets cells, all or none, each checked against the master data in the lake (400
@@ -53,7 +53,7 @@ public static class Scenarios
     /// </summary>
     public static IResult SetOverlays(long id, OverlayPost[] cells, ScenarioStore store, PlanLake lake, ClaimsPrincipal user)
     {
-        if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"There is no scenario {id}.", statusCode: 404);
+        if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"Scenario {id} does not exist.", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
         ScenarioOverlay[] overlays = [.. cells.Select(c => new ScenarioOverlay(
             c.Table ?? "", Blank(c.ItemNum), Blank(c.Warehouse), Blank(c.VendorCode), Blank(c.TransportMode), c.Column ?? "", c.Value ?? "", c.Note, Blank(c.Reason)))];
@@ -72,13 +72,13 @@ public static class Scenarios
     /// </summary>
     public static IResult Kpis(long id, ScenarioStore store, PlanLake lake)
     {
-        if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"There is no scenario {id}.", statusCode: 404);
+        if (store.Find($"{id}") is not Scenario scenario) return Results.Problem($"Scenario {id} does not exist.", statusCode: 404);
         if (store.LastRun(id) is not ScenarioRun run) return Results.Problem($"Scenario {scenario.Name} has not run (qms scenario run {id}).", statusCode: 404);
         if (scenario.State == ScenarioStore.Discarded) return Results.Problem($"Scenario {scenario.Name} is discarded.", statusCode: 409);
         if (scenario.State == ScenarioStore.Draft)
-            return Results.Problem($"The cells of {scenario.Name} changed since it ran, or its last run did not finish: run it again (qms scenario run {id}).", statusCode: 409);
+            return Results.Problem($"Scenario {scenario.Name} has changed since the last run, or the run did not complete. Run it again.", statusCode: 409);
         if (ScenarioLake.Moved(lake, run) is { Count: > 0 } moved)
-            return Results.Problem($"What is published moved since {scenario.Name} ran ({string.Join(", ", moved)}): run it again.", statusCode: 409);
+            return Results.Problem($"The published plan has changed since {scenario.Name} was run ({string.Join(", ", moved)}). Run it again.", statusCode: 409);
         return Results.Ok(new { Day = run.BaseDay, Figures = ScenarioRuns.Figures(lake, scenario, run.BaseDay) });
     }
 

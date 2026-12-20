@@ -48,7 +48,7 @@ public sealed class BinWeeks
 
     public Dictionary<int, double[]>[] MovedAt { get; }
 
-    public string When(int step) => step == Plan.Now ? $"Now, {_day:yyyy-MM-dd}" : $"End of {Plan.Buckets[step].End:yyyy-MM-dd}";
+    public string When(int step) => step == Plan.Now ? $"Today, {_day:yyyy-MM-dd}" : $"As of {Plan.Buckets[step].End:yyyy-MM-dd}";
 
     public string Start(int step) => Plan.Buckets[step].First.ToString("yyyy-MM-dd");
 }

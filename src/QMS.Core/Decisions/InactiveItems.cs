@@ -61,7 +61,7 @@ public sealed class InactiveItems(string path)
     /// <returns>How many were not inactive before.</returns>
     public int Set(IEnumerable<string> items, string? warehouse, string reason, string by, string? code = null)
     {
-        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Say why the items are left out.", nameof(reason));
+        if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("A reason is required.", nameof(reason));
         return Each(items, "INSERT INTO inactive_item (ITEMNUM, Warehouse, reason, set_by, set_at, reason_code) VALUES ($item, $warehouse, $reason, $by, $at, $code) ON CONFLICT DO NOTHING",
             warehouse, by, ("$reason", reason.Trim()), ("$code", code));
     }

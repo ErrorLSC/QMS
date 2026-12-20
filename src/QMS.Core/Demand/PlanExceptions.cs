@@ -116,10 +116,10 @@ public static class PlanExceptions
              select new ExceptionCause(c.ITEMNUM + "|" + c.Warehouse + "|" + Unsourced, off ? NoActiveSource : barred ? RouteNotAllowed : NoLeadTime, asOf,
                  c.ITEMNUM, c.VendorCode,
                  off ? MasterCell : barred ? Constraint : RouteObject,
-                 off ? cell : barred ? "cargo never flies: " + route : route,
+                 off ? cell : barred ? "air freight not permitted: " + route : route,
                  null,
-                 off ? "switched off in the master data: maintain another vendor or route"
-                     : barred ? "the goods never fly: maintain a route by sea or land"
+                 off ? "inactive in the master data; maintain another vendor or route"
+                     : barred ? "air freight not permitted; maintain a sea or land route"
                      : "no prepare time measured for the item, elsewhere, or for the vendor at the warehouse: maintain the route's lead time"))
             .Concat(
                 from o in routeless

@@ -61,7 +61,7 @@ public sealed class PlanReleasesTests : IDisposable
         Draft();
         ReleaseCase found = Releases.Of(Store);
         Assert.Equal((0, false), (found.Doubts.Count, found.Held));
-        Assert.Contains("needs no approval", Releases.Record(Store, Approval.Approved, Owner(), Today, "ok", "planner").Message);
+        Assert.Contains("requires no approval", Releases.Record(Store, Approval.Approved, Owner(), Today, "ok", "planner").Message);
         Assert.False(new PlanReleases(null).Of(Store).Held); // no planners' file either
     }
 
@@ -77,7 +77,7 @@ public sealed class PlanReleasesTests : IDisposable
         Assert.Equal((Approval.Asked, true), (Releases.Of(Store).State, Releases.Of(Store).Held)); // asked is not answered
         Assert.Null(Releases.Record(Store, Approval.Approved, owner, Today, "Re: go ahead", "planner").Message);
         Assert.Equal((Approval.Approved, false), (Releases.Of(Store).State, Releases.Of(Store).Held));
-        Assert.Contains("approved already", Releases.Record(Store, Approval.Asked, owner, Today, null, "planner").Message);
+        Assert.Contains("already approved", Releases.Record(Store, Approval.Asked, owner, Today, null, "planner").Message);
 
         // Planned again on the same data: the same question. On others: another.
         Draft(Missing);
@@ -99,14 +99,14 @@ public sealed class PlanReleasesTests : IDisposable
     {
         Draft(Missing);
         // The one approver there is to begin with approves flights; so does this one, for now.
-        Assert.Contains("who may release", Releases.Record(Store, Approval.Approved, 1, Today, "ok", "planner").Message);
+        Assert.Contains("plan release authority", Releases.Record(Store, Approval.Approved, 1, Today, "ok", "planner").Message);
         Assert.Empty(new Approvers(Planners).OfReleases());
-        Assert.Contains("who may release", Releases.Record(Store, Approval.Approved, Owner(releases: false), Today, "ok", "planner").Message);
+        Assert.Contains("plan release authority", Releases.Record(Store, Approval.Approved, Owner(releases: false), Today, "ok", "planner").Message);
         long owner = Owner();
         Assert.Equal(["LSC"], new Approvers(Planners).OfFlights().Select(a => a.Name));
-        Assert.Contains("what the approver wrote", Releases.Record(Store, Approval.Approved, owner, Today, " ", "planner").Message);
-        Assert.Contains("still to come", Releases.Record(Store, Approval.Approved, owner, Today.AddDays(1), "ok", "planner").Message);
-        Assert.Contains("data changed", Releases.Record(Store, Approval.Approved, owner, Today, "ok", "planner", seen: "LinesMissing 1/2").Message);
+        Assert.Contains("the approver's comment", Releases.Record(Store, Approval.Approved, owner, Today, " ", "planner").Message);
+        Assert.Contains("in the future", Releases.Record(Store, Approval.Approved, owner, Today.AddDays(1), "ok", "planner").Message);
+        Assert.Contains("data has changed", Releases.Record(Store, Approval.Approved, owner, Today, "ok", "planner", seen: "LinesMissing 1/2").Message);
         Assert.Throws<ArgumentException>(() => new Approvers(Planners).Save("test", "x@example.com", "x", "y", 1, flights: false));
 
         // The file itself says so too, and keeps what was answered.
@@ -120,28 +120,28 @@ public sealed class PlanReleasesTests : IDisposable
     [Fact]
     public void The_page_shows_the_doubts_writes_the_letter_and_records_the_answer()
     {
-        Assert.Contains("No plan waits", Shown().Markup);
+        Assert.Contains("No plan is awaiting release", Shown().Markup);
         Draft(Missing);
-        Assert.Contains("There is no approver for this", Shown().Markup);
+        Assert.Contains("No approver is configured", Shown().Markup);
         Owner();
         IRenderedComponent<PlanRelease> page = Shown();
-        Assert.Contains("the orders number 21,809 lines and 8,902 are here", page.Find(".doubt").TextContent);
+        Assert.Contains("8,902 of 21,809 numbered lines are present", page.Find(".doubt").TextContent);
         string letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("Dear Olive,", letter);
-        Assert.Contains("- Order lines are missing: the orders number 21,809 lines and 8,902 are here.", letter);
+        Assert.Contains("- Order lines are missing: 8,902 of 21,809 numbered lines are present.", letter);
 
         AngleSharp.Dom.IElement Button(string text) => page.FindAll("button").Single(b => b.TextContent.StartsWith(text));
-        Assert.True(Button("Approved").HasAttribute("disabled")); // not without what they wrote
+        Assert.True(Button("Approve publication").HasAttribute("disabled")); // not without what they wrote
         page.Find("input[type=text]").Input("Re: it is Golden Week");
-        Button("Approved").Click();
-        page.WaitForAssertion(() => Assert.Equal("approved", page.Find(".state").TextContent));
+        Button("Approve publication").Click();
+        page.WaitForAssertion(() => Assert.Equal("Approved", page.Find(".state").TextContent));
         Assert.Contains("approved: Olive (Data Owner)", page.Find(".why").TextContent);
         Assert.False(Releases.Of(Store).Held);
 
         IRenderedComponent<PlanRelease> Shown()
         {
             IRenderedComponent<PlanRelease> shown = _page.Render<PlanRelease>();
-            shown.WaitForAssertion(() => Assert.DoesNotContain("Looking whether", shown.Markup), TimeSpan.FromSeconds(10));
+            shown.WaitForAssertion(() => Assert.DoesNotContain("Checking the order history", shown.Markup), TimeSpan.FromSeconds(10));
             return shown;
         }
     }

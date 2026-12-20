@@ -129,7 +129,7 @@ public sealed class ManualOrders(string path)
     internal static ProposedOrder AsLine(ManualOrder o) => new(
         o.Line.ITEMNUM, o.Line.Warehouse, o.Line.VendorCode, o.Line.TransportMode, ProposedOrders.Manual, ProposedOrders.Manual, o.Quantity, o.LeadDays, o.ArrivalDate, null, "Y", null, null,
         o.DemandType, o.ActivityLevel, o.AvailableStock, o.OnOrder, o.SafetyStock, o.Forecast, 0, o.MOQ, o.ITEMDESC, o.CXPPLC, o.Line.PlanDate, o.LeadTimeSource, o.Quantity, 0,
-        null, null, null, null, null, null, "ordered by hand, not proposed by the plan", null);
+        null, null, null, null, null, null, "Manual order, not proposed by the plan", null);
 
     /// <summary>What waits to be shipped to a warehouse by each vendor and mode: the open PO lines with nothing in transit.</summary>
     public static IQueryable<WaitingCargo> Waiting(IQueryable<Eta.OpenLine> lines, IQueryable<ItemCargo> goods, string warehouse) =>

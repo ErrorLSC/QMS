@@ -26,7 +26,7 @@ What to order now, from which vendor, by sea or by air: planned by the sea's lea
 
 In a scenario, for an item, month by month: the same each month, like another item times a ratio, a total spread over the months, or by any of the statistical methods, each shown with how it did on the item's past; worked out, looked at, changed, and taken in place of the statistical one until its last month. A product nobody has ordered yet is planned from such a forecast, with a safety stock by the weeks of the item it is like, until its own orders tell enough.
 
-## Forecast score
+## Forecast accuracy
 
 Once a month of a planner's forecast is over: was it nearer to what came than the item's history, both as they stood when it was published? By reason and by where the numbers came from; a new product, which has no history, apart.
 
@@ -66,15 +66,15 @@ Every run's tables are kept by day in an Iceberg lake, drafted, compared and pub
 - **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
 - **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.
 - **Approvals.**
-  - *Flights.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
+  - *Air freight.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
   - *Large orders.* An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
   - *Plan release.* A plan held because its order history is in doubt.
-- **Demand and forecast score.** The demand alerts, and how the planners' forecasts did.
+- **Demand and forecast accuracy.** The demand alerts, and how the planners' forecasts did.
 - **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
 - **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (`qms bin size` puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (`qms bin mark` says which of the ERP's codes are no bins).
 - **Network.** Who sends what to whom, and what leaves for the branches each week.
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
 - **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
-- **Items left out.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
-- **Reasons.** The lists planners choose from when they say why, kept by a manager.
+- **Excluded items.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
+- **Reason codes.** The lists planners choose from when they say why, kept by a manager.

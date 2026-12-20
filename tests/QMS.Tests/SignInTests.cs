@@ -60,8 +60,8 @@ public sealed class SignInTests : IDisposable
         Assert.NotEqual(HttpStatusCode.OK, circuit.StatusCode);
         Assert.Contains(".door", await client.GetStringAsync("/app.css"));
         string door = await client.GetStringAsync("/sign-in");
-        Assert.Contains("There is no account yet", door);
-        Assert.DoesNotContain("Or try it", door);
+        Assert.Contains("No accounts exist yet", door);
+        Assert.DoesNotContain("Trial access", door);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public sealed class SignInTests : IDisposable
         using WebApplicationFactory<Web.Web> site = Site();
         HttpClient client = Browser(site), other = Browser(site);
         HttpResponseMessage wrong = await SignIn(client, "not the password");
-        Assert.Contains("do not go together", await wrong.Content.ReadAsStringAsync());
+        Assert.Contains("Incorrect email or password", await wrong.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Redirect, (await client.GetAsync("/")).StatusCode);
 
         HttpResponseMessage right = await SignIn(client, page: "/sign-in?to=%2Finput%3Fscenario%3D3");
@@ -106,7 +106,7 @@ public sealed class SignInTests : IDisposable
         await SignIn(client);
         foreach (string page in new[] { "/", "/requests/export?format=csv" })
             Assert.Equal("/password", (await client.GetAsync(page)).Headers.Location!.ToString());
-        Assert.Contains("choose your own first", await client.GetStringAsync("/password"));
+        Assert.Contains("You are using a temporary password", await client.GetStringAsync("/password"));
         await Post(client, "/password", "password", ("Before", Secret), ("After", "another long one"), ("Again", "another long one"));
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);
     }

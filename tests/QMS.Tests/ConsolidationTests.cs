@@ -146,7 +146,7 @@ public sealed class ConsolidationTests
         Assert.True(explained.StartsWith("[Query Plan - 100% Native Pushdown]"), explained);
         long now = plan.Lines.Where(l => l is { ITEMNUM: "a", OrderWeek: 0 }).Sum(l => l.OrderQty);
         Assert.Equal(
-            [$"a Vessel 10 {(FormattableString)$"consolidation: {now} now, from v"}", "a Courier 2 ", "b Vessel 7 consolidation: nothing now, first in the week of 2025-08-04, from v", "c Vessel 3 "],
+            [$"a Vessel 10 {(FormattableString)$"consolidation: {now} now, from v"}", "a Courier 2 ", "b Vessel 7 consolidation: none now, first order in the week of 2025-08-04, from v", "c Vessel 3 "],
             query.ToList().Select(o => $"{o.ITEMNUM} {o.TransportMode} {o.OrderQty} {o.ReplacedBy}"));
 
         Dictionary<(string, string), MrpOrder> figures = new[] { "a", "b" }.ToDictionary(i => (i, "1"), i => new MrpOrder(
@@ -156,9 +156,9 @@ public sealed class ConsolidationTests
         Assert.True(line.EarlyQty > 0 && line.ReplacedBy == null);
         Assert.Equal((AsOf.AddDays(21), AsOf.AddDays(10), "N", "ROD"), (line.ArrivalDate, line.NeedDate, line.InTime, line.ITEMDESC));
         Assert.Equal((Monday, 100.0, 1L, 2_200.0), (line.ShipWeekStart, line.UnitKg, line.SailingBoxes, line.BoxFromKg!.Value));
-        Assert.StartsWith($"10 due now, {now - 10} early (due the weeks of 2025-07-21 to ", line.Why);
-        Assert.Contains("not for want of stock; to sail the week of 2025-07-14: ", line.Why);
-        Assert.Contains("with 2.0 t on order already, 1 box, ", line.Why);
+        Assert.StartsWith($"10 due now, {now - 10} advanced (due the weeks of 2025-07-21 to ", line.Why);
+        Assert.Contains("not due to a shortage; sailing in the week of 2025-07-14: ", line.Why);
+        Assert.Contains("with 2.0 t already on order, 1 container, ", line.Why);
     }
 
     [Fact]

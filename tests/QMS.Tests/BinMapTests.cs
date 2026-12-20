@@ -148,26 +148,26 @@ public sealed class BinMapTests : IDisposable
 
         IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
         shown.WaitForElement("canvas");
-        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
-        shown.WaitForAssertion(() => Assert.Contains("Now, 2025-07-18", shown.Find("output").TextContent));
+        shown.FindAll("button").Single(b => b.TextContent == "Weekly projection").Click();
+        shown.WaitForAssertion(() => Assert.Contains("Today, 2025-07-18", shown.Find("output").TextContent));
         Assert.Contains("B1", shown.Find("aside").TextContent); // too full later
         shown.Find("input[type=range]").Input("18");
-        shown.WaitForAssertion(() => Assert.Equal("End of 2025-07-27", shown.Find("output").TextContent));
-        Assert.Contains("Coming in: 1 items", shown.Markup);
-        Assert.Contains("Going out: 1 items", shown.Markup);
-        Assert.Contains("Run out then: 1 items", shown.Markup);
+        shown.WaitForAssertion(() => Assert.Equal("As of 2025-07-27", shown.Find("output").TextContent));
+        Assert.Contains("Incoming: 1 items", shown.Markup);
+        Assert.Contains("Outgoing: 1 items", shown.Markup);
+        Assert.Contains("Stockouts: 1 items", shown.Markup);
         Assert.Contains("1,000", shown.FindAll("aside table")[0].TextContent);
         shown.Find("input[type=checkbox]").Change(false);
-        shown.WaitForAssertion(() => Assert.Contains("None: what comes has room", shown.Markup));
-        Assert.Contains("Coming in: 0 items", shown.Markup);
+        shown.WaitForAssertion(() => Assert.Contains("None. All incoming stock fits", shown.Markup));
+        Assert.Contains("Incoming: 0 items", shown.Markup);
         shown.Find("input[type=range]").Input("3");
-        shown.WaitForAssertion(() => Assert.Contains("No ledger of the stock is kept", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("No stock ledger is available", shown.Markup));
         shown.Find(".weeks select").Change("moves");
-        Assert.Contains("nothing moves", shown.Find(".scale").TextContent);
+        Assert.Contains("No movement", shown.Find(".scale").TextContent);
         shown.FindAll(".bar")[18].Click();
-        shown.WaitForAssertion(() => Assert.Equal("End of 2025-07-27", shown.Find("output").TextContent));
+        shown.WaitForAssertion(() => Assert.Equal("As of 2025-07-27", shown.Find("output").TextContent));
         shown.FindAll("button").Single(b => b.TextContent == "Play").Click();
-        shown.WaitForAssertion(() => Assert.Contains("End of 2025-07-31", shown.Find("output").TextContent), TimeSpan.FromSeconds(5));
+        shown.WaitForAssertion(() => Assert.Contains("As of 2025-07-31", shown.Find("output").TextContent), TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -190,44 +190,44 @@ public sealed class BinMapTests : IDisposable
 
         IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
         shown.WaitForElement("canvas");
-        Assert.Contains("4 bins in 3 places", shown.Markup);
-        Assert.Contains("3 of the bins hold nothing", shown.Markup); // what D2 holds is not planned
+        Assert.Contains("4 bins in 3 locations", shown.Markup);
+        Assert.Contains("3 bins are empty", shown.Markup); // what D2 holds is not planned
 
         shown.FindAll("button").Single(b => b.TextContent == "Picks").Click();
-        shown.WaitForAssertion(() => Assert.Contains("Picked often, by forklift", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Frequent forklift picks", shown.Markup));
         Assert.Contains("2.4 m", shown.FindAll("table")[0].TextContent);
-        shown.FindAll("button").Single(b => b.TextContent == "How full").Click();
-        shown.WaitForAssertion(() => Assert.Contains("run it again to see how full", shown.Markup)); // this plan kept no volumes
-        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
-        shown.WaitForAssertion(() => Assert.Contains("kept without an inventory plan or its pegs", shown.Markup));
+        shown.FindAll("button").Single(b => b.TextContent == "Utilization").Click();
+        shown.WaitForAssertion(() => Assert.Contains("Run the plan again to view bin utilization", shown.Markup)); // this plan kept no volumes
+        shown.FindAll("button").Single(b => b.TextContent == "Weekly projection").Click();
+        shown.WaitForAssertion(() => Assert.Contains("no inventory projection or pegging data", shown.Markup));
         shown.FindAll("button").Single(b => b.TextContent == "Business lines").Click();
         shown.WaitForAssertion(() => Assert.Contains("2 business lines", shown.Markup));
         Assert.Equal(["P 1 1 500,000 7", "Q 0 0 0 6"], shown.FindAll("aside tbody tr").Select(r => string.Join(" ", r.Children.Select(c => c.TextContent.Trim()))));
         shown.FindAll("aside button.item")[0].Click();
-        shown.WaitForAssertion(() => Assert.Equal("P: 1 place", shown.Find("[role=status]").TextContent));
+        shown.WaitForAssertion(() => Assert.Equal("P: 1 location", shown.Find("[role=status]").TextContent));
         shown.FindAll("button").Single(b => b.TextContent == "Ordered together").Click();
-        shown.WaitForAssertion(() => Assert.Contains("1 groups ordered together", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("1 item groups ordered together", shown.Markup));
         shown.FindAll("button.item").First(b => b.TextContent.StartsWith("a, b")).Click();
         shown.WaitForAssertion(() => Assert.Contains("a in A1, b in B1: 13.0 m apart", shown.Markup));
 
-        shown.FindAll("button").Single(b => b.TextContent == "Where to move").Click();
-        shown.WaitForAssertion(() => Assert.Contains("1 items of 10 kg or less lie above it: 6 forklift picks a year", shown.Markup));
-        Assert.Contains("1 find no room below", shown.Markup); // the only rack here is its own
-        Assert.Contains("The map has no picking point", shown.Markup);
+        shown.FindAll("button").Single(b => b.TextContent == "Relocation").Click();
+        shown.WaitForAssertion(() => Assert.Contains("1 items of 10 kg or less are stored above floor level, causing 6 forklift picks per year", shown.Markup));
+        Assert.Contains("1 items have no available location at floor level", shown.Markup); // the only rack here is its own
+        Assert.Contains("No picking point is defined", shown.Markup);
 
-        shown.FindAll("button").Single(b => b.TextContent == "Without a place").Click();
-        shown.WaitForAssertion(() => Assert.Contains("1 items without a place", shown.Markup));
-        shown.WaitForAssertion(() => Assert.Contains("Where they may go", shown.Markup));
+        shown.FindAll("button").Single(b => b.TextContent == "Unassigned items").Click();
+        shown.WaitForAssertion(() => Assert.Contains("1 unassigned items", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Suggested locations", shown.Markup));
         shown.Find("input[placeholder='Item number']").Change("a");
         shown.Find("form").Submit();
-        shown.WaitForAssertion(() => Assert.Contains("Most like it: b in B1", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Most similar items: b in B1", shown.Markup));
         shown.Find("input[placeholder='Item number']").Change("zz");
         shown.Find("form").Submit();
-        shown.WaitForAssertion(() => Assert.Contains("The item master has no zz", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("Item zz does not exist", shown.Markup));
 
         shown.Find("input[type=search]").Change("seal");
         shown.WaitForAssertion(() => Assert.Contains("SEAL", shown.Find("aside").TextContent)); // one place: opened
         shown.Find("input[type=search]").Change("nothing such");
-        shown.WaitForAssertion(() => Assert.Contains("Nothing here is called nothing such.", shown.Markup));
+        shown.WaitForAssertion(() => Assert.Contains("No results for nothing such.", shown.Markup));
     }
 }

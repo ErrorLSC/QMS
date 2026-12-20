@@ -93,24 +93,24 @@ public static class ForecastAdjustments
         using DataFrame items = masters.Read("IIM", "ITEMNUM", "ISCST", "RPFLAG"), places = masters.Read("IWI", "ITEMNUM", "Warehouse");
         return items.AsQueryable<Master>().Where(i => i.ITEMNUM == item).ToList().FirstOrDefault() switch
         {
-            null => $"The ERP has no item {item}: it has to be there first.",
-            { RPFLAG: "Y" } => $"The ERP says item {item} is replaced: plan the one that replaces it.",
-            { ISCST: not > 0 } => $"The ERP has no cost for item {item}: without it nobody could tell a large first order. Have it entered first.",
+            null => $"Item {item} does not exist in the ERP. Create it there first.",
+            { RPFLAG: "Y" } => $"Item {item} has been replaced according to the ERP. Plan the replacement item instead.",
+            { ISCST: not > 0 } => $"Item {item} has no standard cost in the ERP, which is required to check order approval limits. Maintain the cost first.",
             _ => places.AsQueryable<At>().Where(p => p.ITEMNUM == item && p.Warehouse == warehouse).ToList().Count > 0 ? null
-                : $"Warehouse {warehouse} does not keep item {item} in the ERP (IWI): have it entered first.",
+                : $"Item {item} is not maintained for warehouse {warehouse} in the ERP (IWI). Maintain it first.",
         };
     }
 
     /// <summary>Why the forecast of an item cannot be adjusted on the plan now published; null where it can.</summary>
     public static string? Refusal(PlanLake lake, string item, string warehouse, DateOnly to)
     {
-        if (!lake.Has(ForecastTable.Name) || lake.LatestDay(ForecastTable.Name, DateOnly.MaxValue, PlanLake.Main) is not DateOnly day) return "No plan is published yet: there is no forecast to adjust.";
-        if (to < day) return $"The months are over: the plan is of {day:yyyy-MM-dd}.";
+        if (!lake.Has(ForecastTable.Name) || lake.LatestDay(ForecastTable.Name, DateOnly.MaxValue, PlanLake.Main) is not DateOnly day) return "No plan has been published yet. There is no forecast to adjust.";
+        if (to < day) return $"The selected months are in the past. The current plan is dated {day:yyyy-MM-dd}.";
         using DataFrame rows = lake.ReadDay(ForecastTable.Name, day, PlanLake.Main);
         return rows.AsQueryable<Known>().Where(f => f.ITEMNUM == item && f.Warehouse == warehouse).ToList().FirstOrDefault() switch
         {
             null => Unready(new LakeWarehouse(lake), item, warehouse),
-            { ForecastModel: DemandForecast.Empty } => $"Item {item} has no demand of its own at warehouse {warehouse}: another item replaced it, and its orders count there.",
+            { ForecastModel: DemandForecast.Empty } => $"Item {item} has no separate demand at warehouse {warehouse}. It was replaced by another item, which includes its orders.",
             _ => null,
         };
     }

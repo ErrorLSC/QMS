@@ -47,7 +47,7 @@ public sealed record Person(string Login, string Name, Role Role)
     public bool May(Right right) => Login != "" && Role >= Rights.Least(right);
 
     /// <summary>Why they may not, else null.</summary>
-    public string? Lacks(Right right) => May(right) ? null : Login == "" ? "You are no longer signed in: sign in again." : $"You may not {Rights.Said(right)}: that takes {(Rights.Least(right) == Role.Admin ? "an" : "a")} {Rights.Least(right).ToString().ToLowerInvariant()}.";
+    public string? Lacks(Right right) => May(right) ? null : Login == "" ? "Your session has ended. Please sign in again." : $"You are not authorized to {Rights.Said(right)}. Required role: {Rights.Least(right)}.";
 
     /// <summary>Whether this is the one an e-mail address is of.</summary>
     public bool Is(string? email) => Login != "" && email != null && string.Equals(Login, email.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -67,15 +67,15 @@ public static class Rights
 
     internal static string Said(Right right) => right switch
     {
-        Right.Scenarios => "work on scenarios",
-        Right.Orders => "decide on orders and loadings",
-        Right.AskApproval => "ask approvers or record their answers",
-        Right.Requests => "withdraw a change asked of the ERP",
-        Right.Items => "leave items out of planning or take them back",
-        Right.Reasons => "change the reasons",
-        Right.Publish => "publish a plan",
-        Right.EndInForce => "end what is in force",
-        Right.Accounts => "keep the accounts",
-        _ => "say who approves what",
+        Right.Scenarios => "edit scenarios",
+        Right.Orders => "manage orders and loadings",
+        Right.AskApproval => "request approvals or record responses",
+        Right.Requests => "withdraw ERP change requests",
+        Right.Items => "exclude or reinstate items",
+        Right.Reasons => "manage reason codes",
+        Right.Publish => "publish plans",
+        Right.EndInForce => "end active overrides",
+        Right.Accounts => "manage accounts",
+        _ => "manage approvers",
     };
 }

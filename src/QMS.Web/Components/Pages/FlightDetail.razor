@@ -8,49 +8,49 @@
     {
         <p class="why">
             @last.State: @last.Quantity.ToString("N0") for ¥@last.Amount.ToString("N0"), @last.ApproverName (@last.ApproverTitle), @last.On.ToString("yyyy-MM-dd")@(last.Note == null ? "" : $": {last.Note}").
-            @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(Case.Row.Earlier ? " The plan was published again since: ask again." : "")
+            @Approval.Recorded(last.State, last.ApproverEmail, last.RecordedBy)@(Case.Row.Earlier ? " The plan has been republished since. Request approval again." : "")
         </p>
     }
     <dl>
-        <div><dt>A piece</dt><dd>@F.UnitKg.ToString("0.0") kg</dd></div>
-        <div><dt>Goods</dt><dd>¥@((F.UnitCost * _quantity).ToString("N0"))</dd></div>
-        <div><dt>Air freight</dt><dd>@(F.Freight is double freight ? $"¥{freight:N0}" : "not known")</dd></div>
+        <div><dt>Weight per piece</dt><dd>@F.UnitKg.ToString("0.0") kg</dd></div>
+        <div><dt>Goods value</dt><dd>¥@((F.UnitCost * _quantity).ToString("N0"))</dd></div>
+        <div><dt>Air freight</dt><dd>@(F.Freight is double freight ? $"¥{freight:N0}" : "Unknown")</dd></div>
         <div><dt>Available</dt><dd>@F.AvailableStock.ToString("N0")</dd></div>
         <div><dt>On order</dt><dd>@F.OnOrder.ToString("N0")</dd></div>
-        <div><dt>Here by air</dt><dd>@F.ArrivalDate.ToString("yyyy-MM-dd")</dd></div>
+        <div><dt>Arrival by air</dt><dd>@F.ArrivalDate.ToString("yyyy-MM-dd")</dd></div>
     </dl>
     @if (Case.Waiting.Helped == 0)
     {
-        <p class="notice">It is no sooner by air than what is on its way: the vendor takes @F.LeadDays days with it.</p>
+        <p class="notice">Air freight would not arrive earlier than supply already in transit. The lead time is @F.LeadDays days.</p>
     }
     else if (Case.Waiting.Helped < Case.Waiting.Pieces)
     {
-        <p class="quiet">@Case.Waiting.Pieces.ToString("0.#") pieces wait; the flight is sooner for @Case.Waiting.Helped.ToString("0.#"), the others have theirs before it.</p>
+        <p class="quiet">@Case.Waiting.Pieces.ToString("0.#") pieces are backordered. Air freight would arrive earlier for @Case.Waiting.Helped.ToString("0.#"); the remainder is covered by earlier supply.</p>
     }
     @if (F.SeaQtyLess > 0)
     {
-        <p class="notice">If it flies, order @F.SeaQtyLess.ToString("N0") fewer by sea.</p>
+        <p class="notice">If approved, reduce the sea order by @F.SeaQtyLess.ToString("N0") pieces.</p>
     }
 
     <section class="decide">
-        <label>Fly <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" /></label>
-        <span class="quiet">of @F.OrderQty.ToString("N0"), @(F.Freight == null ? "at least " : "")¥@Amount.ToString("N0")@(F.Freight == null ? " without the freight" : "")</span>
+        <label>Quantity by air <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" /></label>
+        <span class="quiet">of @F.OrderQty.ToString("N0"), @(F.Freight == null ? "at least " : "")¥@Amount.ToString("N0")@(F.Freight == null ? " excluding freight" : "")</span>
     </section>
     <AnswerForm Approvers="Approvers" Amount="Amount" Subject="@FlightLetter.Subject(F, _quantity)" Letter="to => FlightLetter.Body(F, _quantity, Case.Waiting, to, Me.Person.Name)" Asked="_asked" State="@Case.Row.State"
-                Approve="@($"Approved: order {_quantity:N0} by air")" Busy="Busy" OnAnswer="Answer" />
+                Approve="@($"Approve {_quantity:N0} by air")" Busy="Busy" OnAnswer="Answer" />
     @if (Me.May(Right.Orders))
     {
     <section class="decide">
-        <label class="wide">Not worth asking, because
+        <label class="wide">Reason for not requesting air freight
             <select @bind="_reason">
-                <option value="">Choose a reason…</option>
+                <option value="">Select a reason…</option>
                 @foreach (Reason r in Reasons.Where(r => !r.NeedsNote))
                 {
                     <option value="@r.Code">@r.Label</option>
                 }
             </select>
         </label>
-        <button type="button" disabled="@(Busy || string.IsNullOrEmpty(_reason))" @onclick="@(() => OnDrop.InvokeAsync((_reason!, null)))">Leave it to the sea</button>
+        <button type="button" disabled="@(Busy || string.IsNullOrEmpty(_reason))" @onclick="@(() => OnDrop.InvokeAsync((_reason!, null)))">Keep sea shipment</button>
     </section>
     }
 </aside>

@@ -43,7 +43,7 @@ public sealed class OrdersPageTests : IDisposable
     private static ProposedOrder Order(string item, string vendor, string mode, long quantity, long early = 0, string? replacedBy = null, string source = ProposedOrders.Mrp) => new(
         item, "1", vendor, mode, source, mode == "Courier" ? SmartMrp.Bridge : "Sea", quantity, 30, Friday.AddDays(30), Friday.AddDays(10), "N", null, null, "Steady Demand",
         "Active", 4, 2, 3.5, 12, 8, 1, $"SEAL {item}", "P", Friday, null, quantity - early, early, early > 0 ? new(2025, 8, 4) : null, 1, early > 0 ? 9_000 : null,
-        early > 0 ? 1 : null, null, early > 0 ? 8_990 : null, early > 0 ? "to share the freight, not for want of stock" : null, replacedBy);
+        early > 0 ? 1 : null, null, early > 0 ? 8_990 : null, early > 0 ? "to share the freight, not due to a shortage" : null, replacedBy);
 
     private void Publish(DateOnly day, params ProposedOrder[] lines)
     {
@@ -80,7 +80,7 @@ public sealed class OrdersPageTests : IDisposable
         IRenderedComponent<Orders> page = Show();
         Assert.Equal(["b", "a", "c"], Items(page)); // by vendor and mode; the line replaced is not there
         Assert.Contains("3 lines, ¥5,100 at standard cost", page.Markup);
-        Assert.Contains("1 sea lines of MRP are replaced", page.Markup);
+        Assert.Contains("1 MRP sea orders replaced", page.Markup);
         Assert.Contains("30 due + 20 early", page.Markup);
 
         using OrderBook book = _page.Services.GetRequiredService<PlannerDesk>().Open(Friday)!;
@@ -91,7 +91,7 @@ public sealed class OrdersPageTests : IDisposable
         page.Find("input[type=search]").Input("seal c");
         page.WaitForAssertion(() => Assert.Equal(["c"], Items(page)));
         page.Find("input[type=search]").Input("nothing");
-        page.WaitForAssertion(() => Assert.Contains("No line is like that", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("No matching order lines", page.Markup));
     }
 
     [Fact]
@@ -110,18 +110,18 @@ public sealed class OrdersPageTests : IDisposable
     {
         PublishFriday();
         IRenderedComponent<Orders> page = Show();
-        page.Find("[aria-label='Choose all shown']").Change(true);
+        page.Find("[aria-label='Select all shown']").Change(true);
         page.Find("[aria-label=Vendor]").Change("v"); // c is no longer shown, so no longer chosen
-        page.WaitForAssertion(() => Assert.Contains("2 chosen", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("2 selected", page.Markup));
         page.FindAll("button").Single(b => b.TextContent == "Approve as recommended").Click();
-        page.WaitForAssertion(() => Assert.Contains("2 lines decided", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Decisions saved for 2 lines", page.Markup));
         Assert.Equal(["a 50 ", "b 5 "], Decided().Order());
 
         page.Find("[aria-label=Vendor]").Change("");
         page.WaitForAssertion(() => Assert.Equal(["c"], Items(page)));
-        page.Find("[aria-label='Choose c']").Change(true);
+        page.Find("[aria-label='Select c']").Change(true);
         Assert.True(page.FindAll("button").Single(b => b.TextContent == "Reject").HasAttribute("disabled")); // not without a reason
-        page.Find("[aria-label='Reason to reject']").Change(ReasonCodes.Budget);
+        page.Find("[aria-label='Rejection reason']").Change(ReasonCodes.Budget);
         page.FindAll("button").Single(b => b.TextContent == "Reject").Click();
         page.WaitForAssertion(() => Assert.Contains("c 0 budget", Decided()));
     }
@@ -132,17 +132,17 @@ public sealed class OrdersPageTests : IDisposable
         PublishFriday();
         IRenderedComponent<Orders> page = Show();
         page.FindAll(".item").Single(b => b.TextContent.StartsWith('a')).Click();
-        page.WaitForAssertion(() => Assert.Contains("Nothing is pegged", page.Markup));
-        Assert.Contains("not for want of stock", page.Find(".why").TextContent);
+        page.WaitForAssertion(() => Assert.Contains("No pegging data", page.Markup));
+        Assert.Contains("not due to a shortage", page.Find(".why").TextContent);
 
         page.Find(".decide input[type=number]").Input("40");
         Assert.True(page.Find(".decide [type=submit]").HasAttribute("disabled")); // another quantity needs a reason
-        page.WaitForAssertion(() => Assert.Contains("Only the 30 due", page.Markup));
-        page.FindAll("button").Single(b => b.TextContent.StartsWith("Only the 30 due")).Click();
+        page.WaitForAssertion(() => Assert.Contains("Use due quantity (30)", page.Markup));
+        page.FindAll("button").Single(b => b.TextContent.StartsWith("Use due quantity (30)")).Click();
         page.Find(".decide").Submit();
-        page.WaitForAssertion(() => Assert.Contains("no longer pays", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("no longer cost-effective", page.Markup));
         Assert.Equal(["a 30 due_only"], Decided());
-        Assert.Contains("decided 30", page.Find(".detail").TextContent);
+        Assert.Contains("Decided by", page.Find(".detail").TextContent);
     }
 
     [Fact]
@@ -152,8 +152,8 @@ public sealed class OrdersPageTests : IDisposable
         IRenderedComponent<Orders> page = Show();
         Assert.Single(page.FindAll(".late")); // b's
         page.FindAll(".item").Single(b => b.TextContent.StartsWith('a')).Click();
-        page.WaitForAssertion(() => Assert.Contains("None: nothing is due yet", page.Markup));
-        page.FindAll("button").Single(b => b.TextContent == "None: nothing is due yet").Click();
+        page.WaitForAssertion(() => Assert.Contains("Set to 0 (nothing due)", page.Markup));
+        page.FindAll("button").Single(b => b.TextContent == "Set to 0 (nothing due)").Click();
         page.Find(".decide").Submit();
         page.WaitForAssertion(() => Assert.Equal(["a 0 due_only"], Decided()));
     }
@@ -165,7 +165,7 @@ public sealed class OrdersPageTests : IDisposable
         IRenderedComponent<Orders> page = Show();
         Publish(Friday, Order("b", "v", "Courier", 9));
         page.Find("[aria-label='Approve b']").Click();
-        page.WaitForAssertion(() => Assert.Contains("published again since", page.Find("[role=alert]").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("been republished", page.Find("[role=alert]").TextContent));
         Assert.Equal(["b"], Items(page));
         Assert.Empty(Decided());
     }
@@ -180,7 +180,7 @@ public sealed class OrdersPageTests : IDisposable
         Assert.Equal(["m"], Items(Show()));
         address.NavigateTo("?plan=2025-07-15");
         IRenderedComponent<Orders> none = _page.Render<Orders>();
-        none.WaitForAssertion(() => Assert.Contains("No plan of 2025-07-15 is published", none.Markup));
+        none.WaitForAssertion(() => Assert.Contains("No published plan exists for 2025-07-15", none.Markup));
     }
 
     [Fact]

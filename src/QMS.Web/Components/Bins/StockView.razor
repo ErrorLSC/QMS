@@ -1,8 +1,8 @@
 @* What is in stock, at standard cost. *@
 <header><div><h2>@Yen(Scene.Map.Stock.Sum(s => s.STOCKVAL)) in stock</h2><p>@Scene.Map.Stock.Select(s => s.ITEMNUM).Distinct().Count().ToString("N0") items, at standard cost</p></div></header>
-<p>@Scene.Map.Bins.Count(b => !Scene.Used.Contains(b.WLOC)).ToString("N0") of the bins hold nothing.</p>
+<p>@Scene.Map.Bins.Count(b => !Scene.Used.Contains(b.WLOC)).ToString("N0") bins are empty.</p>
 <section>
-    <h3>The dearest places</h3>
+    <h3>Highest stock value</h3>
     <table class="pegs">
         <thead><tr><th>Bins</th><th class="num">Items</th><th class="num">Yen</th></tr></thead>
         <tbody>

@@ -57,7 +57,7 @@ public sealed class BuyerOrdersTests : IDisposable
         var (lines, held) = _orders.Open(Friday)!.Value;
 
         Assert.Equal(["new a 10 (sent 0, planned 10)", "new b 8 (sent 0, planned 5)"], lines.Select(Show));
-        Assert.StartsWith("Demand the history does not show", lines[1].Reason);
+        Assert.StartsWith("Known demand not reflected in history", lines[1].Reason);
         Assert.Equal(("a project", "planner", "SEAL", Friday), (lines[1].Note, lines[1].DecidedBy, lines[1].ITEMDESC, lines[1].PlanDate));
         Assert.Equal((1L, 0L, 1L, 0), (held.Undecided, held.Stale, held.Rejected, held.Gone.Count));
     }
@@ -190,7 +190,7 @@ public sealed class BuyerOrdersTests : IDisposable
             Assert.Equal(2, replaced.Height);
         DecisionOutcome refused = _worklist.Decide(new(new(Friday, "b", "1", "w", "Vessel"), 96, null, null), null, "planner");
         Assert.Equal(DecisionRefusal.NoSuchLine, refused.Refusal);
-        Assert.Contains("replaced by consolidation: nothing now", refused.Message);
+        Assert.Contains("open for decision; it was replaced by consolidation: nothing now", refused.Message);
 
         Decide("a", 89); // the consolidation's line, though the one replaced has the same key
         Decide("c", 5);

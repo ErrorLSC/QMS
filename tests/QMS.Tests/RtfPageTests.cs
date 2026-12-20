@@ -36,7 +36,7 @@ public sealed class RtfPageTests : IDisposable
         PageWaits.DeleteFolder(_root);
     }
 
-    /// <summary>a: 4 of 10 late in week 1, all of 10 in week 2 by an order to come; b: 5 of 5 with nothing planned in week 2; c: all on hand.</summary>
+    /// <summary>a: 4 of 10 late in week 1, all of 10 in week 2 by an order to come; b: 5 of 5 without supply in week 2; c: all on hand.</summary>
     private static readonly RtfWeek[] Weeks =
     [
         new("a", "5", Week1, 1, 10, 3, 7, 10, 6, 0, 0, 0, 4, new(2025, 8, 20), 0, 6, 4, 400), new("a", "5", Week2, 2, 10, 0, 10, 10, 0, 0, 0, 10, 0, null, 0, 10, 0, 0),
@@ -76,7 +76,7 @@ public sealed class RtfPageTests : IDisposable
         IRenderedComponent<PlanRtf> page = Show();
         Assert.Equal(["b", "a"], Items(page));
         Assert.Equal(["80.0%", "9", "¥5,400", "28%"], Tiles(page)); // 36 of 45; 10 of the 36 by an order to come
-        Assert.Equal(["Week of 2025-07-21: 4.0 late, 0.0 with nothing planned", "Week of 2025-07-28: 0.0 late, 5.0 with nothing planned"],
+        Assert.Equal(["Week of 2025-07-21: 4.0 late, 0.0 without supply", "Week of 2025-07-28: 0.0 late, 5.0 without supply"],
             page.FindAll(".columns button").Select(b => b.GetAttribute("aria-label")));
 
         page.FindAll(".columns button")[0].Click(); // the first week alone
@@ -95,6 +95,6 @@ public sealed class RtfPageTests : IDisposable
     public void A_plan_without_it_says_so()
     {
         IRenderedComponent<PlanRtf> page = _page.Render<PlanRtf>();
-        page.WaitForAssertion(() => Assert.Contains("run it again", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Run the plan again", page.Markup));
     }
 }

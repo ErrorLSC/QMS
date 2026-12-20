@@ -1,11 +1,11 @@
 @* How big the bins are and how full. *@
-<header><div><h2>@(Scene.Map.Litres == null ? "How big the bins are" : $"{Percent(Scene.Kinds.Sum(k => k.Used) / Math.Max(Scene.Kinds.Sum(k => k.Litres), 1))} full")</h2><p>@Freight.Cubic(Scene.Kinds.Sum(k => k.Litres)) of bins@(Scene.Map.Litres == null ? "" : $", {Freight.Cubic(Scene.Kinds.Sum(k => k.Used))} of goods")</p></div></header>
+<header><div><h2>@(Scene.Map.Litres == null ? "Bin capacity" : $"{Percent(Scene.Kinds.Sum(k => k.Used) / Math.Max(Scene.Kinds.Sum(k => k.Litres), 1))} utilized")</h2><p>@Freight.Cubic(Scene.Kinds.Sum(k => k.Litres)) of bin capacity@(Scene.Map.Litres == null ? "" : $", {Freight.Cubic(Scene.Kinds.Sum(k => k.Used))} of stock")</p></div></header>
 @if (Scene.Map.Litres == null)
 {
-    <p class="notice">This plan was kept before the items' volumes were: run it again to see how full the bins are.</p>
+    <p class="notice">This plan has no item volumes. Run the plan again to view bin utilization.</p>
 }
 <table class="pegs">
-    <thead><tr><th>Kind</th><th class="num">Bins</th><th class="num">Free</th><th class="num">They hold</th><th class="num">Full</th></tr></thead>
+    <thead><tr><th>Kind</th><th class="num">Bins</th><th class="num">Free</th><th class="num">Capacity</th><th class="num">Utilization</th></tr></thead>
     <tbody>
         @foreach (KindRow k in Scene.Kinds)
         {
@@ -14,9 +14,9 @@
     </tbody>
 </table>
 <section>
-    <h3>The fullest bins</h3>
+    <h3>Highest utilization</h3>
     <table class="pegs">
-        <thead><tr><th>Bin</th><th>Kind</th><th class="num">Holds</th><th class="num">Full</th></tr></thead>
+        <thead><tr><th>Bin</th><th>Kind</th><th class="num">Capacity</th><th class="num">Utilization</th></tr></thead>
         <tbody>
             @foreach (var (bin, size, full) in Scene.Map.Sizes!.Values.Select(z => (z.WLOC, z, Scene.LitresIn.GetValueOrDefault(z.WLOC) / z.Litres)).Where(z => z.Item3 > 0).OrderByDescending(z => z.Item3).ThenBy(z => z.WLOC, StringComparer.Ordinal).Take(12))
             {
@@ -25,8 +25,8 @@
         </tbody>
     </table>
 </section>
-<div><DownloadDialog Text="Every bin, its kind and size…" Title="Every bin, its kind and size" Link="@(kind => $"warehouse/bins/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}")" /></div>
-<p class="quiet">Sizes are guessed from where the bins are, volumes from what goods weigh: goods that lie in a bin are taken to fit it. qms bin size puts a bin right.</p>
+<div><DownloadDialog Text="Bin types and sizes…" Title="Bin types and sizes" Link="@(kind => $"warehouse/bins/export?format={kind}&warehouse={Uri.EscapeDataString(Scene.Map.Warehouse)}")" /></div>
+<p class="quiet">Bin sizes are estimated from bin coordinates and item volumes from weight. Stored items are assumed to fit their bin. Sizes can be corrected with the command qms bin size.</p>
 
 @code {
     [Parameter, EditorRequired] public BinScene Scene { get; set; } = null!;

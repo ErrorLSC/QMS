@@ -66,7 +66,7 @@ public sealed class OrderApprovalsTests : IDisposable
         Plan(("a", 11, "Replenish"));
         Assert.Null(List.Decide(new(Key("a"), 11, null, null), null, "Boss@example.com").Refusal);
         long boss = Boss(), other = Boss(email: "other@example.com");
-        Assert.Contains("ordered a themselves", Answer(Approval.Approved, boss, "yes", ("a", 11)));
+        Assert.Contains("placed the order for a", Answer(Approval.Approved, boss, "yes", ("a", 11)));
         Assert.Null(Answer(Approval.Declined, boss, "no", ("a", 11))); // to change one's mind is another thing
         Assert.Null(Answer(Approval.Approved, other, "yes", ("a", 11)));
         Assert.Equal(["a 11"], Sent());
@@ -171,13 +171,13 @@ public sealed class OrderApprovalsTests : IDisposable
         Decide("a", 20);
         Decide("b", 20);
         long boss = Boss(3_000_000), flights = Boss(null, "flights@example.com");
-        Assert.Contains("an approver of orders", Answer(Approval.Approved, flights, "ok", ("a", 20)));
-        Assert.Contains("an approver of orders", Answer(Approval.Approved, 1, "ok", ("a", 20))); // the first one approves flights
-        Assert.Contains("up to 3,000,000 yen, and this is 4,000,000", Answer(Approval.Approved, boss, "ok", ("a", 20), ("b", 20)));
-        Assert.Contains("what the approver wrote", Answer(Approval.Approved, boss, " ", ("a", 20)));
-        Assert.Contains("decided at 20 now, not 19", Answer(Approval.Approved, boss, "ok", ("a", 19)));
-        Assert.Contains("twice", Answer(Approval.Approved, boss, "ok", ("a", 20), ("a", 20)));
-        Assert.Contains("needs no approval", Answer(Approval.Approved, boss, "ok", ("a", 20), ("c", 20)));
+        Assert.Contains("order authority", Answer(Approval.Approved, flights, "ok", ("a", 20)));
+        Assert.Contains("order authority", Answer(Approval.Approved, 1, "ok", ("a", 20))); // the first one approves flights
+        Assert.Contains("up to 3,000,000 yen. The request totals 4,000,000", Answer(Approval.Approved, boss, "ok", ("a", 20), ("b", 20)));
+        Assert.Contains("the approver's comment", Answer(Approval.Approved, boss, " ", ("a", 20)));
+        Assert.Contains("now has a quantity of 20 instead of 19", Answer(Approval.Approved, boss, "ok", ("a", 19)));
+        Assert.Contains("duplicate", Answer(Approval.Approved, boss, "ok", ("a", 20), ("a", 20)));
+        Assert.Contains("no longer requires approval", Answer(Approval.Approved, boss, "ok", ("a", 20), ("c", 20)));
         Assert.All(Large.Of(Friday)!, o => Assert.Equal(Approval.Open, o.State)); // all or none
 
         Assert.Null(Answer(Approval.Approved, boss, "ok", ("a", 20)));
@@ -218,28 +218,28 @@ public sealed class OrderApprovalsTests : IDisposable
         IRenderedComponent<Orders> page = _page.Render<Orders>();
         page.WaitForElement("table");
         Assert.Equal(["Request approval", "Approve", "Approve"], new[] { "a", "b", "c" }.Select(i => page.Find($"[aria-label='Approve {i}']").TextContent));
-        Assert.Contains("customers wait for 50 of the 50: no approval needed", page.Find("[aria-label='Approve c']").GetAttribute("title"));
+        Assert.Contains("50 of 50 pieces cover backorders: no approval required", page.Find("[aria-label='Approve c']").GetAttribute("title"));
 
         page.Find("[aria-label='Approve b']").Click();
         page.WaitForAssertion(() => Assert.Equal(["b 2"], Sent()));
         Assert.Empty(page.FindAll("textarea")); // nothing to ask
 
         page.Find("[aria-label='Approve a']").Click();
-        Assert.Contains("70 from vendor v by vessel, 50 for customers who wait and 20 to replenish, 2,000,000 yen for these at standard cost.", page.WaitForElement("textarea").GetAttribute("value"));
+        Assert.Contains("70 from vendor v by vessel, 50 for backorders and 20 for replenishment, 2,000,000 yen for these at standard cost.", page.WaitForElement("textarea").GetAttribute("value"));
         Assert.Equal(["b 2"], Sent());
-        page.FindAll("button").Single(b => b.TextContent == "I have asked").Click();
-        page.WaitForAssertion(() => Assert.Contains("a: asked", page.Markup));
+        page.FindAll("button").Single(b => b.TextContent == "Mark as requested").Click();
+        page.WaitForAssertion(() => Assert.Contains("a: approval requested", page.Markup));
 
         // Later: the line among the decided ones, its answer recorded where it was asked for.
         page.Find("[aria-label=Close]").Click();
         page.FindAll("[aria-label=State] button")[0].Click();
-        page.WaitForAssertion(() => Assert.Equal("Asked: the answer", page.Find("[aria-label='Approval of a']").TextContent));
-        page.Find("[aria-label='Approval of a']").Click();
+        page.WaitForAssertion(() => Assert.Equal("Record response", page.Find("[aria-label='Approval status of a']").TextContent));
+        page.Find("[aria-label='Approval status of a']").Click();
         page.WaitForElement(".letter");
         page.Find(".detail input[type=text]").Input("Re: yes");
-        page.FindAll("button").Single(b => b.TextContent == "Approved: order it").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Approve order").Click();
         page.WaitForAssertion(() => Assert.Equal(["a 70", "b 2"], Sent()));
-        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[aria-label='Approval of a']")));
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[aria-label='Approval status of a']")));
     }
 
     [Fact]
@@ -251,17 +251,17 @@ public sealed class OrderApprovalsTests : IDisposable
         Boss();
         IRenderedComponent<Orders> orders = _page.Render<Orders>();
         orders.WaitForElement("table");
-        Assert.Contains("2 decided orders wait for an approval, ¥3.2 M of replenishment", orders.Markup);
+        Assert.Contains("2 orders are pending approval, ¥3.2 M of replenishment", orders.Markup);
 
         IRenderedComponent<PlanLarge> page = _page.Render<PlanLarge>();
-        page.WaitForElement("[aria-label='Choose all']").Change(true);
+        page.WaitForElement("[aria-label='Select all']").Change(true);
         string letter = page.WaitForElement("textarea").GetAttribute("value")!;
         Assert.Contains("Dear Bo,", letter);
-        Assert.Contains("Each has more than 1,000,000 yen of replenishment", letter);
-        Assert.Contains("- a PUMP a, warehouse 1: 20 from vendor v by vessel, 2,000,000 yen at standard cost.\n  Available 4, on order 2; 12 forecast over the 60 days it takes, safety stock 3.", letter);
-        Assert.Contains("Together: 3,200,000 yen.", letter);
+        Assert.Contains("Their replenishment values each exceed 1,000,000 yen", letter);
+        Assert.Contains("- a PUMP a, warehouse 1: 20 from vendor v by vessel, 2,000,000 yen at standard cost.\n  Available 4, on order 2; 12 forecast demand over the lead time of 60 days, safety stock 3.", letter);
+        Assert.Contains("Total: 3,200,000 yen.", letter);
         page.Find("input[type=text]").Input("Re: both");
-        page.FindAll("button").Single(b => b.TextContent == "Approved: order all 2").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Approve all 2 orders").Click();
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".state.approved").Count));
         Assert.Equal(["a 20", "b 12"], Sent());
         orders.WaitForAssertion(() => Assert.DoesNotContain("for an approval", orders.Markup)); // it hears of it

@@ -19,15 +19,15 @@ public sealed class AccountDesk(AccountStore accounts, Approvers approvers)
     /// <summary>Makes an account with a first password, which its holder is to change.</summary>
     public string? Add(Person by, string email, string name, Role role, string password) => Try(by, () =>
     {
-        if (accounts.Find(email) != null) throw new ArgumentException($"There is an account {email.Trim()} already.");
-        if (password.Length < AccountStore.ShortestPassword) throw new ArgumentException($"A password has {AccountStore.ShortestPassword} characters at least.");
+        if (accounts.Find(email) != null) throw new ArgumentException($"An account for {email.Trim()} already exists.");
+        if (password.Length < AccountStore.ShortestPassword) throw new ArgumentException($"The password must have at least {AccountStore.ShortestPassword} characters.");
         accounts.Save(email, name, role, by.Login);
         accounts.SetPassword(email, password, mustChange: true, by.Login);
     });
 
     public string? Change(Person by, string email, string name, Role role) => Try(by, () =>
     {
-        if (accounts.Find(email) == null) throw new ArgumentException($"There is no account {email}.");
+        if (accounts.Find(email) == null) throw new ArgumentException($"Account {email} does not exist.");
         accounts.Save(email, name, role, by.Login);
     });
 
@@ -36,7 +36,7 @@ public sealed class AccountDesk(AccountStore accounts, Approvers approvers)
 
     public string? Retire(Person by, string email) => Try(by, () =>
     {
-        if (by.Is(email)) throw new ArgumentException("You cannot retire your own account: another administrator can.");
+        if (by.Is(email)) throw new ArgumentException("You cannot deactivate your own account. Ask another administrator.");
         accounts.Retire(email, by.Login);
     });
 

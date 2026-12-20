@@ -1,7 +1,7 @@
 @* What moves each week, in litres: in above the line, out below it. A week chosen is slid to; the slider beneath does the same from the keyboard. *@
 <figure class="week-bars" style="--weeks: @Weeks.Count; --now: @Now">
     <figcaption>
-        <b>In and out a week</b>
+        <b>Weekly receipts and issues</b>
         @foreach (var (kind, i) in Kinds.Select((k, i) => (k, i)))
         {
             <span class="key"><i style="background: var(--flow-@(i + 1))"></i>@kind</span>
@@ -10,7 +10,7 @@
     <div class="bars" aria-hidden="true">
         <span class="tick" style="top: 0">@Freight.Cubic(_in)</span>
         <span class="tick" style="bottom: 0">@Freight.Cubic(_out)</span>
-        <div class="gone" title="Estimated: no ledger is kept"><span>before, estimated</span></div>
+        <div class="gone" title="No stock ledger is available for past weeks"><span>Past weeks (estimated)</span></div>
         <hr style="top: @Percent(_in)" />
         @for (int s = 0; s < Weeks.Count; s++)
         {

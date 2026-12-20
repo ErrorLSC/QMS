@@ -1,11 +1,11 @@
 @* A place clicked: its size, what lies in it now and in the week shown, and what is picked from it. *@
 <header>
-    <div><h2>@(string.Join(", ", Scene.Places[At].Bins.Take(3)))@(Scene.Places[At].Bins.Count > 3 ? $" and {Scene.Places[At].Bins.Count - 3} more" : "")</h2><p>@Scene.Places[At].X.ToString("0.0") × @Scene.Places[At].Y.ToString("0.0") m, @Scene.Places[At].Z.ToString("0.0") m up</p></div>
+    <div><h2>@(string.Join(", ", Scene.Places[At].Bins.Take(3)))@(Scene.Places[At].Bins.Count > 3 ? $" and {Scene.Places[At].Bins.Count - 3} more" : "")</h2><p>@Scene.Places[At].X.ToString("0.0") × @Scene.Places[At].Y.ToString("0.0") m, @Scene.Places[At].Z.ToString("0.0") m high</p></div>
     <button type="button" class="plain" aria-label="Close" @onclick="OnClose">✕</button>
 </header>
 @if (Scene.Map.Sizes?.GetValueOrDefault(Scene.Places[At].Bins[0]) is BinSize s1)
 {
-    <p>@KindOf(s1.Kind), @s1.Width.ToString("0.##") × @s1.Depth.ToString("0.##") × @s1.Height.ToString("0.##") m@(s1.Share > 1 ? $" between {s1.Share} bins, {Freight.Cubic(s1.Litres)} each" : $", {Freight.Cubic(s1.Litres)}")@(s1.Measured ? ", measured" : " by a guess")@(Scene.Map.Litres != null ? $"; about {Percent(Scene.Full(At))} full" : "").</p>
+    <p>@KindOf(s1.Kind), @s1.Width.ToString("0.##") × @s1.Depth.ToString("0.##") × @s1.Height.ToString("0.##") m@(s1.Share > 1 ? $" shared by {s1.Share} bins, {Freight.Cubic(s1.Litres)} each" : $", {Freight.Cubic(s1.Litres)}")@(s1.Measured ? ", measured" : ", estimated")@(Scene.Map.Litres != null ? $"; about {Percent(Scene.Full(At))} full" : "").</p>
 }
 @if (View == BinViews.Ahead && Weeks != null)
 {
@@ -13,13 +13,13 @@
         <h3>@Weeks.When(Step)</h3>
         @if (!Weeks.LotsAt[At].Any())
         {
-            <p class="quiet">Nothing is here in all these weeks.</p>
+            <p class="quiet">No stock during the projection period.</p>
         }
         else
         {
-            <p>@(Scene.Places[At].Bins.Count > 1 ? "The fullest bin here is " : "")@Percent(Weeks.FullAt[Step][At]) full.</p>
+            <p>@(Scene.Places[At].Bins.Count > 1 ? "Highest utilization at this location: " : "")@Percent(Weeks.FullAt[Step][At]).</p>
             <table class="pegs">
-                <thead><tr><th>Bin</th><th>Item</th><th class="num">Now</th><th class="num">@(Step < Weeks.Plan.Now ? "Then, about" : "Then")</th><th>Runs out</th></tr></thead>
+                <thead><tr><th>Bin</th><th>Item</th><th class="num">Now</th><th class="num">@(Step < Weeks.Plan.Now ? "Estimated" : "Projected")</th><th>Stockout</th></tr></thead>
                 <tbody>
                     @foreach (BinLot l in Weeks.LotsAt[At].OrderBy(l => l.Pieces[Step] == l.Pieces[Weeks.Plan.Now]).ThenBy(l => l.WLOC, StringComparer.Ordinal).ThenByDescending(l => l.Pieces[Step]))
                     {
@@ -34,7 +34,7 @@
     <h3>In stock@(View == BinViews.Ahead ? " now" : ""), @Yen(Scene.StockAt[At].Sum(s => s.STOCKVAL))</h3>
     @if (!Scene.StockAt[At].Any())
     {
-        <p class="quiet">Empty.</p>
+        <p class="quiet">No stock.</p>
     }
     else
     {
@@ -50,10 +50,10 @@
     }
 </section>
 <section>
-    <h3>Picked from here, last @BinMap.PickMonths months</h3>
+    <h3>Picks in the last @BinMap.PickMonths months</h3>
     @if (!Scene.HomeAt[At].Any())
     {
-        <p class="quiet">No item at home here was ordered.</p>
+        <p class="quiet">No items assigned to this location were ordered.</p>
     }
     else
     {

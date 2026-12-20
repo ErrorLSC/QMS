@@ -6,7 +6,7 @@
     </label>
     <label>Warehouse
         <select @bind="_warehouse" @bind:after="Look" aria-label="Warehouse">
-            <option value="">Choose…</option>
+            <option value="">Select…</option>
             @foreach (var (code, name) in Choices.Warehouses)
             {
                 <option value="@(code)">@(code) @name</option>
@@ -15,65 +15,65 @@
     </label>
     <label>From
         <select value="@Text(_from)" @onchange="e => { _from = Month(e.Value); if (_to == null || _to < _from) _to = _from; _draft = null; }" aria-label="From">
-            <option value="">Choose…</option>
+            <option value="">Select…</option>
             @foreach (DateOnly m in Choices.Months)
             {
                 <option value="@Text(m)">@Text(m)</option>
             }
         </select>
     </label>
-    <label>To, with it
+    <label>To (inclusive)
         <select value="@Text(_to)" @onchange="e => { _to = Month(e.Value); _draft = null; }" aria-label="To">
-            <option value="">Choose…</option>
+            <option value="">Select…</option>
             @foreach (DateOnly m in Choices.Months.Where(m => _from == null || m >= _from))
             {
                 <option value="@Text(m)">@Text(m)</option>
             }
         </select>
     </label>
-    <label>How many
-        <select value="@_how" @onchange="How" aria-label="How many">
-            <option value="@ByHand">The same each month</option>
-            <option value="@ForecastBasis.Like">Like another item</option>
-            <option value="@ForecastBasis.Total">A total over the months</option>
-            <option value="@ForecastBasis.ByMethod">By its history, another method</option>
+    <label>Forecast method
+        <select value="@_how" @onchange="How" aria-label="Forecast method">
+            <option value="@ByHand">Constant quantity</option>
+            <option value="@ForecastBasis.Like">Based on a similar item</option>
+            <option value="@ForecastBasis.Total">Total quantity, distributed</option>
+            <option value="@ForecastBasis.ByMethod">Alternative statistical model</option>
         </select>
     </label>
     @if (_how == ForecastBasis.Like)
     {
-        <label>Like item
-            <input type="text" autocomplete="off" value="@_like" @oninput="e => (_like, _draft) = ((string?)e.Value, null)" aria-label="Like item" />
+        <label>Reference item
+            <input type="text" autocomplete="off" value="@_like" @oninput="e => (_like, _draft) = ((string?)e.Value, null)" aria-label="Reference item" />
         </label>
-        <label>At warehouse
-            <select value="@(_likeAt ?? _warehouse)" @onchange="e => (_likeAt, _draft) = ((string?)e.Value, null)" aria-label="At warehouse">
+        <label>Reference warehouse
+            <select value="@(_likeAt ?? _warehouse)" @onchange="e => (_likeAt, _draft) = ((string?)e.Value, null)" aria-label="Reference warehouse">
                 @foreach (var (code, name) in Choices.Warehouses)
                 {
                     <option value="@(code)">@(code) @name</option>
                 }
             </select>
         </label>
-        <label>Times
-            <input type="number" min="0" step="any" value="@_ratio" @oninput="e => (_ratio, _draft) = ((string?)e.Value, null)" aria-label="Times" />
+        <label>Factor
+            <input type="number" min="0" step="any" value="@_ratio" @oninput="e => (_ratio, _draft) = ((string?)e.Value, null)" aria-label="Factor" />
         </label>
     }
     else if (_how == ForecastBasis.Total)
     {
-        <label>Pieces in all
-            <input type="number" min="0" step="any" value="@_total" @oninput="e => (_total, _draft) = ((string?)e.Value, null)" aria-label="Pieces in all" />
+        <label>Total quantity
+            <input type="number" min="0" step="any" value="@_total" @oninput="e => (_total, _draft) = ((string?)e.Value, null)" aria-label="Total quantity" />
         </label>
-        <label>Spread
-            <select value="@_shape" @onchange="e => (_shape, _draft) = ((string)e.Value!, null)" aria-label="Spread">
-                <option value="@ForecastBasis.Even">the same each month</option>
-                <option value="@ForecastBasis.Rising">rising</option>
-                <option value="@ForecastBasis.Falling">falling</option>
+        <label>Distribution
+            <select value="@_shape" @onchange="e => (_shape, _draft) = ((string)e.Value!, null)" aria-label="Distribution">
+                <option value="@ForecastBasis.Even">Even</option>
+                <option value="@ForecastBasis.Rising">Increasing</option>
+                <option value="@ForecastBasis.Falling">Decreasing</option>
             </select>
         </label>
     }
     else if (_how == ForecastBasis.ByMethod)
     {
-        <label>Method
-            <select value="@_method" @onchange="e => (_method, _draft) = ((string?)e.Value, null)" aria-label="Method">
-                <option value="">Choose…</option>
+        <label>Statistical model
+            <select value="@_method" @onchange="e => (_method, _draft) = ((string?)e.Value, null)" aria-label="Statistical model">
+                <option value="">Select…</option>
                 @foreach (string m in _trials?.Methods.Select(t => t.Method) ?? DemandForecast.Methods)
                 {
                     <option value="@m">@ForecastBasis.Named(m)</option>
@@ -83,18 +83,18 @@
     }
     else
     {
-        <label>Pieces a month
+        <label>Pieces per month
             <input type="number" min="0" step="any" @bind="_value" @bind:event="oninput" aria-label="Value" />
         </label>
     }
     @if (_how != ByHand)
     {
-        <button type="button" disabled="@(Busy || _working || Basis == null || Named == null || _from == null || _to == null)" @onclick="Work">@(_draft == null ? "Work it out" : "Work it out again")</button>
+        <button type="button" disabled="@(Busy || _working || Basis == null || Named == null || _from == null || _to == null)" @onclick="Work">@(_draft == null ? "Calculate" : "Recalculate")</button>
     }
     @if (_case is { New: true, Refusal: null })
     {
         <label>Safety stock, pieces
-            <input type="number" min="0" step="any" @bind="_safety" @bind:event="oninput" placeholder="none" aria-label="Safety stock" />
+            <input type="number" min="0" step="any" @bind="_safety" @bind:event="oninput" placeholder="None" aria-label="Safety stock" />
         </label>
     }
     <ReasonPick Reasons="Reasons" @bind-Code="_reason" @bind-Note="_note" />
@@ -110,11 +110,11 @@
 }
 @if (_case is { New: true, Refusal: null })
 {
-    <p class="notice">@_seen.Item is new at warehouse @_seen.Warehouse: it is planned from this forecast, until its own orders tell enough. @(_safetyWhy != null ? $"Its safety stock: {_safetyWhy}." : "Its safety stock is yours to say: there are no orders to tell.") It is ordered to be there by the first month.</p>
+    <p class="notice">@_seen.Item is new at warehouse @_seen.Warehouse. It will be planned from this forecast until sufficient order history is available. @(_safetyWhy != null ? $"Safety stock basis: {_safetyWhy}." : "Enter a safety stock manually, as no order history is available.") Orders will be planned to arrive by the first month.</p>
 }
 @if (_case is { Checks.Count: > 0 })
 {
-    <ul class="quiet" aria-label="To see to">
+    <ul class="quiet" aria-label="Checks">
         @foreach (string check in _case.Checks)
         {
             <li>@check</li>
@@ -125,37 +125,37 @@
 {
     if (_trials == null)
     {
-        <p class="quiet">@(_untold ?? "Trying the methods on its past…")</p>
+        <p class="quiet">@(_untold ?? "Evaluating the models against order history…")</p>
     }
     else if (_trials.Methods.Count == 0)
     {
-        <p class="notice">@_seen.Item was never ordered at warehouse @_seen.Warehouse: there is no history to go by.</p>
+        <p class="notice">@_seen.Item has no order history at warehouse @_seen.Warehouse.</p>
     }
     else
     {
         <div class="grid">
-            <table aria-label="Methods">
-                <thead><tr><th>Method</th><th class="num">Next four weeks</th><th class="num">Was off by</th><th class="num">Leaned</th><th></th></tr></thead>
+            <table aria-label="Models">
+                <thead><tr><th>Model</th><th class="num">Next four weeks</th><th class="num">Forecast error</th><th class="num">Bias</th><th></th></tr></thead>
                 <tbody>
                     @foreach (MethodTrial t in _trials.Methods)
                     {
                         <tr class="@(t.Method == _method ? "current" : null)">
-                            <td>@ForecastBasis.Named(t.Method)@(t.InUse ? " (in the plan now)" : "")</td><td class="num">@t.FourWeeks.ToString("N1")</td>
+                            <td>@ForecastBasis.Named(t.Method)@(t.InUse ? " (current)" : "")</td><td class="num">@t.FourWeeks.ToString("N1")</td>
                             <td class="num">@(t.Error is double error ? $"{error * 100:N0}%" : "–")</td><td class="num">@(t.Bias is double bias ? $"{(bias > 0 ? "+" : "")}{bias * 100:N0}%" : "–")</td>
-                            <td class="num">@if (t.FourWeeks <= 0) { <span class="quiet">finds nothing now</span> } else { <button type="button" class="plain small" disabled="@(_working || _from == null || _to == null)" aria-label="@($"Work out by {ForecastBasis.Named(t.Method)}")" @onclick="() => { _method = t.Method; return Work(); }">Work it out</button> }</td>
+                            <td class="num">@if (t.FourWeeks <= 0) { <span class="quiet">no demand projected</span> } else { <button type="button" class="plain small" disabled="@(_working || _from == null || _to == null)" aria-label="@($"Calculate with {ForecastBasis.Named(t.Method)}")" @onclick="() => { _method = t.Method; return Work(); }">Calculate</button> }</td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        <p class="quiet">@(_trials.Came > 0 ? $"Tried on the last {_trials.Cuts} periods of four weeks, each with the orders known then, against the {_trials.Came:N0} pieces that came. Leaned: foreseen too much (+) or too little. {(_trials.Came < 10 ? "So few pieces prove little." : "")}" : "Nothing came in the weeks tried, or its history is too short: there is nothing to judge them by.")</p>
+        <p class="quiet">@(_trials.Came > 0 ? $"Backtested on the last {_trials.Cuts} four-week periods using only the orders known at the time, against actual demand of {_trials.Came:N0} pieces. Bias: over-forecast (+) or under-forecast (−). {(_trials.Came < 10 ? "Demand is too low for a reliable comparison." : "")}" : "The models cannot be evaluated: there was no demand in the test periods or the order history is too short.")</p>
     }
 }
 @if (_draft is { } draft)
 {
     <div class="grid">
-        <table aria-label="Worked out">
-            <thead><tr><th>Worked out, pieces</th>@foreach (Cell m in draft) { <th class="num">@Text(m.Month)</th> }<th class="num">In all</th></tr></thead>
+        <table aria-label="Calculated forecast">
+            <thead><tr><th>Calculated forecast, pieces</th>@foreach (Cell m in draft) { <th class="num">@Text(m.Month)</th> }<th class="num">Total</th></tr></thead>
             <tbody><tr><td>@Basis?.Said</td>@foreach (Cell m in draft) { <td class="num"><input type="number" min="0" step="any" @bind="m.Pieces" @bind:event="oninput" aria-label="@($"Pieces in {Text(m.Month)}")" /></td> }<td class="num"><b>@draft.Sum(m => m.Pieces ?? 0).ToString("#,0.##")</b></td></tr></tbody>
         </table>
     </div>
@@ -167,17 +167,17 @@
         <table>
             <thead><tr><th>@_seen.Item, pieces</th>@foreach (MonthOutlook m in months) { <th class="num">@Text(m.Month)@(m.Whole ? "" : "*")</th> }</tr></thead>
             <tbody>
-                <tr><td>By its history</td>@foreach (MonthOutlook m in months) { <td class="num">@m.Statistic.ToString("N1")</td> }</tr>
+                <tr><td>Statistical forecast</td>@foreach (MonthOutlook m in months) { <td class="num">@m.Statistic.ToString("N1")</td> }</tr>
                 @if (adjusted)
                 {
-                    <tr><td>In the plan now</td>@foreach (MonthOutlook m in months) { <td class="num"><b>@m.Planned.ToString("N1")</b></td> }</tr>
+                    <tr><td>Current plan</td>@foreach (MonthOutlook m in months) { <td class="num"><b>@m.Planned.ToString("N1")</b></td> }</tr>
                 }
             </tbody>
         </table>
     </div>
     @if (months.Any(m => !m.Whole))
     {
-        <p class="quiet">* The plan has only some of its days.</p>
+        <p class="quiet">* Only part of the month is within the planning horizon.</p>
     }
 }
 

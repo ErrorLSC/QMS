@@ -2,11 +2,11 @@
 @implements IDisposable
 @inject ScenarioDesk Desk
 
-<PageTitle>Forecast score · QMS</PageTitle>
+<PageTitle>Forecast accuracy · QMS</PageTitle>
 
 <section class="head">
-    <h1>Forecast score</h1>
-    <p class="quiet">Were the planners' forecasts nearer to what came than the item's history was? Both as they stood on the day the planner's was published, month by month once it is over.</p>
+    <h1>Forecast accuracy</h1>
+    <p class="quiet">Compares planner forecasts and statistical forecasts with actual demand, by completed month. Both forecasts are taken as of the publication date of the planner forecast.</p>
 </section>
 @if (_refused != null)
 {
@@ -14,39 +14,39 @@
 }
 else if (_book == null)
 {
-    <p class="quiet">Measuring them…</p>
+    <p class="quiet">Calculating forecast accuracy…</p>
 }
 else if (_book.Forecasts.Count == 0)
 {
-    <p>@(_book.Waiting == 0 ? "No forecast of a planner's has been published yet." : $"Nothing to measure yet: {Count(_book.Waiting)} published, and no month of theirs is over.") They are entered in a <a href="input">scenario</a>.</p>
+    <p>@(_book.Waiting == 0 ? "No planner forecasts have been published yet." : $"{Count(_book.Waiting)} published, with no completed month to evaluate yet.") Forecasts are entered in <a href="input">scenarios</a>.</p>
 }
 else
 {
     @if (_book.Compared.Count > 0)
     {
         <p>
-            Of @Count(_book.Compared.Count) compared, <b>@_book.All.Better</b> did better than the history, <b>@_book.All.Worse</b> worse, and @_book.All.Same made no difference: together
-            <b>@(Math.Abs(_book.All.Worth).ToString("N0")) yen</b> @(_book.All.Worth >= 0 ? "nearer to" : "farther from") what came.
-            @if (_book.Compared.Count < ForecastBook.Few) { <span class="quiet">So few say little: it may be chance.</span> }
+            @Count(_book.Compared.Count) evaluated: <b>@_book.All.Better</b> more accurate than the statistical forecast, <b>@_book.All.Worse</b> less accurate, @_book.All.Same neutral. Total error
+            <b>@(Math.Abs(_book.All.Worth).ToString("N0")) yen</b> @(_book.All.Worth >= 0 ? "lower" : "higher") than with the statistical forecast.
+            @if (_book.Compared.Count < ForecastBook.Few) { <span class="quiet">The sample is too small to be conclusive.</span> }
         </p>
-        <ScoreTable Title="Because" Lines="_book.By(f => f.Reason)" />
-        <ScoreTable Title="Worked out" Lines="_book.By(f => f.Source)" />
+        <ScoreTable Title="Reason" Lines="_book.By(f => f.Reason)" />
+        <ScoreTable Title="Forecast method" Lines="_book.By(f => f.Source)" />
     }
     <div class="grid">
         <table aria-label="Forecasts">
-            <thead><tr><th>Forecast</th><th>Because</th><th class="num">Planner</th><th class="num">History</th><th class="num">Came</th><th></th><th class="num">Nearer by, pieces</th><th class="num">Yen</th><th></th></tr></thead>
+            <thead><tr><th>Forecast</th><th>Reason</th><th class="num">Planner</th><th class="num">Statistical</th><th class="num">Actual</th><th>Result</th><th class="num">Error reduction, pieces</th><th class="num">Error reduction, yen</th><th></th></tr></thead>
             <tbody>
                 @foreach (ScoredForecast f in _book.Forecasts)
                 {
                     <tr @key="f.Id" class="@(f.Id == _open ? "current" : null)">
-                        <td class="wrap">@f.Entry.Subject<span class="sub">@f.Scenario@(f.Running ? ", so far" : "")</span></td>
+                        <td class="wrap">@f.Entry.Subject<span class="sub">@f.Scenario@(f.Running ? ", in progress" : "")</span></td>
                         <td class="wrap">@f.Why@if (f.Entry.Basis != null) { <span class="sub">@f.Entry.Basis.Said</span> }</td>
                         <td class="num">@Pieces(f.Score.Foreseen)</td>
-                        <td class="num">@(f.Score.New ? "–" : f.Score.Months.Any(m => m.Statistic == null) ? "in part" : Pieces(f.Score.Months.Sum(m => m.Statistic!.Value)))</td>
+                        <td class="num">@(f.Score.New ? "–" : f.Score.Months.Any(m => m.Statistic == null) ? "Partial" : Pieces(f.Score.Months.Sum(m => m.Statistic!.Value)))</td>
                         <td class="num">@Pieces(f.Score.Came)</td>
                         <td><span class="@(f.Score.Verdict == ForecastVerdict.Worse ? "late" : null)">@ForecastBook.Named(f.Score.Verdict)</span></td>
                         <td class="num">@(f.Score.Compared.Count == 0 ? "–" : Gain(f.Score.Gain))</td><td class="num">@(f.Score.Compared.Count == 0 || f.Worth is not double worth ? "–" : worth.ToString("+#,0;−#,0;0"))</td>
-                        <td><button type="button" class="small" aria-expanded="@(f.Id == _open ? "true" : "false")" @onclick="() => _open = f.Id == _open ? null : f.Id">Months</button></td>
+                        <td><button type="button" class="small" aria-expanded="@(f.Id == _open ? "true" : "false")" @onclick="() => _open = f.Id == _open ? null : f.Id">Details</button></td>
                     </tr>
                     @if (f.Id == _open)
                     {
@@ -63,9 +63,9 @@ else
         </table>
     </div>
     <p class="quiet">
-        Nearer by: how many pieces less it missed each month by than the history did, over or under, added up; − where it missed by more. Less than a piece, or 5% of what came, is no difference.
-        Orders count as the forecast counts them, on the day wanted unless the settings say otherwise, with those of the items it replaced. A new product has no history to compare with, and a plan sees 26 weeks: later months show only what came.
-        @if (_book.Waiting > 0) { @($"{Count(_book.Waiting)} more with no month over yet.") }
+        Error reduction: decrease in the absolute monthly error compared with the statistical forecast, summed over all months. Negative values indicate a larger error. Differences below one piece or 5% of actual demand are neutral.
+        Actual demand uses the same basis as the forecast: by requested date unless configured otherwise, including replaced items. New products have no statistical forecast for comparison. For months beyond the 26-week horizon, only actual demand is shown.
+        @if (_book.Waiting > 0) { @($"{Count(_book.Waiting)} more without a completed month.") }
     </p>
 }
 

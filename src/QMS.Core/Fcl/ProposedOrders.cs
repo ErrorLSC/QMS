@@ -66,7 +66,7 @@ public static class ProposedOrders
         {
             long now = g.Where(l => l.OrderWeek == 0).Sum(l => l.OrderQty), first = g.Min(l => l.OrderWeek);
             return new ConsolidatedItem(g.Key.ITEMNUM, g.Key.Warehouse, FormattableString.Invariant(
-                $"consolidation: {(now > 0 ? $"{now} now" : $"nothing now, first in the week of {WeeklyDemand.MondayOf(asOf).AddDays(7 * (int)first):yyyy-MM-dd}")}, from {g.Key.VendorCode}"));
+                $"consolidation: {(now > 0 ? $"{now} now" : $"none now, first order in the week of {WeeklyDemand.MondayOf(asOf).AddDays(7 * (int)first):yyyy-MM-dd}")}, from {g.Key.VendorCode}"));
         }),
     ];
 
@@ -118,10 +118,10 @@ public static class ProposedOrders
         {
             DateOnly first = Monday(early.Min(l => l.DueWeek)), last = Monday(early.Max(l => l.DueWeek));
             string weeks = first == last ? $"the week of {first:yyyy-MM-dd}" : $"the weeks of {first:yyyy-MM-dd} to {last:yyyy-MM-dd}";
-            ahead = string.Create(CultureInfo.InvariantCulture, $", {early.Sum(l => l.OrderQty)} early (due {weeks}) to share the freight, not for want of stock");
+            ahead = string.Create(CultureInfo.InvariantCulture, $", {early.Sum(l => l.OrderQty)} advanced (due {weeks}) to share freight costs, not due to a shortage");
         }
         string sailing = line.WeekKg is not double kg ? "" : string.Create(CultureInfo.InvariantCulture,
-            $": {kg / 1000:0.0} t with {open / 1000:0.0} t on order already, {(line.WeekBoxes > 0 ? $"{line.WeekBoxes} box{(line.WeekBoxes == 1 ? "" : "es")}" : "LCL")}, {line.WeekFreight:#,0} yen");
-        return string.Create(CultureInfo.InvariantCulture, $"{due} due now{ahead}; to sail the week of {line.ShipWeekStart:yyyy-MM-dd}{sailing}");
+            $": {kg / 1000:0.0} t with {open / 1000:0.0} t already on order, {(line.WeekBoxes > 0 ? $"{line.WeekBoxes} container{(line.WeekBoxes == 1 ? "" : "s")}" : "LCL")}, {line.WeekFreight:#,0} yen");
+        return string.Create(CultureInfo.InvariantCulture, $"{due} due now{ahead}; sailing in the week of {line.ShipWeekStart:yyyy-MM-dd}{sailing}");
     }
 }

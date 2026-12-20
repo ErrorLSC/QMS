@@ -119,18 +119,18 @@ public sealed class LoadingTrial
         .OrderBy(l => Week(l) == open || Base(l) == open ? 0 : 1).ThenBy(l => l.PONUM == null).ThenByDescending(l => l.Kg).ThenBy(l => l.Id, StringComparer.Ordinal);
 
     public string? Mind(LoadLine line, int? week) =>
-        Book.Agreed.TryGetValue(line.Id, out LoadingAgreement? a) && a.ShipWeekStart < Monday(0) && !_moved.ContainsKey(line.Id) ? $"was settled for {a.ShipWeekStart:MM-dd}, not shipped"
+        Book.Agreed.TryGetValue(line.Id, out LoadingAgreement? a) && a.ShipWeekStart < Monday(0) && !_moved.ContainsKey(line.Id) ? $"Confirmed for {a.ShipWeekStart:MM-dd}, not shipped"
         : week == null && Settled(line) ? "held"
-        : week == null ? (line.State == Consolidation.Stuck ? "long overdue: ask" : line.Planned == null ? "ready past the plan" : "left out")
-        : week < line.Ready ? "not ready by our estimate" : line.InTime is int by && week > Math.Max(by, line.Ready) ? "too late for its demand"
-        : line.InTime < week ? "late already" : null;
+        : week == null ? (line.State == Consolidation.Stuck ? "Long overdue, contact vendor" : line.Planned == null ? "Ready after planning period" : "Not planned")
+        : week < line.Ready ? "Not expected to be ready" : line.InTime is int by && week > Math.Max(by, line.Ready) ? "Too late for demand"
+        : line.InTime < week ? "Already late" : null;
 
     public string Room(Sailing s)
     {
         if (s.Boxes > 0 && s.LclKg == 0)
-            return $"Room for {(s.Boxes * Charges.BoxKg - s.Kg) / 1000.0:0.0} t and {(s.Boxes * Charges.BoxLitres - s.Litres) / 1000.0:0.0} m³ more, at no more freight.";
-        if (s.Boxes > 0) return $"{s.LclKg / 1000.0:0.0} t go by LCL beside the {(s.Boxes > 1 ? "boxes" : "box")}.";
-        return ProposedOrders.BoxFrom(Charges, 1) is double from ? $"A box is cheaper from {from / 1000:0.0} t (or m³, if that is more)." : "By LCL.";
+            return $"Remaining capacity: {(s.Boxes * Charges.BoxKg - s.Kg) / 1000.0:0.0} t and {(s.Boxes * Charges.BoxLitres - s.Litres) / 1000.0:0.0} m³ at no additional freight cost.";
+        if (s.Boxes > 0) return $"{s.LclKg / 1000.0:0.0} t are shipped by LCL in addition to the {(s.Boxes > 1 ? "containers" : "container")}.";
+        return ProposedOrders.BoxFrom(Charges, 1) is double from ? $"A container is cheaper from {from / 1000:0.0} t (or m³, whichever is greater)." : "Shipped by LCL.";
     }
 
     public static double Freight(IEnumerable<Sailing> sailings) => sailings.Sum(s => s.Freight);

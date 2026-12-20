@@ -3,11 +3,11 @@
 @inject InputReasons Reasons
 @inject Session Me
 
-<PageTitle>Items left out · QMS</PageTitle>
+<PageTitle>Excluded items · QMS</PageTitle>
 
 <section class="head">
-    <h1>Items left out</h1>
-    <p class="quiet">What planning does not look at, such as goods that go straight to the customer: neither their stock nor their demand and orders, from the next run on. Plans kept stay as they were.</p>
+    <h1>Excluded items</h1>
+    <p class="quiet">Items excluded from planning, such as direct shipments. Their stock, demand and orders are ignored from the next planning run. Existing plans are not affected.</p>
 </section>
 @if (_refused != null)
 {
@@ -19,25 +19,25 @@
 }
 @if (_now == null)
 {
-    <p class="quiet">Reading them…</p>
+    <p class="quiet">Loading excluded items…</p>
 }
 else
 {
     @if (_now.Count == 0)
     {
-        <p>Every item is planned.</p>
+        <p>No items are excluded.</p>
     }
     else
     {
         <div class="grid">
-            <table aria-label="Left out">
-                <thead><tr><th>Item</th><th>Warehouse</th><th>Because</th><th>By</th><th>Since</th><th></th></tr></thead>
+            <table aria-label="Excluded">
+                <thead><tr><th>Item</th><th>Warehouse</th><th>Reason</th><th>Excluded by</th><th>Since</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var (i, name) in _now)
                     {
                         <tr @key="(i.ITEMNUM, i.Warehouse)">
-                            <td><b>@i.ITEMNUM</b><span class="sub">@name</span></td><td>@(i.Warehouse ?? "all")</td><td class="wrap">@i.Reason</td><td>@i.SetBy</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
-                            <td>@if (Me.May(Right.Items)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Plan {i.ITEMNUM} again")" @onclick="() => TakeBack(i)">Plan it again</button> }</td>
+                            <td><b>@i.ITEMNUM</b><span class="sub">@name</span></td><td>@(i.Warehouse ?? "All")</td><td class="wrap">@i.Reason</td><td>@i.SetBy</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                            <td>@if (Me.May(Right.Items)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Reinstate {i.ITEMNUM}")" @onclick="() => TakeBack(i)">Reinstate</button> }</td>
                         </tr>
                     }
                 </tbody>
@@ -47,42 +47,42 @@ else
     @if (Me.May(Right.Items))
     {
         <form class="sheet" @onsubmit="Look">
-            <h3>Leave items out</h3>
+            <h3>Exclude items</h3>
             <div class="entry">
-                <label class="grow">Item numbers, one or many <textarea rows="3" @bind="_items" @bind:event="oninput" aria-label="Item numbers"></textarea></label>
-                <label>In
+                <label class="grow">Item numbers (separate multiple items with commas or line breaks) <textarea rows="3" @bind="_items" @bind:event="oninput" aria-label="Item numbers"></textarea></label>
+                <label>Warehouse
                     <select @bind="_warehouse" @bind:after="Changed" aria-label="Warehouse">
-                        <option value="">every warehouse</option>
+                        <option value="">All warehouses</option>
                         @foreach (var (place, name) in _warehouses)
                         {
                             <option value="@place">@(name == null ? place : $"{place}, {name}")</option>
                         }
                     </select>
                 </label>
-                <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_items))">Look at them</button>
+                <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_items))">Check items</button>
             </div>
         </form>
         @if (_found is { Count: > 0 } found)
         {
             <form class="sheet" @onsubmit="LeaveOut">
                 <div class="grid">
-                    <table aria-label="To leave out">
+                    <table aria-label="To exclude">
                         <thead><tr><th>Item</th><th class="num">In stock</th><th class="num">On order</th><th></th></tr></thead>
                         <tbody>
                             @foreach (ItemGlance i in found)
                             {
-                                <tr @key="i.ITEMNUM"><td><b>@i.ITEMNUM</b><span class="sub">@i.IDESC</span></td><td class="num">@(i.OnHand?.ToString("N0") ?? "–")</td><td class="num">@(i.OnOrder?.ToString("N0") ?? "–")</td><td class="quiet">@(i.Already ? "left out already" : "")</td></tr>
+                                <tr @key="i.ITEMNUM"><td><b>@i.ITEMNUM</b><span class="sub">@i.IDESC</span></td><td class="num">@(i.OnHand?.ToString("N0") ?? "–")</td><td class="num">@(i.OnOrder?.ToString("N0") ?? "–")</td><td class="quiet">@(i.Already ? "Already excluded" : "")</td></tr>
                             }
                         </tbody>
                     </table>
                 </div>
                 @if (found.Any(i => !i.Already && (i.OnHand > 0 || i.OnOrder > 0)))
                 {
-                    <p class="notice">Nobody plans the stock and the open orders of these any more: see that someone looks after them.</p>
+                    <p class="notice">These items have stock or open orders that will no longer be planned. Make sure they are managed separately.</p>
                 }
                 <div class="entry">
                     <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
-                    <button type="submit" class="primary" disabled="@(_busy || found.All(i => i.Already) || !ReasonPick.Ready(_reasons, _reason, _note))">Leave out @found.Count(i => !i.Already)</button>
+                    <button type="submit" class="primary" disabled="@(_busy || found.All(i => i.Already) || !ReasonPick.Ready(_reasons, _reason, _note))">Exclude @found.Count(i => !i.Already)</button>
                 </div>
             </form>
         }
@@ -90,13 +90,13 @@ else
     @if (_past.Count > 0)
     {
         <details>
-            <summary>Taken back since</summary>
+            <summary>Reinstated items</summary>
             <div class="grid">
-                <table aria-label="Taken back">
+                <table aria-label="Reinstated">
                     <tbody>
                         @foreach (InactiveItem i in _past.Take(100))
                         {
-                            <tr><td><b>@i.ITEMNUM</b></td><td>@(i.Warehouse ?? "all")</td><td class="wrap">@i.Reason</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd") to @i.EndedAt?.ToLocalTime().ToString("yyyy-MM-dd")</td><td>by @i.EndedBy</td></tr>
+                            <tr><td><b>@i.ITEMNUM</b></td><td>@(i.Warehouse ?? "All")</td><td class="wrap">@i.Reason</td><td>@i.SetAt.ToLocalTime().ToString("yyyy-MM-dd") to @i.EndedAt?.ToLocalTime().ToString("yyyy-MM-dd")</td><td>@i.EndedBy</td></tr>
                         }
                     </tbody>
                 </table>
@@ -142,10 +142,10 @@ else
     {
         (int changed, string? refusal) = Desk.LeaveOut(Me.Now, new(_looked.Split(' '), Where, _reason, _note));
         if (refusal == null) (_found, _items, _reason, _note) = (null, null, null, null);
-        return (refusal, $"{changed} left out from the next run on.");
+        return (refusal, $"{changed} {(changed == 1 ? "item" : "items")} excluded from the next planning run.");
     });
 
-    private Task TakeBack(InactiveItem i) => Do(() => (Desk.TakeBack(Me.Now, [i.ITEMNUM], i.Warehouse).Refusal, $"{i.ITEMNUM} is planned again from the next run on."));
+    private Task TakeBack(InactiveItem i) => Do(() => (Desk.TakeBack(Me.Now, [i.ITEMNUM], i.Warehouse).Refusal, $"{i.ITEMNUM} will be included in the next planning run."));
 
     private async Task Do(Func<(string? Refusal, string? Said)> work)
     {

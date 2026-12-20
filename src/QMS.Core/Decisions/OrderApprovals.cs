@@ -81,7 +81,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
     /// <summary>Sets <see cref="Above"/>; those before are kept.</summary>
     public void Set(long above, string by)
     {
-        if (above < 0) throw new ArgumentException($"The amount above which an order needs an approval is 0 yen or more, not {above}.", nameof(above));
+        if (above < 0) throw new ArgumentException($"The approval threshold must be 0 yen or more, not {above}.", nameof(above));
         using SqliteConnection connection = _file.Open();
         connection.Run("INSERT INTO order_approval_rule (above, set_by, set_at) VALUES ($above, $by, $at)",
             ("$above", above), ("$by", by), ("$at", PlannersSql.Text(DateTime.UtcNow)));
@@ -156,22 +156,22 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         if (Approval.Broken(request.State, request.On, now) is string broken) return broken;
         string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
         if (request.State == Approval.Approved && note == null) return Approval.Unsaid;
-        if (request.Orders.Count == 0) return "Choose an order to ask for.";
-        if (request.Orders.Select(o => o.Line).Distinct().Count() < request.Orders.Count) return "An order is in the request twice.";
-        if (Of(request.Day) is not List<LargeOrder> large) return $"No plan of {request.Day:yyyy-MM-dd} is published.";
+        if (request.Orders.Count == 0) return "Select at least one order.";
+        if (request.Orders.Select(o => o.Line).Distinct().Count() < request.Orders.Count) return "The request contains duplicate orders.";
+        if (Of(request.Day) is not List<LargeOrder> large) return $"No published plan exists for {request.Day:yyyy-MM-dd}.";
         Dictionary<PlanLineKey, LargeOrder> known = large.ToDictionary(o => o.Line);
         foreach (AskedOrder asked in request.Orders)
         {
-            if (!known.TryGetValue(asked.Line, out LargeOrder? order)) return $"{asked.Line.ITEMNUM} needs no approval as it is decided now: read it again.";
-            if (order.Quantity != asked.Quantity) return $"{asked.Line.ITEMNUM} is decided at {order.Quantity} now, not {asked.Quantity}: read it again.";
-            if (request.State == Approval.Asked && order.State == Approval.Approved) return $"{asked.Line.ITEMNUM} is approved already: record that it was declined to take it back.";
+            if (!known.TryGetValue(asked.Line, out LargeOrder? order)) return $"{asked.Line.ITEMNUM} no longer requires approval. Reload the page.";
+            if (order.Quantity != asked.Quantity) return $"{asked.Line.ITEMNUM} now has a quantity of {order.Quantity} instead of {asked.Quantity}. Reload the page.";
+            if (request.State == Approval.Asked && order.State == Approval.Approved) return $"{asked.Line.ITEMNUM} is already approved. To revoke the approval, record it as declined.";
         }
         if (new Approvers(path).OfOrders().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver)
-            return "Say who was asked: an approver of orders who is not retired (an administrator adds one).";
-        if (request.Orders.Select(o => Approval.Own(request.State, approver, known[o.Line].DecidedBy, $"ordered {o.Line.ITEMNUM} themselves")).FirstOrDefault(no => no != null) is string own) return own;
+            return "Select an active approver with order authority.";
+        if (request.Orders.Select(o => Approval.Own(request.State, approver, known[o.Line].DecidedBy, $"placed the order for {o.Line.ITEMNUM}")).FirstOrDefault(no => no != null) is string own) return own;
         long together = request.Orders.Sum(o => known[o.Line].Amount), limit = approver.OrdersLimit!.Value;
         if (together > limit)
-            return string.Create(CultureInfo.InvariantCulture, $"{approver.Name} may approve orders up to {limit:#,0} yen, and this is {together:#,0}: ask someone who may.");
+            return string.Create(CultureInfo.InvariantCulture, $"{approver.Name} is authorized up to {limit:#,0} yen. The request totals {together:#,0} yen.");
         _log.Insert(request.Day, [.. request.Orders.Select(o => new ApprovalEntry(Subject(o.Line), o.Quantity, known[o.Line].Amount))], request.State, approver, limit, request.On, note, by, now);
         return null;
     }

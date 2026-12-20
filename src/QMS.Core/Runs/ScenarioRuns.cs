@@ -46,7 +46,7 @@ public static class ScenarioRuns
     /// <exception cref="InvalidOperationException">It has no run of its cells as they are, what is published moved since, or a draft waits.</exception>
     public static ScenarioPublication Publish(QmsConfig file, PlanLake lake, ScenarioStore store, long id, int days, string by)
     {
-        if (days < 1) throw new ArgumentException($"An override is valid a day at least, not {days}.", nameof(days));
+        if (days < 1) throw new ArgumentException($"The validity must be at least one day, not {days}.", nameof(days));
         var (scenario, run) = store.Publishable(id);
         List<ScenarioOverlay> cells = [.. store.Overlays(id).Select(o => o.Overlay)];
         ReleaseCase release = new PlanReleases(file.OverridesPath).Of(Stores.Open(file, run.BaseDay, scenario.Branch));
@@ -69,5 +69,5 @@ public static class ScenarioRuns
             ScenarioKpis.Of(lake, day, scenario.Branch, warehouse));
     }
 
-    private static Scenario Find(ScenarioStore store, long id) => store.Find($"{id}") ?? throw new ArgumentException($"There is no scenario {id}.");
+    private static Scenario Find(ScenarioStore store, long id) => store.Find($"{id}") ?? throw new ArgumentException($"Scenario {id} does not exist.");
 }

@@ -22,14 +22,14 @@ public sealed record ForecastEntry(IReadOnlyList<ForecastAdjustment> Rows)
 
     public string Subject => $"item {Item}, warehouse {Warehouse}, {InputKinds.Months(From, To)}";
 
-    /// <summary>"80 pieces a month"; "10 to 45 pieces a month, 300 in all".</summary>
+    /// <summary>"80 pieces per month"; "10 to 45 pieces a month, 300 in total".</summary>
     public string Pieces
     {
         get
         {
             (double least, double most) = (Rows.Min(r => r.Quantity), Rows.Max(r => r.Quantity));
-            return least == most ? FormattableString.Invariant($"{least:#,0.##} pieces a month")
-                : FormattableString.Invariant($"{least:#,0.##} to {most:#,0.##} pieces a month, {Rows.Sum(r => r.Quantity * Months(r)):#,0.##} in all");
+            return least == most ? FormattableString.Invariant($"{least:#,0.##} pieces per month")
+                : FormattableString.Invariant($"{least:#,0.##} to {most:#,0.##} pieces per month, {Rows.Sum(r => r.Quantity * Months(r)):#,0.##} in total");
         }
     }
 
@@ -77,10 +77,10 @@ public sealed record ForecastFollow(IReadOnlyList<DemandLine> Orders, double? St
         DateOnly first = entry.From > since ? entry.From : since;
         List<string> said = [];
         if (day > first)
-            said.Add(FormattableString.Invariant($"Ordered {Orders.Where(o => o.Date > first && o.Date <= day).Sum(o => o.LQORD):#,0.##} of {entry.Over(first.AddDays(1), day):#,0.#} foreseen since {first:yyyy-MM-dd}."));
+            said.Add(FormattableString.Invariant($"Ordered {Orders.Where(o => o.Date > first && o.Date <= day).Sum(o => o.LQORD):#,0.##} of {entry.Over(first.AddDays(1), day):#,0.#} forecast since {first:yyyy-MM-dd}."));
         if (entry.To.DayNumber - day.DayNumber is int left && left <= Near)
-            said.Add(FormattableString.Invariant($"Over in {left} days: ") + (Statistic is double own ? FormattableString.Invariant($"then by its history, {own:#,0.#} in four weeks.")
-                : Orders.Count == 0 ? "nobody has ordered it, and it will be planned no more." : "its history says too little yet, and it will have no forecast."));
+            said.Add(FormattableString.Invariant($"Expires in {left} days; ") + (Statistic is double own ? FormattableString.Invariant($"the statistical forecast of {own:#,0.#} per four weeks applies afterwards.")
+                : Orders.Count == 0 ? "no orders have been received, and the item will no longer be planned." : "the order history is insufficient, and no forecast will be available."));
         return said.Count == 0 ? null : string.Join(" ", said);
     }
 }

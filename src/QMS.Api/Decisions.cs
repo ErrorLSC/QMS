@@ -24,11 +24,11 @@ public static class Decisions
     /// </summary>
     public static IResult Worklist(DateOnly day, bool? replaced, Worklist worklist, DecisionStore store, HttpRequest request)
     {
-        if (worklist.Version(day) is not long version) return Results.Problem($"No plan of {day:yyyy-MM-dd} is published.", statusCode: 404);
+        if (worklist.Version(day) is not long version) return Results.Problem($"No published plan exists for {day:yyyy-MM-dd}.", statusCode: 404);
         string etag = $"\"{PlanTag(version, day)}+{(replaced == true ? "replaced" : store.Latest(day))}\"";
         if (ArrowResult.NotModified(request, etag)) return Results.StatusCode(StatusCodes.Status304NotModified);
         DataFrame? lines = replaced == true ? worklist.Replaced(day) : worklist.Of(day);
-        return lines == null ? Results.Problem($"No plan of {day:yyyy-MM-dd} is published.", statusCode: 404) : new ArrowResult(lines, etag);
+        return lines == null ? Results.Problem($"No published plan exists for {day:yyyy-MM-dd}.", statusCode: 404) : new ArrowResult(lines, etag);
     }
 
     /// <summary>
@@ -46,14 +46,14 @@ public static class Decisions
     {
         string? match = request.Headers.IfMatch.ToString();
         if (string.IsNullOrWhiteSpace(match))
-            return Results.Problem("Say which plan was decided on: If-Match the worklist's ETag.", statusCode: StatusCodes.Status428PreconditionRequired);
+            return Results.Problem("The If-Match header with the worklist ETag is required.", statusCode: StatusCodes.Status428PreconditionRequired);
         // JSON leaves a field it was not given null, whatever the record says.
         string[] missing = [.. new (string Name, string? Value)[]
             { ("itemNum", post.ItemNum), ("warehouse", post.Warehouse), ("vendorCode", post.VendorCode), ("transportMode", post.TransportMode) }
             .Where(f => string.IsNullOrWhiteSpace(f.Value)).Select(f => f.Name)];
-        if (missing.Length > 0) return Results.Problem($"Name the line in full: {string.Join(", ", missing)} missing.", statusCode: 400);
+        if (missing.Length > 0) return Results.Problem($"Required fields missing: {string.Join(", ", missing)}.", statusCode: 400);
         if (worklist.Version(post.Day) is not long version)
-            return Results.Problem($"No plan of {post.Day:yyyy-MM-dd} is published.", statusCode: 404);
+            return Results.Problem($"No published plan exists for {post.Day:yyyy-MM-dd}.", statusCode: 404);
         long? seen = Seen(match, post.Day, version) ? version : -1;
 
         DecisionRequest decision = new(new(post.Day, post.ItemNum, post.Warehouse, post.VendorCode, post.TransportMode), post.DecidedQty, post.ReasonCode, post.Note);

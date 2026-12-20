@@ -20,9 +20,9 @@
     }
     @if (Kind.Has(InputKinds.Mode))
     {
-        <label>By
-            <select @bind="_mode" aria-label="By">
-                <option value="">@(Kind.MayLack(InputKinds.Mode) ? "Any" : "Choose…")</option>
+        <label>Mode
+            <select @bind="_mode" aria-label="Mode">
+                <option value="">@(Kind.MayLack(InputKinds.Mode) ? "Any" : "Select…")</option>
                 @foreach (string m in Modes)
                 {
                     <option value="@m">@m</option>
@@ -33,14 +33,14 @@
     @if (Kind.Has(InputKinds.Item))
     {
         <label>Item
-            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="@(!Kind.MayLack(InputKinds.Item) ? "" : Kind.Table == InputKinds.RoutePriority ? "Any" : "All of the vendor's")" aria-label="Item" />
+            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="@(!Kind.MayLack(InputKinds.Item) ? "" : Kind.Table == InputKinds.RoutePriority ? "Any" : "All items of the vendor")" aria-label="Item" />
         </label>
     }
     @if (Kind.Has(InputKinds.Warehouse))
     {
         <label>Warehouse
             <select @bind="_warehouse" aria-label="Warehouse">
-                <option value="">@(Kind.MayLack(InputKinds.Warehouse) ? "Any" : "Choose…")</option>
+                <option value="">@(Kind.MayLack(InputKinds.Warehouse) ? "Any" : "Select…")</option>
                 @foreach (var (code, name) in Choices.Warehouses)
                 {
                     <option value="@(code)">@(code) @name</option>
@@ -51,7 +51,7 @@
     @if (Kind.Column == "IS_ACTIVE")
     {
         <label>Active
-            <select @bind="_value" aria-label="Value"><option value="">Choose…</option><option value="Y">yes</option><option value="N">no</option></select>
+            <select @bind="_value" aria-label="Value"><option value="">Select…</option><option value="Y">Yes</option><option value="N">No</option></select>
         </label>
     }
     else
@@ -82,8 +82,8 @@
     [Parameter, EditorRequired] public Func<ScenarioOverlay, Task<bool>> OnAdd { get; set; } = null!;
 
     private RenderFragment What =>
-        @<label>What
-            <select value="@Index" @onchange="Switch" aria-label="What">
+        @<label>Type
+            <select value="@Index" @onchange="Switch" aria-label="Type">
                 @foreach (var (kind, i) in InputKinds.All.Select((k, i) => (k, i)))
                 {
                     <option value="@i">@kind.Name</option>

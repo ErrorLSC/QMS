@@ -105,6 +105,74 @@ public sealed class InputReasons(string path)
         CREATE TRIGGER reason_event_no_delete BEFORE DELETE ON reason_event BEGIN SELECT RAISE(ABORT, 'reason_event is append-only'); END;
         """;
 
+    /// <summary>The thirty-first migration: the reasons and the causes of exceptions in plain business terms, where they still read as they were delivered. Never edit it: add the next.</summary>
+    public const string WordingSchema = """
+        UPDATE reason_code SET label = 'Known demand not reflected in history (project, campaign, customer information)' WHERE code = 'known_demand' AND label = 'Demand the history does not show: a project, a campaign, a customer''s word';
+        UPDATE reason_code SET label = 'Forecast higher than expected demand' WHERE code = 'forecast_too_high' AND label = 'The forecast is higher than the demand expected';
+        UPDATE reason_code SET label = 'Vendor terms (pack size, minimum order, volume discount)' WHERE code = 'vendor_terms' AND label = 'The vendor''s terms: a pack, a minimum, a discount for more';
+        UPDATE reason_code SET label = 'Combined with another order' WHERE code = 'combine_orders' AND label = 'Ordered with another line or another week''s order';
+        UPDATE reason_code SET label = 'Budget or stock value limit' WHERE code = 'budget' AND label = 'Budget or stock-value limits';
+        UPDATE reason_code SET label = 'Incorrect master data (to be corrected in the ERP)' WHERE code = 'master_data_wrong' AND label = 'Master data is wrong (to be corrected in the system of record)';
+        UPDATE reason_code SET label = 'Other' WHERE code = 'other' AND label = 'Anything else: the note says what';
+        UPDATE reason_code SET label = 'Due quantity only: freight savings do not justify early stock' WHERE code = 'due_only' AND label = 'Only what is due: the freight saved is not worth the stock brought early';
+        UPDATE input_reason SET label = 'Longer processing time at vendor' WHERE use = 'prepare' AND code = 'slower_service' AND label = 'The vendor has become slower';
+        UPDATE input_reason SET label = 'Material shortage at vendor' WHERE use = 'prepare' AND code = 'material' AND label = 'The vendor waits for material';
+        UPDATE input_reason SET label = 'Capacity shortage at vendor' WHERE use = 'prepare' AND code = 'capacity' AND label = 'The vendor has no capacity';
+        UPDATE input_reason SET label = 'Lead time agreed with vendor' WHERE use = 'prepare' AND code = 'agreed' AND label = 'Days agreed with the vendor';
+        UPDATE input_reason SET label = 'Vendor holiday or shutdown' WHERE use = 'prepare' AND code = 'shutdown' AND label = 'A holiday or shutdown at the vendor';
+        UPDATE input_reason SET label = 'Port congestion or strike' WHERE use = 'transport' AND code = 'port' AND label = 'Port congestion or a strike';
+        UPDATE input_reason SET label = 'Carrier schedule or route change' WHERE use = 'transport' AND code = 'carrier' AND label = 'The carrier changed its schedule or route';
+        UPDATE input_reason SET label = 'Customs delay' WHERE use = 'transport' AND code = 'customs' AND label = 'Customs takes longer';
+        UPDATE input_reason SET label = 'Peak season or public holidays' WHERE use = 'transport' AND code = 'season' AND label = 'Peak season or holidays';
+        UPDATE input_reason SET label = 'Insufficient shipment history' WHERE use = 'transport' AND code = 'little_history' AND label = 'Too few shipments to measure';
+        UPDATE input_reason SET label = 'Incorrect value in ERP' WHERE use = 'master' AND code = 'erp_wrong' AND label = 'The ERP has it wrong';
+        UPDATE input_reason SET label = 'New vendor terms' WHERE use = 'master' AND code = 'terms' AND label = 'New terms with the vendor';
+        UPDATE input_reason SET label = 'Stock policy change' WHERE use = 'master' AND code = 'stock_policy' AND label = 'More or less stock wanted';
+        UPDATE input_reason SET label = 'Simulation only' WHERE use = 'master' AND code = 'trial' AND label = 'Only to see what it would do';
+        UPDATE input_reason SET label = 'Situation back to normal' WHERE use = 'end' AND code = 'back_to_normal' AND label = 'Back to normal';
+        UPDATE input_reason SET label = 'Measured lead time now up to date' WHERE use = 'end' AND code = 'measured' AND label = 'The measured days have caught up';
+        UPDATE input_reason SET label = 'Replaced by another override' WHERE use = 'end' AND code = 'replaced' AND label = 'Replaced by another';
+        UPDATE input_reason SET label = 'Entered in error' WHERE use = 'end' AND code = 'mistake' AND label = 'Entered by mistake';
+        UPDATE input_reason SET label = 'Lower cost than the planned route' WHERE use = 'priority' AND code = 'cheaper' AND label = 'Cheaper than the route the plan takes';
+        UPDATE input_reason SET label = 'Faster than the planned route' WHERE use = 'priority' AND code = 'faster' AND label = 'Faster than the route the plan takes';
+        UPDATE input_reason SET label = 'Volume commitment to vendor or carrier' WHERE use = 'priority' AND code = 'agreed' AND label = 'Volume agreed with the vendor or carrier';
+        UPDATE input_reason SET label = 'No capacity on the planned route' WHERE use = 'priority' AND code = 'capacity' AND label = 'No room on the other route';
+        UPDATE input_reason SET label = 'Quality or damage issues on the planned route' WHERE use = 'priority' AND code = 'quality' AND label = 'Trouble with quality or damage on the other route';
+        UPDATE input_reason SET label = 'ERP value remains unchanged' WHERE use = 'withdraw' AND code = 'erp_keeps' AND label = 'The ERP is to keep its value';
+        UPDATE input_reason SET label = 'Replaced by another request' WHERE use = 'withdraw' AND code = 'replaced' AND label = 'Replaced by another';
+        UPDATE input_reason SET label = 'Entered in error' WHERE use = 'withdraw' AND code = 'mistake' AND label = 'Entered by mistake';
+        UPDATE input_reason SET label = 'Customer project or campaign' WHERE use = 'forecast' AND code = 'project' AND label = 'A project or campaign of a customer';
+        UPDATE input_reason SET label = 'Customer information' WHERE use = 'forecast' AND code = 'customer_word' AND label = 'A customer said so';
+        UPDATE input_reason SET label = 'New customer' WHERE use = 'forecast' AND code = 'new_customer' AND label = 'A new customer';
+        UPDATE input_reason SET label = 'Lost customer' WHERE use = 'forecast' AND code = 'customer_lost' AND label = 'A customer lost or buying elsewhere';
+        UPDATE input_reason SET label = 'Price change' WHERE use = 'forecast' AND code = 'price' AND label = 'A change of price';
+        UPDATE input_reason SET label = 'Non-recurring orders in history' WHERE use = 'forecast' AND code = 'one_off' AND label = 'The history has orders that will not come again';
+        UPDATE input_reason SET label = 'Product phase-out' WHERE use = 'forecast' AND code = 'phase_out' AND label = 'The product is phased out';
+        UPDATE input_reason SET label = 'New product' WHERE use = 'forecast' AND code = 'new_product' AND label = 'A new product';
+        UPDATE input_reason SET label = 'Direct shipment to customer' WHERE use = 'inactive' AND code = 'direct_shipment' AND label = 'Goes straight to the customer, not through the warehouse';
+        UPDATE input_reason SET label = 'Discontinued' WHERE use = 'inactive' AND code = 'discontinued' AND label = 'No longer sold';
+        UPDATE input_reason SET label = 'Purchased to order only' WHERE use = 'inactive' AND code = 'not_stocked' AND label = 'Bought for an order only, never kept in stock';
+        UPDATE input_reason SET label = 'Non-stock item (service, fee or document)' WHERE use = 'inactive' AND code = 'not_a_part' AND label = 'No goods: a service, a fee or a document';
+        UPDATE exception_cause SET label = 'No active source: all routes of the item are inactive in the master data' WHERE code = 'NO_ACTIVE_SOURCE' AND label = 'No active source: every route of the item is switched off in the master data';
+        UPDATE exception_cause SET action = 'Maintain or reactivate a vendor or route for the item in the ERP.' WHERE code = 'NO_ACTIVE_SOURCE' AND action = 'Maintain another vendor or route for the item (or switch one back on) in the system of record.';
+        UPDATE exception_cause SET label = 'Route not permitted: the item is excluded from air freight' WHERE code = 'ROUTE_NOT_ALLOWED' AND label = 'Route not allowed: the goods may not go by it (they never fly)';
+        UPDATE exception_cause SET action = 'Maintain a sea or land route for the item.' WHERE code = 'ROUTE_NOT_ALLOWED' AND action = 'Maintain a route by sea or land for the item.';
+        UPDATE exception_cause SET label = 'No route: no vendor and transport mode is maintained for the item at this warehouse' WHERE code = 'NO_ROUTE' AND label = 'No route: no vendor and mode is known for the item at the warehouse';
+        UPDATE exception_cause SET action = 'Maintain a vendor and route for the item in the ERP.' WHERE code = 'NO_ROUTE' AND action = 'Maintain a vendor and route for the item in the system of record.';
+        UPDATE exception_cause SET label = 'No lead time: no vendor preparation time has been measured for the item or vendor' WHERE code = 'NO_LEAD_TIME' AND label = 'No lead time: the route has no prepare time measured, for the item or its vendor';
+        UPDATE exception_cause SET action = 'Maintain the lead time of the route, or place a manual order so that it can be measured.' WHERE code = 'NO_LEAD_TIME' AND action = 'Maintain the route''s lead time, or order once by hand so that one is measured.';
+        UPDATE exception_cause SET label = 'Insufficient lead time: an order placed now arrives after the required week' WHERE code = 'LATE_BY_LEADTIME' AND label = 'Late by lead time: ordered now, it arrives after the week it is needed';
+        UPDATE exception_cause SET action = 'Expedite the order, use another route, or cover the shortage from other stock.' WHERE code = 'LATE_BY_LEADTIME' AND action = 'Expedite, take another route, or bridge from stock elsewhere.';
+        UPDATE exception_cause SET label = 'Order exceeds forecast: open orders exceed the forecast for the period' WHERE code = 'ORDER_ABOVE_FORECAST' AND label = 'Order above the forecast: a known order asks more than the forecast of its weeks';
+        UPDATE exception_cause SET action = 'The quantity is planned in full. Check whether the forecast is too low or the order is non-recurring (project, stock-up).' WHERE code = 'ORDER_ABOVE_FORECAST' AND action = 'It is replenished all the same; check whether the forecast is too low or the order a one-off (a project, a stock-up).';
+        UPDATE exception_cause SET label = 'Late supply: the assigned PO line or planned order arrives after the required date' WHERE code = 'SUPPLY_LATE' AND label = 'Supply late: the PO line or planned order pegged to the customer''s order or the forecast comes after the day wanted';
+        UPDATE exception_cause SET action = 'Expedite the supply, transfer stock, or agree a later date with the customer.' WHERE code = 'SUPPLY_LATE' AND action = 'Expedite it, bring the stock from elsewhere, or agree a later day with the customer (tell sales what is not returned of the forecast).';
+        UPDATE exception_cause SET label = 'No supply: no stock, open PO line or planned order is available for the demand' WHERE code = 'NO_SUPPLY' AND label = 'No supply: nothing on hand, on order or planned is left for the customer''s order or the forecast';
+        UPDATE exception_cause SET action = 'Place an order, or agree a later date with the customer.' WHERE code = 'NO_SUPPLY' AND action = 'Order it (see why the plan does not), or agree a later day with the customer (tell sales what is not returned of the forecast).';
+        UPDATE exception_cause SET label = 'Order not allocated: the stock allocation does not include this customer order' WHERE code = 'ORDER_NOT_ALLOCATED' AND label = 'Order not allocated: the stock''s allocation does not hold this customer''s order';
+        UPDATE exception_cause SET action = 'The order is planned as demand. Check it in the ERP and allocate it, or cancel it if it was only placed to reserve stock.' WHERE code = 'ORDER_NOT_ALLOCATED' AND action = 'It is planned as demand all the same; check it in the ERP: allocate it, or cancel it if it was placed only to hold stock.';
+        """;
+
     /// <summary>What was changed of all the lists, the decisions' too, the newest first.</summary>
     public List<ReasonEvent> Events()
     {
@@ -120,13 +188,13 @@ public sealed class InputReasons(string path)
     internal static void NoteSaved(SqliteConnection connection, string use, Reason? before, string code, string label, bool needsNote, long? sort, string by)
     {
         if (before is { RetiredAt: null } && before.Label == label && before.NeedsNote == needsNote && (sort == null || sort == before.Sort)) return;
-        Note(connection, use, $"{code} {(before == null ? "added" : before.RetiredAt != null ? "taken back" : "changed")}: {label}{(needsNote ? ", to be written out" : "")}{(sort == null ? "" : $", place {sort}")}", by);
+        Note(connection, use, $"{code} {(before == null ? "added" : before.RetiredAt != null ? "reactivated" : "changed")}: {label}{(needsNote ? ", note required" : "")}{(sort == null ? "" : $", sequence {sort}")}", by);
     }
 
     /// <summary>Every list keeps its Other, with a note: there is always a reason to give, and QMS gives it itself where an approver's answer decides a flight.</summary>
     internal static void KeepOther(string code, bool needsNote = false)
     {
-        if (code == ReasonCodes.Other && !needsNote) throw new ArgumentException("Every list keeps Other, to be written out: what no other reason says has to go somewhere.");
+        if (code == ReasonCodes.Other && !needsNote) throw new ArgumentException("The reason code \"other\" is required in every category and must require a note.");
     }
 
     /// <summary>What a cell's reason is chosen from.</summary>
@@ -154,8 +222,8 @@ public sealed class InputReasons(string path)
         if (code == null) return note;
         List<Reason> reasons = List(use);
         Reason reason = reasons.FirstOrDefault(r => r.Code == code)
-            ?? throw new ArgumentException($"there is no reason {code} to choose for it: {string.Join(", ", reasons.Select(r => r.Code))}.");
-        if (reason.NeedsNote) return note ?? throw new ArgumentException($"{reason.Label}: say what it is.");
+            ?? throw new ArgumentException($"Reason code {code} is not available. Available: {string.Join(", ", reasons.Select(r => r.Code))}.");
+        if (reason.NeedsNote) return note ?? throw new ArgumentException($"{reason.Label}: an explanation is required.");
         return note == null || note == reason.Label ? reason.Label : $"{reason.Label}: {note}";
     }
 
@@ -165,8 +233,8 @@ public sealed class InputReasons(string path)
     {
         code = code.Trim();
         if (code.Length == 0 || !char.IsAsciiLetterLower(code[0]) || !code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
-            throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.");
-        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.");
+            throw new ArgumentException($"Invalid reason code '{code}'. Use lower-case letters, digits and underscores, starting with a letter.");
+        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A description is required.");
         KeepOther(code, needsNote);
         Reason? before = List(use, retired: true).FirstOrDefault(r => r.Code == code);
         using SqliteConnection connection = _file.Open();
@@ -185,16 +253,16 @@ public sealed class InputReasons(string path)
     /// <exception cref="ArgumentException">There is no such reason.</exception>
     public bool Retire(string by, string use, string code)
     {
-        if (List(use, retired: true).All(r => r.Code != code)) throw new ArgumentException($"There is no reason {code} for {use}.");
+        if (List(use, retired: true).All(r => r.Code != code)) throw new ArgumentException($"Reason code {code} does not exist for {use}.");
         KeepOther(code);
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         if (connection.Run("UPDATE input_reason SET retired_at = $at WHERE use = $use AND code = $code AND retired_at IS NULL",
             ("$at", PlannersSql.Now()), ("$use", use), ("$code", code)) == 0) return false;
-        Note(connection, use, $"{code} retired", by);
+        Note(connection, use, $"{code} deactivated", by);
         transaction.Commit();
         return true;
     }
 
-    private static string Known(string use) => Uses.Contains(use) ? use : throw new ArgumentException($"Reasons are for {string.Join(", ", Uses)}, not '{use}'.");
+    private static string Known(string use) => Uses.Contains(use) ? use : throw new ArgumentException($"Unknown reason category '{use}'. Available: {string.Join(", ", Uses)}.");
 }

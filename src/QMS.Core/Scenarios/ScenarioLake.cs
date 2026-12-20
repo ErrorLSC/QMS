@@ -36,7 +36,7 @@ public static class ScenarioLake
             throw new InvalidOperationException(
                 $"{scenario.Name} sets cells planning no longer reads ({string.Join(", ", stale)}): unset them (qms scenario unset) before it runs.");
         DateOnly day = BaseDay(lake)
-            ?? throw new InvalidOperationException("No plan is published yet: a scenario is planned against the published one (qms run, then qms lake publish).");
+            ?? throw new InvalidOperationException("No plan has been published yet. Scenarios require a published plan.");
         Dictionary<string, long?> snapshots = Tables.Where(lake.Has).ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
         foreach (var (table, main) in snapshots) lake.Reset(table, scenario.Branch, main);
         LakeStore store = new(lake, new ScenarioWarehouse(new LakeWarehouse(lake), overlays, scenario.Name), day, scenario.Branch) 
@@ -71,12 +71,12 @@ public static class ScenarioLake
         List<string> moved = Moved(lake, run);
         if (moved.Count > 0)
             throw new InvalidOperationException(
-                $"What is published moved since {scenario.Name} ran ({string.Join(", ", moved.Select(t => t.ToLowerInvariant()))}): run it again (qms scenario run {scenario.Id}), then publish.");
+                $"The published plan has changed since {scenario.Name} was run ({string.Join(", ", moved.Select(t => t.ToLowerInvariant()))}). Run the scenario again before publishing.");
         string[] tables = [.. Tables.Where(lake.Has)];
         string[] waiting = [.. tables.Where(t => lake.SnapshotOf(t, PlanLake.Draft) is long d && d != lake.SnapshotOf(t, PlanLake.Main))];
         if (waiting.Length > 0)
             throw new InvalidOperationException(
-                $"A draft waits unpublished ({string.Join(", ", waiting.Select(t => t.ToLowerInvariant()))}): publish or discard it first (qms lake publish | discard).");
+                $"An unpublished draft exists ({string.Join(", ", waiting.Select(t => t.ToLowerInvariant()))}). Publish or discard it first.");
         List<string> published = [.. tables.Where(t => lake.Publish(t, run.BaseDay, scenario.Branch))];
         foreach (string table in tables.Where(t => lake.SnapshotOf(t, PlanLake.Draft) != null))
             lake.Reset(table, PlanLake.Draft, lake.SnapshotOf(table, PlanLake.Main));

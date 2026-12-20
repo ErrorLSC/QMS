@@ -151,12 +151,12 @@ public sealed class ChangeRequests(string path)
     public void Withdraw(long id, string by, string? note, string? reason = null)
     {
         note = new InputReasons(_file.Path).Say(InputReasons.Withdraw, reason, note);
-        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A request withdrawn says why.", nameof(note));
+        if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A reason is required to withdraw a request.", nameof(note));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("""
             UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note, withdraw_reason_code = $reason WHERE id = $id AND state = 'pending'
             """, ("$at", PlannersSql.Now()), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
-        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no pending change request {id}.");
+        if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"Pending change request {id} does not exist.");
     }
 
     /// <summary>The pending requests by scenario, for the warning every run gives: (scenario, how many).</summary>

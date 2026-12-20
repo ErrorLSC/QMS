@@ -18,7 +18,7 @@ public sealed record RunSettings(string Lake, string Overrides, string? File)
     public QmsConfig Config()
     {
         if (File is not string file || !System.IO.File.Exists(file))
-            throw new InvalidOperationException($"There is no settings file {File ?? "(Qms:Settings)"}: the pages take the same one as the command line.");
+            throw new InvalidOperationException($"Settings file {File ?? "(Qms:Settings)"} not found. The web application uses the same file as the command line.");
         QmsConfig read = QmsConfig.Load(file);
         return read with { Lake = new(Lake, read.Lake?.Review), Overrides = new(Overrides) };
     }
@@ -162,7 +162,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     /// <summary>What there is to know of an item before its forecast is entered.</summary>
     public ForecastCase Case(string item, string warehouse)
     {
-        if (PlanDay() is not DateOnly day) return new([], false, [], "No plan is published yet: there is nothing to plan against.");
+        if (PlanDay() is not DateOnly day) return new([], false, [], "No plan has been published yet. A published plan is required.");
         if (Refused(item, warehouse, DateOnly.MaxValue) is string refusal) return new([], false, [], refusal);
         List<MonthOutlook> outlook = Outlook(item, warehouse);
         using Sources source = new(Published(day));
@@ -171,7 +171,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     }
 
     private string? Refused(string item, string warehouse, DateOnly to) =>
-        inactive.Now().Any(i => i.ITEMNUM == item && (i.Warehouse == null || i.Warehouse == warehouse)) ? $"Item {item} is left out of planning: take it back first (Items left out)."
+        inactive.Now().Any(i => i.ITEMNUM == item && (i.Warehouse == null || i.Warehouse == warehouse)) ? $"Item {item} is excluded from planning. Reinstate it first under Excluded items."
             : ForecastAdjustments.Refusal(lake, item, warehouse, to);
 
     /// <summary>What to see to of a new product before it can be bought well; nothing where all is there.</summary>
@@ -180,16 +180,16 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         List<string> checks = [];
         if (desk.Quote(day, item, warehouse).Quote is ItemQuote quote)
         {
-            if (quote.FromWarehouse is string from) checks.Add($"It comes from warehouse {from}, which is planned to have it too.");
+            if (quote.FromWarehouse is string from) checks.Add($"Supplied by warehouse {from}, where it will also be planned.");
             else if (quote.Routes.Where(r => r.Excluded == null).ToList() is { Count: > 0 } open)
-                checks.Add("It can come " + string.Join(", or ", open.Take(3).Select(r => $"from {r.VendorCode} by {r.TransportMode} in {r.LeadDays} days")) + ".");
-            else checks.Add("No route brings it: it has no vendor in the ERP, or none with a lead time. It is planned, but cannot be ordered until that is mended: the vendor in the ERP, or its days here.");
-            if (quote.Cargo.GrossKg <= 0) checks.Add("Nobody knows what it weighs: its freight is not counted.");
-            else if (quote.Cargo.WeightSource == Core.Fcl.Cargo.FromGroup) checks.Add("The ERP has no weight for it: its product group's is taken.");
+                checks.Add("Available routes: " + string.Join("; ", open.Take(3).Select(r => $"{r.VendorCode} by {r.TransportMode}, {r.LeadDays} days")) + ".");
+            else checks.Add("No supply route is available: no vendor is maintained in the ERP, or no lead time is known. The item can be planned but not ordered until a vendor is maintained in the ERP or a lead time is entered here.");
+            if (quote.Cargo.GrossKg <= 0) checks.Add("No weight is available. Freight costs are not included.");
+            else if (quote.Cargo.WeightSource == Core.Fcl.Cargo.FromGroup) checks.Add("No weight is maintained in the ERP. The median weight of the product group is used.");
         }
         if (!lake.Has("DPS")) return checks;
         string[] before = [.. source.Replacements().Where(r => r.ITEMNUM_CHILD == item && r.TYPE == "1" && r.USING_EXISTING == "Y").Select(r => r.ITEMNUM_PARENT).Distinct().ToList().Order(StringComparer.Ordinal)];
-        if (before.Length > 0) checks.Add($"It replaces {string.Join(", ", before)}, planned by its own demand until this one has its first order: a forecast here comes on top of that until then, and takes its place after.");
+        if (before.Length > 0) checks.Add($"Replaces {string.Join(", ", before)}, which remains planned on its own demand until the first order for the new item. Until then, this forecast is added to that demand; afterwards it replaces it.");
         return checks;
     }
 
@@ -198,7 +198,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     {
         try
         {
-            if (PlanDay() is not DateOnly day) return (null, "No plan is published yet.");
+            if (PlanDay() is not DateOnly day) return (null, "No plan has been published yet.");
             QmsConfig file = settings.Config();
             using Sources source = new(Published(day));
             return (ForecastBases.Of(source, day, item, warehouse, from, to, basis, file.SafetyParams, file.ForecastParams, file.CargoRules), null);
@@ -211,7 +211,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     {
         try
         {
-            if (PlanDay() is not DateOnly day) return (null, "No plan is published yet.");
+            if (PlanDay() is not DateOnly day) return (null, "No plan has been published yet.");
             using Sources source = new(Published(day));
             return (ForecastTrials.Of(source, day, item, warehouse, settings.Config().ForecastParams), null);
         }
@@ -228,7 +228,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     /// <summary>Works an entry out again from the same basis, on the plan published now: in place of its numbers, and of what was changed in them by hand.</summary>
     public string? Again(Person by, long id, ForecastEntry entry)
     {
-        if (entry.Basis is not ForecastBasis basis) return "It was written by hand: there is nothing to work it out from.";
+        if (entry.Basis is not ForecastBasis basis) return "This forecast was entered manually and cannot be recalculated.";
         (ForecastDraft? draft, string? refusal) = Draft(entry.Item, entry.Warehouse, entry.From, entry.To, basis);
         if (draft == null) return refusal;
         // The reason gives the note its words again: only what was written beside them is the planner's.
@@ -244,7 +244,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     {
         LakeWarehouse masters = new(lake);
         if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, by.Login);
-        else if (!long.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out long priority)) throw new ArgumentException($"A priority is a whole number, not '{cell.Value}'.");
+        else if (!long.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out long priority)) throw new ArgumentException($"Priority must be a whole number, not '{cell.Value}'.");
         else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, by.Login, cell.ReasonCode, masters);
     });
 
@@ -265,7 +265,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
     public string? Start(Person by, long id)
     {
         if (by.Lacks(Right.Scenarios) is string no) return no;
-        if (scenarios.Find($"{id}") is not Scenario scenario) return $"There is no scenario {id}.";
+        if (scenarios.Find($"{id}") is not Scenario scenario) return $"Scenario {id} does not exist.";
         if (!Enter()) return Busy;
         Tell(new(id, scenario.Name, 0, 0, "", DateTime.UtcNow));
         _ = Task.Factory.StartNew(() =>
@@ -298,7 +298,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         string? refusal;
         try
         {
-            if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "It was tried again since: look at the new figures first.");
+            if (seen != null && scenarios.LastRun(id)?.RunAt != seen) return (null, "The scenario has been run again since. Review the new results before publishing.");
             refusal = Try(() => done = ScenarioRuns.Publish(settings.Config(), lake, scenarios, id, days, by.Login));
         }
         finally { Leave(); }
@@ -399,7 +399,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         else production.End(standing.Id, on, by.Login, note, reason);
     });
 
-    private string Busy => Running is { Ended: null } r ? $"{r.Name} is running: one at a time. It takes a few minutes." : "A plan is being published: try again in a moment.";
+    private string Busy => Running is { Ended: null } r ? $"{r.Name} is currently running. Only one run is possible at a time; please wait a few minutes." : "A plan is being published. Please try again shortly.";
 
     private bool Enter()
     {

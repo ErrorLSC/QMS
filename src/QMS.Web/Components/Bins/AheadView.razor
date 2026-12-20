@@ -1,44 +1,44 @@
 @* The warehouse at the end of a week: what came and went, what runs out, which bins get too full. *@
-<header><div><h2>@(Weeks == null ? "Week by week" : Weeks.When(Step))</h2><p>@(Weeks != null && Step < Weeks.Plan.Now ? "estimated back from today's stock" : $"the stock by the inventory plan of {Scene.Map.Day:yyyy-MM-dd}")</p></div></header>
+<header><div><h2>@(Weeks == null ? "Weekly projection" : Weeks.When(Step))</h2><p>@(Weeks != null && Step < Weeks.Plan.Now ? "reconstructed from current stock" : $"projected stock, inventory plan of {Scene.Map.Day:yyyy-MM-dd}")</p></div></header>
 @if (Weeks == null)
 {
-    <p class="@(NoPlan ? "notice" : "quiet")">@(NoPlan ? "This plan was kept without an inventory plan or its pegs: run it again to see the weeks." : "Going through the weeks…")</p>
+    <p class="@(NoPlan ? "notice" : "quiet")">@(NoPlan ? "This plan has no inventory projection or pegging data. Run the plan again to view weekly figures." : "Calculating weekly figures…")</p>
 }
 else
 {
-    <label><input type="checkbox" checked="@Proposed" @onchange="e => OnPropose.InvokeAsync((bool)e.Value!)" /> With the orders proposed, as decided so far</label>
+    <label><input type="checkbox" checked="@Proposed" @onchange="e => OnPropose.InvokeAsync((bool)e.Value!)" /> Include proposed orders, as currently decided</label>
     @if (Scene.Map.Litres == null)
     {
-        <p class="notice">This plan was kept before the items' volumes were: run it again to see how full the bins get.</p>
+        <p class="notice">This plan has no item volumes. Run the plan again to view bin utilization.</p>
     }
     else
     {
-        <p>@Freight.Cubic(Weeks.LitresAt[Step]) of goods in the bins@(Step == Weeks.Plan.Now ? "" : $", {Freight.Cubic(Weeks.LitresAt[Weeks.Plan.Now])} now").</p>
+        <p>@Freight.Cubic(Weeks.LitresAt[Step]) stored in bins@(Step == Weeks.Plan.Now ? "" : $", {Freight.Cubic(Weeks.LitresAt[Weeks.Plan.Now])} now").</p>
     }
     <section>
-        <h3>@(Step <= Weeks.Plan.Now ? "Came in" : "Coming in"): @Weeks.FlowsAt[Step].Count(f => f.Received + f.Proposed > 0) items</h3>
+        <h3>@(Step <= Weeks.Plan.Now ? "Received" : "Incoming"): @Weeks.FlowsAt[Step].Count(f => f.Received + f.Proposed > 0) items</h3>
         @Table(Weeks.FlowsAt[Step].Where(f => f.Received + f.Proposed > 0).ToList(), Step <= Weeks.Plan.Now ? "Received" : "On order", Step <= Weeks.Plan.Now ? null : "Proposed", 0, f => (f.Received, f.Proposed))
     </section>
     <section>
-        <h3>@(Step <= Weeks.Plan.Now ? "Went out" : "Going out"): @Weeks.FlowsAt[Step].Count(f => f.Orders + f.Forecast >= 0.5) items</h3>
+        <h3>@(Step <= Weeks.Plan.Now ? "Shipped" : "Outgoing"): @Weeks.FlowsAt[Step].Count(f => f.Orders + f.Forecast >= 0.5) items</h3>
         @Table(Weeks.FlowsAt[Step].Where(f => f.Orders + f.Forecast >= 0.5).ToList(), "Orders", Step <= Weeks.Plan.Now ? null : "Forecast", 2, f => (f.Orders, f.Forecast))
     </section>
     @if (Step < Weeks.Plan.Now)
     {
-        <p class="quiet">No ledger of the stock is kept: this is today's stock, less what was received since and with what was ordered since, each item in today's bin. For @Weeks.Plan.Unexplained.Count.ToString("N0") items it does not add up, even back at the first week: more came in than that explains. Kits received, counts and moves by hand are not in it.</p>
+        <p class="quiet">No stock ledger is available. Past stock is estimated from current stock, less later receipts, plus later orders, using current bin assignments. For @Weeks.Plan.Unexplained.Count.ToString("N0") items the estimate cannot be reconciled because receipts exceed the calculated stock. Kit receipts, stock counts and manual movements are not included.</p>
     }
     else if (Step > Weeks.Plan.Now)
     {
         <section>
-            <h3>Run out then: @Weeks.Plan.Out.Count(o => o.Step == Step) items</h3>
+            <h3>Stockouts: @Weeks.Plan.Out.Count(o => o.Step == Step) items</h3>
             @if (Step == Weeks.Plan.Now + 1)
             {
-                <p class="quiet">Customers wait for most of these already: more is allocated than there is.</p>
+                <p class="quiet">Most of these items are already on backorder: allocations exceed stock on hand.</p>
             }
             @if (Weeks.Plan.Out.Any(o => o.Step == Step))
             {
                 <table class="pegs">
-                    <thead><tr><th>Item</th><th>Bin</th><th class="num">Short, at most</th></tr></thead>
+                    <thead><tr><th>Item</th><th>Bin</th><th class="num">Maximum shortage</th></tr></thead>
                     <tbody>
                         @foreach (RunsOut o in Weeks.Plan.Out.Where(o => o.Step == Step).Take(12))
                         {
@@ -50,15 +50,15 @@ else
         </section>
     }
     <section>
-        <h3>Bins that get too full</h3>
+        <h3>Bins over capacity</h3>
         @if (Weeks.Plan.Overflows.Count == 0)
         {
-            <p class="quiet">None: what comes has room.</p>
+            <p class="quiet">None. All incoming stock fits.</p>
         }
         else
         {
             <table class="pegs">
-                <thead><tr><th>Bin</th><th>From</th><th class="num">Now</th><th class="num">At most</th></tr></thead>
+                <thead><tr><th>Bin</th><th>From</th><th class="num">Now</th><th class="num">Peak</th></tr></thead>
                 <tbody>
                     @foreach (Overflow o in Weeks.Plan.Overflows)
                     {
@@ -66,17 +66,17 @@ else
                     }
                 </tbody>
             </table>
-            <p class="quiet">By estimated sizes. A bin 100% full now may hold less than that: its goods were taken to just fit.</p>
+            <p class="quiet">Based on estimated bin sizes. For bins shown at 100% today, capacity was inferred from the current contents, so actual utilization may be lower.</p>
         }
     </section>
     @if (Weeks.Plan.NoBin.Count > 0)
     {
         <section>
-            <h3>To come, with no bin on the map</h3>
-            <p>@Weeks.Plan.NoBin.Count.ToString("N0") items, @Weeks.Plan.NoBin.Count(n => n.Placeless).ToString("N0") of them with no home bin at all: “Without a place” says where these may go. They are in no bin here.</p>
+            <h3>Incoming items without a mapped bin</h3>
+            <p>@Weeks.Plan.NoBin.Count.ToString("N0") items, @Weeks.Plan.NoBin.Count(n => n.Placeless).ToString("N0") of which have no home bin. See “Unassigned items” for suggested locations. These items are not shown on the map.</p>
         </section>
     }
-    <p class="quiet">Each step is the end of a week, cut where a month ends. Orders leave when they are wanted, what else is allocated at once; what is wanted and not there waits for the next goods. Goods come to their home bin.</p>
+    <p class="quiet">Each step is a week end, split at month ends. Orders ship on the requested date and other allocations ship immediately. Unfilled demand is backordered until the next receipt. Receipts are placed in the home bin.</p>
 }
 
 @code {

@@ -79,7 +79,7 @@ public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, 
         List<NetworkNode> nodes =
         [
             .. large.Select(v => new NetworkNode(v, sellers.GetValueOrDefault(v, v), 0, 1, 0, 0, 0)),
-            .. small == 0 ? Array.Empty<NetworkNode>() : [new NetworkNode(Others, $"{small} smaller vendors", 0, small, 0, 0, 0)],
+            .. small == 0 ? Array.Empty<NetworkNode>() : [new NetworkNode(Others, $"{small} other vendors", 0, small, 0, 0, 0)],
             .. held.Select(h => h.Warehouse).Union(flows.Select(f => f.To)).Union(lanes.SelectMany(l => new[] { l.FromWarehouse, l.ToWarehouse })).Order(StringComparer.Ordinal)
                 .Select(w => new NetworkNode(w, names.GetValueOrDefault(w, $"Warehouse {w}"), Level(w), 0, held.Find(h => h.Warehouse == w)?.Value ?? 0, (int)(held.Find(h => h.Warehouse == w)?.Items ?? 0), waiting[w].Distinct().Count())),
         ];

@@ -58,20 +58,20 @@ public sealed class PlanReleases(string? overrides)
     /// <param name="seen">The doubts the planner read (<see cref="ReleaseCase.Subject"/>); null: whatever they are now.</param>
     public (ApprovalAnswer? Answer, string? Message) Record(LakeStore store, string state, long approver, DateOnly on, string? note, string by, string? seen = null, DateTime? at = null)
     {
-        if (overrides == null) return (null, "There is no planners' file to record it in: [overrides] path in the settings.");
+        if (overrides == null) return (null, "No planning database is configured ([overrides] path in the settings).");
         DateTime now = at ?? DateTime.UtcNow;
         if (Approval.Broken(state, on, now) is string broken) return (null, broken);
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
         if (state == Approval.Approved && note == null) return (null, Approval.Unsaid);
         ReleaseCase found = Of(store);
-        if (found.Doubts.Count == 0) return (null, $"Nothing is in doubt of the plan of {store.AsOf:yyyy-MM-dd}: it needs no approval.");
-        if (seen != null && seen != found.Subject) return (null, "The data changed since: read it again.");
-        if (state == Approval.Asked && found.State == Approval.Approved) return (null, "It is approved already: record that it was declined to take it back.");
+        if (found.Doubts.Count == 0) return (null, $"The plan of {store.AsOf:yyyy-MM-dd} has no data issues and requires no approval.");
+        if (seen != null && seen != found.Subject) return (null, "The data has changed. Reload the page.");
+        if (state == Approval.Asked && found.State == Approval.Approved) return (null, "The plan is already approved. To revoke the approval, record it as declined.");
         if (new Approvers(overrides).OfReleases().FirstOrDefault(a => a.Id == approver) is not Approver who)
-            return (null, "Say who was asked: an approver who may release a plan and is not retired (an administrator adds one).");
+            return (null, "Select an active approver with plan release authority.");
         // Who asked last, whatever was answered since.
         string? asker = new ApprovalLog(overrides, ApprovalLog.Release).Of(store.AsOf).LastOrDefault(a => a.State == Approval.Asked && a.Subject == found.Subject)?.RecordedBy;
-        if (Approval.Own(state, who, asker, "asked for it themselves") is string own) return (null, own);
+        if (Approval.Own(state, who, asker, "requested the release") is string own) return (null, own);
         return (new ApprovalLog(overrides, ApprovalLog.Release).Insert(store.AsOf, [new(found.Subject)], state, who, null, on, note, by, now)[0], null);
     }
 }

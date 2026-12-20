@@ -61,27 +61,27 @@ public sealed class LoadingPageTests : IDisposable
         page.WaitForElement(".sailing");
         string[] Sailings() => [.. page.FindAll(".sailing").Select(s => $"{s.Children[0].TextContent} {s.Children[1].TextContent} {s.Children[4].TextContent}")];
         // 1 t LCL: 12,000 + 40,000 + 35,000; 6 t in a box: 100,000 + 35,000.
-        Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 box ¥135,000"], Sailings());
+        Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 container ¥135,000"], Sailings());
         string letter = page.Find("textarea").GetAttribute("value")!;
-        Assert.Contains("Please load for the sailing in the week of 2025-07-14, by LCL:\n- PO PO line 1: rod LONG ROD, 10 pcs, 1000 kg\nTogether 1,000 kg, packed.", letter);
-        Assert.Contains("Please keep these for a later one:\n- PO PO line 2: bit BUTTON BIT, 10 pcs, 1000 kg, for the week of 2025-07-28", letter);
-        Assert.Contains("should have been ready long ago. When can they go?\n- PO PO line 4:", letter);
-        Assert.Contains("A box is cheaper from 2.2 t", page.Markup);
+        Assert.Contains("Please load the following goods for the sailing in the week of 2025-07-14, by LCL:\n- PO PO line 1: rod LONG ROD, 10 pcs, 1000 kg\nTotal: 1,000 kg gross weight.", letter);
+        Assert.Contains("Please hold the following goods for a later sailing:\n- PO PO line 2: bit BUTTON BIT, 10 pcs, 1000 kg, for the week of 2025-07-28", letter);
+        Assert.Contains("are long overdue. Please advise when they can be shipped:\n- PO PO line 4:", letter);
+        Assert.Contains("A container is cheaper from 2.2 t", page.Markup);
 
         // Into the box of week 2: a shipment saved, but too late for what waits for it.
         page.Find("select[aria-label='Week rod PO-1 sails']").Change("2");
-        Assert.Equal(["Week of 07-28 1 box ¥135,000"], Sailings());
-        Assert.Contains("−¥87,000 against the plan", page.Markup);
-        Assert.Contains("too late for its demand", page.Markup);
+        Assert.Equal(["Week of 07-28 1 container ¥135,000"], Sailings());
+        Assert.Contains("−¥87,000 compared with the plan", page.Markup);
+        Assert.Contains("Too late for demand", page.Markup);
 
         // The vendor has the overdue one after all.
-        page.FindAll("button").Single(b => b.TextContent == "Undo my moves").Click();
+        page.FindAll("button").Single(b => b.TextContent == "Reset changes").Click();
         page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0");
-        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 box ¥135,000"], Sailings());
-        Assert.Contains("+¥40,000 against the plan", page.Markup);
+        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 container ¥135,000"], Sailings());
+        Assert.Contains("+¥40,000 compared with the plan", page.Markup);
         letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("- PO PO line 4: bit", letter);
-        Assert.DoesNotContain("long ago", letter);
+        Assert.DoesNotContain("long overdue", letter);
     }
 
     [Fact]
@@ -95,14 +95,14 @@ public sealed class LoadingPageTests : IDisposable
         page.FindAll(".sailing")[1].Click();
         page.WaitForElement("select[aria-label='Week bit PO-2 sails']").Change("1"); // planned for week 2
         page.FindAll(".sailing")[1].Click();
-        Button("Settled with the vendor").Click();
-        page.WaitForAssertion(() => Assert.Contains("This sailing is settled", page.Markup));
+        Button("Confirm with vendor").Click();
+        page.WaitForAssertion(() => Assert.Contains("This sailing is confirmed", page.Markup));
         other.WaitForAssertion(() => Assert.Equal(3, other.FindAll(".sailing").Count)); // it heard
 
         LoadingAgreements settled = new(Path.Combine(_root, "overrides.db"));
         LoadingAgreement agreed = Assert.Single(settled.Now());
         Assert.Equal(("PO", "2", (DateOnly?)new DateOnly(2025, 7, 21)), (agreed.PONUM, agreed.POLINE, agreed.ShipWeekStart));
-        Button("Leave it to the plan again").Click();
+        Button("Remove confirmation").Click();
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll(".sailing").Count));
         Assert.Empty(settled.Now());
     }
@@ -113,14 +113,14 @@ public sealed class LoadingPageTests : IDisposable
         Publish();
         IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
         page.WaitForElement(".sailing");
-        void Again() => page.FindAll("button").Single(b => b.TextContent.StartsWith("Plan the sailings again")).Click();
+        void Again() => page.FindAll("button").Single(b => b.TextContent.StartsWith("Optimize sailings")).Click();
         Again();
-        page.WaitForAssertion(() => Assert.Contains("Nothing cheaper", page.Markup), TimeSpan.FromSeconds(20));
+        page.WaitForAssertion(() => Assert.Contains("No cheaper schedule", page.Markup), TimeSpan.FromSeconds(20));
         page.FindAll(".sailing")[1].Click();
         page.Find("select[aria-label='Week bit PO-2 sails']").Change("0"); // a shipment the plan would save
         page.FindAll(".sailing")[0].Click();
         Again();
-        page.WaitForAssertion(() => Assert.Contains("Nothing cheaper", page.Markup), TimeSpan.FromSeconds(20));
+        page.WaitForAssertion(() => Assert.Contains("No cheaper schedule", page.Markup), TimeSpan.FromSeconds(20));
         Assert.Equal("0", page.Find("select[aria-label='Week bit PO-2 sails']").GetAttribute("value"));
     }
 
@@ -128,6 +128,6 @@ public sealed class LoadingPageTests : IDisposable
     public void A_plan_without_the_charges_says_so()
     {
         IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
-        page.WaitForAssertion(() => Assert.Contains("keeps no sailings to load", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("contains no sailings", page.Markup));
     }
 }

@@ -12,11 +12,11 @@
 }
 else if (_days == null || (_days.Count > 0 && !_read))
 {
-    <p class="quiet">Reading the plan…</p>
+    <p class="quiet">Loading plan…</p>
 }
 else if (_days.Count == 0)
 {
-    <p class="quiet">No plan is published yet: qms run, then qms lake publish.</p>
+    <p class="quiet">No plan has been published yet.</p>
 }
 else
 {
@@ -44,7 +44,7 @@ else
     </section>
     @if (_book == null || _trial == null)
     {
-        <p class="quiet">This plan keeps no sailings to load: it has no consolidation, or was made before they were kept with their charges. Run it again.</p>
+        <p class="quiet">This plan contains no sailings. Container consolidation was not run or its freight charges are missing. Run the plan again.</p>
     }
     else
     {
@@ -53,26 +53,26 @@ else
             @if (_trial.Lines.Any(l => _trial.Week(l) != l.Planned))
             {
                 double more = LoadingTrial.Freight(_trial.Sailings) - LoadingTrial.Freight(_trial.Planned);
-                <b class="@(more > 0 ? "late" : null)">@(more > 0 ? "+" : more < 0 ? "−" : "")¥@Math.Abs(more).ToString("N0") against the plan</b>
+                <b class="@(more > 0 ? "late" : null)">@(more > 0 ? "+" : more < 0 ? "−" : "")¥@Math.Abs(more).ToString("N0") compared with the plan</b>
             }
             @if (_trial.Moves > 0)
             {
-                <button type="button" class="small" @onclick="Reset">Undo my moves</button>
+                <button type="button" class="small" @onclick="Reset">Reset changes</button>
             }
-            <button type="button" class="small" disabled="@(_busy || _trial.Row.Sailings == null)" @onclick="Replan">@(_busy ? "Planning…" : "Plan the sailings again")</button>
+            <button type="button" class="small" disabled="@(_busy || _trial.Row.Sailings == null)" @onclick="Replan">@(_busy ? "Optimizing…" : "Optimize sailings")</button>
             @if (_said != null)
             {
                 <span role="status">@_said</span>
             }
             </section>
-        <p class="quiet">Move a line to another week to see what it costs: a trial, until you settle the sailing. Planning again keeps what you moved and what is settled.@(_book.DecidedItems > 0 ? $" {_book.DecidedItems} of the items to order sail as decided on the Orders page, not as proposed." : "")</p>
+        <p class="quiet">Move lines between weeks to compare freight costs. Changes are provisional until the sailing is confirmed. Optimization keeps moved and confirmed lines.@(_book.DecidedItems > 0 ? $" {_book.DecidedItems} items are shown with the quantities decided on the Orders page." : "")</p>
         <div class="sailings">
             @foreach (Sailing s in _trial.Sailings)
             {
                 <button type="button" class="sailing" aria-pressed="@(s.Week == _week ? "true" : "false")" @onclick="() => Open(s.Week)">
                     <b>Week of @s.Start.ToString("MM-dd")</b>
                     <span>@How(s)</span>
-                    <span class="fill" role="img" aria-label="@($"{s.Fill:P0} of {Math.Max(s.Boxes, 1)} box")"><i style="width: @(Math.Min(s.Fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%" class="@(s.Boxes == 0 ? "lcl" : null)"></i></span>
+                    <span class="fill" role="img" aria-label="@($"{s.Fill:P0} of {Math.Max(s.Boxes, 1)} container")"><i style="width: @(Math.Min(s.Fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%" class="@(s.Boxes == 0 ? "lcl" : null)"></i></span>
                     <span class="quiet">@((s.Kg / 1000.0).ToString("0.0")) t, @((s.Litres / 1000.0).ToString("0.0")) m³</span>
                     <span>¥@s.Freight.ToString("N0")</span>
                 </button>
@@ -81,7 +81,7 @@ else
         <div class="split opened">
             <div class="grid">
                 <table>
-                    <thead><tr><th>Cargo</th><th>Wh</th><th>PO</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Ready</th><th>Sail by</th><th>Sails</th></tr></thead>
+                    <thead><tr><th>Cargo</th><th>Wh</th><th>PO</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Ready</th><th>Latest sailing</th><th>Sailing</th></tr></thead>
                     <tbody>
                         @foreach (LoadLine l in _trial.Cargo(_week))
                         {
@@ -89,15 +89,15 @@ else
                             <tr @key="l.Id" class="@(_trial.IsMoved(l) ? "current" : null)">
                                 <td><b>@l.ITEMNUM</b><span class="sub">@_book.Names.GetValueOrDefault(l.ITEMNUM)</span></td>
                                 <td>@l.Warehouse</td>
-                                <td>@if (l.PONUM != null) { <span>@l.PONUM-@l.POLINE</span> } else { <span class="tag">@(l.Planned == l.Ready ? "order now" : "to order")@(l.State == Consolidation.Pulled ? ", early" : "")</span> }</td>
+                                <td>@if (l.PONUM != null) { <span>@l.PONUM-@l.POLINE</span> } else { <span class="tag">@(l.Planned == l.Ready ? "new order" : "planned order")@(l.State == Consolidation.Pulled ? ", early" : "")</span> }</td>
                                 <td class="num">@l.Quantity.ToString("#,0.#")</td>
                                 <td class="num">@l.Kg.ToString("N0")</td>
                                 <td class="num">@((l.Litres / 1000).ToString("0.00"))</td>
                                 <td>@l.ReadyDate.ToString("MM-dd")</td>
-                                <td>@(l.InTime is int by ? (by < 0 ? "past" : _trial.Monday(by).ToString("MM-dd")) : "")</td>
+                                <td>@(l.InTime is int by ? (by < 0 ? "overdue" : _trial.Monday(by).ToString("MM-dd")) : "")</td>
                                 <td>
                                     <select aria-label="@($"Week {l.ITEMNUM} {(l.PONUM == null ? "new" : $"{l.PONUM}-{l.POLINE}")} sails")" value="@(week?.ToString() ?? "")" @onchange="e => Move(l, (string?)e.Value)">
-                                        <option value="">not planned</option>
+                                        <option value="">Not planned</option>
                                         @foreach (int w in Enumerable.Range(0, _trial.Weeks))
                                         {
                                             <option value="@w">@_trial.Monday(w).ToString("MM-dd")</option>
@@ -114,38 +114,38 @@ else
             <aside class="detail" aria-label="Sailing">
                 @if (Current is Sailing now)
                 {
-                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Boxes > 1 ? $"{now.Boxes} boxes" : "a box")</p></div></header>
+                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Boxes > 1 ? $"{now.Boxes} containers" : "one container")</p></div></header>
                     <p class="@(now.Boxes == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
                     <section class="decide">
                         @if (Me.May(Right.Orders))
                         {
-                            <button type="button" class="primary" disabled="@(_busy || !_trial.Unsettled(_week).Any())" @onclick="Settle">Settled with the vendor</button>
+                            <button type="button" class="primary" disabled="@(_busy || !_trial.Unsettled(_week).Any())" @onclick="Settle">Confirm with vendor</button>
                         }
                         @if (Me.May(Right.Orders) && _trial.Of(_week).Any(_trial.Settled))
                         {
-                            <button type="button" disabled="@_busy" @onclick="Release">Leave it to the plan again</button>
+                            <button type="button" disabled="@_busy" @onclick="Release">Remove confirmation</button>
                         }
-                        <p class="quiet wide">@(_trial.Unsettled(_week).Any() ? "Keeps this sailing's PO lines, and those you took out of it, in their weeks: every run plans around them." : _trial.Of(_week).Any(l => l.PONUM != null) ? "This sailing is settled: every run plans around it." : "No PO line sails that week yet.") New orders are placed by the plan until they have a PO.</p>
+                        <p class="quiet wide">@(_trial.Unsettled(_week).Any() ? "Fixes the PO lines of this sailing, and those moved out of it, in their assigned weeks for all subsequent runs." : _trial.Of(_week).Any(l => l.PONUM != null) ? "This sailing is confirmed and will be kept by all subsequent runs." : "This sailing contains no PO lines yet.") New orders remain flexible until a PO is created.</p>
                     </section>
                     <section class="letter">
-                        <h3>The instruction to @_vendor</h3>
+                        <h3>Loading instruction for @_vendor</h3>
                         <textarea rows="18" aria-label="Instruction" @bind="_body" @bind:event="oninput"></textarea>
-                        <div class="bulk"><a class="button" href="@MailLink.Of("", LoadingLetter.Subject(now), Long(now) ? "" : _body)">Open in my mail</a></div>
+                        <div class="bulk"><a class="button" href="@MailLink.Of("", LoadingLetter.Subject(now), Long(now) ? "" : _body)">Open in email client</a></div>
                         @if (Long(now))
                         {
-                            <p class="quiet">Too long for a link: the mail opens with its subject, copy the text above into it.</p>
+                            <p class="quiet">The message is too long for an email link. Only the subject will be filled in; copy the text above into the email.</p>
                         }
                     </section>
                 }
                 else
                 {
-                    <p class="quiet">Nothing sails that week now: choose a sailing above.</p>
+                    <p class="quiet">There is no sailing in this week. Select a sailing above.</p>
                 }
             </aside>
         </div>
         @if (_trial.Waiting().Count > 0)
         {
-            <p class="quiet">The lines marked "not planned" are PO lines the plan does not count on, long overdue or ready past its weeks. If the vendor has one ready, give it a week.</p>
+            <p class="quiet">The lines marked "Not planned" are PO lines that are long overdue or ready only after the planning period. Assign a week if the vendor confirms availability.</p>
         }
     }
 }
@@ -177,7 +177,7 @@ else
         DateOnly day = _days[0];
         if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
         {
-            _failure = $"No plan of {Plan} is published.";
+            _failure = $"No published plan exists for {Plan}.";
             return;
         }
         if (_read && day == _day) return;
@@ -224,11 +224,11 @@ else
             List<LoadLine> lines = trial.Lines;
             double before = LoadingTrial.Freight(trial.Sailings);
             Dictionary<string, int> found = await Task.Run(trial.Replan());
-            if (_gone || trial != _trial || !ReferenceEquals(lines, trial.Lines)) { _said = "The cargo changed meanwhile: plan again."; return; }
+            if (_gone || trial != _trial || !ReferenceEquals(lines, trial.Lines)) { _said = "The cargo has changed. Run the optimization again."; return; }
             int changed = trial.Follow(found);
             Write();
             double saved = before - LoadingTrial.Freight(trial.Sailings);
-            _said = changed == 0 ? "Nothing cheaper: the sailings stay." : $"{changed} lines moved, the freight ¥{Math.Abs(saved):N0} {(saved >= 0 ? "less" : "more, for less holding")}.";
+            _said = changed == 0 ? "No cheaper schedule was found. The sailings are unchanged." : $"{changed} lines moved; freight ¥{Math.Abs(saved):N0} {(saved >= 0 ? "lower" : "higher, offset by lower holding cost")}.";
         }
         finally { _busy = false; }
     }
@@ -279,7 +279,7 @@ else
         if (letter != _written) _body = _written = letter;
     }
 
-    private static string How(Sailing s) => s.Boxes == 0 ? "LCL" : $"{s.Boxes} box{(s.Boxes > 1 ? "es" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
+    private static string How(Sailing s) => s.Boxes == 0 ? "LCL" : $"{s.Boxes} container{(s.Boxes > 1 ? "s" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
 
     private bool Long(Sailing s) => MailLink.Of("", LoadingLetter.Subject(s), _body).Length > MailLink.Limit;
 }

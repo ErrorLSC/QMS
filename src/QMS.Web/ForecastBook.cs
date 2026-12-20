@@ -12,10 +12,10 @@ public sealed record ScoredForecast(long Id, ForecastEntry Entry, string Scenari
     /// <summary>Where its numbers come from.</summary>
     public string Source => Entry.Basis?.Method switch
     {
-        Core.Demand.ForecastBasis.Like => "Like another item",
-        Core.Demand.ForecastBasis.Total => "A total over the months",
-        Core.Demand.ForecastBasis.ByMethod => "Another method",
-        _ => "By hand",
+        Core.Demand.ForecastBasis.Like => "Based on a similar item",
+        Core.Demand.ForecastBasis.Total => "Total quantity, distributed",
+        Core.Demand.ForecastBasis.ByMethod => "Alternative statistical model",
+        _ => "Manual entry",
     };
 }
 
@@ -34,10 +34,10 @@ public sealed record ForecastBook(IReadOnlyList<ScoredForecast> Forecasts, int W
     public static string Named(ForecastVerdict verdict) => verdict switch
     {
         ForecastVerdict.Better => "Better",
-        ForecastVerdict.Same => "No difference",
+        ForecastVerdict.Same => "Neutral",
         ForecastVerdict.Worse => "Worse",
         ForecastVerdict.New => "New product",
-        _ => "Nothing to compare",
+        _ => "Not comparable",
     };
 
     public List<ScoreLine> By(Func<ScoredForecast, string> kind) =>

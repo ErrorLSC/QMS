@@ -46,7 +46,7 @@ public sealed class ForecastBasisTests
     public void A_basis_says_what_it_is_and_is_kept_whole()
     {
         ForecastBasis like = new(ForecastBasis.Like, "x", "1", 1.5), total = new(ForecastBasis.Total, Pieces: 1200, Shape: ForecastBasis.Even);
-        Assert.Equal(("like item x at warehouse 1, × 1.5", "1,200 in all, the same each month"), (like.Said, total.Said));
+        Assert.Equal(("Based on item x at warehouse 1, factor 1.5", "Total 1,200, evenly distributed"), (like.Said, total.Said));
         Assert.Equal((like, total), (ForecastBasis.Parse(like.ToJson()), ForecastBasis.Parse(total.ToJson())));
         Assert.Throws<ArgumentException>(() => Months(9, 8));
         Assert.Throws<ArgumentException>(() => ForecastBases.Spread(-1, Months(8, 8), ForecastBasis.Even));
@@ -87,15 +87,15 @@ public sealed class ForecastBasisTests
     {
         ForecastEntry entry = Assert.Single(ForecastEntry.Of([
             new("n", "1", new(2025, 9, 1), new(2025, 9, 30), 60, "why"), new("n", "1", new(2025, 8, 1), new(2025, 8, 31), 31, "why")]));
-        Assert.Equal((new DateOnly(2025, 8, 1), new DateOnly(2025, 9, 30), "31 to 60 pieces a month, 91 in all"), (entry.From, entry.To, entry.Pieces));
+        Assert.Equal((new DateOnly(2025, 8, 1), new DateOnly(2025, 9, 30), "31 to 60 pieces per month, 91 in total"), (entry.From, entry.To, entry.Pieces));
         DemandLine Ordered(int month, int day, double pieces) => new("n", "1", new(2025, month, day), pieces);
         DateOnly since = new(2025, 7, 18);
         Assert.Null(new ForecastFollow([], null).Said(entry, since, new(2025, 7, 25)));
         // To the 11th, ten days after its first: 10 foreseen. An order before it began is not of it.
-        Assert.Equal("Ordered 7 of 10 foreseen since 2025-08-01.", new ForecastFollow([Ordered(7, 20, 5), Ordered(8, 5, 7), Ordered(8, 12, 9)], null).Said(entry, since, new(2025, 8, 11)));
-        Assert.EndsWith("Over in 15 days: then by its history, 22 in four weeks.", new ForecastFollow([Ordered(8, 5, 7)], 22).Said(entry, since, new(2025, 9, 15)));
-        Assert.EndsWith("it will have no forecast.", new ForecastFollow([Ordered(8, 5, 7)], null).Said(entry, since, new(2025, 9, 15)));
-        Assert.EndsWith("it will be planned no more.", new ForecastFollow([], null).Said(entry, since, new(2025, 9, 15)));
+        Assert.Equal("Ordered 7 of 10 forecast since 2025-08-01.", new ForecastFollow([Ordered(7, 20, 5), Ordered(8, 5, 7), Ordered(8, 12, 9)], null).Said(entry, since, new(2025, 8, 11)));
+        Assert.EndsWith("Expires in 15 days; the statistical forecast of 22 per four weeks applies afterwards.", new ForecastFollow([Ordered(8, 5, 7)], 22).Said(entry, since, new(2025, 9, 15)));
+        Assert.EndsWith("no forecast will be available.", new ForecastFollow([Ordered(8, 5, 7)], null).Said(entry, since, new(2025, 9, 15)));
+        Assert.EndsWith("the item will no longer be planned.", new ForecastFollow([], null).Said(entry, since, new(2025, 9, 15)));
     }
 }
 
@@ -160,15 +160,15 @@ public sealed class ForecastTrialTests : IDisposable
         MethodTrials seldom = ForecastTrials.Of(source, Friday, "seldom", "1", new());
         Assert.Equal(("Steady Demand", 0.0), (seldom.Methods[^1].Method, seldom.Methods[^1].FourWeeks));
         Assert.True(seldom.Methods[0].FourWeeks > 0);
-        Assert.Contains("sells nothing", Assert.Throws<ArgumentException>(() => By(source, "seldom", "Steady Demand")).Message);
+        Assert.Contains("projects no demand", Assert.Throws<ArgumentException>(() => By(source, "seldom", "Steady Demand")).Message);
 
         MethodTrials lately = ForecastTrials.Of(source, Friday, "lately", "1", new());
         Assert.Equal((0, 0.0), (lately.Cuts, lately.Came));
         Assert.All(lately.Methods, t => Assert.Null(t.Error));
         Assert.Empty(ForecastTrials.Of(source, Friday, "nobody", "1", new()).Methods);
-        Assert.Contains("never ordered", Assert.Throws<ArgumentException>(() => By(source, "nobody", DemandForecast.Tsb)).Message);
-        Assert.Contains("Choose a method", Assert.Throws<ArgumentException>(() => By(source, "flat", "a guess")).Message);
-        Assert.Equal("by its history: the trend carried on", new ForecastBasis(ForecastBasis.ByMethod, Statistic: "Trended Demand").Said);
+        Assert.Contains("no order history", Assert.Throws<ArgumentException>(() => By(source, "nobody", DemandForecast.Tsb)).Message);
+        Assert.Contains("Select a statistical model", Assert.Throws<ArgumentException>(() => By(source, "flat", "a guess")).Message);
+        Assert.Equal("Statistical model: Trend", new ForecastBasis(ForecastBasis.ByMethod, Statistic: "Trended Demand").Said);
     }
 }
 
@@ -211,7 +211,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
             fresh.WriteIceberg(lake.Location(table), IcebergSaveMode.Append);
         }
         string branch = lane.ToWarehouse, main = lane.FromWarehouse;
-        Assert.Contains("does not keep", desk.Case(item, "9").Refusal);
+        Assert.Contains("is not maintained for warehouse", desk.Case(item, "9").Refusal);
 
         List<T> Rows<T>(string table, string reference)
         {
@@ -233,7 +233,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         // Worked out: twice the other's, with a safety stock over the way from the vendor, not only the truck's.
         ForecastCase asked = desk.Case(item, branch);
         Assert.True(asked.New);
-        Assert.Contains(asked.Checks, c => c.Contains($"from warehouse {main}"));
+        Assert.Contains(asked.Checks, c => c.Contains($"by warehouse {main}"));
         DateOnly from = new DateOnly(day.Year, day.Month, 1).AddMonths(1), to = from.AddMonths(5);
         ForecastBasis basis = new(ForecastBasis.Like, like, branch, 2);
         (ForecastDraft? draft, string? refusal) = desk.Draft(item, branch, from, to, basis);
@@ -250,7 +250,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         string used = Assert.Single(trials!.Methods, t => t.InUse).Method;
         Assert.Equal(whole.Statistic, desk.Draft(like, branch, from, to, new(ForecastBasis.ByMethod, Statistic: used)).Draft!.Months.Single(m => m.Month == whole.Month).Quantity, 0.05);
         Assert.Empty(desk.Trials(item, branch).Trials!.Methods);
-        Assert.Contains("never ordered", desk.Draft(item, branch, from, to, basis with { ITEMNUM = item }).Refusal);
+        Assert.Contains("never been ordered there", desk.Draft(item, branch, from, to, basis with { ITEMNUM = item }).Refusal);
 
         Scenario launch = store.Create("launch", null, "planner");
         Assert.Null(desk.Set(Someone.Admin, launch.Id, new NewForecast(item, branch, draft.Months, basis, draft.Safety, "new_product", null)));
@@ -259,7 +259,7 @@ public sealed class NewProductTests(MockEnvironment mock) : IClassFixture<MockEn
         Assert.Equal([main, branch], Rows<DemandClass>(DemandTypeTable.Name, tried).Where(c => c.ITEMNUM == item && c.DemandType == NewProducts.Type).Select(c => c.Warehouse).Order());
         Sold planned = Rows<Sold>(ForecastTable.Name, tried).Single(f => f.ITEMNUM == item && f.Warehouse == branch);
         Assert.True(planned.Forecast_monthly > 0);
-        Assert.Equal((0.0, "scenario 'launch': A new product"), (planned.Statistic_monthly!.Value, planned.AdjustedWhy));
+        Assert.Equal((0.0, "scenario 'launch': New product"), (planned.Statistic_monthly!.Value, planned.AdjustedWhy));
         Assert.Equal(draft.Safety, Rows<ItemSafety>(SafetyTable.Name, tried).Single(s => s.ITEMNUM == item && s.Warehouse == branch).FinalSafetyStock);
         // The branch is sent it, and who sends it buys it.
         Assert.Contains(Rows<PlannedTransfer>(Transfers.Name, tried), t => t.ITEMNUM == item && t.ToWarehouse == branch);

@@ -13,10 +13,10 @@ public static class BinWords
     public static string Pieces(double pieces) => pieces <= 0 ? "" : pieces < 10 ? pieces.ToString("0.#") : pieces.ToString("N0");
 
     /// <summary>A business line's name.</summary>
-    public static string Called(string line) => line.Length == 0 ? "no line" : line;
+    public static string Called(string line) => line.Length == 0 ? "No business line" : line;
 
     public static string KindOf(string kind) => kind switch
     {
-        Slotting.Rack => "rack, first level", Slotting.Above => "rack, by forklift", Slotting.Shelf => "shelf", Slotting.Box => "small box", _ => kind,
+        Slotting.Rack => "rack, floor level", Slotting.Above => "rack, upper level", Slotting.Shelf => "shelf", Slotting.Box => "small box", _ => kind,
     };
 }

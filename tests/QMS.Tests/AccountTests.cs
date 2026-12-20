@@ -65,8 +65,8 @@ public sealed class AccountTests : IDisposable
         Account given = Made(mustChange: true);
         Assert.True(given.MustChange);
         Assert.Null(Accounts.ChangePassword(Ada, "not the one", "another long one").Account);
-        Assert.Contains("10 characters", Accounts.ChangePassword(Ada, Secret, "short").Refusal);
-        Assert.Contains("the one you have", Accounts.ChangePassword(Ada, Secret, Secret).Refusal);
+        Assert.Contains("at least 10 characters", Accounts.ChangePassword(Ada, Secret, "short").Refusal);
+        Assert.Contains("must differ from", Accounts.ChangePassword(Ada, Secret, Secret).Refusal);
         Account own = Accounts.ChangePassword(Ada, Secret, "another long one").Account!;
         Assert.False(own.MustChange);
         Assert.NotEqual(given.Stamp, own.Stamp);
@@ -87,7 +87,7 @@ public sealed class AccountTests : IDisposable
         Assert.Null(Accounts.SignIn(Ada, Secret).Account);
         Assert.Null(Accounts.OfToken(token));
         Assert.False(Accounts.Save(Ada, "Ada", Role.Viewer, "bo@example.org").HasPassword);
-        Assert.Equal(["taken back: Ada, Viewer", "retired", "token given", "password given", "made: Ada, Admin"], Accounts.Events(Ada).Select(e => e.What == "password changed" ? "password given" : e.What));
+        Assert.Equal(["reactivated: Ada, Viewer", "deactivated", "API token created", "password reset", "created: Ada, Admin"], Accounts.Events(Ada).Select(e => e.What == "password changed" ? "password reset" : e.What));
         Assert.Equal("bo@example.org", Accounts.Events(Ada)[0].By);
     }
 
@@ -99,6 +99,6 @@ public sealed class AccountTests : IDisposable
         Assert.Equal([Right.Scenarios, Right.Orders, Right.AskApproval, Right.Requests, Right.Items], May(Role.Planner));
         Assert.Equal([.. May(Role.Planner), Right.Publish, Right.EndInForce, Right.Reasons], May(Role.Manager));
         Assert.Equal(Enum.GetValues<Right>(), May(Role.Admin));
-        Assert.All(Enum.GetValues<Right>(), r => Assert.Contains("sign in again", Person.Nobody.Lacks(r)));
+        Assert.All(Enum.GetValues<Right>(), r => Assert.Contains("Please sign in again", Person.Nobody.Lacks(r)));
     }
 }

@@ -2,7 +2,7 @@
 <figure class="gaps">
     <figcaption>
         <b>@Title</b>
-        <span class="key"><i style="background: var(--bin-1)"></i>The year before</span>
+        <span class="key"><i style="background: var(--bin-1)"></i>Previous year</span>
         <span class="key"><i style="background: var(--bin-4)"></i>@Recent</span>
     </figcaption>
     <div class="plot wide">
@@ -36,7 +36,7 @@
     </div>
 </figure>
 <details class="figures">
-    <summary>The figures</summary>
+    <summary>Data table</summary>
     <table><thead><tr><th>Week of</th><th class="num">@Unit</th></tr></thead><tbody>
         @foreach (WeekValue w in Weeks.Reverse())
         {
@@ -49,7 +49,7 @@
     [Parameter, EditorRequired] public IReadOnlyList<WeekValue> Weeks { get; set; } = [];
     [Parameter, EditorRequired] public string Title { get; set; } = "";
     [Parameter, EditorRequired] public string Unit { get; set; } = "";
-    [Parameter] public string Recent { get; set; } = "The last four weeks";
+    [Parameter] public string Recent { get; set; } = "Last four weeks";
 
     /// <summary>The weeks from one date written to the next.</summary>
     [Parameter] public int Every { get; set; } = 4;

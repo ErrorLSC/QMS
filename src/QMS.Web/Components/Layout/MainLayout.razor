@@ -22,7 +22,7 @@
         {
             <a href="@Admin.Pages[0].Href" class="@(Here?.Name == Admin.Name ? "active" : null)">@Admin.Name</a>
         }
-        <a href="password" data-enhance-nav="false" title="@Me.Person.Login: change your password">@Me.Person.Name</a>
+        <a href="password" data-enhance-nav="false" title="@Me.Person.Login: change password">@Me.Person.Name</a>
         <span class="quiet">@Me.Person.Role</span>
         <form method="post" action="sign-out"><AntiforgeryToken /><button type="submit" class="plain small">Sign out</button></form>
     </div>
@@ -51,9 +51,9 @@ else
     /// </summary>
     private static readonly (string Name, (string Href, string Name)[] Pages)[] Groups =
     [
-        ("Input", [("input", "Scenarios"), ("overrides", "Active Plan"), ("requests", "For the ERP"), ("left-out", "Items left out"), ("reasons", "Reasons")]),
-        ("Approvals", [("large", "Large orders"), ("flights", "Flights"), ("release", "Plan release")]),
-        ("BI", [("demand", "Demand"), ("score", "Forecast score"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
+        ("Input", [("input", "Scenarios"), ("overrides", "Active Plan"), ("requests", "ERP change requests"), ("left-out", "Excluded items"), ("reasons", "Reason codes")]),
+        ("Approvals", [("large", "Large orders"), ("flights", "Air freight"), ("release", "Plan release")]),
+        ("BI", [("demand", "Demand"), ("score", "Forecast accuracy"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
     ];
 
     /// <summary>Beside who is signed in, for administrators alone.</summary>

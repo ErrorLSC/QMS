@@ -8,17 +8,17 @@
 
 <section class="head">
     <h1>Scenarios</h1>
-    <p class="quiet">What you know and the system does not yet: enter it, try it against the published plan, and publish it if it is the better one.</p>
+    <p class="quiet">Enter planning changes, simulate them against the published plan, and publish the scenario to put them into effect.</p>
 </section>
 @if (Desk.Running is RunState run)
 {
     @if (run.Ended == null)
     {
-        <p class="notice" role="status">@run.Name is running@(run.Of == 0 ? "…" : $": step {run.Step} of {run.Of}, {run.Doing}."). It goes on if you leave the page.</p>
+        <p class="notice" role="status">@run.Name is running@(run.Of == 0 ? "…" : $": step {run.Step} of {run.Of}, {run.Doing}."). The run continues in the background.</p>
     }
     else if (run.Failure != null)
     {
-        <p class="notice bad" role="alert">@run.Name did not finish: @run.Failure</p>
+        <p class="notice bad" role="alert">The run of @run.Name failed: @run.Failure</p>
     }
 }
 @if (_refused != null)
@@ -27,7 +27,7 @@
 }
 @if (_list == null || _choices == null)
 {
-    <p class="quiet">Reading the scenarios…</p>
+    <p class="quiet">Loading scenarios…</p>
 }
 else
 {
@@ -37,25 +37,25 @@ else
             {
                 <form class="entry" @onsubmit="Create">
                     <label class="grow">New scenario
-                        <input type="text" @bind="_name" @bind:event="oninput" placeholder="What it asks, in a few words" aria-label="New scenario" />
+                        <input type="text" @bind="_name" @bind:event="oninput" placeholder="Scenario name" aria-label="New scenario" />
                     </label>
                     <button type="submit" disabled="@(_busy || string.IsNullOrWhiteSpace(_name))">Create</button>
                 </form>
             }
             @if (_list.Count == 0)
             {
-                <p class="quiet">None yet.</p>
+                <p class="quiet">No scenarios.</p>
             }
             else
             {
                 <div class="grid">
                     <table>
-                        <thead><tr><th>Scenario</th><th></th></tr></thead>
+                        <thead><tr><th>Scenario</th><th>Status</th></tr></thead>
                         <tbody>
                             @foreach (var (s, cells, day) in _list)
                             {
                                 <tr @key="s.Id" class="@(_book?.Scenario.Id == s.Id ? "current" : null)">
-                                    <td class="wrap"><button type="button" class="item" @onclick="() => Navigation.NavigateTo(Link(s.Id))"><b>@s.Name</b><span>@cells @(cells == 1 ? "entry" : "entries"), @s.ChangedAt.ToLocalTime().ToString("MM-dd HH:mm")</span></button></td>
+                                    <td class="wrap"><button type="button" class="item" @onclick="() => Navigation.NavigateTo(Link(s.Id))"><b>@s.Name</b><span>@cells @(cells == 1 ? "change" : "changes"), @s.ChangedAt.ToLocalTime().ToString("MM-dd HH:mm")</span></button></td>
                                     <td><span class="state @Style(s.State)">@Name(s.State)</span></td>
                                 </tr>
                             }
@@ -74,17 +74,17 @@ else
                     <span class="quiet">by @book.Scenario.CreatedBy@(book.Scenario.Note == null ? "" : $": {book.Scenario.Note}")</span>
                     @if (open)
                     {
-                        <button type="button" class="plain small" disabled="@(_busy || running)" @onclick="Discard">Give it up</button>
+                        <button type="button" class="plain small" disabled="@(_busy || running)" @onclick="Discard">Discard</button>
                     }
                 </header>
                 @if (_done is { Held: false } done)
                 {
-                    <p class="notice good" role="status">Published as the plan of @Day(done.Day).@(done.Overrides.Count + done.Priorities.Count > 0 ? $" {done.Overrides.Count + done.Priorities.Count} {(done.Overrides.Count + done.Priorities.Count == 1 ? "entry stays" : "entries stay")} in the active plan until {Day(done.Overrides.Select(o => o.Until).Concat(done.Priorities.Select(p => p.Until)).Max())}." : "")@(done.Forecasts.Count > 0 ? $" {done.Forecasts.Count} {(done.Forecasts.Count == 1 ? "forecast stays" : "forecasts stay")} in the active plan until {(done.Forecasts.Count == 1 ? "its" : "their")} last month is over." : "")@if (done.Requests.Count(r => r.State == ChangeRequests.Pending) is > 0 and int asked) { <text> @asked to change <a href="requests">in the ERP</a>: later plans have them once it does.</text> }</p>
+                    <p class="notice good" role="status">Published as the plan of @Day(done.Day).@(done.Overrides.Count + done.Priorities.Count > 0 ? $" {done.Overrides.Count + done.Priorities.Count} {(done.Overrides.Count + done.Priorities.Count == 1 ? "override remains" : "overrides remain")} active until {Day(done.Overrides.Select(o => o.Until).Concat(done.Priorities.Select(p => p.Until)).Max())}." : "")@(done.Forecasts.Count > 0 ? $" {done.Forecasts.Count} {(done.Forecasts.Count == 1 ? "forecast remains" : "forecasts remain")} active until the end of {(done.Forecasts.Count == 1 ? "its" : "their")} last month." : "")@if (done.Requests.Count(r => r.State == ChangeRequests.Pending) is > 0 and int asked) { <text> @asked <a href="requests">ERP change @(asked == 1 ? "request" : "requests")</a> created.</text> }</p>
                 }
                 else if (_done is { Held: true } held)
                 {
                     <div class="notice bad" role="alert">
-                        <p>The plan of @Day(held.Day) is held: its order history is in doubt, and nobody entitled has approved it.</p>
+                        <p>The plan of @Day(held.Day) is on hold: the order history may be incomplete and the plan has not been released.</p>
                         @foreach (DemandAlert doubt in held.Release.Doubts)
                         {
                             <p>@DemandAlerts.Say(doubt)</p>
@@ -92,16 +92,16 @@ else
                     </div>
                 }
                 <section class="sheet">
-                    <h3>What it enters</h3>
+                    <h3>Changes</h3>
                     @if (book.Entries == 0)
                     {
-                        <p class="quiet">Nothing yet.</p>
+                        <p class="quiet">No changes entered.</p>
                     }
                     else
                     {
                         <div class="grid">
                             <table>
-                                <thead><tr><th>What</th><th>Of</th><th class="num">Value</th><th>Because</th><th></th></tr></thead>
+                                <thead><tr><th>Type</th><th>Applies to</th><th class="num">Value</th><th>Reason</th><th></th></tr></thead>
                                 <tbody>
                                     @foreach (KeptOverlay c in book.Cells)
                                     {
@@ -118,7 +118,7 @@ else
                                                 {
                                                     @if (f.Basis != null)
                                                     {
-                                                        <button type="button" class="plain small" disabled="@_busy" title="From the same, on the plan published now; what was changed by hand is lost" aria-label="@($"Work out forecast of {f.Subject} again")" @onclick="() => Change(() => Desk.Again(Me.Now, book.Scenario.Id, f))">Work out again</button>
+                                                        <button type="button" class="plain small" disabled="@_busy" title="Recalculate from the same basis using the current published plan. Manual adjustments are discarded." aria-label="@($"Recalculate forecast of {f.Subject}")" @onclick="() => Change(() => Desk.Again(Me.Now, book.Scenario.Id, f))">Recalculate</button>
                                                     }
                                                     <button type="button" class="plain small" disabled="@_busy" aria-label="@($"Remove forecast of {f.Subject}")" @onclick="() => Change(() => Desk.Remove(Me.Now, book.Scenario.Id, f))">Remove</button>
                                                 }
@@ -142,26 +142,26 @@ else
                 {
                     <section class="sheet">
                         <div class="head">
-                            <h3>Against the published plan</h3>
-                            <button type="button" class="@(book.Figures == null ? "primary" : "")" disabled="@(_busy || running || _day == null || book.Entries == 0)" @onclick="Run">@(book.Run == null ? "Try it" : "Try it again")</button>
+                            <h3>Comparison with the published plan</h3>
+                            <button type="button" class="@(book.Figures == null ? "primary" : "")" disabled="@(_busy || running || _day == null || book.Entries == 0)" @onclick="Run">@(book.Run == null ? "Run simulation" : "Run again")</button>
                         </div>
                         @if (_day == null)
                         {
-                            <p class="quiet">No plan is published yet to try it against: qms run, then qms lake publish.</p>
+                            <p class="quiet">No plan has been published yet for comparison.</p>
                         }
                         else if (book.Run == null)
                         {
-                            <p class="quiet">The whole plan of @Day(_day.Value) is made again with what it enters. It takes a few minutes.</p>
+                            <p class="quiet">The simulation recalculates the complete plan of @Day(_day.Value) with these changes. This takes a few minutes.</p>
                         }
                         else if (book.Figures == null)
                         {
-                            <p class="quiet">@(running && Desk.Running!.Scenario == book.Scenario.Id ? "The figures come when it is done." : book.Scenario.State == ScenarioStore.Draft ? "It changed since it was tried, or its last run did not finish: try it again." : "Another plan was published since it was tried: try it again.")</p>
+                            <p class="quiet">@(running && Desk.Running!.Scenario == book.Scenario.Id ? "Results will be shown when the run is complete." : book.Scenario.State == ScenarioStore.Draft ? "The scenario has changed since the last run, or the run did not complete. Run the simulation again." : "A new plan has been published since the last run. Run the simulation again.")</p>
                         }
                         else
                         {
                             <div class="grid">
                                 <table>
-                                    <thead><tr><th>Plan of @Day(book.Run.BaseDay)</th><th></th><th class="num">Published</th><th class="num">With it</th><th class="num">Change</th></tr></thead>
+                                    <thead><tr><th>Plan of @Day(book.Run.BaseDay)</th><th></th><th class="num">Published</th><th class="num">Scenario</th><th class="num">Change</th></tr></thead>
                                     <tbody>
                                         @foreach (KpiComparison k in book.Figures)
                                         {
@@ -177,20 +177,20 @@ else
                 @if (book.Figures != null)
                 {
                     <form class="sheet" @onsubmit="Publish">
-                        <h3>Publish it</h3>
-                        <p class="quiet">It becomes the plan of @Day(book.Run!.BaseDay) for everyone. Orders decided on the plan before are to be looked at again.@(book.Cells.Any(c => !Overlays.Overrides(c.Overlay)) ? " What changes master data goes to the ERP as a request: later plans have it once the ERP does." : "")@(book.Forecasts.Count > 0 ? " Later plans keep to its forecasts until their last month is over." : "")</p>
+                        <h3>Publish scenario</h3>
+                        <p class="quiet">The scenario replaces the published plan of @Day(book.Run!.BaseDay). Order decisions made on the previous version must be reviewed.@(book.Cells.Any(c => !Overlays.Overrides(c.Overlay)) ? " Master data changes are submitted as ERP change requests and take effect once maintained in the ERP." : "")@(book.Forecasts.Count > 0 ? " Forecasts remain active until the end of their last month." : "")</p>
                         <div class="entry">
                             @if (book.Lasts)
                             {
-                                <label>Later plans keep to it for, days
+                                <label>Validity, days
                                     <input type="number" min="1" step="1" @bind="_days" @bind:event="oninput" aria-label="Days" />
                                 </label>
-                                <span class="quiet">until @(_days is >= 1 and <= 3650 ? Day(book.Run.BaseDay.AddDays(_days.Value - 1)) : "–"), then the measured days count again</span>
+                                <span class="quiet">until @(_days is >= 1 and <= 3650 ? Day(book.Run.BaseDay.AddDays(_days.Value - 1)) : "–"), after which measured lead times apply again</span>
                             }
                             <button type="submit" class="primary" disabled="@(_busy || running || !Me.May(Right.Publish) || _days is not (>= 1 and <= 3650))">Publish</button>
                             @if (!Me.May(Right.Publish))
                             {
-                                <span class="quiet">A manager publishes it: tell one it is ready.</span>
+                                <span class="quiet">Publishing requires the Manager role.</span>
                             }
                         </div>
                     </form>
@@ -231,7 +231,7 @@ else
         var (list, book, day) = await Task.Run(() => (Desk.List(), id is long i ? Desk.Open(i) : null, Desk.PlanDay()));
         if (_gone || id != Scenario) return;
         (_list, _book, _day) = (list, book, day);
-        if (id != null && book == null) _refused = $"There is no scenario {id}.";
+        if (id != null && book == null) _refused = $"Scenario {id} does not exist.";
     }
 
     private async Task Create()
@@ -280,7 +280,7 @@ else
 
     private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd");
 
-    private static string Name(string state) => state switch { ScenarioStore.Draft => "draft", ScenarioStore.Computed => "tried", ScenarioStore.Discarded => "given up", _ => state };
+    private static string Name(string state) => state switch { ScenarioStore.Draft => "draft", ScenarioStore.Computed => "simulated", ScenarioStore.Discarded => "discarded", _ => state };
 
     private static string Style(string state) => state switch { ScenarioStore.PublishedState => OrderState.Approved, ScenarioStore.Computed => OrderState.Changed, ScenarioStore.Discarded => OrderState.Rejected, _ => "" };
 

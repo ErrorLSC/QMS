@@ -1,8 +1,8 @@
 @* The business lines: where each lies, and the places they share. *@
-<header><div><h2>@Scene.Lines.Count business lines</h2><p>of the items in stock or picked in @BinMap.PickMonths months</p></div></header>
+<header><div><h2>@Scene.Lines.Count business lines</h2><p>for items in stock or picked in the last @BinMap.PickMonths months</p></div></header>
 <section>
     <table class="pegs">
-        <thead><tr><th>Line</th><th class="num">Items</th><th class="num">Places</th><th class="num">Yen</th><th class="num">Picks</th></tr></thead>
+        <thead><tr><th>Line</th><th class="num">Items</th><th class="num">Locations</th><th class="num">Yen</th><th class="num">Picks</th></tr></thead>
         <tbody>
             @foreach (LineRow l in Scene.Lines)
             {
@@ -13,12 +13,12 @@
             }
         </tbody>
     </table>
-    <p class="quiet">Items and places: with stock now.</p>
+    <p class="quiet">Item and location counts include current stock only.</p>
 </section>
 <section>
-    <h3>Places the lines share</h3>
-    <p>@Scene.Shared().Count.ToString("N0") of the @Scene.StockAt.Count.ToString("N0") places in use hold goods of more than one line; each is coloured by the line worth most there.</p>
-    <button type="button" class="small" @onclick="OnMixed">Show them</button>
+    <h3>Locations shared by several lines</h3>
+    <p>@Scene.Shared().Count.ToString("N0") of the @Scene.StockAt.Count.ToString("N0") occupied locations hold items from more than one business line. Each is colored by the line with the highest stock value.</p>
+    <button type="button" class="small" @onclick="OnMixed">Show locations</button>
 </section>
 
 @code {

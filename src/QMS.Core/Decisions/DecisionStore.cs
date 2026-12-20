@@ -223,15 +223,15 @@ public sealed class DecisionStore
     /// </summary>
     public string? Check(DecisionRequest request, long recommendedQty)
     {
-        if (request.DecidedQty < 0) return $"The quantity decided is {request.DecidedQty}: none is 0 (rejected), not less.";
+        if (request.DecidedQty < 0) return $"Invalid quantity {request.DecidedQty}. The quantity must be 0 (rejected) or more.";
         if (request.DecidedQty != recommendedQty && request.ReasonCode == null)
-            return $"{request.DecidedQty} is not the {recommendedQty} recommended: say why (reasonCode).";
+            return $"The quantity {request.DecidedQty} differs from the recommended {recommendedQty}. A reason is required (reasonCode).";
         if (request.ReasonCode is not string code) return null;
         List<Reason> reasons = Reasons(retired: true);
         if (reasons.FirstOrDefault(r => r.Code == code) is not Reason reason)
-            return $"There is no reason {code}: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
-        if (reason.RetiredAt != null) return $"The reason {code} is retired: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
-        if (reason.NeedsNote && string.IsNullOrWhiteSpace(request.Note)) return $"The reason {code} needs a note saying what it is.";
+            return $"Reason code {code} does not exist. Available: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
+        if (reason.RetiredAt != null) return $"Reason code {code} is inactive. Available: {string.Join(", ", reasons.Where(r => r.RetiredAt == null).Select(r => r.Code))}.";
+        if (reason.NeedsNote && string.IsNullOrWhiteSpace(request.Note)) return $"Reason code {code} requires a note.";
         return null;
     }
 
@@ -253,8 +253,8 @@ public sealed class DecisionStore
     {
         code = code.Trim();
         if (code.Length == 0 || !char.IsAsciiLetterLower(code[0]) || !code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_'))
-            throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.", nameof(code));
-        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.", nameof(label));
+            throw new ArgumentException($"Invalid reason code '{code}'. Use lower-case letters, digits and underscores, starting with a letter.", nameof(code));
+        if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A description is required.", nameof(label));
         Scenarios.InputReasons.KeepOther(code, needsNote);
         Reason? before = Reasons(retired: true).FirstOrDefault(r => r.Code == code);
         using SqliteConnection connection = Open();
@@ -278,12 +278,12 @@ public sealed class DecisionStore
         using SqliteCommand command = connection.Command("UPDATE reason_code SET retired_at = $at WHERE code = $code AND retired_at IS NULL", ("$code", code.Trim()), ("$at", PlannersSql.Now()));
         if (command.ExecuteNonQuery() == 1)
         {
-            Scenarios.InputReasons.Note(connection, Scenarios.ReasonDesk.Order, $"{code.Trim()} retired", by);
+            Scenarios.InputReasons.Note(connection, Scenarios.ReasonDesk.Order, $"{code.Trim()} deactivated", by);
             transaction.Commit();
             return true;
         }
         if (Reasons(retired: true).Any(r => r.Code == code.Trim())) return false;
-        throw new ArgumentException($"There is no reason {code}.", nameof(code));
+        throw new ArgumentException($"Reason code {code} does not exist.", nameof(code));
     }
 
     /// <summary>The current decision on each line of <paramref name="day"/>'s plan (all its decisions with <paramref name="history"/>), in the order made.</summary>

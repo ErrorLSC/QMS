@@ -1,12 +1,12 @@
 @inject Session Me
-<aside class="detail" aria-label="Flights chosen">
+<aside class="detail" aria-label="Selected air shipments">
     <header>
-        <div><h2>@Flights.Count @(Flights.Count == 1 ? "flight" : "flights") in one request</h2><p>@(Flights.Any(c => c.Row.Flight.Freight == null) ? "At least " : "")¥@Together.ToString("N0") together, @Flights.Sum(c => c.Row.Flight.UnitKg * c.Row.Flight.OrderQty).ToString("N0") kg</p></div>
+        <div><h2>@Flights.Count @(Flights.Count == 1 ? "air shipment" : "air shipments") in this request</h2><p>@(Flights.Any(c => c.Row.Flight.Freight == null) ? "At least " : "")¥@Together.ToString("N0") in total, @Flights.Sum(c => c.Row.Flight.UnitKg * c.Row.Flight.OrderQty).ToString("N0") kg</p></div>
         <button type="button" class="plain" aria-label="Clear" @onclick="OnClose">✕</button>
     </header>
     <AnswerForm Approvers="Approvers" Amount="Together" Subject="@FlightLetter.Subject(Flights)" Letter="to => FlightLetter.Body(Flights, to, Me.Person.Name)"
-                Approve="@($"Approved: order all {Flights.Count} by air")" Decline="All declined" Busy="Busy" OnAnswer="OnAnswer">
-        <p class="quiet wide">For all that are chosen. Where only some may go, leave those chosen, record it, then choose the others.</p>
+                Approve="@($"Approve all {Flights.Count} air shipments")" Decline="Decline all" Busy="Busy" OnAnswer="OnAnswer">
+        <p class="quiet wide">The response applies to all selected items. To record a partial approval, select and record the approved items first, then the others.</p>
     </AnswerForm>
 </aside>
 

@@ -1,9 +1,9 @@
 @* Items ordered together, and how far apart they lie. *@
-<header><div><h2>@Scene.Groups.Count groups ordered together</h2><p>items on @BinMap.PairOrders orders or more together in @BinMap.PairMonths months</p></div></header>
+<header><div><h2>@Scene.Groups.Count item groups ordered together</h2><p>items appearing together on at least @BinMap.PairOrders orders in the last @BinMap.PairMonths months</p></div></header>
 <section>
-    <h3>Ordered together, stored apart</h3>
+    <h3>Ordered together but stored apart</h3>
     <table class="pegs">
-        <thead><tr><th>Items</th><th class="num">Orders</th><th class="num">Apart</th></tr></thead>
+        <thead><tr><th>Items</th><th class="num">Orders</th><th class="num">Distance</th></tr></thead>
         <tbody>
             @foreach (ItemPair p in Scene.Map.Pairs.Where(p => p.Metres >= Far).Take(Whole ? 60 : 12))
             {
@@ -17,7 +17,7 @@
     }
 </section>
 <section>
-    <h3>The groups</h3>
+    <h3>Item groups</h3>
     <table class="pegs">
         <thead><tr><th>Group</th><th class="num">Items</th><th class="num">Picks</th><th class="num">Spread</th></tr></thead>
         <tbody>
@@ -27,7 +27,7 @@
             }
         </tbody>
     </table>
-    <p class="quiet">Spread: how far its items lie from their middle, on average.</p>
+    <p class="quiet">Spread: average distance of the items from the center of the group.</p>
 </section>
 
 @code {

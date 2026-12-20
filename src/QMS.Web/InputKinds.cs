@@ -28,22 +28,22 @@ public static class InputKinds
 
     public static readonly IReadOnlyList<InputKind> All =
     [
-        new("Forecast", Forecast, "Quantity", "pieces a month", [Item, Warehouse]),
+        new("Forecast", Forecast, "Quantity", "pieces per month", [Item, Warehouse]),
         new("Prepare days", Overlays.VendorPrepare, Overlays.PrepareDays, "days", [Vendor, Item], Optional: [Item]),
         new("Transport days", Overlays.VendorMaster, "TransportLeadTimeDays", "days", [Vendor, Mode]),
-        new("Route priority", RoutePriority, "Priority", "priority, 1 first", [Vendor, Mode, Item, Warehouse], Optional: [Vendor, Mode, Item, Warehouse]),
-        new("Safety stock set by hand", Overlays.ItemWarehouse, "WSAFE", "pieces", [Item, Warehouse]),
-        new("Minimum order", Overlays.ItemWarehouse, "MOQ", "pieces", [Item, Warehouse]),
+        new("Route priority", RoutePriority, "Priority", "priority (1 = highest)", [Vendor, Mode, Item, Warehouse], Optional: [Vendor, Mode, Item, Warehouse]),
+        new("Manual safety stock", Overlays.ItemWarehouse, "WSAFE", "pieces", [Item, Warehouse]),
+        new("Minimum order quantity", Overlays.ItemWarehouse, "MOQ", "pieces", [Item, Warehouse]),
         new("Lot size", Overlays.ItemWarehouse, "WLOTS", "pieces", [Item, Warehouse]),
         new("Net weight", Overlays.ItemMaster, "NETWEIGHT_KG", "kg", [Item]),
-        new("Vendor active by a mode", Overlays.VendorMaster, "IS_ACTIVE", "", [Vendor, Mode]),
+        new("Vendor active by mode", Overlays.VendorMaster, "IS_ACTIVE", "", [Vendor, Mode]),
     ];
 
     /// <summary>What a cell is called; a column planning no longer lets a scenario set, by its name.</summary>
     public static string Name(ScenarioOverlay cell) => Of(cell)?.Name ?? $"{cell.Table}.{cell.Column}";
 
     /// <summary>"240 days".</summary>
-    public static string Value(ScenarioOverlay cell) => cell.Column == "IS_ACTIVE" ? cell.Value == "Y" ? "yes" : "no" : $"{cell.Value} {(cell.Value == "1" ? Of(cell)?.Unit.TrimEnd('s') : Of(cell)?.Unit)}".Trim();
+    public static string Value(ScenarioOverlay cell) => cell.Column == "IS_ACTIVE" ? cell.Value == "Y" ? "Yes" : "No" : $"{cell.Value} {(cell.Value == "1" ? Of(cell)?.Unit.TrimEnd('s') : Of(cell)?.Unit)}".Trim();
 
     /// <summary>"F01, item A1": what the cell is of.</summary>
     public static string Subject(ScenarioOverlay cell) => Subject(cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode);

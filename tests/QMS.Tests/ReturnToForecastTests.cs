@@ -90,9 +90,9 @@ public sealed class ReturnToForecastTests
             symptoms.Select(s => FormattableString.Invariant($"{s.ExceptionId} {s.NeedDate:MM-dd} {s.ShortQty}")));
         Assert.Equal(
         [
-            "a|1|ForecastNotReturned SUPPLY_LATE po_line PO1|10 - 1 of the forecast W01 there 2025-07-28, up to 7 days after it is wanted",
-            "a|1|ForecastNotReturned NO_SUPPLY   - 3 of the forecast W03 with no supply in the plan",
-            "b|1|ForecastNotReturned NO_SUPPLY   b|1|Unsourced 2 of the forecast W05 with no supply in the plan",
+            "a|1|ForecastNotReturned SUPPLY_LATE po_line PO1|10 - 1 of the forecast W01 available from 2025-07-28, up to 7 days after the required date",
+            "a|1|ForecastNotReturned NO_SUPPLY   - 3 of the forecast W03 without planned supply",
+            "b|1|ForecastNotReturned NO_SUPPLY   b|1|Unsourced 2 of the forecast W05 without planned supply",
         ], causes.Select(c => $"{c.ExceptionId} {c.CauseCode} {c.ObjectKind} {c.ObjectRef} {c.ParentExceptionId ?? "-"} {c.Detail}"));
     }
 

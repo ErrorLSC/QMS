@@ -20,8 +20,8 @@ public sealed partial class ScenarioStore
     public void SetPriority(
         long scenario, string? item, string? warehouse, string? vendor, string? mode, long priority, string? note, string setBy, string? reason = null, ITableStore? masters = null)
     {
-        if (new[] { item, warehouse, vendor, mode }.All(string.IsNullOrWhiteSpace)) throw new ArgumentException("A priority names the routes it is of: an item, a warehouse, a vendor or a mode.");
-        if (priority < 1) throw new ArgumentException($"Priorities count from 1 (first), not {priority}.", nameof(priority));
+        if (new[] { item, warehouse, vendor, mode }.All(string.IsNullOrWhiteSpace)) throw new ArgumentException("Specify at least one of item, warehouse, vendor or mode.");
+        if (priority < 1) throw new ArgumentException($"The priority must be 1 (highest) or more, not {priority}.", nameof(priority));
         if (string.IsNullOrWhiteSpace(setBy)) throw new ArgumentException("A priority is set by someone.", nameof(setBy));
         Open(scenario);
         note = new InputReasons(Path).Say(InputReasons.Priority, reason, note);
@@ -56,13 +56,13 @@ public sealed partial class ScenarioStore
         {
             using DataFrame places = masters.Read("IWI", "ITEMNUM", "Warehouse");
             List<KnownPlace> kept = places.AsQueryable<KnownPlace>().Where(p => p.Warehouse == warehouse).ToList();
-            if (kept.Count == 0) return $"There is no warehouse {warehouse}.";
-            if (item != null && kept.All(p => p.ITEMNUM != item)) return $"Warehouse {warehouse} does not keep item {item}.";
+            if (kept.Count == 0) return $"Warehouse {warehouse} does not exist.";
+            if (item != null && kept.All(p => p.ITEMNUM != item)) return $"Item {item} is not maintained for warehouse {warehouse}.";
         }
         else if (item != null)
         {
             using DataFrame items = masters.Read("IIM", "ITEMNUM");
-            if (items.AsQueryable<KnownItem>().Where(i => i.ITEMNUM == item).ToList().Count == 0) return $"IIM has no item {item}.";
+            if (items.AsQueryable<KnownItem>().Where(i => i.ITEMNUM == item).ToList().Count == 0) return $"Item {item} does not exist in the item master.";
         }
         return null;
     }

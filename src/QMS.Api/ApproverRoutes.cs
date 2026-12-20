@@ -27,7 +27,7 @@ internal static class ApproverRoutes
         app.MapDelete("/api/approvers/{email}", (string email, ApproverDesk desk, ClaimsPrincipal user) => Refused(desk.Retire(TokenSignIn.Of(user), email))).Takes(Right.Approvers);
         app.MapGet("/api/approvers/threshold", (ApproverDesk desk) => Results.Ok(new { desk.Above }));
         app.MapPut("/api/approvers/threshold", (ThresholdPost post, ApproverDesk desk, ClaimsPrincipal user) =>
-            post.Above is long yen ? Refused(desk.SetAbove(TokenSignIn.Of(user), yen)) : Refused("Say above how many yen: above.")).Takes(Right.Approvers);
+            post.Above is long yen ? Refused(desk.SetAbove(TokenSignIn.Of(user), yen)) : Refused("The field 'above' (yen) is required.")).Takes(Right.Approvers);
     }
 
     private static IResult Refused(string? why) => why == null ? Results.NoContent() : Results.Problem(why, statusCode: 400);

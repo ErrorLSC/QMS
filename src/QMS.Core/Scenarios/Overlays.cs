@@ -38,7 +38,7 @@ public sealed record ScenarioOverlay(
 
 /// <summary>The overlays of a write that broke the rules: every one, each with what is wrong.</summary>
 public sealed class OverlayException(IReadOnlyList<string> problems)
-    : ArgumentException(problems.Count == 1 ? problems[0] : $"{problems.Count} overlays are refused:\n  " + string.Join("\n  ", problems))
+    : ArgumentException(problems.Count == 1 ? problems[0] : $"{problems.Count} changes were rejected:\n  " + string.Join("\n  ", problems))
 {
     public IReadOnlyList<string> Problems { get; } = problems;
 }
@@ -139,7 +139,7 @@ public static class Overlays
                 if (absent.Contains(o)) problems.Add($"{o.Cell}: {table.Rows ?? table.Name} has no such row.");
                 else if (itemless.Contains(o)) problems.Add($"{o.Cell}: {ItemMaster} has no item {o.ITEMNUM}.");
                 else if (Problem(o, table.Rows == null ? schema[o.Column] : DataType.Int64) is string wrong) problems.Add($"{o.Cell}: {wrong}");
-                else if (Overrides(o) && string.IsNullOrWhiteSpace(o.Note)) problems.Add($"{o.Cell}: say why (a note): the plan shows it.");
+                else if (Overrides(o) && string.IsNullOrWhiteSpace(o.Note)) problems.Add($"{o.Cell}: a reason is required.");
         }
         return problems;
     }

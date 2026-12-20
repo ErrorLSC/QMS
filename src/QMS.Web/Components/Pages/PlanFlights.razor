@@ -4,7 +4,7 @@
 @inject Session Me
 @inject NavigationManager Navigation
 
-<PageTitle>Flights to approve · QMS</PageTitle>
+<PageTitle>Air freight approvals · QMS</PageTitle>
 
 @if (_failure != null)
 {
@@ -12,12 +12,12 @@
 }
 else if (_rows == null)
 {
-    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the plan…")</p>
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan has been published yet." : "Loading plan…")</p>
 }
 else
 {
     <section class="head">
-        <h1>Flights to approve</h1>
+        <h1>Air freight approvals</h1>
         <label>Plan of
             <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"flights?plan={e.Value}"))">
                 @foreach (DateOnly d in _days!)
@@ -26,7 +26,7 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">These goods do not fly as a rule. An exception is ordered only once someone entitled to has approved it. Choose several to ask for them in one e-mail.</p>
+        <p class="quiet">These items are normally excluded from air freight. Exceptions require approval before they are ordered. Select several items to request approval in one email.</p>
     </section>
     @if (_refused != null)
     {
@@ -34,20 +34,20 @@ else
     }
     @if (_rows.Count == 0)
     {
-        <p class="quiet">The rule stops no flight in this plan.</p>
+        <p class="quiet">This plan contains no air shipments that require approval.</p>
     }
     else
     {
         <div class="split @(_open == null && _chosen.Count == 0 ? "" : "opened")">
             <div class="grid">
                 <table>
-                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_rows.Count > 0 && _chosen.Count == _rows.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">Amount, yen</th><th>Here by air</th><th>Waiting</th><th class="num">Sooner for</th><th>Approval</th></tr></thead>
+                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Select all" checked="@(_rows.Count > 0 && _chosen.Count == _rows.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">Amount, yen</th><th>Arrival by air</th><th>Backorders</th><th class="num">Earlier for, pieces</th><th>Status</th></tr></thead>
                     <tbody>
                         @foreach (FlightCase c in _rows)
                         {
                             BlockedFlight f = c.Row.Flight;
                             <tr @key="Key(c)" class="@(_open != null && Key(c) == Key(_open) ? "current" : null)">
-                                <td class="pick"><input type="checkbox" aria-label="@($"Choose {f.ITEMNUM} {f.Warehouse}")" checked="@_chosen.Contains(Key(c))" @onchange="e => Choose(c, e.Value is true)" /></td>
+                                <td class="pick"><input type="checkbox" aria-label="@($"Select {f.ITEMNUM} {f.Warehouse}")" checked="@_chosen.Contains(Key(c))" @onchange="e => Choose(c, e.Value is true)" /></td>
                                 <td><button type="button" class="item" @onclick="() => { _open = c; _chosen.Clear(); }"><b>@f.ITEMNUM</b><span>@f.ITEMDESC</span></button></td>
                                 <td>@f.Warehouse</td>
                                 <td>@f.VendorCode, @f.TransportMode</td>
@@ -55,8 +55,8 @@ else
                                 <td class="num">@((f.UnitKg * f.OrderQty).ToString("N0"))</td>
                                 <td class="num">@(f.Freight == null ? "≥ " : "")@f.Amount(f.OrderQty).ToString("N0")</td>
                                 <td>@f.ArrivalDate.ToString("MM-dd")</td>
-                                <td>@if (c.Waiting.Pegs.Count == 0) { <span class="quiet">safety stock only</span> } else { <span>@c.Waiting.Pieces.ToString("0.#"), until @(c.Waiting.Until?.ToString("MM-dd") ?? "more is ordered")</span> }</td>
-                                <td class="num">@if (c.Waiting.Helped > 0) { <b>@c.Waiting.Helped.ToString("0.#")</b> } else { <span class="quiet">no one</span> }</td>
+                                <td>@if (c.Waiting.Pegs.Count == 0) { <span class="quiet">Safety stock only</span> } else { <span>@c.Waiting.Pieces.ToString("0.#"), until @(c.Waiting.Until?.ToString("MM-dd") ?? "further supply is ordered")</span> }</td>
+                                <td class="num">@if (c.Waiting.Helped > 0) { <b>@c.Waiting.Helped.ToString("0.#")</b> } else { <span class="quiet">None</span> }</td>
                                 <td><span class="state @Style(c.Row.State)">@Name(c.Row)</span></td>
                             </tr>
                         }
@@ -98,7 +98,7 @@ else
         _days ??= await Task.Run(Desk.Days);
         if (_days.Count == 0) return;
         DateOnly day = _days[0];
-        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"{Plan} is no day: yyyy-MM-dd."; return; }
+        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"Invalid date: {Plan}. Use the format yyyy-MM-dd."; return; }
         if (_rows != null && day == _day) return;
         (_approvers, _reasons, _open, _day) = (await Task.Run(Desk.Approvers), await Task.Run(Desk.Reasons), null, day);
         _chosen.Clear();
@@ -127,7 +127,7 @@ else
 
     private async Task Read()
     {
-        if (await Task.Run(() => Desk.Flights(_day)) is not var (version, cases)) { _failure = $"No plan of {_day:yyyy-MM-dd} is published."; return; }
+        if (await Task.Run(() => Desk.Flights(_day)) is not var (version, cases)) { _failure = $"No published plan exists for {_day:yyyy-MM-dd}."; return; }
         if (_gone) return;
         (_failure, _version, _rows) = (null, version, cases);
         _chosen.IntersectWith(cases.Select(Key));
@@ -159,8 +159,8 @@ else
 
     private static string Name(FlightRow row) => row.State switch
     {
-        FlightApprovals.Asked => $"Asked {row.Answer!.ApproverName}, {row.Answer.On:MM-dd}", FlightApprovals.Approved => $"{row.Answer!.Quantity:N0} approved by {row.Answer.ApproverName}",
-        FlightApprovals.Declined => $"Declined by {row.Answer!.ApproverName}", FlightApprovals.Dropped => "Not asked for", _ => row.Earlier ? "Ask again" : "Not asked yet",
+        FlightApprovals.Asked => $"Requested from {row.Answer!.ApproverName}, {row.Answer.On:MM-dd}", FlightApprovals.Approved => $"{row.Answer!.Quantity:N0} approved by {row.Answer.ApproverName}",
+        FlightApprovals.Declined => $"Declined by {row.Answer!.ApproverName}", FlightApprovals.Dropped => "Not pursued", _ => row.Earlier ? "Request again" : "Not requested",
     };
 
     private static string Style(string state) => state switch

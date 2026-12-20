@@ -14,20 +14,20 @@
     {
         <p class="notice bad" role="alert">@_refused</p>
     }
-    <label>E-mail <input type="email" name="Email" value="@Email" autocomplete="username" required autofocus /></label>
+    <label>Email <input type="email" name="Email" value="@Email" autocomplete="username" required autofocus /></label>
     <label>Password <input type="password" name="Password" autocomplete="current-password" required /></label>
     <button type="submit" class="primary">Sign in</button>
     @if (_none)
     {
-        <p class="quiet">There is no account yet. The first is made on the server: <code>qms user save &lt;e-mail&gt; --name &lt;name&gt; --role admin</code>.</p>
+        <p class="quiet">No accounts exist yet. Create the first administrator on the server: <code>qms user save &lt;email&gt; --name &lt;name&gt; --role admin</code>.</p>
     }
 </form>
 @if (SignIns.TrialOpen)
 {
     <form class="sheet" method="post" @formname="trial" @onsubmit="Try">
         <AntiforgeryToken />
-        <h2>Or try it</h2>
-        <p class="quiet">This is invented data: come in as anyone, without a password, to see what each may do.</p>
+        <h2>Trial access</h2>
+        <p class="quiet">This environment contains fictitious data. Select a role to continue without a password.</p>
         @foreach (var (role, does) in Roles)
         {
             <button type="submit" name="Trial" value="@role"><b>@role</b><span>@does</span></button>
@@ -38,7 +38,7 @@
 @code {
     internal static readonly (Role Role, string Does)[] Roles =
     [
-        (Role.Viewer, "looks and downloads"), (Role.Planner, "plans: scenarios, orders, loadings"), (Role.Manager, "publishes plans too"), (Role.Admin, "keeps the accounts too"),
+        (Role.Viewer, "View and download"), (Role.Planner, "Manage scenarios, orders and loadings"), (Role.Manager, "Planner rights, plus publish plans"), (Role.Admin, "All rights, including account management"),
     ];
 
     [CascadingParameter] private HttpContext Context { get; set; } = null!;
@@ -67,7 +67,7 @@
 
     private async Task Try()
     {
-        if (!SignIns.TrialOpen || !Enum.TryParse(Trial, out Role role) || !Enum.IsDefined(role)) { _refused = "That is no role to try."; return; }
+        if (!SignIns.TrialOpen || !Enum.TryParse(Trial, out Role role) || !Enum.IsDefined(role)) { _refused = "Invalid trial role."; return; }
         await Context.SignInAsync(SignIns.Principal(role));
         Navigation.NavigateTo(SignIns.Local(To));
     }

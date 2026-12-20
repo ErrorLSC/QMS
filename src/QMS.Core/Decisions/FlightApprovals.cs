@@ -147,11 +147,11 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
         (IReadOnlyList<FlightAnswer>, DecisionRefusal?, string?) No(DecisionRefusal refusal, string why) => ([], refusal, why);
         DateTime now = at ?? DateTime.UtcNow;
         if (Approval.Broken(request.State, request.On, now) is string broken) return No(DecisionRefusal.Invalid, broken);
-        if (request.Flights.Count == 0) return No(DecisionRefusal.Invalid, "Choose a flight to ask for.");
-        if (request.Flights.Any(f => f.Quantity < 1)) return No(DecisionRefusal.Invalid, "A flight is of one piece at least.");
-        if (request.Flights.Select(f => f.Line).Distinct().Count() < request.Flights.Count) return No(DecisionRefusal.Invalid, "A flight is in the request twice.");
-        if (worklist.Version(request.Day) is not long version || Of(request.Day) is not List<FlightRow> rows) return No(DecisionRefusal.NotPublished, $"No plan of {request.Day:yyyy-MM-dd} is published.");
-        if (seen is long s && s != version) return No(DecisionRefusal.Republished, $"The plan of {request.Day:yyyy-MM-dd} was published again since: read it again.");
+        if (request.Flights.Count == 0) return No(DecisionRefusal.Invalid, "Select at least one item.");
+        if (request.Flights.Any(f => f.Quantity < 1)) return No(DecisionRefusal.Invalid, "The quantity must be at least 1.");
+        if (request.Flights.Select(f => f.Line).Distinct().Count() < request.Flights.Count) return No(DecisionRefusal.Invalid, "The request contains duplicate items.");
+        if (worklist.Version(request.Day) is not long version || Of(request.Day) is not List<FlightRow> rows) return No(DecisionRefusal.NotPublished, $"No published plan exists for {request.Day:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return No(DecisionRefusal.Republished, $"The plan of {request.Day:yyyy-MM-dd} has been republished. Reload it and try again.");
 
         Dictionary<PlanLineKey, FlightRow> known = rows.ToDictionary(r => new PlanLineKey(request.Day, r.Flight.ITEMNUM, r.Flight.Warehouse, r.Flight.VendorCode, r.Flight.TransportMode));
         foreach (AskedFlight f in request.Flights)
@@ -159,16 +159,16 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
             if (!known.TryGetValue(f.Line, out FlightRow? row)) return No(DecisionRefusal.NoSuchLine, NoFlight(f.Line));
             // A question would hide that the flight is ordered.
             if (request.State == Asked && row.State == Approved)
-                return No(DecisionRefusal.Invalid, $"{f.Line.ITEMNUM} is approved already: record that it was declined to take it back, or approved at another quantity.");
+                return No(DecisionRefusal.Invalid, $"{f.Line.ITEMNUM} is already approved. To revoke the approval, record it as declined, or approve a different quantity.");
         }
-        if (new Approvers(decisions.Path).OfFlights().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver) return No(DecisionRefusal.Invalid, "Say who was asked: an approver of flights who is not retired.");
+        if (new Approvers(decisions.Path).OfFlights().FirstOrDefault(a => a.Id == request.ApproverId) is not Approver approver) return No(DecisionRefusal.Invalid, "Select an active approver with air freight authority.");
         // Who asked last, whatever was answered since: the flight is theirs to want, not to approve.
         ILookup<PlanLineKey, FlightAnswer> asked = Answers(request.Day).Where(a => a.State == Asked).ToLookup(a => a.Line);
-        if (request.Flights.Select(f => Approval.Own(request.State, approver, asked[f.Line].LastOrDefault()?.RecordedBy, $"asked for {f.Line.ITEMNUM} themselves")).FirstOrDefault(no => no != null) is string own)
+        if (request.Flights.Select(f => Approval.Own(request.State, approver, asked[f.Line].LastOrDefault()?.RecordedBy, $"requested {f.Line.ITEMNUM}")).FirstOrDefault(no => no != null) is string own)
             return No(DecisionRefusal.Invalid, own);
         long together = request.Flights.Sum(f => known[f.Line].Flight.Amount(f.Quantity));
         if (together > approver.AmountLimit)
-            return No(DecisionRefusal.Invalid, string.Create(CultureInfo.InvariantCulture, $"{approver.Name} may approve up to {approver.AmountLimit:#,0} yen, and this is {together:#,0}: ask someone who may."));
+            return No(DecisionRefusal.Invalid, string.Create(CultureInfo.InvariantCulture, $"{approver.Name} is authorized up to {approver.AmountLimit:#,0} yen. The request totals {together:#,0} yen."));
         string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
 
         List<FlightAnswer> answers = [];
@@ -193,7 +193,7 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
         if (request.State != Asked)
         {
             long quantity = request.State == Approved ? asked.Quantity : 0;
-            string said = $"flight {request.State} by {approver.Name}{(note == null ? "" : ": " + note)}";
+            string said = $"air freight {request.State} by {approver.Name}{(note == null ? "" : ": " + note)}";
             decision = DecisionStore.Insert(
                 connection, transaction, new(line, quantity, quantity == flight.OrderQty ? null : ReasonCodes.Other, said), version, flight.OrderQty, by, now).DecisionId;
         }
@@ -224,8 +224,8 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
 
     private (BlockedFlight? Flight, long Version, DecisionRefusal? Refusal, string? Message) Find(PlanLineKey key, long? seen)
     {
-        if (worklist.Version(key.PlanDate) is not long version) return (null, 0, DecisionRefusal.NotPublished, $"No plan of {key.PlanDate:yyyy-MM-dd} is published.");
-        if (seen is long s && s != version) return (null, version, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} was published again since: read it again.");
+        if (worklist.Version(key.PlanDate) is not long version) return (null, 0, DecisionRefusal.NotPublished, $"No published plan exists for {key.PlanDate:yyyy-MM-dd}.");
+        if (seen is long s && s != version) return (null, version, DecisionRefusal.Republished, $"The plan of {key.PlanDate:yyyy-MM-dd} has been republished. Reload it and try again.");
         using DataFrame? flights = worklist.Flights(key.PlanDate);
         BlockedFlight? flight = flights?.AsQueryable<BlockedFlight>()
             .Where(f => f.ITEMNUM == key.ITEMNUM && f.Warehouse == key.Warehouse && f.VendorCode == key.VendorCode && f.TransportMode == key.TransportMode).ToList().FirstOrDefault();
@@ -234,5 +234,5 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
     }
 
     private static string NoFlight(PlanLineKey key) =>
-        $"The plan of {key.PlanDate:yyyy-MM-dd} has no blocked flight {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.";
+        $"The plan of {key.PlanDate:yyyy-MM-dd} contains no air shipment requiring approval for {key.ITEMNUM} {key.Warehouse} {key.VendorCode} {key.TransportMode}.";
 }

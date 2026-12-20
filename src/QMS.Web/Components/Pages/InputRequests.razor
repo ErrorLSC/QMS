@@ -3,16 +3,16 @@
 @inject ScenarioDesk Desk
 @inject Session Me
 
-<PageTitle>For the ERP · QMS</PageTitle>
+<PageTitle>ERP change requests · QMS</PageTitle>
 
 <section class="head">
-    <h1>For the ERP</h1>
-    <p class="quiet">Master data published scenarios ask to change. Plans have a value once the ERP does: the next import settles what it took.</p>
-    <label><input type="checkbox" checked="@_settled" @onchange="e => { _settled = e.Value is true; _withdrawing = null; }" /> The settled too</label>
+    <h1>ERP change requests</h1>
+    <p class="quiet">Master data changes requested by published scenarios. New values take effect in planning once they are maintained in the ERP. Requests are closed automatically by the next import.</p>
+    <label><input type="checkbox" checked="@_settled" @onchange="e => { _settled = e.Value is true; _withdrawing = null; }" /> Show closed requests</label>
     @if (_all != null)
     {
         <DownloadDialog Title="Changes for the ERP" Disabled="@(Shown.Count == 0)" Link="@(kind => $"requests/export?format={kind}&settled={(_settled ? "true" : "false")}")">
-            @Shown.Count @(Shown.Count == 1 ? "change" : "changes")@(_settled ? ", the settled too" : " the ERP has still to take"): the key of each, its value before and the one asked for.
+            @Shown.Count @(Shown.Count == 1 ? "change request" : "change requests")@(_settled ? ", including closed requests" : " pending"), with key, previous value and requested value.
         </DownloadDialog>
     }
 </section>
@@ -22,17 +22,17 @@
 }
 @if (_all == null)
 {
-    <p class="quiet">Reading them…</p>
+    <p class="quiet">Loading requests…</p>
 }
 else if (Shown.Count == 0)
 {
-    <p>Nothing for the ERP to change. Safety stock, order sizes, weights and vendors switched off come here when their <a href="input">scenario</a> is published.</p>
+    <p>No pending change requests. Changes to safety stock, order quantities, weights and vendor status are listed here once their <a href="input">scenario</a> is published.</p>
 }
 else
 {
     <div class="grid">
         <table>
-            <thead><tr><th>What</th><th>Of</th><th class="num">ERP had</th><th class="num">Asked for</th><th>Because</th><th>Scenario</th><th>Since</th><th></th></tr></thead>
+            <thead><tr><th>Type</th><th>Applies to</th><th class="num">Previous value</th><th class="num">Requested value</th><th>Reason</th><th>Scenario</th><th>Requested on</th><th></th></tr></thead>
             <tbody>
                 @foreach (ChangeRequest r in Shown)
                 {
@@ -50,7 +50,7 @@ else
                             }
                             else
                             {
-                                <span class="quiet">@(r.State switch { ChangeRequests.Applied => "the ERP has it", ChangeRequests.Superseded => $"the ERP has {r.Found} now", _ => "withdrawn" })@(r.ResolvedAt is DateTime at ? $", {at.ToLocalTime():yyyy-MM-dd}" : "")</span>
+                                <span class="quiet">@(r.State switch { ChangeRequests.Applied => "Applied in ERP", ChangeRequests.Superseded => $"Superseded, ERP value {r.Found}", _ => "Withdrawn" })@(r.ResolvedAt is DateTime at ? $", {at.ToLocalTime():yyyy-MM-dd}" : "")</span>
                             }
                         </td>
                     </tr>
@@ -62,11 +62,11 @@ else
 @if (_withdrawing is ChangeRequest w)
 {
     <form class="sheet" @onsubmit="Withdraw">
-        <h3>No longer ask for @InputKinds.Name(w.Cell).ToLowerInvariant() of @InputKinds.Subject(w.Cell)</h3>
+        <h3>Withdraw request: @InputKinds.Name(w.Cell).ToLowerInvariant(), @InputKinds.Subject(w.Cell)</h3>
         <div class="entry">
             <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
-            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">Withdraw it</button>
-            <button type="button" @onclick="() => _withdrawing = null">Keep it</button>
+            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">Withdraw request</button>
+            <button type="button" @onclick="() => _withdrawing = null">Cancel</button>
         </div>
     </form>
 }

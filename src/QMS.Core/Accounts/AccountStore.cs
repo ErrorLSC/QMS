@@ -97,9 +97,9 @@ public sealed class AccountStore(string path)
     {
         (email, name) = (email.Trim().ToLowerInvariant(), name.Trim());
         int at = email.IndexOf('@');
-        if (at < 1 || at == email.Length - 1 || email.Any(char.IsWhiteSpace)) throw new ArgumentException($"'{email}' is no e-mail address.", nameof(email));
-        if (name.Length == 0) throw new ArgumentException("An account has a name.", nameof(name));
-        if (!Enum.IsDefined(role)) throw new ArgumentException($"There is no role {role}.", nameof(role));
+        if (at < 1 || at == email.Length - 1 || email.Any(char.IsWhiteSpace)) throw new ArgumentException($"'{email}' is not a valid email address.", nameof(email));
+        if (name.Length == 0) throw new ArgumentException("Name is required.", nameof(name));
+        if (!Enum.IsDefined(role)) throw new ArgumentException($"Role {role} does not exist.", nameof(role));
         return Change(connection =>
         {
             Account? before = Find(connection, email);
@@ -109,7 +109,7 @@ public sealed class AccountStore(string path)
                 INSERT INTO account (email, name, role, stamp) VALUES ($email, $name, $role, $stamp)
                 ON CONFLICT (email) DO UPDATE SET name = excluded.name, role = excluded.role, retired_at = NULL
                 """, ("$email", email), ("$name", name), ("$role", role.ToString()), ("$stamp", NewStamp()));
-            Note(connection, email, (before == null ? "made" : before.RetiredAt != null ? "taken back" : "changed") + $": {name}, {role}", by);
+            Note(connection, email, (before == null ? "created" : before.RetiredAt != null ? "reactivated" : "changed") + $": {name}, {role}", by);
             return Find(connection, email)!;
         });
     }
@@ -119,15 +119,15 @@ public sealed class AccountStore(string path)
     /// <exception cref="ArgumentException">There is no such account, or the password is too short or too long.</exception>
     public Account SetPassword(string email, string password, bool mustChange, string by)
     {
-        if (password.Length < ShortestPassword) throw new ArgumentException($"A password has {ShortestPassword} characters at least.", nameof(password));
-        if (password.Length > LongestPassword) throw new ArgumentException($"A password has {LongestPassword} characters at most.", nameof(password));
+        if (password.Length < ShortestPassword) throw new ArgumentException($"The password must have at least {ShortestPassword} characters.", nameof(password));
+        if (password.Length > LongestPassword) throw new ArgumentException($"The password must not exceed {LongestPassword} characters.", nameof(password));
         string hash = Passwords.Hash(password);
         return Change(connection =>
         {
             Account account = Known(connection, email);
             connection.Run("UPDATE account SET password = $password, must_change = $change, stamp = $stamp, failures = 0, closed_until = NULL WHERE email = $email",
                 ("$password", hash), ("$change", mustChange ? 1 : 0), ("$stamp", NewStamp()), ("$email", account.Email));
-            Note(connection, account.Email, "password " + (mustChange ? "given" : "changed"), by);
+            Note(connection, account.Email, "password " + (mustChange ? "reset" : "changed"), by);
             return Find(connection, account.Email)!;
         });
     }
@@ -137,7 +137,7 @@ public sealed class AccountStore(string path)
     {
         (Account? account, string? refusal) = SignIn(email, before);
         if (account == null) return (null, refusal);
-        if (before == after) return (null, "The new password is the one you have.");
+        if (before == after) return (null, "The new password must differ from the current password.");
         try { return (SetPassword(email, after, mustChange: false, account.Email), null); }
         catch (ArgumentException e) { return (null, e.Message.Replace($" (Parameter '{e.ParamName}')", "")); }
     }
@@ -145,7 +145,7 @@ public sealed class AccountStore(string path)
     /// <summary>The account, where the password is its; else why not, without telling whether there is such an account.</summary>
     public (Account? Account, string? Refusal) SignIn(string email, string password, DateTime? at = null)
     {
-        const string Wrong = "That e-mail and password do not go together.";
+        const string Wrong = "Incorrect email or password.";
         DateTime now = at ?? DateTime.UtcNow;
         if (password.Length > LongestPassword) return (null, Wrong);
         string? kept;
@@ -161,12 +161,12 @@ public sealed class AccountStore(string path)
         {
             if (!right)
             {
-                if (kept == null) return (null, Wrong + $" After {Tries} wrong ones an account is closed for {Closed.TotalMinutes:0} minutes.");
+                if (kept == null) return (null, Wrong + $" After {Tries} failed attempts, the account is locked for {Closed.TotalMinutes:0} minutes.");
                 connection.Run("""
                     UPDATE account SET closed_until = CASE WHEN failures + 1 >= $tries THEN $until ELSE closed_until END,
                         failures = CASE WHEN failures + 1 >= $tries THEN 0 ELSE failures + 1 END WHERE email = $email
                     """, ("$tries", Tries), ("$until", PlannersSql.Text(now + Closed)), ("$email", email.Trim()));
-                return (null, Wrong + $" After {Tries} wrong ones an account is closed for {Closed.TotalMinutes:0} minutes.");
+                return (null, Wrong + $" After {Tries} failed attempts, the account is locked for {Closed.TotalMinutes:0} minutes.");
             }
             // The same password still: not one changed while it was looked at.
             return connection.Run("UPDATE account SET failures = 0, closed_until = NULL, last_sign_in = $at WHERE email = $email AND password = $password AND retired_at IS NULL",
@@ -178,12 +178,12 @@ public sealed class AccountStore(string path)
     /// <exception cref="ArgumentException">There is no such account, or no administrator would be left.</exception>
     public bool Retire(string email, string by) => Change(connection =>
     {
-        Account account = Find(connection, email) ?? throw new ArgumentException($"There is no account {email}.", nameof(email));
+        Account account = Find(connection, email) ?? throw new ArgumentException($"Account {email} does not exist.", nameof(email));
         if (account.RetiredAt != null) return false;
         if (account.Role == Role.Admin) KeepAnAdmin(connection, account);
         // Taken back, it begins with a password given anew.
         connection.Run("UPDATE account SET retired_at = $at, stamp = $stamp, token = NULL, password = NULL WHERE email = $email", ("$at", PlannersSql.Now()), ("$stamp", NewStamp()), ("$email", account.Email));
-        Note(connection, account.Email, "retired", by);
+        Note(connection, account.Email, "deactivated", by);
         return true;
     });
 
@@ -195,7 +195,7 @@ public sealed class AccountStore(string path)
         {
             Account account = Known(connection, email);
             connection.Run("UPDATE account SET token = $token WHERE email = $email", ("$token", Hashed(token)), ("$email", account.Email));
-            Note(connection, account.Email, "token given", by);
+            Note(connection, account.Email, "API token created", by);
             return true;
         });
         return token;
@@ -207,7 +207,7 @@ public sealed class AccountStore(string path)
         Account account = Known(connection, email);
         if (!account.Token) return false;
         connection.Run("UPDATE account SET token = NULL WHERE email = $email", ("$email", account.Email));
-        Note(connection, account.Email, "token ended", by);
+        Note(connection, account.Email, "API token revoked", by);
         return true;
     });
 
@@ -225,12 +225,12 @@ public sealed class AccountStore(string path)
     private static string NewStamp() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
 
     private static Account Known(SqliteConnection connection, string email) =>
-        Find(connection, email) is { RetiredAt: null } found ? found : throw new ArgumentException($"There is no account {email}.", nameof(email));
+        Find(connection, email) is { RetiredAt: null } found ? found : throw new ArgumentException($"Account {email} does not exist.", nameof(email));
 
     private static void KeepAnAdmin(SqliteConnection connection, Account but)
     {
         using SqliteCommand command = connection.Command("SELECT COUNT(*) FROM account WHERE role = 'Admin' AND retired_at IS NULL AND email <> $email", ("$email", but.Email));
-        if ((long)command.ExecuteScalar()! == 0) throw new ArgumentException($"{but.Email} is the only administrator: make another first.", nameof(but));
+        if ((long)command.ExecuteScalar()! == 0) throw new ArgumentException($"{but.Email} is the only administrator. Create another administrator first.", nameof(but));
     }
 
     private static void Note(SqliteConnection connection, string email, string what, string by) =>

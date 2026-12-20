@@ -146,7 +146,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.Equal("MOCK MAIN WAREHOUSE and MOCK LONG GOODS YARD to MOCK REGIONAL BRANCH", shown.FindAll("h2").Last().TextContent);
         int truck = shown.FindAll(".sailing").ToList().FindIndex(s => s.TextContent.Contains(" truck"));
         shown.FindAll(".sailing")[truck].Click();
-        shown.WaitForAssertion(() => Assert.Contains("of long goods", shown.Find(".why").TextContent));
+        shown.WaitForAssertion(() => Assert.Contains("of long items", shown.Find(".why").TextContent));
         shown.FindAll(".node.site")[2].Click();
         shown.WaitForAssertion(() => Assert.NotEmpty(shown.FindAll(".flow.faded")));
     }
@@ -160,7 +160,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");
         IRenderedComponent<Web.Components.Layout.MainLayout> shown = page.Render<Web.Components.Layout.MainLayout>(p => p.Add(l => l.Body, b => { b.OpenComponent<PlanDemand>(0); b.CloseComponent(); }));
         shown.WaitForElement(".item", TimeSpan.FromSeconds(20));
-        Assert.Equal(["Demand", "Forecast score", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Demand", "Forecast accuracy", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
         Assert.Equal("BI", shown.Find(".top nav a.active").TextContent);
         Assert.Empty(shown.FindAll(".doubt"));
         Assert.Equal(53, shown.FindAll(".columns .col").Count);
@@ -279,11 +279,11 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         IRenderedComponent<PlanBins> shown = page.Render<PlanBins>();
         shown.WaitForAssertion(() => Assert.Equal("Warehouse 1", shown.Find("h1").TextContent), TimeSpan.FromSeconds(20));
         Assert.Equal(["1, MOCK MAIN WAREHOUSE", "3, MOCK REGIONAL BRANCH"], shown.FindAll(".head option").Select(o => o.TextContent));
-        shown.FindAll("button").Single(b => b.TextContent == "Week by week").Click();
+        shown.FindAll("button").Single(b => b.TextContent == "Weekly projection").Click();
         shown.WaitForElement("input[type=range]", TimeSpan.FromSeconds(20));
         shown.Find(".head select").Change("3");
         shown.WaitForAssertion(() => Assert.Equal("Warehouse 3", shown.Find("h1").TextContent), TimeSpan.FromSeconds(20));
-        shown.WaitForAssertion(() => Assert.Contains("of goods in the bins", shown.Markup), TimeSpan.FromSeconds(20)); // the view stays
+        shown.WaitForAssertion(() => Assert.Contains("stored in bins", shown.Markup), TimeSpan.FromSeconds(20)); // the view stays
         Assert.Contains($"{branch.Bins.Count:N0} bins in", shown.Markup);
     }
 

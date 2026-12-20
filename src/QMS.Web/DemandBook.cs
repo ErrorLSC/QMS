@@ -38,10 +38,10 @@ public sealed record DemandBook(DateOnly Day, IReadOnlyList<DemandPulse> Weeks, 
     /// <summary>What an alert means for the stock, in a few words; null where nothing is to be done at once.</summary>
     public static string? Consequence(DemandAlert a) => a.Kind switch
     {
-        DemandAlerts.Surge when a.Available < 0 => "orders wait already",
-        DemandAlerts.Surge when a.CoverDays is double days && a.LeadDays is long lead && days < lead => $"runs out in {days:N0} days, a new order takes {lead}",
+        DemandAlerts.Surge when a.Available < 0 => "Already on backorder",
+        DemandAlerts.Surge when a.CoverDays is double days && a.LeadDays is long lead && days < lead => $"Stockout in {days:N0} days, lead time {lead} days",
         DemandAlerts.Drop when a.OnOrder > 0 && a.Available + a.OnOrder > a.Recent => $"{a.OnOrder:N0} still on order",
-        DemandAlerts.Drop when a.Available > 0 => a.CoverDays is double days ? days > 730 ? "stock for years" : $"stock for {days / 30:N0} months" : $"{a.Available:N0} in stock, none sell",
+        DemandAlerts.Drop when a.Available > 0 => a.CoverDays is double days ? days > 730 ? "More than two years of supply" : $"{days / 30:N0} months of supply" : $"{a.Available:N0} in stock, no demand",
         _ => null,
     };
 }

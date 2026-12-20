@@ -127,7 +127,7 @@ public sealed class PrepareOverrideTests : IDisposable
         using RawTables master = Master();
         Assert.Empty(Overlays.Check([Days("v", "240")], master));
         Assert.Contains("VENDOR_MASTER has no such row", Assert.Single(Overlays.Check([Days("x", "240")], master)));
-        Assert.Contains("say why", Assert.Single(Overlays.Check([Days("v", "240", " ")], master)));
+        Assert.Contains("a reason is required", Assert.Single(Overlays.Check([Days("v", "240", " ")], master)));
         Assert.Contains("not a whole number", Assert.Single(Overlays.Check([Days("v", "8 months")], master)));
         Assert.Contains("below 0", Assert.Single(Overlays.Check([Days("v", "-1")], master)));
         Assert.Contains("TransportMode not one of them", Assert.Single(Overlays.Check([Days("v", "240") with { TransportMode = "Truck" }], master)));

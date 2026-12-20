@@ -12,7 +12,7 @@
 }
 else if (_orders == null)
 {
-    <p class="quiet">@(_days is { Count: 0 } ? "No plan is published yet: qms run, then qms lake publish." : "Reading the orders…")</p>
+    <p class="quiet">@(_days is { Count: 0 } ? "No plan has been published yet." : "Loading orders…")</p>
 }
 else
 {
@@ -26,7 +26,7 @@ else
                 }
             </select>
         </label>
-        <p class="quiet">Decided orders with more than ¥@_above.ToString("N0") of replenishment, beyond what customers wait for. The buyers have them once someone entitled to has approved them. Choose several to ask for them in one e-mail.</p>
+        <p class="quiet">Orders with a replenishment value above ¥@_above.ToString("N0"), excluding quantities for backorders. Approval is required before release to purchasing. Select several orders to request approval in one email.</p>
     </section>
     @if (_refused != null)
     {
@@ -34,19 +34,19 @@ else
     }
     @if (_orders.Count == 0)
     {
-        <p>No order decided so far needs an approval. They come here once they are <a href="?plan=@_day.ToString("yyyy-MM-dd")">decided</a>.</p>
+        <p>No decided orders require approval. Go to <a href="?plan=@_day.ToString("yyyy-MM-dd")">Order proposals</a>.</p>
     }
     else
     {
         <div class="split @(_chosen.Count == 0 ? "" : "opened")">
             <div class="grid">
                 <table>
-                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Choose all" checked="@(_chosen.Count == _orders.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num" title="Pieces customers wait for: not counted in the amount">Waited for</th><th class="num">Amount, yen</th><th class="num">Available</th><th class="num" title="Over the lead time">Forecast</th><th>Approval</th></tr></thead>
+                    <thead><tr><th class="pick"><input type="checkbox" aria-label="Select all" checked="@(_chosen.Count == _orders.Count)" @onchange="e => ChooseAll(e.Value is true)" /></th><th>Item</th><th>Wh</th><th>From</th><th class="num">Qty</th><th class="num" title="Pieces covering backorders, not included in the amount">Backorders</th><th class="num">Amount, yen</th><th class="num">Available</th><th class="num" title="Within the lead time">Forecast</th><th>Status</th></tr></thead>
                     <tbody>
                         @foreach (LargeOrder o in _orders)
                         {
                             <tr @key="o.Line" class="@(_chosen.Contains(o.Line) ? "current" : null)">
-                                <td class="pick"><input type="checkbox" aria-label="@($"Choose {o.Line.ITEMNUM} {o.Line.Warehouse}")" checked="@_chosen.Contains(o.Line)" @onchange="e => Choose(o, e.Value is true)" /></td>
+                                <td class="pick"><input type="checkbox" aria-label="@($"Select {o.Line.ITEMNUM} {o.Line.Warehouse}")" checked="@_chosen.Contains(o.Line)" @onchange="e => Choose(o, e.Value is true)" /></td>
                                 <td><button type="button" class="item" @onclick="() => { _chosen.Clear(); _chosen.Add(o.Line); }"><b>@o.Line.ITEMNUM</b><span>@o.ITEMDESC</span></button></td>
                                 <td>@o.Line.Warehouse</td>
                                 <td>@o.Line.VendorCode, @o.Line.TransportMode</td>
@@ -88,7 +88,7 @@ else
         _days ??= await Task.Run(Desk.Days);
         if (_days.Count == 0) return;
         DateOnly day = _days[0];
-        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"{Plan} is no day: yyyy-MM-dd."; return; }
+        if (Plan != null && !DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day)) { _failure = $"Invalid date: {Plan}. Use the format yyyy-MM-dd."; return; }
         if (_orders != null && day == _day) return;
         (_approvers, _day) = (await Task.Run(Desk.OrderApprovers), day);
         _chosen.Clear();
@@ -97,7 +97,7 @@ else
 
     private async Task Read()
     {
-        if (await Task.Run(() => Desk.Large(_day)) is not var (orders, above)) { _failure = $"No plan of {_day:yyyy-MM-dd} is published."; return; }
+        if (await Task.Run(() => Desk.Large(_day)) is not var (orders, above)) { _failure = $"No published plan exists for {_day:yyyy-MM-dd}."; return; }
         if (_gone) return;
         (_failure, _orders, _above) = (null, orders, above);
         _chosen.IntersectWith(orders.Select(o => o.Line));
@@ -138,8 +138,8 @@ else
 
     private static string Name(LargeOrder o) => o.State switch
     {
-        Approval.Asked => $"Asked {o.Answer!.ApproverName}, {o.Answer.On:MM-dd}", Approval.Approved => $"Approved by {o.Answer!.ApproverName}", Approval.Declined => $"Declined by {o.Answer!.ApproverName}",
-        _ => o.Earlier ? "Ask again" : "Not asked yet",
+        Approval.Asked => $"Requested from {o.Answer!.ApproverName}, {o.Answer.On:MM-dd}", Approval.Approved => $"Approved by {o.Answer!.ApproverName}", Approval.Declined => $"Declined by {o.Answer!.ApproverName}",
+        _ => o.Earlier ? "Request again" : "Not requested",
     };
 
     private static string Style(string state) => state switch

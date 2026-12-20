@@ -1,9 +1,9 @@
 @* What is missed each week, late and not at all, stacked; a week chosen asks for it alone. *@
 <figure class="gaps">
     <figcaption>
-        <b>Not promised in time, pieces a week</b>
-        <span class="key"><i class="late-fill"></i>Comes late</span>
-        <span class="key"><i class="short-fill"></i>Nothing planned for it</span>
+        <b>Demand not covered on time, pieces per week</b>
+        <span class="key"><i class="late-fill"></i>Late supply</span>
+        <span class="key"><i class="short-fill"></i>No planned supply</span>
     </figcaption>
     <div class="plot" style="--rows: @Ticks.Count">
         <div class="ticks" aria-hidden="true">
@@ -32,7 +32,7 @@
                     }
                     <span class="tip @(i > Weeks.Count / 2 ? "left" : null)">
                         <b>Week of @w.WeekStart.ToString("yyyy-MM-dd")</b>
-                        <span>@w.Late.ToString("N1") late</span><span>@w.Short.ToString("N1") with nothing planned</span><span>@w.Rtf.ToString("N0") of @w.Demand.ToString("N0") promised</span>
+                        <span>@w.Late.ToString("N1") late</span><span>@w.Short.ToString("N1") without supply</span><span>@w.Rtf.ToString("N0") of @w.Demand.ToString("N0") covered</span>
                     </span>
                     @if (i % 4 == 0)
                     {
@@ -65,5 +65,5 @@
 
     private string Percent(double value) => FormattableString.Invariant($"{value / _top * 100:0.##}%");
 
-    private static string Say(GapWeek w) => FormattableString.Invariant($"Week of {w.WeekStart:yyyy-MM-dd}: {w.Late:0.0} late, {w.Short:0.0} with nothing planned");
+    private static string Say(GapWeek w) => FormattableString.Invariant($"Week of {w.WeekStart:yyyy-MM-dd}: {w.Late:0.0} late, {w.Short:0.0} without supply");
 }

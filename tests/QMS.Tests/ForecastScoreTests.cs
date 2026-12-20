@@ -96,7 +96,7 @@ public sealed class ForecastScoreTests : IDisposable
             a.Score.Months.Select(m => (m.From, m.To, Math.Round(m.Foreseen, 6), Math.Round(m.Statistic!.Value, 6), m.Came)));
         // Off by 12 and 32, against 19 and 0: each month by itself.
         Assert.Equal((44.0, -25.0, ForecastVerdict.Worse, -2500.0, true), (a.Score.Off, Math.Round(a.Score.Gain, 6), a.Score.Verdict, Math.Round(a.Worth!.Value, 4), a.Running));
-        Assert.Equal("A project or campaign of a customer", a.Reason);
+        Assert.Equal("Customer project or campaign", a.Reason);
     }
 
     [Fact]
@@ -151,21 +151,21 @@ public sealed class ForecastScoreTests : IDisposable
     public void The_page_says_whether_they_helped_and_shows_the_months()
     {
         IRenderedComponent<ForecastScorePage> page = _page.Render<ForecastScorePage>();
-        page.WaitForAssertion(() => Assert.Contains("No forecast of a planner's has been published yet.", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("No planner forecasts have been published yet.", page.Markup));
         Publish("later", "a", Cut, Month(12), Month(12), 5);
         page = _page.Render<ForecastScorePage>();
-        page.WaitForAssertion(() => Assert.Contains("1 forecast published, and no month of theirs is over", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("1 forecast published, with no completed month", page.Markup));
 
         Publish("project", "a", Cut, Month(8), Month(8), 50);
         Publish("launch", "n", Cut, Month(8), Month(8), 8, "new_product", safety: 3);
         page = _page.Render<ForecastScorePage>();
         page.WaitForElement("[aria-label='Forecasts']");
         Assert.Contains("1,900 yen", page.Markup); // 19 pieces at 100
-        Assert.Contains("So few say little", page.Markup);
-        Assert.Contains("1 forecast more with no month over yet.", page.Markup);
+        Assert.Contains("The sample is too small", page.Markup);
+        Assert.Contains("1 forecast more without a completed month.", page.Markup);
         Assert.Equal(2, page.FindAll("[aria-label='Forecasts'] tbody tr").Count);
-        Assert.Single(page.FindAll("[aria-label='Because'] tbody tr"));
-        page.FindAll("button").First(b => b.TextContent == "Months").Click();
+        Assert.Single(page.FindAll("[aria-label='Reason'] tbody tr"));
+        page.FindAll("button").First(b => b.TextContent == "Details").Click();
         page.WaitForAssertion(() => Assert.Contains("2025-08", page.Find("tr.month").TextContent));
     }
 }

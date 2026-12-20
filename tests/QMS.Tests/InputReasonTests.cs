@@ -34,13 +34,13 @@ public sealed class InputReasonTests : IDisposable
         Scenario s = store.Create("slow", null, "planner");
         using RawTables master = Master();
         store.Set(s.Id, [Prepare("slower_service"), Transport("other", "a new forwarder")], master, "planner");
-        Assert.Equal([("The vendor has become slower", "slower_service"), ("a new forwarder", "other")], store.Overlays(s.Id).Select(o => (o.Overlay.Note!, o.Overlay.ReasonCode!)));
+        Assert.Equal([("Longer processing time at vendor", "slower_service"), ("a new forwarder", "other")], store.Overlays(s.Id).Select(o => (o.Overlay.Note!, o.Overlay.ReasonCode!)));
 
         string[] Refused(params ScenarioOverlay[] cells) => [.. Assert.Throws<OverlayException>(() => store.Set(s.Id, cells, master, "planner")).Problems];
-        Assert.Contains("Other: say what it is", Assert.Single(Refused(Prepare("other", " "))));
-        Assert.Contains("no reason port to choose", Assert.Single(Refused(Prepare("port")))); // the transport's
+        Assert.Contains("Other: an explanation is required", Assert.Single(Refused(Prepare("other", " "))));
+        Assert.Contains("Reason code port is not available", Assert.Single(Refused(Prepare("port")))); // the transport's
         // Days that come before the measured say why, the transport's too; other master data may.
-        Assert.Contains("say why", Assert.Single(Refused(Transport(null))));
+        Assert.Contains("a reason is required", Assert.Single(Refused(Transport(null))));
         store.Set(s.Id, [new("VENDOR_MASTER", null, null, "v", "Truck", "IS_ACTIVE", "N")], master, "planner");
         Assert.Equal(3, store.Overlays(s.Id).Count);
     }
@@ -55,13 +55,13 @@ public sealed class InputReasonTests : IDisposable
         ProductionOverrides production = new(File);
         List<ProductionOverride> made = production.Make(s.Id, [.. store.Overlays(s.Id).Select(o => o.Overlay)], July11, 30, "planner");
         Assert.Equal(["customs", "material"], made.Select(o => o.Cell.ReasonCode!).Order());
-        Assert.EndsWith(": The vendor waits for material", made.Single(o => o.Cell.ReasonCode == "material").Why);
+        Assert.EndsWith(": Material shortage at vendor", made.Single(o => o.Cell.ReasonCode == "material").Why);
 
         Assert.Throws<ArgumentException>(() => production.End(made[0].Id, July18, "planner", null));
         Assert.Throws<ArgumentException>(() => production.End(made[0].Id, July18, "planner", null, "other"));
         production.End(made[0].Id, July18, "planner", null, "back_to_normal");
         ProductionOverride ended = production.List().Single(o => o.Id == made[0].Id);
-        Assert.Equal((July18, "Back to normal", "back_to_normal"), (ended.EndedOn, ended.EndNote, ended.EndReasonCode));
+        Assert.Equal((July18, "Situation back to normal", "back_to_normal"), (ended.EndedOn, ended.EndNote, ended.EndReasonCode));
     }
 
     [Fact]
@@ -97,6 +97,6 @@ public sealed class InputReasonTests : IDisposable
         Assert.Equal((null, null, "3"), (kept.Note, kept.ReasonCode, kept.Value));
         using RawTables master = Master();
         Assert.Equal(0, store.Set(1, [Transport("season")], master, "planner"));
-        Assert.Equal("Peak season or holidays", Assert.Single(store.Overlays(1)).Overlay.Note);
+        Assert.Equal("Peak season or public holidays", Assert.Single(store.Overlays(1)).Overlay.Note);
     }
 }

@@ -160,7 +160,7 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         if (Open(day, all) is not var (lines, held)) return null;
         if (lines.All(l => l.Action == Sent)) return (null, held);
-        if (File.Exists(target)) throw new IOException($"{target} is there already: an earlier export is not overwritten, give another name.");
+        if (File.Exists(target)) throw new IOException($"{target} already exists. Existing exports are not overwritten; specify another file name.");
 
         using SqliteCommand export = connection.Command("INSERT INTO order_export (plan_date, file, exported_by, exported_at) VALUES ($day, $file, $by, $at) RETURNING id",
             ("$day", PlannersSql.Text(day)), ("$file", target), ("$by", by), ("$at", PlannersSql.Now()));

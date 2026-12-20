@@ -7,7 +7,7 @@
 
 @if (_scene == null)
 {
-    <p class="quiet">@(_none ?? "Reading the warehouse…")</p>
+    <p class="quiet">@(_none ?? "Loading warehouse…")</p>
 }
 else
 {
@@ -26,9 +26,9 @@ else
         }
         @if (_wanted != null)
         {
-            <span role="status">Reading warehouse @_wanted…</span>
+            <span role="status">Loading warehouse @_wanted…</span>
         }
-        <p class="quiet">@_scene.Map.Bins.Count.ToString("N0") bins in @_scene.Places.Count.ToString("N0") places; orders to @_scene.Map.Day.ToString("yyyy-MM-dd").</p>
+        <p class="quiet">@_scene.Map.Bins.Count.ToString("N0") bins in @_scene.Places.Count.ToString("N0") locations; orders up to @_scene.Map.Day.ToString("yyyy-MM-dd").</p>
     </section>
     <section class="filters">
         <div class="states" role="group" aria-label="Show">
@@ -44,9 +44,9 @@ else
             <button type="button" class="small" @onclick="Clear">Show all</button>
         }
         <span class="turns">
-            <button type="button" class="small" @onclick="() => Turn(0, Math.PI / 2)">From above</button>
-            <button type="button" class="small" @onclick="() => Turn(0, 0.12)">From the front</button>
-            <button type="button" class="small" @onclick="() => Turn(-0.6, 0.65)">Aslant</button>
+            <button type="button" class="small" @onclick="() => Turn(0, Math.PI / 2)">Top view</button>
+            <button type="button" class="small" @onclick="() => Turn(0, 0.12)">Front view</button>
+            <button type="button" class="small" @onclick="() => Turn(-0.6, 0.65)">Perspective view</button>
         </span>
     </section>
     <div class="split opened">
@@ -62,15 +62,15 @@ else
                     <button type="button" class="small" @onclick="Play">@(_playing == null ? "Play" : "Pause")</button>
                     <button type="button" class="small" disabled="@(_step == _weeks.Plan.Now)" @onclick="() => Slide(_weeks.Plan.Now)">Now</button>
                     <output>@_weeks.When(_step)</output>
-                    <label>Colour by
+                    <label>Color by
                         <select value="@(_moved ? "moves" : "full")" @onchange='e => (_moved, _paint) = ((string)e.Value! == "moves", true)'>
-                            <option value="full">how full</option>
-                            <option value="moves">what moves that week</option>
+                            <option value="full">Utilization</option>
+                            <option value="moves">Weekly movement</option>
                         </select>
                     </label>
                 </div>
             }
-            <canvas @ref="_canvas" tabindex="0" role="img" aria-label="The bins in three dimensions, coloured by what is chosen above. The lists beside say the same in words. Arrow keys turn it."></canvas>
+            <canvas @ref="_canvas" tabindex="0" role="img" aria-label="3D view of the bins, colored by the selected measure. The adjacent lists contain the same information. Use the arrow keys to rotate."></canvas>
             <div class="bin-tip" hidden></div>
             <div class="scale">
                 @foreach (var (colour, means) in Paint.Scale)
@@ -78,9 +78,9 @@ else
                     <span class="key"><i style="background: var(--@colour)"></i>@means</span>
                 }
             </div>
-            <p class="quiet">Drag to turn, scroll to come closer, click a place to see what it holds. Heights are drawn half as high again.</p>
+            <p class="quiet">Drag to rotate, scroll to zoom, click a location for details. Heights are exaggerated by 50%.</p>
         </div>
-        <aside class="detail" aria-label="What is shown">
+        <aside class="detail" aria-label="Details">
             @if (_place is int at)
             {
                 <PlaceDetail Scene="_scene" At="at" View="@_view" Weeks="_weeks" Step="_step" OnClose="Clear" OnItem="Item" />
@@ -159,7 +159,7 @@ else
     protected override async Task OnInitializedAsync()
     {
         (_warehouses, _called) = await Task.Run(() => (Desk.Warehouses(), Desk.Names()));
-        if (_warehouses.Count == 0) { _none = "No warehouse has bins with known places (ILM)."; return; }
+        if (_warehouses.Count == 0) { _none = "No bin coordinates are available for any warehouse (ILM)."; return; }
         await Read(_warehouses[0]);
     }
 
@@ -309,7 +309,7 @@ else
         int from = _scene!.At[move.From], to = _scene!.At[move.To];
         int[][] lines = move.OtherTo is string up && move.OtherTo != move.From ? [[from, to], [to, _scene!.At[up]]] : [[from, to]];
         Light(lines.SelectMany(l => l), lines);
-        _asked = $"{move.Item.ITEMNUM}: {move.From} to {move.To}" + (move.Other == null ? "" : move.OtherTo == move.From ? $", changing places with {move.Other.ITEMNUM}" : $", once {move.Other.ITEMNUM} has gone to {move.OtherTo}");
+        _asked = $"{move.Item.ITEMNUM}: {move.From} to {move.To}" + (move.Other == null ? "" : move.OtherTo == move.From ? $", swapped with {move.Other.ITEMNUM}" : $", after moving {move.Other.ITEMNUM} to {move.OtherTo}");
     }
 
     private void Clear()
@@ -339,7 +339,7 @@ else
     {
         (_place, _group) = (null, null);
         Light(_scene!.Of(item));
-        _asked = $"{item}: {_lit.Count} place{(_lit.Count == 1 ? "" : "s")}";
+        _asked = $"{item}: {_lit.Count} location{(_lit.Count == 1 ? "" : "s")}";
     }
 
     private void Pair(ItemPair pair)
@@ -354,21 +354,21 @@ else
     {
         (_place, _line) = (null, line.Name);
         Light(line.Places);
-        _asked = $"{BinWords.Called(line.Name)}: {line.Places.Count} place{(line.Places.Count == 1 ? "" : "s")}";
+        _asked = $"{BinWords.Called(line.Name)}: {line.Places.Count} location{(line.Places.Count == 1 ? "" : "s")}";
     }
 
     private void Mixed()
     {
         (_place, _line) = (null, null);
         Light(_scene!.Shared());
-        _asked = $"{_lit.Count} places of more than one line";
+        _asked = $"{_lit.Count} locations shared by several business lines";
     }
 
     private void Group(ItemGroup group)
     {
         (_place, _group) = (null, group.Id);
         Light(group.Items.Where(i => i.WLOC != null).Select(i => _scene!.At[i.WLOC!]));
-        _asked = $"Group {group.Id + 1}: {group.Items.Count} items in {_lit.Count} places";
+        _asked = $"Group {group.Id + 1}: {group.Items.Count} items in {_lit.Count} locations";
     }
 
     private void Search(string? text)
@@ -377,7 +377,7 @@ else
         if (wanted.Length == 0) { Clear(); return; }
         (_text, _place, _group, _line) = (wanted, null, null, null);
         Light(_scene!.Find(wanted));
-        _asked = _lit.Count == 0 ? $"Nothing here is called {wanted}." : $"{wanted}: {_lit.Count} place{(_lit.Count == 1 ? "" : "s")}";
+        _asked = _lit.Count == 0 ? $"No results for {wanted}." : $"{wanted}: {_lit.Count} location{(_lit.Count == 1 ? "" : "s")}";
         if (_lit.Count == 1) _place = _lit[0];
     }
 
