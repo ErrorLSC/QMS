@@ -38,8 +38,14 @@
             <div><dt>Safety stock</dt><dd>@quote.SafetyStock.ToString("N1")</dd></div>
             <div><dt>Forecast, 4 weeks</dt><dd>@quote.FourWeeks.ToString("N1")</dd></div>
             <div><dt>Minimum order</dt><dd>@quote.MOQ.ToString("N0")@(quote.LotSize > 1 ? $", by {quote.LotSize:N0}" : "")</dd></div>
+            <div><dt>A piece, packed</dt><dd>@(quote.Cargo.GrossKg > 0 ? $"about {Freight.Kg(quote.Cargo.GrossKg)}" : "not known")</dd></div>
+            <div><dt>Takes up</dt><dd>@(quote.Cargo.Litres > 0 ? $"about {Freight.Volume(quote.Cargo.Litres)}" : "not known")@(quote.LengthM is double m ? $", {m:0.##} m long" : "")</dd></div>
             <div><dt>Cost</dt><dd>@(quote.Cost is double c ? $"¥{c:N0}" : "not known")</dd></div>
         </dl>
+        @if (quote.Cargo.WeightSource != Cargo.FromMaster)
+        {
+            <p class="notice">@(quote.Cargo.WeightSource == Cargo.FromGroup ? "The item master has no weight: this is the middle one of its product group." : "Its weight is not known, nor its group's: no freight can be told. Ask the vendor before it flies.")</p>
+        }
         @if (quote.Routes.Count == 0)
         {
             <p class="notice">@(quote.FromWarehouse != null ? $"Warehouse {quote.FromWarehouse} supplies it here: the plan makes the transfer. Order it for warehouse {quote.FromWarehouse}." : "No vendor is known to bring it here.")</p>
@@ -48,14 +54,25 @@
         {
             <form class="decide" @onsubmit="Order">
                 <div class="wide"><table class="pegs routes">
-                    <thead><tr><th>Route</th><th class="num">Days</th><th>Arrives</th></tr></thead>
+                    <thead><tr><th>Route</th><th class="num" title="@($"For {Pieces:N0} shipped on their own, by what its invoices came to")">Freight, @Pieces.ToString("N0") pc</th><th class="num">Days</th><th>Arrives</th></tr></thead>
                     <tbody>
                         @foreach (ManualRoute r in quote.Routes)
                         {
                             string? bar = Bar(r);
                             <tr>
                                 <td><label title="@r.LeadTimeSource"><input type="radio" name="route" disabled="@(bar != null)" checked="@(r == _route)" @onchange="() => _route = r" aria-label="@($"{r.VendorCode} by {r.TransportMode}")" /> @r.VendorCode by @r.TransportMode</label>
-                                    <span class="sub">@r.VendorName@(bar == null ? "" : $"{(string.IsNullOrEmpty(r.VendorName) ? "" : ": ")}{bar}")</span></td>
+                                    <span class="sub">@r.VendorName@(bar == null ? "" : $"{(string.IsNullOrEmpty(r.VendorName) ? "" : ": ")}{bar}")</span>
+                                    @if (r.Waiting is WaitingCargo w)
+                                    {
+                                        <span class="sub" title="@($"Open PO lines with nothing shipped yet, the oldest ordered {w.Oldest:yyyy-MM-dd}")">Not shipped yet: @w.Lines @(w.Lines == 1 ? "line" : "lines"), @Freight.Kg(w.Kg), @Freight.Volume(w.Litres)@(w.Unweighed > 0 ? $", {w.Unweighed} of unknown weight" : "")</span>
+                                    }
+                                </td>
+                                <td class="num">@(r.Freight(Pieces * quote.Cargo.GrossKg) is double yen ? $"¥{yen:N0}" : "–")
+                                    @if (r.Waiting != null && r.Added(Pieces * quote.Cargo.GrossKg) is double along)
+                                    {
+                                        <span class="sub" title="What it adds to a shipment that goes anyway with what waits: its kilograms, not the charge a shipment begins with">¥@along.ToString("N0") along</span>
+                                    }
+                                </td>
                                 <td class="num">@(r.Excluded == Core.Route.Routes.NoLeadTime ? "–" : r.LeadDays)</td><td>@(r.Excluded == null ? r.ArrivalDate.ToString("yyyy-MM-dd") : "")</td>
                             </tr>
                         }
@@ -63,6 +80,14 @@
                 </table></div>
                 <label>Order <input type="number" min="1" step="1" @bind="_quantity" @bind:event="oninput" aria-label="Pieces" /></label>
                 <span class="quiet">@(quote.Cost is double cost && _quantity > 0 ? $"¥{cost * _quantity.Value:N0}" : "")@(_quantity > 0 && _quantity < quote.MOQ ? $" below the minimum of {quote.MOQ:N0}" : "")</span>
+                @if (_quantity > 0 && quote.Cargo.GrossKg > 0)
+                {
+                    <p class="wide" aria-label="Together"><span>Together about <b>@Freight.Kg(Pieces * quote.Cargo.GrossKg)</b>, @Freight.Volume(Pieces * quote.Cargo.Litres).@(_route?.Freight(Pieces * quote.Cargo.GrossKg) is double freight ? $" Freight ¥{freight:N0} on its own{(quote.Cost is > 0 and double worth ? $", {freight / (worth * Pieces):P0} of its worth" : "")}{(_route.Waiting != null && _route.Added(Pieces * quote.Cargo.GrossKg) is double added ? $"; ¥{added:N0} more if it goes with what waits" : "")}." : "")</span></p>
+                }
+                @if (_route != null && Core.Route.Routes.Flies(_route.TransportMode) && quote.MaxAirKg is double most && Pieces * quote.Cargo.GrossKg > most)
+                {
+                    <p class="notice wide">The plan flies no more than @Freight.Kg(most) in a line: heavier goes by sea. Is it worth flying?</p>
+                }
                 <div class="wide"><ReasonPick Reasons="Reasons" @bind-Code="_reason" @bind-Note="_note" /></div>
                 @if (Large)
                 {
@@ -97,6 +122,9 @@
     /// <summary>The pieces customers wait for that no line of the plan brings: they count in no approval.</summary>
     private long Waited => _quote is not ItemQuote q ? 0
         : Math.Max(Math.Max(-(q.AvailableStock + q.OnOrder), 0) - Lines.Where(l => l.ITEMNUM == q.ITEMNUM && l.Warehouse == q.Warehouse && l.Plan != SmartMrp.Transfer).Sum(l => l.OrderQty), 0);
+
+    /// <summary>What weight and freight are told for: the pieces entered, else the least that is ordered.</summary>
+    private long Pieces => _quantity is long n and > 0 ? n : _quote!.MOQ;
 
     private bool Large => _quote?.Cost is double cost && _quantity is long n and > 0 && OrderApprovals.Replenishment(n, Waited, cost) > Above;
 

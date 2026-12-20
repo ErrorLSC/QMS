@@ -94,14 +94,14 @@ internal static class OrderCommands
 
     private static void Show(IReadOnlyList<BuyerLine> lines)
     {
-        Table table = Cli.Table(null, "", "Vendor", "Mode", "Item", "Wh", "Quantity", "Sent", "Planned", "Arrives", "To sail", "Decided or approved by");
+        Table table = Cli.Table(null, "", "Vendor", "Mode", "Item", "Wh", "Quantity", "Kg", "Sent", "Planned", "Arrives", "To sail", "Decided or approved by");
         foreach (BuyerLine l in lines)
             table.AddRow(
                 l.Action switch
                 {
                     BuyerOrders.New => "[green]new[/]", BuyerOrders.Change => "[yellow]change[/]", BuyerOrders.Cancel => "[red]cancel[/]", _ => "[grey]sent[/]",
                 },
-                Markup.Escape(l.VendorCode), Markup.Escape(l.TransportMode), Markup.Escape(l.ITEMNUM), Markup.Escape(l.Warehouse), $"{l.Quantity:N0}",
+                Markup.Escape(l.VendorCode), Markup.Escape(l.TransportMode), Markup.Escape(l.ITEMNUM), Markup.Escape(l.Warehouse), $"{l.Quantity:N0}", l.GrossKg is double kg ? $"{kg:N1}" : "",
                 l.SentQty == 0 ? "" : $"{l.SentQty:N0}", $"{l.RecommendedQty:N0}", $"{l.ArrivalDate:yyyy-MM-dd}", l.SuggestedSailing is DateOnly s ? $"week of {s:MM-dd}" : "", Markup.Escape(l.ApprovedBy ?? l.DecidedBy));
         AnsiConsole.Write(table);
     }

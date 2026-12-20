@@ -13,11 +13,12 @@ namespace QMS.Web;
 /// <param name="Value">At the item's standard cost (IIM.ISCST); null where it has none.</param>
 /// <param name="NeedDate">None for a line of the box with nothing due now: it comes early, so it is not late either.</param>
 /// <param name="State">One of <see cref="OrderState"/>.</param>
+/// <param name="PieceKg">What a piece weighs, packed, an estimate as its litres are; null where nobody knows.</param>
 public sealed record OrderRow(
     string ITEMNUM, string? ITEMDESC, string Warehouse, string VendorCode, string TransportMode, string Source, string Plan, long OrderQty, long DueQty, long EarlyQty,
     double? Value, DateOnly? NeedDate, DateOnly ArrivalDate, string InTime, long LeadDays, long MOQ, string DemandType, string ActivityLevel, long AvailableStock,
     long OnOrder, double SafetyStock, double Forecast_within_LT, string? OrderReason, DateOnly? ShipWeekStart, string? Why, long? DecidedQty, string? ReasonCode,
-    string? Note, string? DecidedBy, DateTime? DecidedAt, string State)
+    string? Note, string? DecidedBy, DateTime? DecidedAt, string State, double? PieceKg = null, double? PieceLitres = null)
 {
     public PlanLineKey Key(DateOnly day) => new(day, ITEMNUM, Warehouse, VendorCode, TransportMode);
 
@@ -95,20 +96,24 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         if (worklist.Version(day) is not long version || worklist.Of(day) is not DataFrame lines) return null;
         using (lines)
         using (DataFrame costs = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "ISCST"))
+        using (DataFrame volumes = Published(Cargo.Name, day) ?? DataFrame.From<ItemVolume>([]))
         using (DataFrame? replaced = worklist.Replaced(day))
-            return new(day, version, Rows(lines.AsQueryable<Line>(), costs.AsQueryable<ItemCost>()).ToDataFrame(), buyers.Open(day)!.Value.Held, replaced?.Height ?? 0);
+            return new(day, version, Rows(lines.AsQueryable<Line>(), costs.AsQueryable<ItemCost>(), volumes.AsQueryable<ItemVolume>()).ToDataFrame(), buyers.Open(day)!.Value.Held, replaced?.Height ?? 0);
 
-        static IQueryable<OrderRow> Rows(IQueryable<Line> lines, IQueryable<ItemCost> costs) =>
+        static IQueryable<OrderRow> Rows(IQueryable<Line> lines, IQueryable<ItemCost> costs, IQueryable<ItemVolume> volumes) =>
             from l in lines
             join c in costs on l.ITEMNUM equals c.ITEMNUM into priced
             from c in priced.DefaultIfEmpty()
+            join w in volumes on l.ITEMNUM equals w.ITEMNUM into weighed
+            from w in weighed.DefaultIfEmpty()
             orderby l.VendorCode, l.TransportMode, l.ITEMNUM, l.Warehouse
             select new OrderRow(
                 l.ITEMNUM, l.ITEMDESC, l.Warehouse, l.VendorCode, l.TransportMode, l.Source, l.Plan, l.OrderQty, l.DueQty ?? l.OrderQty, l.EarlyQty ?? 0,
                 c == null ? null : l.OrderQty * c.ISCST, l.DueQty == 0 ? null : l.NeedDate, l.ArrivalDate, l.DueQty == 0 ? "Y" : l.InTime, l.LeadDays, l.MOQ, l.DemandType, l.ActivityLevel, l.AvailableStock,
                 l.OnOrder, l.SafetyStock, l.Forecast_within_LT, l.OrderReason, l.ShipWeekStart, l.Why, l.DecidedQty, l.ReasonCode, l.Note, l.DecidedBy, l.DecidedAt,
                 l.DecidedQty == null ? OrderState.Open : l.Stale ? OrderState.Stale : l.DecidedQty == 0 ? OrderState.Rejected
-                    : l.DecidedQty == l.OrderQty ? OrderState.Approved : OrderState.Changed);
+                    : l.DecidedQty == l.OrderQty ? OrderState.Approved : OrderState.Changed,
+                w == null ? null : (double?)w.GrossKg, w == null ? null : (double?)w.Litres);
     }
 
     /// <summary>The lines a planner asked for: a state, a source, a vendor, a mode (each null: all), and a text in the item's number or description.</summary>

@@ -137,6 +137,7 @@ public sealed class OrdersPageTests : IDisposable
 
         page.Find(".decide input[type=number]").Input("40");
         Assert.True(page.Find(".decide [type=submit]").HasAttribute("disabled")); // another quantity needs a reason
+        page.WaitForAssertion(() => Assert.Contains("Only the 30 due", page.Markup));
         page.FindAll("button").Single(b => b.TextContent.StartsWith("Only the 30 due")).Click();
         page.Find(".decide").Submit();
         page.WaitForAssertion(() => Assert.Contains("no longer pays", page.Markup));
@@ -151,6 +152,7 @@ public sealed class OrdersPageTests : IDisposable
         IRenderedComponent<Orders> page = Show();
         Assert.Single(page.FindAll(".late")); // b's
         page.FindAll(".item").Single(b => b.TextContent.StartsWith('a')).Click();
+        page.WaitForAssertion(() => Assert.Contains("None: nothing is due yet", page.Markup));
         page.FindAll("button").Single(b => b.TextContent == "None: nothing is due yet").Click();
         page.Find(".decide").Submit();
         page.WaitForAssertion(() => Assert.Equal(["a 0 due_only"], Decided()));

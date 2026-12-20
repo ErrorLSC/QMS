@@ -20,16 +20,33 @@ public sealed record ManualOrder(
     double Forecast, string DemandType, string ActivityLevel, string? LeadTimeSource, string ReasonCode, string? Note);
 
 /// <summary>
-/// A way to buy an item for a warehouse: the days it takes, the forecast over them, or why it may not be taken
-/// (<see cref="Routes.SwitchedOff"/>, <see cref="Routes.NeverFlies"/>, <see cref="Routes.NoLeadTime"/>).
+/// The open PO lines of a route with nothing shipped yet: how many, what they weigh and take up together, packed, how many of
+/// them are of unknown weight (and not in it), and when the oldest was ordered.
 /// </summary>
-public sealed record ManualRoute(string VendorCode, string? VendorName, string TransportMode, long LeadDays, DateOnly ArrivalDate, double Forecast, string LeadTimeSource, string? Excluded);
+public sealed record WaitingCargo(string VendorCode, string TransportMode, long Lines, double Kg, double Litres, long Unweighed, DateOnly Oldest);
+
+/// <summary>
+/// A way to buy an item for a warehouse: the days it takes, the forecast over them, or why it may not be taken
+/// (<see cref="Routes.SwitchedOff"/>, <see cref="Routes.NeverFlies"/>, <see cref="Routes.NoLeadTime"/>); and what waits to go by it already.
+/// </summary>
+public sealed record ManualRoute(string VendorCode, string? VendorName, string TransportMode, long LeadDays, DateOnly ArrivalDate, double Forecast, string LeadTimeSource, string? Excluded,
+    double? BaseCharge = null, double? CostPerKg = null, WaitingCargo? Waiting = null)
+{
+    /// <summary>What <paramref name="kg"/> gross add to a shipment that goes anyway, its base charge paid; null where no invoices tell.</summary>
+    public double? Added(double kg) => CostPerKg is double each && kg > 0 ? Math.Max(each * kg, 0) : null;
+
+    /// <summary>What a shipment of <paramref name="kg"/> gross costs by this route on its own, in yen, by the line its invoices fit; null where there are none.</summary>
+    public double? Freight(double kg) => BaseCharge is double least && CostPerKg is double each && kg > 0 ? Math.Max(least + each * kg, 0) : null;
+}
 
 /// <summary>What a planner sees of an item before ordering it: its figures at the warehouse as planned, and the routes there are, the quickest first.</summary>
+/// <param name="Cargo">What a piece weighs and takes up, packed: estimates, the weight from its product group where the master data have none.</param>
+/// <param name="LengthM">How long a piece is, where its description says.</param>
+/// <param name="MaxAirKg">The most the plan flies in one line; null: no limit.</param>
 /// <param name="FromWarehouse">The warehouse that supplies this one: the item comes from there, not from a vendor.</param>
 public sealed record ItemQuote(
     string ITEMNUM, string Warehouse, string? ITEMDESC, string? CXPPLC, double? Cost, long MOQ, long LotSize, long AvailableStock, long OnOrder, double SafetyStock, double FourWeeks,
-    string DemandType, string ActivityLevel, IReadOnlyList<ManualRoute> Routes, string? FromWarehouse);
+    string DemandType, string ActivityLevel, IReadOnlyList<ManualRoute> Routes, string? FromWarehouse, ItemCargo Cargo, double? LengthM, double? MaxAirKg);
 
 /// <summary>
 /// The orders placed by hand, in the planners' file: append-only. Each stands among the lines of its day's plan
@@ -131,6 +148,17 @@ public sealed class ManualOrders(string path)
         o.DemandType, o.ActivityLevel, o.AvailableStock, o.OnOrder, o.SafetyStock, o.Forecast, 0, o.MOQ, o.ITEMDESC, o.CXPPLC, o.Line.PlanDate, o.LeadTimeSource, o.Quantity, 0,
         null, null, null, null, null, null, "ordered by hand, not proposed by the plan", null);
 
+    /// <summary>What waits to be shipped to a warehouse by each vendor and mode: the open PO lines with nothing in transit.</summary>
+    public static IQueryable<WaitingCargo> Waiting(IQueryable<Eta.OpenLine> lines, IQueryable<ItemCargo> goods, string warehouse) =>
+        from l in lines
+        where l.Warehouse == warehouse && l.InTransitQty == 0 && l.RemainingQty > 0
+        join c in goods on l.ITEMNUM equals c.ITEMNUM into weighed
+        from c in weighed.DefaultIfEmpty()
+        let kg = c == null ? 0 : c.GrossKg * l.RemainingQty
+        let litres = c == null ? 0 : c.Litres * l.RemainingQty
+        group new { Kg = kg, Litres = litres, Unweighed = kg > 0 ? 0L : 1L, l.POEntryDate } by new { l.VendorCode, l.TransportMode } into g
+        select new WaitingCargo(g.Key.VendorCode, g.Key.TransportMode, g.Count(), g.Sum(x => x.Kg), g.Sum(x => x.Litres), g.Sum(x => x.Unweighed), g.Min(x => x.POEntryDate));
+
     private sealed record Described(string ITEMNUM, string? IDESC, string? CXPPLC, double? ISCST);
 
     private sealed record Series(string ITEMNUM, string Warehouse, string ForecastSeriesJSON);
@@ -155,6 +183,8 @@ public sealed class ManualOrders(string path)
         // As MRP counts it: whole weeks, the last again beyond the horizon.
         double Over(long days) => weeks.Length == 0 ? 0 : Enumerable.Range(0, RouteSimulation.WeeksOf(days)).Sum(w => weeks[Math.Min(w, weeks.Length - 1)]);
 
+        ItemCargo weighed = Cargo.Of(source.Goods(), cargo).Where(c => c.ITEMNUM == item).ToList()[0];
+        Dictionary<(string, string), WaitingCargo> waiting = Waiting(source.OpenLines(), Cargo.Of(source.Goods(), cargo), warehouse).ToList().ToDictionary(w => (w.VendorCode, w.TransportMode));
         IQueryable<ItemPlace> place = new[] { new ItemPlace(item, warehouse) }.AsPolarsQueryable();
         List<RouteCandidate> candidates = Routes.Candidates(place, source.Routes() with { NeverFly = Cargo.NeverFly(source.Goods(), cargo) }).ToList();
         // What another warehouse sends is a transfer the plan makes, no order of a vendor's.
@@ -167,8 +197,10 @@ public sealed class ManualOrders(string path)
                 .. candidates.Where(c => !lanes.ContainsKey(c.VendorCode)).OrderBy(c => c.Excluded != null).ThenBy(c => c.LeadDays).ThenBy(c => c.VendorCode, StringComparer.Ordinal)
                     .Select(c => new ManualRoute(
                         c.VendorCode, names.GetValueOrDefault(c.VendorCode), c.TransportMode, c.LeadDays, day.AddDays((int)c.LeadDays), Over(c.LeadDays),
-                        $"prepare {c.PrepareSource}, {RouteLeadTimes.Describe("transport", c.TransportSource, c.TransportWhy)}", c.Excluded)),
+                        $"prepare {c.PrepareSource}, {RouteLeadTimes.Describe("transport", c.TransportSource, c.TransportWhy)}", c.Excluded, c.BaseCharge, c.CostPerKg,
+                        waiting.GetValueOrDefault((c.VendorCode, c.TransportMode)))),
             ],
-            candidates.Select(c => lanes.GetValueOrDefault(c.VendorCode)).FirstOrDefault(w => w != null));
+            candidates.Select(c => lanes.GetValueOrDefault(c.VendorCode)).FirstOrDefault(w => w != null),
+            weighed, Cargo.LengthOf(master.IDESC), cargo.MaxAirKg);
     }
 }

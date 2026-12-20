@@ -2,8 +2,10 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Polars.CSharp;
+using Polars.CSharp.Linq;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
+using QMS.Core.Eta;
 using QMS.Core.Fcl;
 using QMS.Core.LeadTime;
 using QMS.Core.Storage;
@@ -30,11 +32,11 @@ public sealed class ManualOrderTests : IDisposable
 
     public ManualOrderTests()
     {
-        File.WriteAllText(Path.Combine(_root, "qms.toml"), "[cargo]\nconsolidated_lines = [\"D\"]\nnever_fly_groups = [\"01\"]\nnever_fly_word = \"ROD\"\n");
+        File.WriteAllText(Path.Combine(_root, "qms.toml"), "[cargo]\nconsolidated_lines = [\"D\"]\nnever_fly_groups = [\"01\"]\nnever_fly_word = \"ROD\"\nmax_air_kg = 10\n");
         QMS.Web.Web.AddDesk(_page.Services, Path.Combine(_root, "lake"), Planners, Path.Combine(_root, "qms.toml"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
         // 100,000 yen a pump; v's trucks are switched off.
-        using DataFrame items = DataFrame.From<Item>([new("pump", "PUMP", "v", "Valley", "P", "50", 2, 100_000), new("rod", "LONG ROD", "v", "Valley", "D", "01", 20, 10), new("lost", "LOST", null, null, "P", "50", 1, 5)]),
+        using DataFrame items = DataFrame.From<Item>([new("pump", "PUMP", "v", "Valley", "P", "50", 2, 100_000), new("rod", "LONG ROD 3.66M", "v", "Valley", "D", "01", null, 10), new("lost", "LOST", null, null, "P", "50", 1, 5)]),
             kept = DataFrame.From<WarehouseOrdering>([new("pump", "1", 30, 0, 3, 1), new("rod", "1", 30, 0, 1, 1), new("lost", "1", 30, 0, 1, 1)]),
             vendors = DataFrame.From<Vendor>([new("v", "Valley Works", "Vessel", 30, "Y", "G"), new("v", "Valley Works", "Air", 7, "Y", "G"), new("v", "Valley Works", "Truck", 2, "N", "G")]),
             stock = DataFrame.From<Stock>([new("pump", "1", -10, 0), new("rod", "1", 4, 0)]),
@@ -45,8 +47,15 @@ public sealed class ManualOrderTests : IDisposable
         Lake.Seed("STKOH_IWI_AVAIL", stock, byDay: false);
         Lake.Write(LeadTimeTables.Prepare, prepare, Friday);
         // It came by truck before that was switched off.
-        using DataFrame shipped = DataFrame.From<TransportStats>([new("v", "Truck", "1", 2, 1, 2, 2, 3, 2, 9, null, null, Friday)]);
+        using DataFrame shipped = DataFrame.From<TransportStats>([new("v", "Truck", "1", 2, 1, 2, 2, 3, 2, 9, null, null, Friday), new("v", "Air", "1", 7, 1, 7, 7, 8, 7, 9, 900, 1_000, Friday)]);
         Lake.Write(LeadTimeTables.Transport, shipped, Friday);
+        using DataFrame volumes = DataFrame.From<ItemVolume>([new("pump", 2.3, 9.2, Cargo.FromMaster, Friday)]);
+        Lake.Write(Cargo.Name, volumes, Friday);
+        // By air: 10 pumps not shipped and a rod nobody weighed; 5 on their way, and 7 for another warehouse, are not of them.
+        OpenLine Open(string line, string item, double left, double moving = 0, string warehouse = "1") =>
+            new("PO", line, item, warehouse, "v", 10, left, moving, Friday.AddDays(-20), moving > 0 ? Friday.AddDays(-2) : null, "Air", null);
+        using DataFrame ordered = DataFrame.From<OpenLine>([Open("1", "pump", 10), Open("2", "rod", 1), Open("3", "pump", 5, 5), Open("4", "pump", 7, warehouse: "2")]);
+        Lake.Seed("PO_INTRANSIT_RAW", ordered, byDay: false);
     }
 
     public void Dispose()
@@ -105,6 +114,17 @@ public sealed class ManualOrderTests : IDisposable
         page.Find("[aria-label='v by Air']").Change(true);
         page.Find("[aria-label='Pieces']").Input("2");
         page.WaitForAssertion(() => Assert.Contains("below the minimum of 3", page.Markup));
+        // 2 kg a piece and the packing, light goods; 1,000 yen a shipment and 900 a kilogram by air, nothing known of the sea's.
+        Assert.Contains("about 2.3 kg", page.Markup);
+        Assert.Contains("about 9.2 l", page.Markup);
+        Assert.Contains("Not shipped yet: 2 lines, 23 kg, 92 l, 1 of unknown weight", page.Markup);
+        Assert.Contains("the oldest ordered 2025-06-28", page.Markup);
+        Assert.Equal("Together about 4.6 kg, 18.4 l. Freight ¥5,140 on its own, 3% of its worth; ¥4,140 more if it goes with what waits.", page.Find("[aria-label=Together]").TextContent);
+        Assert.Contains("¥4,140 along", page.Markup);
+        Assert.DoesNotContain("Is it worth flying?", page.Markup);
+        page.Find("[aria-label='Pieces']").Input("5"); // 11.5 kg, above the 10 the plan flies
+        page.WaitForAssertion(() => Assert.Contains("Is it worth flying?", page.Markup));
+        page.Find("[aria-label='Pieces']").Input("2");
         Assert.True(Button(page, "Order 2").HasAttribute("disabled")); // no reason yet
         Assert.DoesNotContain("The forecast is higher", page.Find("[aria-label=Because]").TextContent); // no reason to order more
         page.Find("[aria-label=Because]").Change(ReasonCodes.KnownDemand);
@@ -112,6 +132,8 @@ public sealed class ManualOrderTests : IDisposable
         page.WaitForAssertion(() => Assert.Contains("pump ordered: 2 from v by Air", page.Markup));
         Assert.Contains("by hand", page.Markup);
         Assert.Equal(["new pump v Air 2"], ForBuyers());
+        BuyerLine sent = Buyers.Open(Friday)!.Value.Lines.Single();
+        Assert.Equal((4.6, 18.4, Cargo.FromMaster), (sent.GrossKg, sent.Litres, sent.WeightFrom));
 
         // Again by the same route: that line is there now. Changed and cancelled as any other line is.
         Assert.Contains("2 pieces: change that line", List.Order(Flown(5), null, "planner").Message);
@@ -122,6 +144,15 @@ public sealed class ManualOrderTests : IDisposable
     }
 
     [Fact]
+    public void What_waits_by_each_route_is_added_up_by_the_engine()
+    {
+        OpenLine[] lines = [new("PO", "1", "a", "1", "v", 10, 4, 0, Friday, null, "Air", null), new("PO", "2", "a", "1", "v", 10, 6, 0, Friday.AddDays(-9), null, "Vessel", null), new("PO", "3", "zz", "1", "v", 1, 1, 0, Friday, null, "Air", null)];
+        IQueryable<WaitingCargo> query = ManualOrders.Waiting(lines.AsPolarsQueryable(), new[] { new ItemCargo("a", null, 2, 8, 250, false, false, Cargo.FromMaster, 1) }.AsPolarsQueryable(), "1");
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+        Assert.Equal([new WaitingCargo("v", "Air", 2, 8, 32, 1, Friday), new WaitingCargo("v", "Vessel", 1, 12, 48, 0, Friday.AddDays(-9))], query.ToList().OrderBy(w => w.TransportMode));
+    }
+
+    [Fact]
     public void What_cannot_be_ordered_is_said()
     {
         Publish(12);
@@ -129,6 +160,8 @@ public sealed class ManualOrderTests : IDisposable
         page.WaitForElement("[aria-label='v by Air']");
         Assert.True(page.Find("[aria-label='v by Air']").HasAttribute("disabled"));
         Assert.Contains("these goods do not fly", page.Markup);
+        Assert.Contains("Its weight is not known", page.Markup);
+        Assert.Contains("3.66 m long", page.Markup);
         Assert.False(page.Find("[aria-label='v by Vessel']").HasAttribute("disabled"));
         page.Find("[aria-label='Item to order']").Input("lost");
         Click(page, "Find");

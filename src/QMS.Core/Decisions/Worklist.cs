@@ -142,6 +142,14 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
         return masters.AsQueryable<ItemCost>().Where(c => items.Contains(c.ITEMNUM) && c.ISCST != null).ToList().DistinctBy(c => c.ITEMNUM).ToDictionary(c => c.ITEMNUM, c => c.ISCST!.Value);
     }
 
+    /// <summary>What a piece of each item weighs and takes up, as the day's plan kept it (ITEM_CARGO); none where it kept none.</summary>
+    internal Dictionary<string, ItemVolume> Volumes(DateOnly day)
+    {
+        if (lake.SnapshotOf(Cargo.Name, PlanLake.Tag(day)) == null) return [];
+        using DataFrame rows = lake.ReadDay(Cargo.Name, day, PlanLake.Tag(day));
+        return rows.AsQueryable<ItemVolume>().ToList().DistinctBy(v => v.ITEMNUM).ToDictionary(v => v.ITEMNUM);
+    }
+
     /// <summary>The source of a line that is an approved flight.</summary>
     public const string Flight = "Flight";
 

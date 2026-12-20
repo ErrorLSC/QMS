@@ -13,11 +13,12 @@ namespace QMS.Core.Decisions;
 /// <paramref name="Quantity"/> instead of <paramref name="SentQty"/> (<see cref="BuyerOrders.Change"/>), or cancel it
 /// (<see cref="BuyerOrders.Cancel"/>, quantity 0); <see cref="BuyerOrders.Sent"/> where they have it already. A line of the
 /// consolidation (<paramref name="Source"/>) says the week it is best to sail in, for the vendor to confirm, and why; a flight of goods that as a rule never fly, and a large order, say who approved them.
+/// What the pieces weigh and take up together, packed, is estimated (<see cref="Cargo"/>), and says where the weight came from.
 /// </summary>
 public sealed record BuyerLine(
     string Action, string VendorCode, string TransportMode, string ITEMNUM, string? ITEMDESC, string Warehouse, long Quantity, long SentQty, long RecommendedQty,
     long MOQ, DateOnly? NeedDate, DateOnly ArrivalDate, string? Reason, string? Note, string DecidedBy, DateTime DecidedAt, DateOnly PlanDate, long DecisionId,
-    string Source, DateOnly? SuggestedSailing, string? Why, string? ApprovedBy);
+    string Source, DateOnly? SuggestedSailing, string? Why, string? ApprovedBy, double? GrossKg = null, double? Litres = null, string? WeightFrom = null);
 
 /// <summary>The lines of a day's plan that are not for the buyers, or not any more, counted.</summary>
 /// <param name="Undecided">No decision yet.</param>
@@ -107,7 +108,7 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         select new BuyerLine(
             quantity == before ? Sent : before == 0 ? New : quantity == 0 ? Cancel : Change, l.VendorCode, l.TransportMode, l.ITEMNUM, l.ITEMDESC, l.Warehouse,
             quantity, before, l.RecommendedQty!.Value, l.MOQ, l.NeedDate, l.ArrivalDate, r == null ? null : r.Label, l.Note, l.DecidedBy!, l.DecidedAt!.Value, day,
-            l.DecisionId!.Value, l.Source, l.ShipWeekStart, l.Why, a == null ? null : a.By);
+            l.DecisionId!.Value, l.Source, l.ShipWeekStart, l.Why, a == null ? null : a.By, null, null, null);
 
     /// <summary>The lines for the buyers now (see <see cref="Of"/>), and those held back; null where the day is not published.</summary>
     public (List<BuyerLine> Lines, HeldBack Held)? Open(DateOnly day, bool all = false)
@@ -127,7 +128,9 @@ public sealed class BuyerOrders(Worklist worklist, string path)
                 listed.LongCount(l => l.DecidedQty == 0 && !l.Stale && !told.Contains((l.ITEMNUM, l.Warehouse, l.VendorCode, l.TransportMode))),
                 [.. sent.Where(s => s.Quantity > 0 && !planned.Contains((s.ITEMNUM, s.Warehouse, s.VendorCode, s.TransportMode)))], Light(listed), unapproved);
             List<ApprovedOrder> approved = [.. Flown(day), .. large.Where(o => !o.Held).Select(o => new ApprovedOrder(o.DecisionId, $"{o.Answer!.ApproverName}, {o.Answer.ApproverTitle}, {o.Answer.On:yyyy-MM-dd}"))];
-            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), approved.AsPolarsQueryable(), day, all).ToList().Where(l => !waiting.Contains(l.DecisionId)).ToList(), held);
+            Dictionary<string, ItemVolume> volumes = worklist.Volumes(day);
+            return (Of(lines, sent.AsPolarsQueryable(), worklist.Reasons().AsPolarsQueryable(), approved.AsPolarsQueryable(), day, all).ToList().Where(l => !waiting.Contains(l.DecisionId))
+                .Select(l => volumes.TryGetValue(l.ITEMNUM, out ItemVolume? v) ? l with { GrossKg = Math.Round(v.GrossKg * l.Quantity, 2), Litres = Math.Round(v.Litres * l.Quantity, 1), WeightFrom = v.WeightSource } : l).ToList(), held);
         }
     }
 

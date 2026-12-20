@@ -51,6 +51,8 @@
         <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")</dd></div>
         <div><dt>Forecast over the lead</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
         <div><dt>Lead time</dt><dd>@Row.LeadDays d</dd></div>
+        <div><dt>Weight, packed</dt><dd>@(Row.PieceKg is double kg ? $"about {Freight.Kg(kg * _quantity)}" : "not known")</dd></div>
+        <div><dt>Volume</dt><dd>@(Row.PieceLitres is double litres ? $"about {Freight.Volume(litres * _quantity)}" : "not known")</dd></div>
         <div><dt>Demand</dt><dd>@Row.DemandType, @Row.ActivityLevel</dd></div>
     </dl>
 
