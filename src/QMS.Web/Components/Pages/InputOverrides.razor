@@ -1,13 +1,55 @@
 @page "/overrides"
 @implements IDisposable
 @inject ScenarioDesk Desk
+@inject RunDesk Runs
 @inject Session Me
 
-<PageTitle>Active Plan · QMS</PageTitle>
+<PageTitle>Published plan · QMS</PageTitle>
 
 <section class="head">
-    <h1>Active Plan</h1>
-    <p class="quiet">Overrides from published scenarios that replace calculated values in subsequent plans, with their validity. See also <a href="score">Forecast accuracy</a>.</p>
+    <h1>Published plan</h1>
+    <p class="quiet">The plan currently in force, and the changes from published scenarios that remain active in subsequent plans.</p>
+</section>
+@if (!_read)
+{
+    <p class="quiet">Loading the published plan…</p>
+}
+else if (_plan is not PublishedPlan plan)
+{
+    <p>No plan has been published yet. Plans are published under <a href="run">Run and publish</a>.</p>
+}
+else
+{
+    <section class="sheet" aria-label="Published plan">
+        <h3>Plan of @Day(plan.Day)</h3>
+        <p>@(plan.At is DateTime at ? $"Published {at.ToLocalTime():yyyy-MM-dd HH:mm} by {plan.By}{(plan.Scenario == null ? "" : $", from scenario {plan.Scenario}")}." : "The publication of this plan was not recorded.")</p>
+        <p><a href="@($"./?plan={Day(plan.Day)}")">Order proposals</a> · <a href="parameters">Calculation parameters</a> · <a href="run">Run and publish</a></p>
+        <div class="tiles">
+            @foreach (KpiRow k in Headline(plan))
+            {
+                <div><span>@k.Kpi</span><b>@k.Value.ToString("N0")</b><small>@(k.Part == ScenarioKpis.All ? "" : k.Part)</small></div>
+            }
+        </div>
+        <details>
+            <summary>All key figures</summary>
+            <div class="grid">
+                <table aria-label="Key figures">
+                    <thead><tr><th>Key figure</th><th></th><th class="num">Value</th></tr></thead>
+                    <tbody>
+                        @foreach (KpiRow k in plan.Figures)
+                        {
+                            <tr><td>@k.Kpi</td><td>@k.Part</td><td class="num">@k.Value.ToString("N0")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        <p class="quiet">Values in yen at standard cost.</p>
+    </section>
+}
+<section class="head">
+    <h2>Active changes</h2>
+    <p class="quiet">Overrides from published scenarios that replace calculated values, with their validity. See also <a href="score">Forecast accuracy</a>.</p>
     <label><input type="checkbox" @bind="_past" /> Show expired overrides</label>
 </section>
 @if (_refused != null)
@@ -67,6 +109,8 @@ else
 }
 
 @code {
+    private PublishedPlan? _plan;
+    private bool _read;
     private List<Standing>? _all;
     private List<Reason> _reasons = [];
     private Standing? _ending;
@@ -85,6 +129,10 @@ else
         var (all, reasons, day) = await Task.Run(() => (Desk.Production(), Desk.Reasons(InputReasons.End), Desk.PlanDay()));
         if (_gone) return;
         (_all, _reasons, _day) = (all, reasons, day ?? DateOnly.FromDateTime(DateTime.Today));
+        // Its figures take longer: the page shows the rest meanwhile.
+        StateHasChanged();
+        PublishedPlan? plan = await Task.Run(Runs.Published);
+        if (!_gone) (_plan, _read) = (plan, true);
     }
 
     /// <summary>From the next plan on: the one published has taken it.</summary>
@@ -109,6 +157,10 @@ else
         await Read();
         StateHasChanged();
     });
+
+    /// <summary>The figures that say how big the plan is; the others are listed below them.</summary>
+    private static IEnumerable<KpiRow> Headline(PublishedPlan plan) =>
+        plan.Figures.Where(k => k.Part == ScenarioKpis.All || k.Kpi == ScenarioKpis.ProjectedValue);
 
     private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd");
 

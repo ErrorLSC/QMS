@@ -18,7 +18,7 @@ qms lake diff <as-of>
 qms lake publish <as-of>
 ```
 
-Without a file named, `lake import` takes the settings' `[warehouse] path`. The same is done from the [Planning run page](features.md#the-planners-pages) and by the API, which import that file and no other, and leave every plan in the draft until someone publishes it.
+Without a file named, `lake import` takes the settings' `[warehouse] path`. The same is done from the [Data summary page](features.md#the-planners-pages) and by the API, which import that file and no other, and leave every plan in the draft until someone publishes it.
 
 Whatever writes the lake takes turns, be it a command, the pages or the API: one job at a time, the others refused until it is over. A backtest begun from the pages or the API takes its turn too, although it writes nothing there: a planning run beside it would have less of the machine. The turn is a lock on a file in the lake (`.writing`), which the system gives back when its process ends, so a process killed blocks nobody. The jobs are kept in the planners' file. One that was interrupted is shown so: an import is then to be repeated before the pages or the API run a plan, the draft of a run is not published, and a publication is completed by publishing again.
 
@@ -62,7 +62,7 @@ dotnet run --project src/QMS.Cli -- mock data/mock
 dotnet run --project src/QMS.Web --launch-profile test
 ```
 
-The pages then open on http://localhost:5081, where anyone may come in as any of the four roles without a password (`Qms:Trial`, for test data only), marked as test data, with their own lake and planners' file; every command takes the environment with `--config data/mock/qms.toml`. Items, names, vendors, customers and orders are made up from a seed (`--seed`, `--scale`, `--as-of`), and the generator (`src/QMS.Mock`) reads no real data. Only the bins' places are real: the coordinates of a warehouse since sold, without its codes; a small regional branch beside it, to switch to on the warehouse page, is made up whole, and is supplied from the main warehouse. It has everything the pages and steps look for (each demand type and plan exception, goods that never fly, boxes to fill, replaced items, kits, returns), and what the ERP would not give: STOCK_LEDGER, every movement of the stock.
+The pages then open on http://localhost:5081, where anyone may come in as any of the four roles without a password (`Qms:Trial`, for test data only), marked as test data, with their own lake and planners' file; every command takes the environment with `--config data/mock/qms.toml`. Items, names, vendors, customers and orders are made up from a seed (`--seed`, `--scale`, `--as-of`), and the generator (`src/QMS.Mock`) reads no real data. Only the bins' places are real: the coordinates of a warehouse since sold, without its codes; a small regional branch beside it, to switch to on the warehouse page, is made up whole, and is supplied from the main warehouse. It has everything the pages and steps look for (each demand type and plan exception, goods that never fly, containers to fill, replaced items, kits, returns), and what the ERP would not give: STOCK_LEDGER, every movement of the stock.
 
 The business data QMS was built on are not part of this repository. Tests that need them look for `data/WHMaster.db` and are skipped without it; the others run on data they make themselves. Where a C# result differs from what the Python version stored, the tests name and count the differences.
 

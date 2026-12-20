@@ -171,6 +171,7 @@ public sealed class InputPageTests : IDisposable
 
         IRenderedComponent<InputOverrides> left = _page.Render<InputOverrides>();
         left.WaitForAssertion(() => Assert.Contains("Material shortage at vendor", left.Markup));
+        left.WaitForAssertion(() => Assert.Contains("Plan of 2025-07-18", left.Find("[aria-label='Published plan']").TextContent));
         Press(left, "End");
         Assert.Equal("2025-07-19", left.Find("[aria-label='From']").GetAttribute("value"));
         Assert.True(Button(left, "End override").HasAttribute("disabled"));

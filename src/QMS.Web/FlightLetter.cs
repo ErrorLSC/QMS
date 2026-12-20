@@ -5,19 +5,6 @@ using static System.FormattableString;
 
 namespace QMS.Web;
 
-/// <summary>Who waits for an item without its flight: pieces asked for and met late or not at all, safety stock aside.</summary>
-/// <param name="Helped">Those of them the flight is here for before what is on its way: 0, and it is no sooner than the sea.</param>
-/// <param name="Until">When the last of them is met by what is on its way; null where some is met by nothing yet.</param>
-public sealed record Waiting(double Pieces, double Helped, DateOnly? Until, IReadOnlyList<Peg> Pegs)
-{
-    /// <param name="flown">When the flight of <paramref name="quantity"/> pieces is here.</param>
-    public static Waiting Of(IEnumerable<Peg> pegs, DateOnly flown, long quantity)
-    {
-        List<Peg> late = [.. pegs.Where(p => p.DemandKind is Pegging.Order or Pegging.Allocated or Pegging.Forecast && (p.SupplyKind == "" || p.DaysLate > 0)).OrderBy(p => p.NeedDate)];
-        return new(late.Sum(p => p.Quantity), Math.Min(late.Where(p => p.SupplyKind == "" || p.AvailableDate > flown).Sum(p => p.Quantity), quantity), late.Any(p => p.SupplyKind == "") ? null : late.Max(p => p.AvailableDate), late);
-    }
-}
-
 /// <summary>The e-mail that asks an approver for a flight: what, why, and what it costs. The planner reads it over, edits it and sends it themselves.</summary>
 public static class FlightLetter
 {

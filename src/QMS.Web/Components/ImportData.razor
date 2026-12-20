@@ -1,0 +1,64 @@
+@inject RunDesk Runs
+@inject Session Me
+
+@* The import: what was imported last, what would be now, and the button. The data themselves are judged by the page around it. *@
+<section class="sheet" aria-label="Data import">
+    <div class="head">
+        <h3>Data import</h3>
+        @if (Me.May(Right.Import))
+        {
+            <button type="button" disabled="@(_busy || Job != null || _source == null)" @onclick="Import">Import data</button>
+        }
+    </div>
+    @if (_refused != null)
+    {
+        <p class="notice bad" role="alert">@_refused</p>
+    }
+    @if (!_read)
+    {
+        <p class="quiet">Loading import status…</p>
+    }
+    else
+    {
+        <p>@(_last switch { { Done: true } done => $"Last import: {At(done.EndedAt!.Value)} by {done.By}. {done.Result}", null => "No import is recorded.", _ => "" })</p>
+        @if (_last is { Failure: string failed })
+        {
+            <p class="notice bad">The last import failed: @failed</p>
+        }
+        <p class="quiet">@(_source is ImportSource source ? $"Source: {source.File}, last modified {At(source.Written)}." : _noSource)@(Me.May(Right.Import) ? " After the import, run the plan under " : " Importing data requires the Admin role.")@if (Me.May(Right.Import)) { <a href="run">Run and publish</a><text>.</text> }</p>
+    }
+</section>
+
+@code {
+    /// <summary>The job that writes the lake now; null where none is.</summary>
+    [Parameter] public LakeJob? Job { get; set; }
+
+    private LakeJob? _last;
+    private ImportSource? _source;
+    private string? _noSource, _refused;
+    private long? _seen;
+    private bool _read, _busy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_read && Job?.Id == _seen) return;
+        _seen = Job?.Id;
+        await Read();
+    }
+
+    private async Task Read()
+    {
+        (_last, (_source, _noSource)) = await Task.Run(() => (Runs.Last(LakeJobs.Import), Runs.Source()));
+        _read = true;
+    }
+
+    private async Task Import()
+    {
+        if (_busy) return;
+        (_busy, _refused) = (true, null);
+        try { _refused = await Task.Run(() => Runs.Import(Me.Now).Refusal); }
+        finally { _busy = false; }
+    }
+
+    private static string At(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+}

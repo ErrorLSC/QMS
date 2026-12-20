@@ -35,7 +35,7 @@ cd "$root" || exit 2
 project=tests/QMS.Tests
 
 # Group -> test classes. What is in neither pages, desks nor slow is the engine's, and runs in full only.
-pages="BinMap DataSummary DemandAlerts FlightApprovals ForecastScore InputPage ItemDesk Layout LoadingPage ManualOrder
+pages="ApprovalInbox BinMap DataSummary DemandAlerts FlightApprovals ForecastScore InputPage ItemDesk Layout LoadingPage ManualOrder
     MasterDesk Mock OrderApprovals OrderRecords OrdersPage ParameterDesk PlanReleases Rights RtfPage SignIn StockWeeks"
 desks="Account BacktestStudy BinSizes BuyerOrders Decisions InactiveItems InputReason LakeJobs LakeMigration PlanLake
     PlanParameters PlansApi PrepareOverride QmsConfig ScenarioApi Scenario Slotting"

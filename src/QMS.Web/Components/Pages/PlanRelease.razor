@@ -2,11 +2,11 @@
 @inject PlannerDesk Desk
 @inject Session Me
 
-<PageTitle>Plan approval · QMS</PageTitle>
+<PageTitle>Flagged plans · QMS</PageTitle>
 
 <section class="head">
-    <h1>Plan approval</h1>
-    <p class="quiet">Plans based on potentially incomplete order history are put on hold and require approval before publication.</p>
+    <h1>Flagged plans</h1>
+    <p class="quiet">Plans whose order history may be incomplete are flagged and put on hold. They require approval before publication.</p>
 </section>
 @if (_refused != null)
 {
@@ -22,7 +22,7 @@ else if (_plan == null)
 }
 else if (_plan.Case.Doubts.Count == 0)
 {
-    <p>The plan of @Day has no data issues and can be published under <a href="run">Planning run</a>.</p>
+    <p>The plan of @Day has no data issues and can be published under <a href="run">Run and publish</a>.</p>
 }
 else
 {
@@ -48,9 +48,9 @@ else
             </div>
             <h3>Next steps</h3>
             <ol>
-                <li>Check whether orders were lost during import. If so, repeat the import and run the plan again under <a href="run">Planning run</a>. The order history is then checked again.</li>
+                <li>Check whether orders were lost during import. If so, repeat the import under <a href="data">Data summary</a> and run the plan again under <a href="run">Run and publish</a>. The order history is then checked again.</li>
                 <li>If the orders are complete (for example, holidays or a lost customer), request approval and record the response.</li>
-                <li>After approval, publish the plan under <a href="run">Planning run</a>. If the data changes, a new approval is required.</li>
+                <li>After approval, publish the plan under <a href="run">Run and publish</a>. If the data changes, a new approval is required.</li>
             </ol>
         </section>
         <aside class="detail" aria-label="Approval">

@@ -8,14 +8,15 @@
     <h1>Data summary</h1>
     <p class="quiet">The data imported for planning: whether they are complete, how recent they are, and the totals to compare with ERP reports.</p>
 </section>
-<JobWatch OnChange="_ => Read()" />
+<JobWatch OnChange="Turned" />
+<ImportData Job="_job" />
 @if (_data is not DataSummary data)
 {
     <p class="quiet">Checking the imported data…</p>
 }
 else if (data.Tables.Count == 0)
 {
-    <p>No data has been imported yet. Data are imported under <a href="run">Planning run</a>.</p>
+    <p>No data has been imported yet.</p>
 }
 else
 {
@@ -174,6 +175,7 @@ else
 
 @code {
     private DataSummary? _data;
+    private LakeJob? _job;
     private string _warehouse = "";
     private List<ChangeEntry> _changes = [];
     private double? _history, _other;
@@ -183,6 +185,12 @@ else
     private int _turn;
 
     protected override Task OnInitializedAsync() => Read();
+
+    private async Task Turned(LakeJob? now)
+    {
+        _job = now;
+        await Read();
+    }
 
     private async Task Read()
     {

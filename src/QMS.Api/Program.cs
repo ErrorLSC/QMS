@@ -45,6 +45,8 @@ builder.Services.AddSingleton(services => new RunSettings(Path.Combine(builder.E
     builder.Configuration["Qms:Settings"] is string file ? Path.Combine(builder.Environment.ContentRootPath, file) : null));
 builder.Services.AddSingleton(services => new LakeJobs(Path.Combine(builder.Environment.ContentRootPath, lake), Overrides()));
 builder.Services.AddSingleton<RunDesk>();
+builder.Services.AddSingleton<FlightApprovals>();
+builder.Services.AddSingleton<ApprovalInbox>();
 builder.Services.AddSingleton(services => new BacktestStore(Overrides()));
 builder.Services.AddSingleton<BacktestDesk>();
 builder.Services.AddSingleton<ParameterDesk>();

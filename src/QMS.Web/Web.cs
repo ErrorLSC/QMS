@@ -90,6 +90,7 @@ public sealed class Web
         services.AddSingleton(new RunSettings(lake, overrides, settings));
         services.AddSingleton(new LakeJobs(lake, overrides));
         services.AddSingleton<RunDesk>();
+        services.AddSingleton<ApprovalInbox>();
         services.AddSingleton(_ => new BacktestStore(overrides));
         services.AddSingleton<BacktestDesk>();
         services.AddSingleton<ParameterDesk>();

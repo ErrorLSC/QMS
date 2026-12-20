@@ -1,7 +1,11 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject IConfiguration Settings
 @inject NavigationManager Navigation
 @inject Session Me
+@inject ApprovalInbox Waiting
+@inject PlannerDesk Desk
+@inject RunDesk Runs
 
 <header class="top">
     <strong>QMS</strong>
@@ -16,6 +20,7 @@
         }
     </nav>
     <div class="who">
+        <a href="approvals" class="@(Here?.Name == Inbox.Name ? "active" : null)">@Inbox.Name@if (_waiting > 0) { <span class="count" title="@_waiting awaiting approval">@_waiting</span> }</a>
         <a href="@Upkeep.Pages[0].Href" class="@(Here?.Name == Upkeep.Name ? "active" : null)">@Upkeep.Name</a>
         <a href="password" data-enhance-nav="false" title="@Me.Person.Login: change password">@Me.Person.Name</a>
         <span class="quiet">@Me.Person.Role</span>
@@ -41,20 +46,22 @@ else
 
 @code {
     /// <summary>
-    /// The tabs, the work from left to right: what the plan is calculated with, the plan itself, the orders that follow, what
-    /// someone must approve, how they are loaded, and their release to the buyers; last what is to be looked at rather than
-    /// decided on. A tab of several pages has a list of them at the side.
+    /// The tabs, the work from left to right: what the plan is calculated with, the plan itself, the orders that follow, how
+    /// they are loaded, and their release to the buyers; last what is to be looked at rather than decided on. What someone must
+    /// approve stands where it arises. A tab of several pages has a list of them at the side.
     /// </summary>
     private static readonly (string Name, (string Href, string Name)[] Pages)[] Tabs =
     [
         ("Input", [("data", "Data summary"), ("items", "Item data"), ("parameters", "Calculation parameters"), ("loading-rules", "Loading and freight rules"), ("priorities", "Route priorities"), ("left-out", "Excluded items"), ("bins", "Bin master data")]),
-        ("Plan", [("run", "Planning run"), ("input", "Scenarios"), ("overrides", "Active Plan"), ("requests", "ERP change requests")]),
-        ("Orders", [("", "Orders")]),
-        ("Approvals", [("release", "Plan approval"), ("large", "Large orders"), ("flights", "Air freight")]),
+        ("Plan", [("run", "Run and publish"), ("release", "Flagged plans"), ("input", "Scenarios"), ("overrides", "Published plan"), ("requests", "ERP change requests")]),
+        ("Orders", [("", "Order proposals"), ("large", "Large orders"), ("flights", "Air freight")]),
         ("Loading", [("loading", "Loading")]),
         ("Order release", [("purchasing", "Order release")]),
         ("BI", [("demand", "Demand"), ("score", "Forecast accuracy"), ("backtest", "Backtest"), ("rtf", "Return to forecast"), ("warehouse", "Warehouse"), ("network", "Network")]),
     ];
+
+    /// <summary>Beside who is signed in: all that waits for an approval, of whatever tab, with how many there are.</summary>
+    private static readonly (string Name, (string Href, string Name)[] Pages) Inbox = ("Approvals", [("approvals", "Approvals")]);
 
     /// <summary>Beside who is signed in, as it is no step of the work: the lists kept for it, and for administrators who may do what.</summary>
     private (string Name, (string Href, string Name)[] Pages) Upkeep =>
@@ -66,7 +73,53 @@ else
         get
         {
             string page = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
-            return Tabs.Append(Upkeep).Where(g => g.Pages.Any(v => v.Href == page)).Select(g => ((string, (string, string)[])?)g).FirstOrDefault();
+            return Tabs.Append(Inbox).Append(Upkeep).Where(g => g.Pages.Any(v => v.Href == page)).Select(g => ((string, (string, string)[])?)g).FirstOrDefault();
         }
+    }
+
+    private int _waiting;
+    private bool _counting, _again, _gone;
+
+    protected override void OnInitialized()
+    {
+        Desk.Changed += OnDecided;
+        Runs.Progressed += OnJob;
+        Navigation.LocationChanged += OnMoved;
+        _ = Count();
+    }
+
+    private void OnDecided(DateOnly day) => _ = InvokeAsync(Count);
+
+    private void OnJob() => _ = InvokeAsync(Count);
+
+    /// <summary>What other processes did is seen with the next page.</summary>
+    private void OnMoved(object? sender, LocationChangedEventArgs e) => _ = InvokeAsync(Count);
+
+    /// <summary>Counts what waits, beside the page shown; asked meanwhile, once more after.</summary>
+    private async Task Count()
+    {
+        if (_counting) { _again = true; return; }
+        _counting = true;
+        try
+        {
+            do
+            {
+                _again = false;
+                // While a job writes the lake the count stays: it is told again when the job is over.
+                if (await Task.Run(() => Runs.Current() != null ? (int?)null : Waiting.List().Count) is not int now || _gone || now == _waiting) continue;
+                _waiting = now;
+                StateHasChanged();
+            }
+            while (_again && !_gone);
+        }
+        finally { _counting = false; }
+    }
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnDecided;
+        Runs.Progressed -= OnJob;
+        Navigation.LocationChanged -= OnMoved;
     }
 }

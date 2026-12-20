@@ -24,6 +24,9 @@ public sealed record DraftPlan(DateOnly Day, LakeJob? Run)
 /// <summary>The draft beside the plan in force (of <paramref name="Before"/>, null where none is): the figures of both, and what changes table by table.</summary>
 public sealed record DraftReview(DraftPlan Draft, DateOnly? Before, ReleaseCase Release, List<KpiComparison> Figures, List<TableChange> Tables);
 
+/// <summary>The plan in force: its day, its figures, and who put it in force and when (null where that is not recorded), from which scenario if it was one.</summary>
+public sealed record PublishedPlan(DateOnly Day, string? By, DateTime? At, string? Scenario, List<KpiRow> Figures);
+
 /// <summary>
 /// The jobs that write the lake: the import, the planning run, its draft published or discarded, and the same of a scenario.
 /// For the pages and the API alike: whoever asks is checked here, and one job runs at a time (<see cref="LakeJobs"/>),
@@ -60,6 +63,38 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
 
     /// <summary>The newest day with a published plan; null where none is.</summary>
     public DateOnly? PublishedDay() => ScenarioLake.BaseDay(lake);
+
+    /// <summary>The plan in force; null where none is.</summary>
+    public PublishedPlan? Published()
+    {
+        if (PublishedDay() is not DateOnly day) return null;
+        LakeJob? by = PublishedBy(day);
+        return new(day, by?.By, by?.EndedAt, by?.Kind == LakeJobs.PublishScenario ? by.Subject : null, ScenarioKpis.Of(lake, day, PlanLake.Main, new LakeWarehouse(lake)));
+    }
+
+    /// <summary>
+    /// The job that put the plan of <paramref name="day"/> in force: the newest publication, or a run of the command line
+    /// after it, which publishes its plan itself where plans are not reviewed: one that left no draft, and none was discarded.
+    /// Null where the newest is of another day: it was published by something not recorded.
+    /// </summary>
+    private LakeJob? PublishedBy(DateOnly day)
+    {
+        bool draft = Waiting().Any();
+        foreach (LakeJob job in jobs.List(200).Where(j => j.Done))
+        {
+            DateOnly? its = job.Kind switch
+            {
+                LakeJobs.Publish => job.Day ?? (DateOnly.TryParseExact(job.Subject, "yyyy-MM-dd", out DateOnly said) ? said : null),
+                // Held, it was published no more than one that failed.
+                LakeJobs.PublishScenario when job.Scenario is long id && scenarios.Find($"{id}")?.State == ScenarioStore.PublishedState => scenarios.LastRun(id)?.BaseDay,
+                LakeJobs.Plan when !draft => job.Day,
+                _ => null,
+            };
+            if (job.Kind == LakeJobs.Discard) draft = true; // what was run before it was a draft
+            else if (its != null) return its == day ? job : null;
+        }
+        return null;
+    }
 
     private sealed record Ordered(DateOnly LODTE);
 
@@ -142,6 +177,9 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
     /// <summary>The draft that waits, if it is a whole plan: not while its run goes on, nor where that failed.</summary>
     public DraftPlan? Ready() => jobs.Current() is { Kind: LakeJobs.Plan } || Draft() is not { Broken: false } draft ? null : draft;
 
+    /// <summary>The draft that waits, and whether it may be published; null where none waits, or its run is not over.</summary>
+    public ReleaseCase? Pending() => Ready() is DraftPlan draft ? Release(draft.Day) : null;
+
     /// <summary>The draft against the plan in force; null where none waits, or its run is not over.</summary>
     public DraftReview? Review()
     {
@@ -158,7 +196,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
         return new(draft, before, Release(draft.Day), ScenarioKpis.Compare(now, ScenarioKpis.Of(lake, draft.Day, PlanLake.Draft, warehouse)), tables);
     }
 
-    /// <summary>Whether the draft may be published, as the Plan approval page sees it: without the settings, which its doubts do not depend on.</summary>
+    /// <summary>Whether the draft may be published, as the Flagged plans page sees it: without the settings, which its doubts do not depend on.</summary>
     private ReleaseCase Release(DateOnly day) =>
         new PlanReleases(settings.Overrides).Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = new InactiveItems(settings.Overrides).Now() });
 
@@ -186,7 +224,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
                 // As it is now that nobody else writes.
                 if (Draft() is not DraftPlan now || now.Day != draft.Day || now.Run?.Id != seen) throw new InvalidOperationException("The draft has changed since. Review the new results before publishing.");
                 if (now.Broken) throw new InvalidOperationException("The last planning run did not complete. Run the plan again before publishing.");
-                if (Release(now.Day).Held) throw new InvalidOperationException($"The plan of {now.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan approval.");
+                if (Release(now.Day).Held) throw new InvalidOperationException($"The plan of {now.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Flagged plans.");
                 string[] waiting = [.. Waiting()];
                 foreach (var (table, i) in waiting.Select((t, i) => (t, i + 1)))
                 {

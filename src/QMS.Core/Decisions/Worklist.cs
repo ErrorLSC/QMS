@@ -114,6 +114,12 @@ public sealed class Worklist(PlanLake lake, DecisionStore decisions)
     public DataFrame? Flights(DateOnly day) =>
         lake.Published(Fcl.Flights.Name, day);
 
+    /// <summary>Which supply of the day's published plan meets which demand (<see cref="Pegging"/>); null where the day has none kept.</summary>
+    public DataFrame? Pegs(DateOnly day) => lake.Published(Pegging.Name, day);
+
+    /// <summary>The newest day published; null where none is.</summary>
+    public DateOnly? Newest() => lake.PublishedDays(MrpTable.Name) is [DateOnly day, ..] ? day : null;
+
     /// <summary>
     /// What the buyers may have to act on: the lines (<see cref="Of"/>) and, of the blocked flights, those decided, which an
     /// approval did (<see cref="FlightApprovals"/>), their source <see cref="Flight"/>. Not the transfers (<see cref="SmartMrp.Transfer"/>).

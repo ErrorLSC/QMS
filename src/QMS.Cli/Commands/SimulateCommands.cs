@@ -65,7 +65,7 @@ internal static class SimulateCommands
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
         Option<double[]> factors = new("--box-factors")
         {
-            Description = "box prices to try, as multiples of each lane's LCL charge for 7.5 t",
+            Description = "container prices to try, as multiples of each lane's LCL charge for 7.5 t",
             HelpName = "x",
             AllowMultipleArgumentsPerToken = true,
             DefaultValueFactory = _ => [0.5, 1.0, 1.5, 2.2],
@@ -77,7 +77,7 @@ internal static class SimulateCommands
         Option<FileInfo?> config = Cli.Config();
         Option<bool> fitSafety = new("--fit-safety")
         {
-            Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first box price)",
+            Description = "fit the consolidated items' safety-stock scale on the early weeks to today's service, and judge it on the late (first container price)",
         };
         Option<bool> seaOnly = new("--sea-only") { Description = "nothing flies: no bridge for what falls short before the sea comes" };
         Option<double?> bridgeTo = new("--bridge-to")
@@ -94,7 +94,7 @@ internal static class SimulateCommands
         };
         Option<bool> exact = new("--exact") { Description = "consolidate line by line (slower) rather than by the kilograms of each due week" };
         Option<double?> fill = new("--target-fill") { Description = "scale each policy's safety stock to the least that serves this share of the forecast items' demand (e.g. 0.75)", HelpName = "share" };
-        Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP boxes.")
+        Command command = new("fcl", "Plays the weeks again for the consolidated items: shipped as today (two a week), a vendor's week pooled, or consolidated into 20GP containers.")
         {
             first, last, hub, factors, horizon, storage, capital, domestic, fill, exact, fitSafety, config, seaOnly, bridgeTo,
         };
@@ -129,7 +129,7 @@ internal static class SimulateCommands
                     return 1;
                 }
             }
-            Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Box (x1)", "Breakeven", "Air base", "Air a kg");
+            Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Container (x1)", "Breakeven", "Air base", "Air a kg");
             foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))
                 rates.AddRow(
                     Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.BoxPrice:N0}", "7.5 t",
@@ -150,7 +150,7 @@ internal static class SimulateCommands
                 + (targetFill == null ? "" : $" Safety stock scaled for each policy to the least that serves {targetFill:P0} of the forecast items' demand."));
             bool unproven = outcomes.Any(o => o.NotProven > 0);
             Table table = Cli.Table(
-                null, ["Box", "Policy", "Safety", "Fill", "Forecast", "On demand", "Shipments", "Boxes", "Sea t", "Freight", "Yen/kg", "Air t", "Air ¥", "Domestic",
+                null, ["Container", "Policy", "Safety", "Fill", "Forecast", "On demand", "Shipments", "Containers", "Sea t", "Freight", "Yen/kg", "Air t", "Air ¥", "Domestic",
                     "Holding", "Total", "End stock", .. unproven ? ["Unproven"] : Array.Empty<string>()]);
             foreach (var group in outcomes.GroupBy(o => o.BoxFactor))
             {
@@ -173,7 +173,7 @@ internal static class SimulateCommands
                 AnsiConsole.MarkupLine(
                     $"Safety stock fitted on {fit.EarlyWeeks} weeks: today serves [bold]{fit.TargetFill:P1}[/] of the forecast items' demand; consolidated reaches it "
                     + $"with [bold]x{fit.Scale:0.00}[/] of the safety stock. Judged on the {fit.LateWeeks} weeks after:");
-                Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Boxes", "Freight", "Air ¥", "Domestic", "Holding", "Total", "End stock");
+                Table judged = Cli.Table(null, "Policy", "Safety", "Forecast fill", "Shipments", "Containers", "Freight", "Air ¥", "Domestic", "Holding", "Total", "End stock");
                 foreach (FclOutcome o in new[] { fit.Today, fit.Pooled, fit.Consolidated })
                     judged.AddRow(o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.ForecastFill:P1}", $"{o.Shipments:N0}", $"{o.Boxes:N0}", $"{o.Freight:N0}", $"{o.AirFreight:N0}",
                         $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", $"{o.Cost:N0}", $"{o.EndValue:N0}");

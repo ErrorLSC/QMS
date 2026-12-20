@@ -48,9 +48,6 @@ public sealed record OrderBook(DateOnly Day, long Version, DataFrame Frame, Held
     public void Dispose() => Frame.Dispose();
 }
 
-/// <summary>A flight the rule stops, as it stands, and who waits without it.</summary>
-public sealed record FlightCase(FlightRow Row, Waiting Waiting);
-
 /// <summary>A day's cargo for the sailings as planners decided it, the charges of its vendors, the items' descriptions, and what was settled of each line, by its id.</summary>
 /// <param name="DecidedItems">How many items to be ordered sail at another quantity than proposed, or not at all.</param>
 public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IReadOnlyDictionary<string, LaneRow> Lanes, IReadOnlyDictionary<string, string?> Names,
@@ -133,22 +130,10 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public List<Approver> Approvers() => approvers.OfFlights();
 
     /// <summary>The day's flights that need an approval, those not asked for first, the most pieces it is sooner for before; null where it is not published.</summary>
-    public (long Version, List<FlightCase> Cases)? Flights(DateOnly day)
-    {
-        if (worklist.Version(day) is not long version || approvals.Of(day) is not List<FlightRow> rows) return null;
-        if (rows.Count == 0) return (version, []);
-        using DataFrame? pegs = lake.Published(Pegging.Name, day);
-        string[] items = [.. rows.Select(r => r.Flight.ITEMNUM).Distinct()];
-        ILookup<(string, string), Peg> byItem = (pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => items.Contains(p.ITEMNUM) && p.DemandKind != "").ToList()).ToLookup(p => (p.ITEMNUM, p.Warehouse));
-        return (version,
-        [
-            .. rows.Select(r => new FlightCase(r, Waiting.Of(byItem[(r.Flight.ITEMNUM, r.Flight.Warehouse)], r.Flight.ArrivalDate, r.Flight.OrderQty)))
-                .OrderBy(c => c.Row.State == FlightApprovals.Open ? 0 : c.Row.State == FlightApprovals.Asked ? 1 : 2).ThenByDescending(c => c.Waiting.Helped),
-        ]);
-    }
+    public (long Version, List<FlightCase> Cases)? Flights(DateOnly day) => approvals.Cases(day);
 
     /// <summary>How many of the day's flights would help someone who waits, and nobody has asked for yet.</summary>
-    public int FlightsOpen(DateOnly day) => Flights(day)?.Cases.Count(c => c.Row.State == FlightApprovals.Open && c.Waiting.Helped > 0) ?? 0;
+    public int FlightsOpen(DateOnly day) => Flights(day)?.Cases.Count(c => c.WorthAsking) ?? 0;
 
     /// <summary>Records an approver asked, or their answer; what is wrong with it, else null.</summary>
     public string? Answer(Person by, AnswerRequest answer, long seen) => Barred(by, answer.ApproverId, answer.State, out string? note, answer.Note)

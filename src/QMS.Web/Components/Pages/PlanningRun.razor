@@ -3,11 +3,11 @@
 @inject PlannerDesk Desk
 @inject Session Me
 
-<PageTitle>Planning run · QMS</PageTitle>
+<PageTitle>Run and publish · QMS</PageTitle>
 
 <section class="head">
-    <h1>Planning run</h1>
-    <p class="quiet">Import the current data, run the plan, review the draft against the published plan, and publish it.</p>
+    <h1>Run and publish</h1>
+    <p class="quiet">Run the plan on the imported data, review the draft against the published plan, and publish it.</p>
 </section>
 <JobWatch OnChange="Turned" />
 @if (_refused != null)
@@ -20,34 +20,17 @@
 }
 @if (_jobs == null)
 {
-    <p class="quiet">Loading planning status…</p>
+    <p class="quiet">Loading plan status…</p>
 }
 else
 {
     <section class="sheet">
-        <div class="head">
-            <h3>1. Data import</h3>
-            @if (Me.May(Right.Import))
-            {
-                <button type="button" disabled="@(_busy || Running || _source == null)" @onclick="Import">Import data</button>
-            }
-        </div>
-        <p>@(_data is DateOnly data ? $"The imported data contain orders up to {Day(data)}." : "No order data has been imported yet.")@(_import is { Done: true } last ? $" Last import: {At(last.EndedAt!.Value)} by {last.By}. {last.Result}" : "")</p>
+        <h3>1. Run plan</h3>
+        <p>@(_data is DateOnly data ? $"The imported data contain orders up to {Day(data)}." : "No order data has been imported yet.") Data are imported under <a href="data">Data summary</a>.</p>
         @if (_import is { Failure: string failed })
         {
             <p class="notice bad">The last import failed: @failed</p>
         }
-        @if (_source is ImportSource source)
-        {
-            <p class="quiet">Source: @source.File, last modified @At(source.Written).@(Me.May(Right.Import) ? "" : " Importing data requires the Admin role.")</p>
-        }
-        else
-        {
-            <p class="quiet">@_noSource</p>
-        }
-    </section>
-    <section class="sheet">
-        <h3>2. Planning run</h3>
         <p>@(_published is DateOnly published ? $"Published plan: {Day(published)}." : "No plan has been published yet.")</p>
         @if (_run is { Failure: string failure })
         {
@@ -68,7 +51,7 @@ else
     </section>
     <section class="sheet">
         <div class="head">
-            <h3>3. Draft</h3>
+            <h3>2. Review and publish the draft</h3>
             @if (_draft != null && Me.May(Right.Run))
             {
                 <button type="button" class="plain small" disabled="@(_busy || Running)" @onclick="Discard">Discard draft</button>
@@ -118,7 +101,7 @@ else
             @if (_review.Release.Held)
             {
                 <div class="notice bad">
-                    <p>The plan is on hold because the order history may be incomplete. Repeat the import, or request approval under <a href="release">Plan approval</a>.</p>
+                    <p>The plan is on hold because the order history may be incomplete. Repeat the import, or request approval under <a href="release">Flagged plans</a>.</p>
                     @foreach (DemandAlert doubt in _review.Release.Doubts)
                     {
                         <p>@DemandAlerts.Say(doubt)</p>
@@ -153,8 +136,7 @@ else
 @code {
     private List<LakeJob>? _jobs;
     private LakeJob? _now, _import, _run;
-    private ImportSource? _source;
-    private string? _noSource, _refused, _said;
+    private string? _refused, _said;
     private DateOnly? _data, _published, _asOf;
     private DraftPlan? _draft;
     private DraftReview? _review;
@@ -174,9 +156,9 @@ else
     private async Task Read()
     {
         int turn = ++_turn;
-        var read = await Task.Run(() => (Jobs: Runs.Recent(), Import: Runs.Last(LakeJobs.Import), Run: Runs.Last(LakeJobs.Plan), Source: Runs.Source(), Data: Runs.DataDay(), Published: Runs.PublishedDay(), Draft: Runs.Draft()));
+        var read = await Task.Run(() => (Jobs: Runs.Recent(), Import: Runs.Last(LakeJobs.Import), Run: Runs.Last(LakeJobs.Plan), Data: Runs.DataDay(), Published: Runs.PublishedDay(), Draft: Runs.Draft()));
         if (turn != _turn) return; // another reading began since
-        (_jobs, _import, _run, (_source, _noSource), _published, _draft) = (read.Jobs, read.Import, read.Run, read.Source, read.Published, read.Draft);
+        (_jobs, _import, _run, _published, _draft) = (read.Jobs, read.Import, read.Run, read.Published, read.Draft);
         if (_asOf == null || _asOf == _data) _asOf = read.Data is DateOnly d && read.Published is DateOnly p && p > d ? p : read.Data;
         (_data, _review) = (read.Data, null);
         if (_draft is not { Broken: false } || Running) return;
@@ -190,8 +172,6 @@ else
         }
         finally { if (turn == _turn) _reading = false; }
     }
-
-    private Task Import() => Do(() => Runs.Import(Me.Now).Refusal);
 
     private Task Run() => _asOf is not DateOnly day ? Task.CompletedTask : Do(() => Runs.Run(Me.Now, day).Refusal);
 

@@ -29,7 +29,7 @@ public sealed record KpiComparison(string Kpi, string Part, double Main, double 
 /// </remarks>
 public static class ScenarioKpis
 {
-    public const string ForecastValue = "Forecast value, 4 weeks", OrderValue = "Order value", OrderKg = "Order kg", Boxes = "Boxes", Freight = "Freight", SafetyValue = "Safety stock value",
+    public const string ForecastValue = "Forecast value, 4 weeks", OrderValue = "Order value", OrderKg = "Order kg", Boxes = "Containers", Freight = "Freight", SafetyValue = "Safety stock value",
         ProjectedValue = "Projected stock value", All = "all", Now = "now", Horizon = "horizon";
 
     /// <summary>The weeks on at whose end the stock is projected: the end of the plan calendar's 4th and 8th week.</summary>

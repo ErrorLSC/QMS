@@ -40,11 +40,15 @@ public sealed class LayoutTests : IDisposable
 
         navigation.NavigateTo("/");
         IRenderedComponent<MainLayout> orders = _page.Render<MainLayout>();
-        Assert.Equal(["Input", "Plan", "Orders", "Approvals", "Loading", "Order release", "BI"], orders.FindAll(".top nav a").Select(a => a.TextContent));
-        Assert.Empty(orders.FindAll(".side")); // a page alone needs no list
+        Assert.Equal(["Input", "Plan", "Orders", "Loading", "Order release", "BI"], orders.FindAll(".top nav a").Select(a => a.TextContent));
+        Assert.Equal(["Order proposals", "Large orders", "Air freight"], orders.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Approvals", "Settings"], orders.FindAll(".who a").Take(2).Select(a => a.TextContent)); // nothing waits: no count
+
+        navigation.NavigateTo("/approvals");
+        Assert.Empty(_page.Render<MainLayout>().FindAll(".side")); // a page alone needs no list
 
         navigation.NavigateTo("/release");
-        Assert.Equal(["Plan approval", "Large orders", "Air freight"], _page.Render<MainLayout>().FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Run and publish", "Flagged plans", "Scenarios", "Published plan", "ERP change requests"], _page.Render<MainLayout>().FindAll(".side a").Select(a => a.TextContent));
 
         // The accounts are for administrators, the other lists for everyone to see.
         navigation.NavigateTo("/reasons");

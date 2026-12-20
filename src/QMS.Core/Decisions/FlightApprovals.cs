@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
+using QMS.Core.Demand;
 using QMS.Core.Fcl;
 
 namespace QMS.Core.Decisions;
@@ -86,6 +87,21 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
         """;
 
     private readonly OverridesFile _file = new(decisions.Path);
+
+    /// <summary>The day's flights that need an approval, those not asked for first, the most pieces it is sooner for before; null where it is not published.</summary>
+    public (long Version, List<FlightCase> Cases)? Cases(DateOnly day)
+    {
+        if (worklist.Version(day) is not long version || Of(day) is not List<FlightRow> rows) return null;
+        if (rows.Count == 0) return (version, []);
+        using DataFrame? pegs = worklist.Pegs(day);
+        string[] items = [.. rows.Select(r => r.Flight.ITEMNUM).Distinct()];
+        ILookup<(string, string), Peg> byItem = (pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => items.Contains(p.ITEMNUM) && p.DemandKind != "").ToList()).ToLookup(p => (p.ITEMNUM, p.Warehouse));
+        return (version,
+        [
+            .. rows.Select(r => new FlightCase(r, Waiting.Of(byItem[(r.Flight.ITEMNUM, r.Flight.Warehouse)], r.Flight.ArrivalDate, r.Flight.OrderQty)))
+                .OrderBy(c => c.Row.State == Open ? 0 : c.Row.State == Asked ? 1 : 2).ThenByDescending(c => c.Waiting.Helped),
+        ]);
+    }
 
     /// <summary>The day's blocked flights as they stand; null where the day is not published.</summary>
     public List<FlightRow>? Of(DateOnly day)

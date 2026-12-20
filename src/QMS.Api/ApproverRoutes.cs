@@ -15,6 +15,8 @@ internal static class ApproverRoutes
 {
     public static void Map(WebApplication app)
     {
+        // What waits for an approval, asked for or not yet.
+        app.MapGet("/api/approvals", (ApprovalInbox inbox) => Results.Ok(inbox.List()));
         // GET /api/approvers[?retired=true]
         app.MapGet("/api/approvers", (bool? retired, ApproverDesk desk) => Results.Ok(desk.List(retired == true)));
         app.MapGet("/api/approvers/events", (ApproverDesk desk, ClaimsPrincipal user) => Results.Ok(desk.Events(TokenSignIn.Of(user)).Events)).Takes(Right.Approvers);

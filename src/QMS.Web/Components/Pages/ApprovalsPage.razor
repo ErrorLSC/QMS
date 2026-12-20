@@ -1,0 +1,86 @@
+@page "/approvals"
+@implements IDisposable
+@inject ApprovalInbox Inbox
+@inject PlannerDesk Desk
+@inject Session Me
+
+<PageTitle>Approvals · QMS</PageTitle>
+
+<section class="head">
+    <h1>Approvals</h1>
+    <p class="quiet">Everything awaiting approval: flagged plans, large orders and air freight. Open an entry to request approval or record the response.</p>
+</section>
+@if (_all == null)
+{
+    <p class="quiet">Loading approvals…</p>
+}
+else if (_all.Count == 0)
+{
+    <p>No approvals are pending.</p>
+}
+else
+{
+    @foreach (var (state, title) in new[] { (Approval.Asked, "Awaiting response"), (Approval.Open, "Approval not requested yet") })
+    {
+        @if (_all.Where(w => w.State == state).ToList() is { Count: > 0 } rows)
+        {
+            <section class="head"><h2>@title</h2><span class="quiet">@rows.Count</span></section>
+            <div class="grid">
+                <table aria-label="@title">
+                    <thead><tr><th>Type</th><th>Subject</th><th>Wh</th><th class="num">Qty</th><th class="num">Amount, yen</th><th>Plan of</th>@if (state == Approval.Asked) { <th>Requested from</th><th>Requested on</th> }<th></th></tr></thead>
+                    <tbody>
+                        @foreach (WaitingApproval w in rows)
+                        {
+                            <tr>
+                                <td>@Type(w.Kind)</td>
+                                <td>@if (w.Kind == ApprovalInbox.Plan) { <b>Order history may be incomplete</b> } else { <b>@w.ITEMNUM</b> <span class="sub">@w.Description</span> }</td>
+                                <td>@w.Warehouse</td><td class="num">@w.Quantity?.ToString("N0")</td><td class="num">@w.Amount?.ToString("N0")</td><td>@Day(w.Day)</td>
+                                @if (state == Approval.Asked)
+                                {
+                                    <td>@w.Approver@if (Me.Person.Is(w.ApproverEmail)) { <span class="tag box">You</span> }</td><td>@(w.AskedOn is DateOnly on ? Day(on) : "")</td>
+                                }
+                                <td><a href="@Link(w)">Open</a></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+}
+
+@code {
+    private List<WaitingApproval>? _all;
+    private bool _gone;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Desk.Changed += OnChanged;
+        await Read();
+    }
+
+    private async Task Read()
+    {
+        List<WaitingApproval> all = await Task.Run(Inbox.List);
+        if (!_gone) _all = all;
+    }
+
+    private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
+    {
+        if (_gone) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    private static string Type(string kind) => kind switch { ApprovalInbox.Plan => "Flagged plan", ApprovalInbox.Order => "Large order", _ => "Air freight" };
+
+    private static string Link(WaitingApproval w) => w.Kind switch { ApprovalInbox.Plan => "release", ApprovalInbox.Order => $"large?plan={Day(w.Day)}", _ => $"flights?plan={Day(w.Day)}" };
+
+    private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd");
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}

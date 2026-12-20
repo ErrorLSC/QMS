@@ -40,7 +40,7 @@ Warehouses that supply others (lanes in SUPPLY_LANE) are planned level by level:
 
 ## Container consolidation
 
-The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding. The purchase order lines the vendor has not shipped yet are in the box first: when each is best loaded, and which are long overdue.
+The heavy goods that go by sea, shipped by 20GP container or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding. The purchase order lines the vendor has not shipped yet are in the container first: when each is best loaded, and which are long overdue.
 
 ## Backtest and simulations
 
@@ -58,15 +58,15 @@ The items ordered far more, or far less, in the last four weeks than in any four
 
 ## Plans and decisions
 
-Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. What they approved is exported for the buyers (the Order release page, or `qms order export`; Excel, CSV or JSON), each line once, then only what changed or was cancelled. An export is kept as it was, to be downloaded again.
+Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a container. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. What they approved is exported for the buyers (the Order release page, or `qms order export`; Excel, CSV or JSON), each line once, then only what changed or was cancelled. An export is kept as it was, to be downloaded again.
 
 ## The planners' pages
 
 `src/QMS.Web` (Blazor on the server) reads the lake with the same LINQ as the chain and records decisions in the planners' file.
 
-The tabs are the work from left to right: Input (what the plan is calculated with), Plan (the run, scenarios and what they left in force), Orders, Approvals, Loading, Order release and BI. The lists kept for them, the accounts and the approvers are under Settings, at the right.
+The tabs are the work from left to right: Input (what the plan is calculated with), Plan (the run, flagged plans, scenarios and the plan in force), Orders, Loading, Order release and BI. At the right are Approvals, the list of everything that waits for one, with its count, and Settings: the lists kept for the work, the accounts and the approvers.
 
-- **Data summary.** Whether the data can be relied on: every table's rows in the source database against those imported and those of the import before, a sudden loss marked; how far orders, deliveries and purchase orders go; order lines and pieces by month and the stock, to hold against an ERP report; and the order records that are no demand, with the reason. From where a loss or old data are marked, an administrator sets there.
+- **Data summary.** Whether the data can be relied on: every table's rows in the source database against those imported and those of the import before, a sudden loss marked; how far orders, deliveries and purchase orders go; order lines and pieces by month and the stock, to hold against an ERP report; and the order records that are no demand, with the reason. From where a loss or old data are marked, an administrator sets there. The data are imported from this page too.
 - **Item data.** One item at one warehouse: what the ERP says of it and in which table, its demand by month, how it is classified, its forecast, safety stock and routes, and how the quantity to order follows from them, the forecast that known orders consumed told apart. The same derivation stands in the detail of each order.
 - **Calculation parameters.** Each parameter of the calculation, what it controls, its value in the published plan, and where the settings have changed since. Every run keeps the parameters it was made with (`PLAN_PARAMETERS`), drafted and published with the plan.
 - **Loading and freight rules.** What the container and truck loading minimize, as a formula, under which conditions, and the prices taken.
@@ -74,10 +74,10 @@ The tabs are the work from left to right: Input (what the plan is calculated wit
 - **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
 - **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.
 - **Order release.** The decided orders the buyers do not have yet, what is held back and why, and the exports made.
-- **Approvals.**
-  - *Plan approval.* A plan held because its order history is in doubt.
-  - *Air freight.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
-  - *Large orders.* An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
+- **Approvals.** Everything that waits for an approval, asked for or not yet, from whom and since when. Each is asked for and answered where it arises:
+  - *Flagged plans* (Plan). A plan held because its order history is in doubt.
+  - *Air freight* (Orders). Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
+  - *Large orders* (Orders). An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
 - **Demand and forecast accuracy.** The demand alerts, and how the planners' forecasts did.
 - **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
 - **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (the Bin master data page puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (the Bin master data page says which of the ERP's codes are no bins).
@@ -85,7 +85,8 @@ The tabs are the work from left to right: Input (what the plan is calculated wit
 
 - **Accounts.** For administrators: who may sign in, and as viewer, planner, manager or administrator ([what each may do](usage.md#accounts)).
 - **Approvers.** For administrators: who may approve flights and large orders, up to how much, and release a plan in doubt; how large a large order is; and what was changed, by whom.
-- **Planning run.** The warehouse's data imported, the plan run as of a day, and its draft set against the published plan, in key figures and table by table, before it is published or discarded. One job runs at a time, whoever started it and from where; everyone sees how far it is, and the page keeps the history of them.
+- **Run and publish.** The plan run as of a day, and its draft set against the published plan, in key figures and table by table, before it is published or discarded. One job runs at a time, whoever started it and from where; everyone sees how far it is, and the page keeps the history of them.
+- **Published plan.** The plan in force: its day, who published it and when, its key figures; and below, what published scenarios left active in it, to be ended early.
 - **Excluded items.** Goods that pass through the books but never through the warehouse are left out of planning, in one warehouse or all, with a reason: one first sees what stock and open orders nobody would plan any more. They are taken back the same way.
 - **Reason codes and exception texts.** The lists planners choose from when they say why, and how the causes of plan exceptions are described to them, kept by a manager.
 - **Route priorities.** The standing ones, which every later run ranks routes by before cost and speed, kept by a manager, with a reason. One fed in from the ERP comes first, and the page says which it overrules.

@@ -71,7 +71,7 @@ public static class Chain
 
     /// <summary>The consolidation as a step of `run`: by the settings file's [consolidation], after mrp.</summary>
     private static ChainStep ConsolidateStep(ConsolidationSettings settings) =>
-        new("consolidate", "After mrp: the consolidated lines shipped by box or LCL (CONSOLIDATION_ORDERS), with the PO lines not shipped yet (CONSOLIDATION_OPEN_PO).", (db, asOf, config) =>
+        new("consolidate", "After mrp: the consolidated lines shipped by container or LCL (CONSOLIDATION_ORDERS), with the PO lines not shipped yet (CONSOLIDATION_OPEN_PO).", (db, asOf, config) =>
         {
             var (replaced, open, proposed, lanes, _) = ConsolidationTable.Update(db, asOf, settings);
             return [Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),

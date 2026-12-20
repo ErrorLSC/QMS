@@ -60,6 +60,8 @@ internal static class RunRoutes
         // The parameters of the published plan beside the settings', and what containers and trucks are loaded by: to read, not to change.
         app.MapGet("/api/parameters", (ParameterDesk desk) => Results.Ok(desk.Open()));
         app.MapGet("/api/parameters/loading", (ParameterDesk desk) => Results.Ok(desk.Loading()));
+        // The plan in force: its figures, and who published it when.
+        app.MapGet("/api/published-plan", (RunDesk desk) => desk.Published() is PublishedPlan plan ? Results.Ok(plan) : Results.Problem("No plan has been published yet.", statusCode: 404));
         app.MapGet("/api/draft", (RunDesk desk) => desk.Review() is DraftReview review ? Results.Ok(review) : Results.Problem("No draft is awaiting publication.", statusCode: 404));
         app.MapPost("/api/draft/publish", (DraftPublish post, RunDesk desk, ClaimsPrincipal user) =>
         {
@@ -76,7 +78,7 @@ internal static class RunRoutes
             return done switch
             {
                 null => Refused(refusal),
-                { Held: true } => Refused($"The plan of {done.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Plan approval."),
+                { Held: true } => Refused($"The plan of {done.Day:yyyy-MM-dd} is on hold because its order history may be incomplete. Approval is required under Flagged plans."),
                 _ => Results.Ok(new { done.Day, done.Moved, done.Requests, done.Overrides, done.Priorities, done.Forecasts }),
             };
         }).Takes(Right.Publish);

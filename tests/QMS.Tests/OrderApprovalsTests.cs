@@ -211,7 +211,7 @@ public sealed class OrderApprovalsTests : IDisposable
     }
 
     [Fact]
-    public void The_approve_button_of_a_large_order_asks_for_it_there_and_then()
+    public async Task The_approve_button_of_a_large_order_asks_for_it_there_and_then()
     {
         Plan(-52, ("a", 70, "Replenish & On-Demand"), ("b", 2, "On-Demand"), ("c", 50, "On-Demand")); // 50 of each are waited for
         Boss();
@@ -224,7 +224,9 @@ public sealed class OrderApprovalsTests : IDisposable
         page.WaitForAssertion(() => Assert.Equal(["b 2"], Sent()));
         Assert.Empty(page.FindAll("textarea")); // nothing to ask
 
-        page.Find("[aria-label='Approve a']").Click();
+        // The decision is in the file before the page is done with it: until then its buttons take no click.
+        page.WaitForState(() => !page.Find("[aria-label='Approve a']").HasAttribute("disabled"));
+        await page.InvokeAsync(() => page.Find("[aria-label='Approve a']").Click());
         Assert.Contains("70 from vendor v by vessel, 50 for backorders and 20 for replenishment, 2,000,000 yen for these at standard cost.", page.WaitForElement("textarea").GetAttribute("value"));
         Assert.Equal(["b 2"], Sent());
         page.FindAll("button").Single(b => b.TextContent == "Mark as requested").Click();

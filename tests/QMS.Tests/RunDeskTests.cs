@@ -13,6 +13,7 @@ using QMS.Core.Scenarios;
 using QMS.Core.Storage;
 using QMS.Mock;
 using QMS.Web;
+using QMS.Web.Components;
 using QMS.Web.Components.Pages;
 
 namespace QMS.Tests;
@@ -99,7 +100,7 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
     }
 
     [Fact]
-    public async Task Imported_run_and_published_it_is_the_plan_the_command_made()
+    public async Task Imported_run_and_shownit_is_the_plan_the_command_made()
     {
         AtDesk();
         RunDesk desk = The<RunDesk>();
@@ -112,6 +113,8 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         Assert.Contains("cannot be earlier", desk.Run(Someone.Manager, Day.AddDays(-1)).Refusal);
         Assert.Contains("cannot be later", desk.Run(Someone.Manager, DateOnly.MaxValue).Refusal);
         Assert.Contains("No draft", desk.PublishDraft(Someone.Manager, null).Refusal);
+        // The command's run published its plan itself, as nothing is reviewed there.
+        Assert.Equal((Day, Environment.UserName), (desk.Published()!.Day, desk.Published()!.By));
         Assert.True(desk.Last(LakeJobs.Plan) is { Done: true, Day: DateOnly made } && made == Day); // the command's own run is recorded too
 
         LakeJob imported = Ended(desk.Import(Someone.Admin));
@@ -124,6 +127,7 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         Assert.Contains("is currently running", desk.Import(Someone.Admin).Refusal);
         Assert.Throws<LakeBusyException>(() => new LakeJobs(Lake, File).Begin(LakeJobs.Upkeep, "maintain", "bo"));
         Assert.Null(desk.Review());
+        Assert.Null(desk.Pending());
         LakeJob planned = Ended(run);
         Assert.True(planned.Done, planned.Failure);
         Assert.All(before, t => Assert.Equal(t.Value, lake.SnapshotOf(t.Key, PlanLake.Main)));
@@ -140,7 +144,11 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         _who = Someone.Manager;
         IRenderedComponent<PlanningRun> page = _page.Render<PlanningRun>();
         page.WaitForAssertion(() => Assert.Contains("Publish plan", page.Markup));
-        Assert.DoesNotContain("Import data</button>", page.Markup);
+        Assert.NotEqual(Someone.Manager.Login, desk.Published()!.By); // a draft is not in force
+        IRenderedComponent<ImportData> import = _page.Render<ImportData>();
+        import.WaitForAssertion(() => Assert.Contains("Importing data requires the Admin role", import.Markup));
+        Assert.DoesNotContain("Import data</button>", import.Markup);
+        Assert.Contains("tables imported and verified", import.Markup);
         Assert.Equal($"{Day:yyyy-MM-dd}", page.Find("[aria-label='Planning date']").GetAttribute("value"));
 
         // Another run since: what was looked at is published no more.
@@ -153,6 +161,13 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         Assert.Equal(Day, told);
         Assert.Equal(Someone.Manager.Login, desk.Last(LakeJobs.Publish)!.By);
         Assert.NotEqual(before[MrpTable.Name], lake.SnapshotOf(MrpTable.Name, PlanLake.Main));
+
+        PublishedPlan inForce = desk.Published()!;
+        Assert.Equal((Day, Someone.Manager.Login, null), (inForce.Day, inForce.By, inForce.Scenario));
+        Assert.NotEmpty(inForce.Figures);
+        IRenderedComponent<InputOverrides> shown = _page.Render<InputOverrides>();
+        shown.WaitForAssertion(() => Assert.Contains($"by {Someone.Manager.Login}.", shown.Find("[aria-label='Published plan']").TextContent));
+        Assert.Equal(inForce.Figures.Count, shown.FindAll("[aria-label='Key figures'] tbody tr").Count);
 
         // The same through the API: run, followed, looked at and discarded.
         using WebApplicationFactory<Program> api = new WebApplicationFactory<Program>().WithWebHostBuilder(b => b.UseSetting("Qms:Lake", Lake).UseSetting("Qms:Overrides", File).UseSetting("Qms:Settings", Settings));
@@ -184,6 +199,8 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         HttpResponseMessage published = await manager.PostAsJsonAsync($"/api/scenarios/{id}/publish", new { });
         Assert.True(published.StatusCode == HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
         Assert.Equal(ScenarioStore.PublishedState, The<ScenarioStore>().Find($"{id}")!.State);
+        PublishedPlan scenarios = (await planner.GetFromJsonAsync<PublishedPlan>("/api/published-plan"))!;
+        Assert.Equal((Day, Someone.Manager.Login, "as it is"), (scenarios.Day, scenarios.By, scenarios.Scenario));
         Assert.Equal(HttpStatusCode.Conflict, (await planner.PostAsync($"/api/scenarios/{id}/run", null)).StatusCode);
 
         // A run that died halfway leaves a draft that is no plan: not shown, not published, and run again or discarded.
@@ -213,10 +230,10 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         Assert.True(Ended(desk.Import(Someone.Admin)).Done);
         LakeJob doubtful = Ended(desk.Run(Someone.Manager, Day));
         Assert.True(doubtful.Done, doubtful.Failure);
-        Dictionary<string, long?> inForce = ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
+        Dictionary<string, long?> kept = ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
         Assert.True(desk.Review()!.Release.Held);
         Assert.Contains("is on hold", desk.PublishDraft(Someone.Manager, doubtful.Id).Refusal);
-        Assert.Equal(inForce, ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main)));
+        Assert.Equal(kept, ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main)));
         IRenderedComponent<PlanningRun> held = _page.Render<PlanningRun>();
         held.WaitForAssertion(() => Assert.Contains("The plan is on hold", held.Markup));
         Assert.True(held.FindAll("button").Single(b => b.TextContent == "Publish plan").HasAttribute("disabled"));
