@@ -73,8 +73,7 @@ public sealed class OrderApprovals(Worklist worklist, string path)
         get
         {
             using SqliteConnection connection = _file.Open();
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT above FROM order_approval_rule ORDER BY id DESC LIMIT 1";
+            using SqliteCommand command = connection.Command("SELECT above FROM order_approval_rule ORDER BY id DESC LIMIT 1");
             return (long)command.ExecuteScalar()!;
         }
     }
@@ -84,12 +83,8 @@ public sealed class OrderApprovals(Worklist worklist, string path)
     {
         if (above < 0) throw new ArgumentException($"The amount above which an order needs an approval is 0 yen or more, not {above}.", nameof(above));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO order_approval_rule (above, set_by, set_at) VALUES ($above, $by, $at)";
-        command.Parameters.AddWithValue("$above", above);
-        command.Parameters.AddWithValue("$by", by);
-        command.Parameters.AddWithValue("$at", Approval.Text(DateTime.UtcNow));
-        command.ExecuteNonQuery();
+        connection.Run("INSERT INTO order_approval_rule (above, set_by, set_at) VALUES ($above, $by, $at)",
+            ("$above", above), ("$by", by), ("$at", PlannersSql.Text(DateTime.UtcNow)));
     }
 
     /// <summary>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using static Polars.CSharp.Polars;
@@ -67,8 +66,6 @@ public static class ReasonCodes
 public sealed class DecisionStore
 {
     public const string Table = "line_decision", Current = "current_decision";
-
-    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     /// <summary>The decisions' part of the file's schema: its first migration (<see cref="OverridesFile.Migrations"/>), as shipped: never edit it.</summary>
     public static readonly string Schema = $"""
@@ -203,27 +200,15 @@ public sealed class DecisionStore
     {
         DateTime decidedAt = DateTime.SpecifyKind(TrimToMilliseconds(at), DateTimeKind.Utc);
         string? note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
-        using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = $"""
+        PlanLineKey line = request.Line;
+        using SqliteCommand command = connection.Command($"""
             INSERT INTO {Table} (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, recommended_qty, decided_qty,
                                  reason_code, note, decided_by, decided_at)
             VALUES ($day, $item, $warehouse, $vendor, $mode, $snapshot, $recommended, $decided, $reason, $note, $by, $at)
             RETURNING id
-            """;
-        PlanLineKey line = request.Line;
-        command.Parameters.AddWithValue("$day", line.PlanDate.ToString(DateFormat, CultureInfo.InvariantCulture));
-        command.Parameters.AddWithValue("$item", line.ITEMNUM);
-        command.Parameters.AddWithValue("$warehouse", line.Warehouse);
-        command.Parameters.AddWithValue("$vendor", line.VendorCode);
-        command.Parameters.AddWithValue("$mode", line.TransportMode);
-        command.Parameters.AddWithValue("$snapshot", snapshot);
-        command.Parameters.AddWithValue("$recommended", recommendedQty);
-        command.Parameters.AddWithValue("$decided", request.DecidedQty);
-        command.Parameters.AddWithValue("$reason", (object?)request.ReasonCode ?? DBNull.Value);
-        command.Parameters.AddWithValue("$note", (object?)note ?? DBNull.Value);
-        command.Parameters.AddWithValue("$by", decidedBy);
-        command.Parameters.AddWithValue("$at", decidedAt.ToString(TimeFormat, CultureInfo.InvariantCulture));
+            """,
+            ("$day", PlannersSql.Text(line.PlanDate)), ("$item", line.ITEMNUM), ("$warehouse", line.Warehouse), ("$vendor", line.VendorCode), ("$mode", line.TransportMode), ("$snapshot", snapshot),
+            ("$recommended", recommendedQty), ("$decided", request.DecidedQty), ("$reason", request.ReasonCode), ("$note", note), ("$by", decidedBy), ("$at", PlannersSql.Text(decidedAt)));
         long id = (long)command.ExecuteScalar()!;
         return new(id, line.PlanDate, line.ITEMNUM, line.Warehouse, line.VendorCode, line.TransportMode, snapshot,
             recommendedQty, request.DecidedQty, request.ReasonCode, note, decidedBy, decidedAt);
@@ -254,14 +239,9 @@ public sealed class DecisionStore
     public List<Reason> Reasons(bool retired = false)
     {
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT code, label, needs_note, sort, retired_at FROM reason_code {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY sort, code";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<Reason> found = [];
-        while (r.Read())
-            found.Add(new(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
-                r.IsDBNull(4) ? null : DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
-        return found;
+        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM reason_code {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY sort, code");
+        return command.Rows(r => new Reason(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
+                r.IsDBNull(4) ? null : PlannersSql.Time(r.GetString(4))));
     }
 
     /// <summary>
@@ -276,16 +256,10 @@ public sealed class DecisionStore
             throw new ArgumentException($"A reason's code is lower case letters, digits and _, starting with a letter: not '{code}'.", nameof(code));
         if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A reason has a label saying what it means.", nameof(label));
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        connection.Run("""
             INSERT INTO reason_code (code, label, needs_note, sort) VALUES ($code, $label, $note, coalesce($sort, (SELECT coalesce(max(sort), 0) + 10 FROM reason_code)))
             ON CONFLICT (code) DO UPDATE SET label = excluded.label, needs_note = excluded.needs_note, sort = coalesce($sort, sort), retired_at = NULL
-            """;
-        command.Parameters.AddWithValue("$code", code);
-        command.Parameters.AddWithValue("$label", label.Trim());
-        command.Parameters.AddWithValue("$note", needsNote ? 1 : 0);
-        command.Parameters.AddWithValue("$sort", (object?)sort ?? DBNull.Value);
-        command.ExecuteNonQuery();
+            """, ("$code", code), ("$label", label.Trim()), ("$note", needsNote ? 1 : 0), ("$sort", sort));
         return Reasons(retired: true).Single(r => r.Code == code);
     }
 
@@ -294,10 +268,7 @@ public sealed class DecisionStore
     public bool RetireReason(string code)
     {
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE reason_code SET retired_at = $at WHERE code = $code AND retired_at IS NULL";
-        command.Parameters.AddWithValue("$code", code.Trim());
-        command.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
+        using SqliteCommand command = connection.Command("UPDATE reason_code SET retired_at = $at WHERE code = $code AND retired_at IS NULL", ("$code", code.Trim()), ("$at", PlannersSql.Now()));
         if (command.ExecuteNonQuery() == 1) return true;
         if (Reasons(retired: true).Any(r => r.Code == code.Trim())) return false;
         throw new ArgumentException($"There is no reason {code}.", nameof(code));
@@ -310,9 +281,7 @@ public sealed class DecisionStore
     public long Latest(DateOnly day)
     {
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT coalesce(max(id), 0) FROM {Table} WHERE plan_date = $day";
-        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+        using SqliteCommand command = connection.Command($"SELECT coalesce(max(id), 0) FROM {Table} WHERE plan_date = $day", ("$day", PlannersSql.Text(day)));
         return (long)command.ExecuteScalar()!;
     }
 
@@ -325,14 +294,12 @@ public sealed class DecisionStore
     private DataFrame Read(string source, DateOnly day)
     {
         using SqliteConnection connection = Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"""
+        using SqliteCommand command = connection.Command($"""
             SELECT id AS DecisionId, plan_date AS PlanDate, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id AS Snapshot,
                    recommended_qty AS RecommendedQty, decided_qty AS DecidedQty, reason_code AS ReasonCode, note AS Note,
                    decided_by AS DecidedBy, decided_at AS DecidedAt
             FROM {source} WHERE plan_date = $day ORDER BY id
-            """;
-        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
+            """, ("$day", PlannersSql.Text(day)));
         using SqliteDataReader reader = command.ExecuteReader();
         using DataFrame raw = DataFrame.ReadDatabase(reader);
         using DataFrame shape = DataFrame.From<LineDecision>([]);

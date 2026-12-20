@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
@@ -93,21 +92,14 @@ public sealed class ManualOrders(string path)
     public List<ManualOrder> Of(DateOnly day)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, quantity, ITEMDESC, CXPPLC, lead_days, arrival_date, moq, available, on_order, safety_stock, forecast,
                 demand_type, activity_level, lead_source, reason_code, note
             FROM manual_order WHERE plan_date = $day ORDER BY id
-            """;
-        command.Parameters.AddWithValue("$day", Approval.Text(day));
-        using SqliteDataReader r = command.ExecuteReader();
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        List<ManualOrder> found = [];
-        while (r.Read())
-            found.Add(new(
-                new(day, r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), r.GetInt64(4), Text(5), Text(6), r.GetInt64(7), Approval.Date(r.GetString(8)), r.GetInt64(9),
-                r.GetInt64(10), r.GetInt64(11), r.GetDouble(12), r.GetDouble(13), r.GetString(14), r.GetString(15), Text(16), r.GetString(17), Text(18)));
-        return found;
+            """, ("$day", PlannersSql.Text(day)));
+        return command.Rows(r => new ManualOrder(
+                new(day, r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), r.GetInt64(4), r.TextOrNull(5), r.TextOrNull(6), r.GetInt64(7), PlannersSql.Date(r.GetString(8)), r.GetInt64(9),
+                r.GetInt64(10), r.GetInt64(11), r.GetDouble(12), r.GetDouble(13), r.GetString(14), r.GetString(15), r.TextOrNull(16), r.GetString(17), r.TextOrNull(18)));
     }
 
     /// <summary>Writes an order and the decision that orders it, both or neither; the caller has checked them.</summary>
@@ -117,26 +109,17 @@ public sealed class ManualOrders(string path)
         string? note = string.IsNullOrWhiteSpace(order.Note) ? null : order.Note.Trim();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        using (SqliteCommand command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = """
-                INSERT INTO manual_order (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, quantity, ITEMDESC, CXPPLC, lead_days, arrival_date, moq, available, on_order,
-                    safety_stock, forecast, demand_type, activity_level, lead_source, reason_code, note, ordered_by, ordered_at)
-                VALUES ($day, $item, $warehouse, $vendor, $mode, $quantity, $description, $line, $lead, $arrival, $moq, $available, $onorder,
-                    $safety, $forecast, $type, $activity, $source, $reason, $note, $by, $at)
-                """;
-            foreach (var (name, value) in new (string, object?)[]
-            {
-                ("$day", Approval.Text(order.Line.PlanDate)), ("$item", order.Line.ITEMNUM), ("$warehouse", order.Line.Warehouse), ("$vendor", order.Line.VendorCode),
-                ("$mode", order.Line.TransportMode), ("$quantity", order.Quantity), ("$description", order.ITEMDESC), ("$line", order.CXPPLC), ("$lead", order.LeadDays),
-                ("$arrival", Approval.Text(order.ArrivalDate)), ("$moq", order.MOQ), ("$available", order.AvailableStock), ("$onorder", order.OnOrder), ("$safety", order.SafetyStock),
-                ("$forecast", order.Forecast), ("$type", order.DemandType), ("$activity", order.ActivityLevel), ("$source", order.LeadTimeSource), ("$reason", order.ReasonCode),
-                ("$note", note), ("$by", by), ("$at", Approval.Text(now)),
-            })
-                command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-            command.ExecuteNonQuery();
-        }
+        connection.Run("""
+            INSERT INTO manual_order (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, quantity, ITEMDESC, CXPPLC, lead_days, arrival_date, moq, available, on_order,
+                safety_stock, forecast, demand_type, activity_level, lead_source, reason_code, note, ordered_by, ordered_at)
+            VALUES ($day, $item, $warehouse, $vendor, $mode, $quantity, $description, $line, $lead, $arrival, $moq, $available, $onorder,
+                $safety, $forecast, $type, $activity, $source, $reason, $note, $by, $at)
+            """,
+            ("$day", PlannersSql.Text(order.Line.PlanDate)), ("$item", order.Line.ITEMNUM), ("$warehouse", order.Line.Warehouse), ("$vendor", order.Line.VendorCode),
+            ("$mode", order.Line.TransportMode), ("$quantity", order.Quantity), ("$description", order.ITEMDESC), ("$line", order.CXPPLC), ("$lead", order.LeadDays),
+            ("$arrival", PlannersSql.Text(order.ArrivalDate)), ("$moq", order.MOQ), ("$available", order.AvailableStock), ("$onorder", order.OnOrder), ("$safety", order.SafetyStock),
+            ("$forecast", order.Forecast), ("$type", order.DemandType), ("$activity", order.ActivityLevel), ("$source", order.LeadTimeSource), ("$reason", order.ReasonCode),
+            ("$note", note), ("$by", by), ("$at", PlannersSql.Text(now)));
         LineDecision decision = DecisionStore.Insert(connection, transaction, new(order.Line, order.Quantity, order.ReasonCode, note), snapshot, order.Quantity, by, now);
         transaction.Commit();
         return decision;

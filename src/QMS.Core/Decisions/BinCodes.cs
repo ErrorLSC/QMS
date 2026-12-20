@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace QMS.Core.Decisions;
@@ -33,29 +32,22 @@ public sealed class BinCodes(string path)
         CREATE TRIGGER bin_code_no_delete BEFORE DELETE ON bin_code BEGIN SELECT RAISE(ABORT, 'a bin code is taken back, not deleted'); END;
         """;
 
-    private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     private readonly OverridesFile _file = new(path);
 
     /// <summary>The codes that are no bins now.</summary>
     public List<BinCode> Now()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT Warehouse, WLOC, meaning, set_by, set_at FROM bin_code WHERE ended_at IS NULL ORDER BY Warehouse, WLOC";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<BinCode> found = [];
-        while (r.Read())
-            found.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
-                DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
-        return found;
+        using SqliteCommand command = connection.Command("SELECT Warehouse, WLOC, meaning, set_by, set_at FROM bin_code WHERE ended_at IS NULL ORDER BY Warehouse, WLOC");
+        return command.Rows(r => new BinCode(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
+                PlannersSql.Time(r.GetString(4))));
     }
 
     /// <summary>Says what the codes stand for, all or none; null: they are bins after all. What was said of them before ends.</summary>
     public void Mark(string warehouse, IEnumerable<string> codes, string? meaning, string by)
     {
         if (meaning is not (null or None or Floor)) throw new ArgumentException($"A code stands for {None} or {Floor}, not {meaning}.", nameof(meaning));
-        string at = DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture);
+        string at = PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (string code in codes.Select(c => c.Trim()).Distinct())
@@ -64,17 +56,7 @@ public sealed class BinCodes(string path)
                     "UPDATE bin_code SET ended_by = $by, ended_at = $at WHERE Warehouse = $warehouse AND WLOC = $code AND ended_at IS NULL",
                     "INSERT INTO bin_code (Warehouse, WLOC, meaning, set_by, set_at) SELECT $warehouse, $code, $meaning, $by, $at WHERE $meaning IS NOT NULL",
                 })
-            {
-                using SqliteCommand command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = sql;
-                command.Parameters.AddWithValue("$warehouse", warehouse);
-                command.Parameters.AddWithValue("$code", code);
-                command.Parameters.AddWithValue("$by", by);
-                command.Parameters.AddWithValue("$at", at);
-                if (sql.Contains("$meaning")) command.Parameters.AddWithValue("$meaning", (object?)meaning ?? DBNull.Value);
-                command.ExecuteNonQuery();
-            }
+                connection.Run(sql, [("$warehouse", warehouse), ("$code", code), ("$by", by), ("$at", at), .. sql.Contains("$meaning") ? [("$meaning", meaning)] : Array.Empty<(string, object?)>()]);
         transaction.Commit();
     }
 }

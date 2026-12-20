@@ -55,12 +55,8 @@ public sealed class CauseLabels
         using SqliteConnection connection = _file.Open();
         foreach (string code in PlanExceptions.AllCauses)
         {
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "INSERT INTO exception_cause (code, label, action) VALUES ($code, $label, $action) ON CONFLICT (code) DO NOTHING";
-            command.Parameters.AddWithValue("$code", code);
-            command.Parameters.AddWithValue("$label", Defaults[code].Label);
-            command.Parameters.AddWithValue("$action", Defaults[code].Action);
-            command.ExecuteNonQuery();
+            connection.Run("INSERT INTO exception_cause (code, label, action) VALUES ($code, $label, $action) ON CONFLICT (code) DO NOTHING",
+                ("$code", code), ("$label", Defaults[code].Label), ("$action", Defaults[code].Action));
         }
     }
 
@@ -68,8 +64,7 @@ public sealed class CauseLabels
     public List<CauseLabel> All()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT code, label, action FROM exception_cause ORDER BY code";
+        using SqliteCommand command = connection.Command("SELECT code, label, action FROM exception_cause ORDER BY code");
         using SqliteDataReader r = command.ExecuteReader();
         List<CauseLabel> found = [];
         while (r.Read())
@@ -85,12 +80,8 @@ public sealed class CauseLabels
             throw new ArgumentException($"The engine gives no cause {code}: {string.Join(", ", PlanExceptions.AllCauses)}.", nameof(code));
         if (string.IsNullOrWhiteSpace(label)) throw new ArgumentException("A cause has a label.", nameof(label));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE exception_cause SET label = $label, action = coalesce($action, action) WHERE code = $code";
-        command.Parameters.AddWithValue("$code", code);
-        command.Parameters.AddWithValue("$label", label.Trim());
-        command.Parameters.AddWithValue("$action", (object?)action?.Trim() ?? DBNull.Value);
-        command.ExecuteNonQuery();
+        connection.Run("UPDATE exception_cause SET label = $label, action = coalesce($action, action) WHERE code = $code",
+            ("$code", code), ("$label", label.Trim()), ("$action", action?.Trim()));
         return All().Single(c => c.Code == code);
     }
 }

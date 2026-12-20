@@ -26,7 +26,7 @@ else
             </select>
         </label>
         <p class="quiet">
-            @_all.Count lines, @Money(_all.Sum(r => r.Value ?? 0)) at standard cost.
+            @_all.Count lines, @BinWords.Yen(_all.Sum(r => r.Value ?? 0)) at standard cost.
             @if (_book.Replaced > 0)
             {
                 <span>@_book.Replaced sea lines of MRP are replaced by the box's.</span>
@@ -45,7 +45,7 @@ else
     }
     @if (_book.Held.Unapproved.Count > 0)
     {
-        <p class="notice">@_book.Held.Unapproved.Count decided @(_book.Held.Unapproved.Count == 1 ? "order waits" : "orders wait") for an approval, @Money(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment: the buyers do not have @(_book.Held.Unapproved.Count == 1 ? "it" : "them") yet. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
+        <p class="notice">@_book.Held.Unapproved.Count decided @(_book.Held.Unapproved.Count == 1 ? "order waits" : "orders wait") for an approval, @BinWords.Yen(_book.Held.Unapproved.Sum(o => o.Amount)) of replenishment: the buyers do not have @(_book.Held.Unapproved.Count == 1 ? "it" : "them") yet. <a href="large?plan=@_book.Day.ToString("yyyy-MM-dd")">Ask for @(_book.Held.Unapproved.Count == 1 ? "it" : "them")</a></p>
     }
     @foreach (LightSailing s in _book.Held.Light)
     {
@@ -95,7 +95,7 @@ else
         else
         {
             <b>@_chosen.Count chosen</b>
-            <span class="quiet">@Money(Chosen().Sum(r => r.Value ?? 0))</span>
+            <span class="quiet">@BinWords.Yen(Chosen().Sum(r => r.Value ?? 0))</span>
             <button type="button" class="primary" disabled="@_busy" @onclick="() => Decide(Chosen().Select(r => Ask(r, r.OrderQty)))">@(Chosen().Count(r => Large(r)) is > 0 and int toAsk ? $"Approve as recommended, {toAsk} to be approved after" : "Approve as recommended")</button>
             <select aria-label="Reason to reject" @bind="_rejectFor">
                 <option value="">Reject because…</option>
@@ -202,6 +202,17 @@ else
     private string? _state = OrderState.Open, _source, _vendor, _mode, _text, _rejectFor, _said, _refused, _failure;
     private bool _busy, _gone, _adding;
 
+    /// <summary>The day of a newer plan that is held; null: none is.</summary>
+    private DateOnly? _heldDay;
+
+    /// <summary>The line whose approval is asked for here, and while it waits.</summary>
+    private PlanLineKey? _asking;
+    private long _above = long.MaxValue;
+
+    /// <summary>The pieces of each line customers wait for.</summary>
+    private Dictionary<PlanLineKey, long> _waited = [];
+    private List<Approver> _approvers = [];
+
     /// <summary>Of the reasons, those to order more than the plan says.</summary>
     private List<Reason> _toOrder => [.. _reasons.Where(r => r.Code is not (ReasonCodes.ForecastTooHigh or ReasonCodes.Budget or ReasonCodes.DueOnly))];
 
@@ -236,16 +247,6 @@ else
             if (!_gone && _heldDay != null) StateHasChanged();
         });
     }
-
-    private DateOnly? _heldDay;
-
-    /// <summary>The line whose approval is asked for here, and while it waits.</summary>
-    private PlanLineKey? _asking;
-    private long _above = long.MaxValue;
-
-    /// <summary>The pieces of each line customers wait for.</summary>
-    private Dictionary<PlanLineKey, long> _waited = [];
-    private List<Approver> _approvers = [];
 
     private LargeOrder? Asking => _asking == null ? null : _book?.Held.Unapproved.FirstOrDefault(o => o.Line == _asking);
 
@@ -378,8 +379,6 @@ else
     {
         OrderState.Open => "Undecided", OrderState.Stale => "Decide again", OrderState.Approved => "Approved", OrderState.Changed => "Changed to", _ => "Rejected",
     };
-
-    private static string Money(double yen) => yen >= 1e6 ? $"¥{yen / 1e6:N1} M" : $"¥{yen:N0}";
 
     private static string Tonnes(double kg) => (kg / 1000).ToString("N1");
 

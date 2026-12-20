@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
@@ -56,14 +55,8 @@ public sealed class RoutePriorities
     public List<RoutePriority> All()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by FROM route_priority ORDER BY priority, id";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<RoutePriority> found = [];
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        while (r.Read())
-            found.Add(new(Text(0), Text(1), Text(2), Text(3), r.GetInt64(4), Internal, Text(5) is string note ? $"{r.GetString(6)}: {note}" : r.GetString(6)));
-        return found;
+        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by FROM route_priority ORDER BY priority, id");
+        return command.Rows(r => new RoutePriority(r.TextOrNull(0), r.TextOrNull(1), r.TextOrNull(2), r.TextOrNull(3), r.GetInt64(4), Internal, r.TextOrNull(5) is string note ? $"{r.GetString(6)}: {note}" : r.GetString(6)));
     }
 
     /// <summary>Sets the priority of the routes a match names (again: the new priority).</summary>
@@ -74,19 +67,11 @@ public sealed class RoutePriorities
         if (priority < 1) throw new ArgumentException($"Priorities count from 1 (first), not {priority}.", nameof(priority));
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        Remove(connection, transaction, item, warehouse, vendor, mode);
-        using SqliteCommand insert = connection.CreateCommand();
-        insert.Transaction = transaction;
-        insert.CommandText = """
+        Remove(connection, item, warehouse, vendor, mode);
+        connection.Run("""
             INSERT INTO route_priority (ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, set_by, set_at)
             VALUES ($item, $warehouse, $vendor, $mode, $priority, $note, $by, $at)
-            """;
-        Match(insert.Parameters, item, warehouse, vendor, mode);
-        insert.Parameters.AddWithValue("$priority", priority);
-        insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(note) ? DBNull.Value : note.Trim());
-        insert.Parameters.AddWithValue("$by", setBy);
-        insert.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture));
-        insert.ExecuteNonQuery();
+            """, [.. PlannersSql.Match(item, warehouse, vendor, mode), ("$priority", priority), ("$note", PlannersSql.Trimmed(note)), ("$by", setBy), ("$at", PlannersSql.Now())]);
         transaction.Commit();
     }
 
@@ -95,29 +80,14 @@ public sealed class RoutePriorities
     {
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        bool removed = Remove(connection, transaction, item, warehouse, vendor, mode);
+        bool removed = Remove(connection, item, warehouse, vendor, mode);
         transaction.Commit();
         return removed;
     }
 
-    private static bool Remove(SqliteConnection connection, SqliteTransaction transaction, string? item, string? warehouse, string? vendor, string? mode)
-    {
-        using SqliteCommand remove = connection.CreateCommand();
-        remove.Transaction = transaction;
-        remove.CommandText = "DELETE FROM route_priority WHERE ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode";
-        Match(remove.Parameters, item, warehouse, vendor, mode);
-        return remove.ExecuteNonQuery() > 0;
-    }
-
-    private static void Match(SqliteParameterCollection p, string? item, string? warehouse, string? vendor, string? mode)
-    {
-        p.AddWithValue("$item", Blank(item));
-        p.AddWithValue("$warehouse", Blank(warehouse));
-        p.AddWithValue("$vendor", Blank(vendor));
-        p.AddWithValue("$mode", Blank(mode));
-    }
-
-    private static object Blank(string? value) => string.IsNullOrWhiteSpace(value) ? DBNull.Value : value.Trim();
+    private static bool Remove(SqliteConnection connection, string? item, string? warehouse, string? vendor, string? mode) =>
+        connection.Run("DELETE FROM route_priority WHERE ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode",
+            PlannersSql.Match(item, warehouse, vendor, mode)) > 0;
 
     /// <summary>The priorities one of a higher tier for the same routes hides: a manual one hides the others, one fed in the planners'.</summary>
     public static List<RoutePriority> Shadowed(IReadOnlyList<RoutePriority> all) =>

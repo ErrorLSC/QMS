@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace QMS.Core.Decisions;
@@ -32,26 +31,19 @@ public sealed class LoadingAgreements(string path)
         CREATE TRIGGER loading_agreement_no_delete BEFORE DELETE ON loading_agreement BEGIN SELECT RAISE(ABORT, 'loading_agreement is append-only'); END;
         """;
 
-    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     private readonly OverridesFile _file = new(path);
 
     /// <summary>What holds now, by PO line.</summary>
     public List<LoadingAgreement> Now()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT PONUM, POLINE, ship_week_start, set_by, set_at FROM loading_agreement a
             WHERE state <> 'released' AND id = (SELECT max(id) FROM loading_agreement b WHERE b.PONUM = a.PONUM AND b.POLINE = a.POLINE)
             ORDER BY PONUM, POLINE
-            """;
-        using SqliteDataReader r = command.ExecuteReader();
-        List<LoadingAgreement> found = [];
-        while (r.Read())
-            found.Add(new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : DateOnly.ParseExact(r.GetString(2), DateFormat, CultureInfo.InvariantCulture), r.GetString(3),
-                DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
-        return found;
+            """);
+        return command.Rows(r => new LoadingAgreement(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : PlannersSql.Date(r.GetString(2)), r.GetString(3),
+                PlannersSql.Time(r.GetString(4))));
     }
 
     /// <summary>Records what was settled of the lines, all or none: the Monday of the week each sails in, or null to hold it.</summary>
@@ -63,21 +55,13 @@ public sealed class LoadingAgreements(string path)
 
     private void Insert(IEnumerable<(string PONUM, string POLINE, string State, DateOnly? Week)> rows, string by)
     {
-        string at = DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture);
+        string at = PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (var (po, line, state, week) in rows)
         {
-            using SqliteCommand command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = "INSERT INTO loading_agreement (PONUM, POLINE, state, ship_week_start, set_by, set_at) VALUES ($po, $line, $state, $week, $by, $at)";
-            command.Parameters.AddWithValue("$po", po);
-            command.Parameters.AddWithValue("$line", line);
-            command.Parameters.AddWithValue("$state", state);
-            command.Parameters.AddWithValue("$week", (object?)week?.ToString(DateFormat, CultureInfo.InvariantCulture) ?? DBNull.Value);
-            command.Parameters.AddWithValue("$by", by);
-            command.Parameters.AddWithValue("$at", at);
-            command.ExecuteNonQuery();
+            connection.Run("INSERT INTO loading_agreement (PONUM, POLINE, state, ship_week_start, set_by, set_at) VALUES ($po, $line, $state, $week, $by, $at)",
+                ("$po", po), ("$line", line), ("$state", state), ("$week", week is DateOnly monday ? PlannersSql.Text(monday) : null), ("$by", by), ("$at", at));
         }
         transaction.Commit();
     }

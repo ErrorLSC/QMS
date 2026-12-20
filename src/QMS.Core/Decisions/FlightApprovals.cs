@@ -116,21 +116,15 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
     public List<FlightAnswer> Answers(DateOnly day)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT id, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, amount, approver_id, approver_name, approver_email, approver_title,
                    answered_on, note, decision_id, recorded_by, recorded_at
             FROM flight_answer WHERE plan_date = $day ORDER BY id
-            """;
-        command.Parameters.AddWithValue("$day", Approval.Text(day));
-        using SqliteDataReader r = command.ExecuteReader();
-        List<FlightAnswer> found = [];
-        while (r.Read())
-            found.Add(new(
+            """, ("$day", PlannersSql.Text(day)));
+        return command.Rows(r => new FlightAnswer(
                 r.GetInt64(0), new(day, r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetInt64(5), r.GetString(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9),
-                r.GetString(10), r.GetString(11), r.GetString(12), Approval.Date(r.GetString(13)), r.IsDBNull(14) ? null : r.GetString(14),
-                r.IsDBNull(15) ? null : r.GetInt64(15), r.GetString(16), Approval.Time(r.GetString(17))));
-        return found;
+                r.GetString(10), r.GetString(11), r.GetString(12), PlannersSql.Date(r.GetString(13)), r.TextOrNull(14),
+                r.LongOrNull(15), r.GetString(16), PlannersSql.Time(r.GetString(17))));
     }
 
     /// <summary>
@@ -176,10 +170,8 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
         List<FlightAnswer> answers = [];
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        using (SqliteCommand next = connection.CreateCommand())
+        using (SqliteCommand next = connection.Command("SELECT coalesce(max(id), 0) + 1 FROM flight_answer"))
         {
-            next.Transaction = transaction;
-            next.CommandText = "SELECT coalesce(max(id), 0) + 1 FROM flight_answer";
             long batch = (long)next.ExecuteScalar()!;
             foreach (AskedFlight f in request.Flights) answers.Add(Insert(connection, transaction, request, f, known[f.Line].Flight, approver, batch, together, note, version, by, now));
         }
@@ -201,23 +193,17 @@ public sealed class FlightApprovals(Worklist worklist, DecisionStore decisions)
             decision = DecisionStore.Insert(
                 connection, transaction, new(line, quantity, quantity == flight.OrderQty ? null : ReasonCodes.Other, said), version, flight.OrderQty, by, now).DecisionId;
         }
-        using SqliteCommand insert = connection.CreateCommand();
-        insert.Transaction = transaction;
-        insert.CommandText = """
+        using SqliteCommand insert = connection.Command("""
             INSERT INTO flight_answer (plan_date, ITEMNUM, Warehouse, VendorCode, TransportMode, snapshot_id, state, quantity, amount, approver_id, approver_name, approver_email,
                                        approver_title, approver_limit, answered_on, note, decision_id, recorded_by, recorded_at, batch_id, batch_amount)
             VALUES ($day, $item, $warehouse, $vendor, $mode, $snapshot, $state, $quantity, $amount, $approver, $name, $email, $title, $limit, $on, $note, $decision, $by, $at, $batch, $together)
             RETURNING id
-            """;
-        foreach (var (name, value) in new (string, object?)[]
-            {
-                ("$day", Approval.Text(line.PlanDate)), ("$item", line.ITEMNUM), ("$warehouse", line.Warehouse), ("$vendor", line.VendorCode),
-                ("$mode", line.TransportMode), ("$snapshot", version), ("$state", request.State), ("$quantity", asked.Quantity), ("$amount", amount), ("$approver", approver.Id),
-                ("$name", approver.Name), ("$email", approver.Email), ("$title", approver.Title), ("$limit", approver.AmountLimit),
-                ("$on", Approval.Text(request.On)), ("$note", note), ("$decision", decision), ("$by", by),
-                ("$at", Approval.Text(now)), ("$batch", batch), ("$together", together),
-            })
-            insert.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            """,
+            ("$day", PlannersSql.Text(line.PlanDate)), ("$item", line.ITEMNUM), ("$warehouse", line.Warehouse), ("$vendor", line.VendorCode),
+            ("$mode", line.TransportMode), ("$snapshot", version), ("$state", request.State), ("$quantity", asked.Quantity), ("$amount", amount), ("$approver", approver.Id),
+            ("$name", approver.Name), ("$email", approver.Email), ("$title", approver.Title), ("$limit", approver.AmountLimit),
+            ("$on", PlannersSql.Text(request.On)), ("$note", note), ("$decision", decision), ("$by", by),
+            ("$at", PlannersSql.Text(now)), ("$batch", batch), ("$together", together));
         long id = (long)insert.ExecuteScalar()!;
         return new(id, line, version, request.State, asked.Quantity, amount, approver.Id, approver.Name, approver.Email, approver.Title, request.On, note, decision, by, now);
     }

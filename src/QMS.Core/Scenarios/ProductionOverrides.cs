@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using QMS.Core.Decisions;
 
@@ -47,8 +46,6 @@ public sealed class ProductionOverrides(string path)
 
     /// <summary>The days before its end a run warns of an override ending.</summary>
     public const int WarnDays = 7;
-
-    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     private readonly OverridesFile _file = new(path);
 
@@ -198,10 +195,6 @@ public sealed class ProductionOverrides(string path)
             BEGIN SELECT RAISE(ABORT, 'an override is a record: it is never deleted'); END;
         """;
 
-    private static string Day(DateOnly day) => day.ToString(DateFormat, CultureInfo.InvariantCulture);
-
-    private static DateOnly Day(string text) => DateOnly.ParseExact(text, DateFormat, CultureInfo.InvariantCulture);
-
     /// <summary>
     /// Makes the production overrides of a scenario just published (<see cref="ScenarioStore.Published"/>): one a cell
     /// that competes with the statistics, valid from <paramref name="from"/> (its run's day) for <paramref name="days"/>.
@@ -215,26 +208,13 @@ public sealed class ProductionOverrides(string path)
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (ScenarioOverlay cell in cells.Where(Overlays.Overrides))
         {
-            using SqliteCommand insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = """
+            connection.Run("""
                 INSERT INTO production_override (scenario_id, table_name, ITEMNUM, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at, reason_code)
                 VALUES ($scenario, $table, $item, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at, $reason)
-                """;
-            insert.Parameters.AddWithValue("$scenario", scenario);
-            insert.Parameters.AddWithValue("$table", cell.Table);
-            insert.Parameters.AddWithValue("$item", (object?)cell.ITEMNUM ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$reason", (object?)cell.ReasonCode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$vendor", (object?)cell.VendorCode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$mode", (object?)cell.TransportMode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$column", cell.Column);
-            insert.Parameters.AddWithValue("$value", cell.Value.Trim());
-            insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(cell.Note) ? DBNull.Value : cell.Note.Trim());
-            insert.Parameters.AddWithValue("$from", Day(from));
-            insert.Parameters.AddWithValue("$until", Day(from.AddDays(days - 1)));
-            insert.Parameters.AddWithValue("$by", by);
-            insert.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
-            insert.ExecuteNonQuery();
+                """,
+                ("$scenario", scenario), ("$table", cell.Table), ("$item", cell.ITEMNUM), ("$reason", cell.ReasonCode), ("$vendor", cell.VendorCode),
+                ("$mode", cell.TransportMode), ("$column", cell.Column), ("$value", cell.Value.Trim()), ("$note", PlannersSql.Trimmed(cell.Note)), ("$from", PlannersSql.Text(from)),
+                ("$until", PlannersSql.Text(from.AddDays(days - 1))), ("$by", by), ("$at", PlannersSql.Now()));
         }
         transaction.Commit();
         return [.. List().Where(o => o.ScenarioId == scenario)];
@@ -244,22 +224,16 @@ public sealed class ProductionOverrides(string path)
     public List<ProductionOverride> List()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT o.id, o.scenario_id, s.name, o.table_name, o.VendorCode, o.TransportMode, o.column_name, o.value, o.note, o.valid_from, o.valid_until,
                 o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM, o.reason_code, o.end_reason_code
             FROM production_override o JOIN scenario s ON s.id = o.scenario_id ORDER BY o.id DESC
-            """;
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ProductionOverride> found = [];
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        while (r.Read())
-            found.Add(new(
-                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), Text(16), null, Text(4), Text(5), r.GetString(6), r.GetString(7), Text(8), Text(17)),
-                Day(r.GetString(9)), Day(r.GetString(10)), r.GetString(11),
-                DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(12), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc),
-                Text(13) is string ended ? Day(ended) : null, Text(14), Text(15), Text(18)));
-        return found;
+            """);
+        return command.Rows(r => new ProductionOverride(
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), r.TextOrNull(16), null, r.TextOrNull(4), r.TextOrNull(5), r.GetString(6), r.GetString(7), r.TextOrNull(8), r.TextOrNull(17)),
+                PlannersSql.Date(r.GetString(9)), PlannersSql.Date(r.GetString(10)), r.GetString(11),
+                PlannersSql.Time(r.GetString(12)),
+                r.TextOrNull(13) is string ended ? PlannersSql.Date(ended) : null, r.TextOrNull(14), r.TextOrNull(15), r.TextOrNull(18)));
     }
 
     /// <summary>
@@ -284,23 +258,13 @@ public sealed class ProductionOverrides(string path)
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (Route.RoutePriority p in priorities)
         {
-            using SqliteCommand insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = """
+            connection.Run("""
                 INSERT INTO production_priority (scenario_id, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, valid_from, valid_until, created_by, created_at, reason_code)
                 SELECT $scenario, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, $from, $until, $by, $at, reason_code FROM scenario_priority
                 WHERE scenario_id = $scenario AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
-                """;
-            insert.Parameters.AddWithValue("$scenario", scenario);
-            insert.Parameters.AddWithValue("$item", (object?)p.ITEMNUM ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$warehouse", (object?)p.Warehouse ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$vendor", (object?)p.VendorCode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$mode", (object?)p.TransportMode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$from", Day(from));
-            insert.Parameters.AddWithValue("$until", Day(from.AddDays(days - 1)));
-            insert.Parameters.AddWithValue("$by", by);
-            insert.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
-            insert.ExecuteNonQuery();
+                """,
+                ("$scenario", scenario), ("$item", p.ITEMNUM), ("$warehouse", p.Warehouse), ("$vendor", p.VendorCode), ("$mode", p.TransportMode), ("$from", PlannersSql.Text(from)),
+                ("$until", PlannersSql.Text(from.AddDays(days - 1))), ("$by", by), ("$at", PlannersSql.Now()));
         }
         transaction.Commit();
         return [.. Priorities().Where(p => p.ScenarioId == scenario)];
@@ -310,24 +274,19 @@ public sealed class ProductionOverrides(string path)
     public List<ProductionPriority> Priorities()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT p.id, p.scenario_id, s.name, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode, p.priority, p.note, p.valid_from, p.valid_until,
                 p.ended_on, p.end_note
             FROM production_priority p JOIN scenario s ON s.id = p.scenario_id ORDER BY p.id DESC
-            """;
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ProductionPriority> found = [];
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        while (r.Read())
+            """);
+        return command.Rows(r =>
         {
-            DateOnly until = Day(r.GetString(10));
-            string why = $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}" + (Text(8) is string note ? $": {note}" : "");
-            found.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
-                new(Text(3), Text(4), Text(5), Text(6), r.GetInt64(7), Route.RoutePriorities.Manual, why), Day(r.GetString(9)), until,
-                Text(11) is string ended ? Day(ended) : null, Text(12)));
-        }
-        return found;
+            DateOnly until = PlannersSql.Date(r.GetString(10));
+            string why = $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}" + (r.TextOrNull(8) is string note ? $": {note}" : "");
+            return new ProductionPriority(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
+                new(r.TextOrNull(3), r.TextOrNull(4), r.TextOrNull(5), r.TextOrNull(6), r.GetInt64(7), Route.RoutePriorities.Manual, why), PlannersSql.Date(r.GetString(9)), until,
+                r.TextOrNull(11) is string ended ? PlannersSql.Date(ended) : null, r.TextOrNull(12));
+        });
     }
 
     /// <summary>The production priorities a run as of <paramref name="asOf"/> takes: of each match the newest valid one.</summary>
@@ -339,16 +298,10 @@ public sealed class ProductionOverrides(string path)
     public List<ProductionForecast> MakeForecasts(long scenario, DateOnly from, string by)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand insert = connection.CreateCommand();
-        insert.CommandText = """
+        connection.Run("""
             INSERT INTO production_forecast (scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, valid_from, created_by, created_at)
             SELECT scenario_id, ITEMNUM, Warehouse, month_from, month_to, quantity, note, reason_code, $from, $by, $at FROM scenario_forecast WHERE scenario_id = $scenario ORDER BY id
-            """;
-        insert.Parameters.AddWithValue("$scenario", scenario);
-        insert.Parameters.AddWithValue("$from", Day(from));
-        insert.Parameters.AddWithValue("$by", by);
-        insert.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
-        insert.ExecuteNonQuery();
+            """, ("$scenario", scenario), ("$from", PlannersSql.Text(from)), ("$by", by), ("$at", PlannersSql.Now()));
         return [.. Forecasts().Where(f => f.ScenarioId == scenario)];
     }
 
@@ -356,22 +309,17 @@ public sealed class ProductionOverrides(string path)
     public List<ProductionForecast> Forecasts()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT f.id, f.scenario_id, s.name, f.ITEMNUM, f.Warehouse, f.month_from, f.month_to, f.quantity, f.note, f.reason_code, f.valid_from, f.ended_on, f.end_note
             FROM production_forecast f JOIN scenario s ON s.id = f.scenario_id ORDER BY f.id DESC
-            """;
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ProductionForecast> found = [];
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        while (r.Read())
+            """);
+        return command.Rows(r =>
         {
             DateOnly until = ScenarioStore.MonthEnd(ScenarioStore.MonthStart(r.GetString(6)));
-            found.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
-                new(r.GetString(3), r.GetString(4), ScenarioStore.MonthStart(r.GetString(5)), until, r.GetDouble(7), $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}: {r.GetString(8)}", Text(9)),
-                r.GetString(8), Day(r.GetString(10)), Text(11) is string ended ? Day(ended) : null, Text(12)));
-        }
-        return found;
+            return new ProductionForecast(r.GetInt64(0), r.GetInt64(1), r.GetString(2),
+                new(r.GetString(3), r.GetString(4), ScenarioStore.MonthStart(r.GetString(5)), until, r.GetDouble(7), $"scenario '{r.GetString(2)}' until {until:yyyy-MM-dd}: {r.GetString(8)}", r.TextOrNull(9)),
+                r.GetString(8), PlannersSql.Date(r.GetString(10)), r.TextOrNull(11) is string ended ? PlannersSql.Date(ended) : null, r.TextOrNull(12));
+        });
     }
 
     /// <summary>The production forecasts a run as of <paramref name="asOf"/> takes, the newest first: of a month two of them cover, it counts.</summary>
@@ -384,13 +332,8 @@ public sealed class ProductionOverrides(string path)
     {
         note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note) ?? throw new ArgumentException("A forecast ended early says why.");
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE production_forecast SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL";
-        command.Parameters.AddWithValue("$on", Day(on));
-        command.Parameters.AddWithValue("$by", by);
-        command.Parameters.AddWithValue("$note", note);
-        command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
-        command.Parameters.AddWithValue("$id", id);
+        using SqliteCommand command = connection.Command("UPDATE production_forecast SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
+            ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note), ("$reason", reason), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no forecast {id} still running.");
     }
 
@@ -400,12 +343,8 @@ public sealed class ProductionOverrides(string path)
     {
         if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A priority ended early says why.", nameof(note));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE production_priority SET ended_on = $on, ended_by = $by, end_note = $note WHERE id = $id AND ended_on IS NULL";
-        command.Parameters.AddWithValue("$on", Day(on));
-        command.Parameters.AddWithValue("$by", by);
-        command.Parameters.AddWithValue("$note", note.Trim());
-        command.Parameters.AddWithValue("$id", id);
+        using SqliteCommand command = connection.Command("UPDATE production_priority SET ended_on = $on, ended_by = $by, end_note = $note WHERE id = $id AND ended_on IS NULL",
+            ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note.Trim()), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no priority {id} still running.");
     }
 
@@ -418,13 +357,8 @@ public sealed class ProductionOverrides(string path)
         note = new InputReasons(_file.Path).Say(InputReasons.End, reason, note);
         if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("An override ended early says why.", nameof(note));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL";
-        command.Parameters.AddWithValue("$on", Day(on));
-        command.Parameters.AddWithValue("$by", by);
-        command.Parameters.AddWithValue("$note", note.Trim());
-        command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
-        command.Parameters.AddWithValue("$id", id);
+        using SqliteCommand command = connection.Command("UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
+            ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no override {id} still running.");
     }
 }

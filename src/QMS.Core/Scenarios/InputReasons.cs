@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using QMS.Core.Decisions;
 
@@ -15,8 +14,6 @@ public sealed class InputReasons(string path)
     public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", Forecast = "forecast", End = "end", Withdraw = "withdraw";
 
     public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, Forecast, End, Withdraw];
-
-    private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     private readonly OverridesFile _file = new(path);
 
@@ -92,15 +89,10 @@ public sealed class InputReasons(string path)
     public List<Reason> List(string use, bool retired = false)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT code, label, needs_note, sort, retired_at FROM input_reason WHERE use = $use {(retired ? "" : "AND retired_at IS NULL")} ORDER BY sort, code";
-        command.Parameters.AddWithValue("$use", Known(use));
-        using SqliteDataReader r = command.ExecuteReader();
-        List<Reason> found = [];
-        while (r.Read())
-            found.Add(new(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
-                r.IsDBNull(4) ? null : DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
-        return found;
+        using SqliteCommand command = connection.Command($"SELECT code, label, needs_note, sort, retired_at FROM input_reason WHERE use = $use {(retired ? "" : "AND retired_at IS NULL")} ORDER BY sort, code",
+            ("$use", Known(use)));
+        return command.Rows(r => new Reason(r.GetString(0), r.GetString(1), r.GetInt64(2) == 1, r.GetInt64(3),
+                r.IsDBNull(4) ? null : PlannersSql.Time(r.GetString(4))));
     }
 
     /// <summary>
@@ -141,16 +133,13 @@ public sealed class InputReasons(string path)
     {
         if (List(use, retired: true).All(r => r.Code != code)) throw new ArgumentException($"There is no reason {code} for {use}.");
         return Run("UPDATE input_reason SET retired_at = $at WHERE use = $use AND code = $code AND retired_at IS NULL",
-            ("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture)), ("$use", use), ("$code", code)) > 0;
+            ("$at", PlannersSql.Now()), ("$use", use), ("$code", code)) > 0;
     }
 
     private int Run(string sql, params (string Name, object? Value)[] values)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in values) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-        return command.ExecuteNonQuery();
+        return connection.Run(sql, values);
     }
 
     private static string Known(string use) => Uses.Contains(use) ? use : throw new ArgumentException($"Reasons are for {string.Join(", ", Uses)}, not '{use}'.");

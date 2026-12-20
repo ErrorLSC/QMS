@@ -10,7 +10,7 @@ using Spectre.Console;
 if (Console.IsOutputRedirected) AnsiConsole.Profile.Width = 160;
 
 RootCommand root = [with("Supply planning for spare parts: demand, forecast, safety stock, lead times, ETAs and what to order next.")];
-foreach (Command command in ChainCommands.All().Concat(MeasureCommands.All()).Append(LakeCommands.Lake()).Append(ScenarioCommands.Scenario()).Append(ReasonCommands.Reason()).Append(CauseCommands.Cause()).Append(PriorityCommands.Priority()).Append(ItemCommands.Item()).Append(BinCommands.Bin()).Append(ApproverCommands.Approver()).Append(ReleaseCommands.Release()).Append(OrderCommands.Order()).Append(RequestCommands.Request()).Append(OverrideCommands.Override()).Append(MockCommands.Mock())) root.Subcommands.Add(command);
+foreach (Command command in ChainCommands.All().Concat([BacktestCommand.Create(), ExplainCommand.Create(), SimulateCommands.Simulate(), SimulateCommands.Fcl()]).Append(LakeCommands.Lake()).Append(ScenarioCommands.Scenario()).Append(ReasonCommands.Reason()).Append(CauseCommands.Cause()).Append(PriorityCommands.Priority()).Append(ItemCommands.Item()).Append(BinCommands.Bin()).Append(ApproverCommands.Approver()).Append(ReleaseCommands.Release()).Append(OrderCommands.Order()).Append(RequestCommands.Request()).Append(OverrideCommands.Override()).Append(MockCommands.Mock())) root.Subcommands.Add(command);
 
 SpectreHelp help = new([
     ("The chain: each step writes its tables", [.. Chain.Names, "consolidate", "run"]),

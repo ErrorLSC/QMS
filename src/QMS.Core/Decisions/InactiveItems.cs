@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 
@@ -39,22 +38,15 @@ public sealed class InactiveItems(string path)
         CREATE TRIGGER inactive_item_no_delete BEFORE DELETE ON inactive_item BEGIN SELECT RAISE(ABORT, 'an inactive item is made active again, not deleted'); END;
         """;
 
-    private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     private readonly OverridesFile _file = new(path);
 
     /// <summary>The items inactive now, by number.</summary>
     public List<InactiveItem> Now()
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT ITEMNUM, Warehouse, reason, set_by, set_at FROM inactive_item WHERE ended_at IS NULL ORDER BY ITEMNUM, Warehouse";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<InactiveItem> found = [];
-        while (r.Read())
-            found.Add(new(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.GetString(3),
-                DateTime.SpecifyKind(DateTime.ParseExact(r.GetString(4), TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc)));
-        return found;
+        using SqliteCommand command = connection.Command("SELECT ITEMNUM, Warehouse, reason, set_by, set_at FROM inactive_item WHERE ended_at IS NULL ORDER BY ITEMNUM, Warehouse");
+        return command.Rows(r => new InactiveItem(r.GetString(0), r.TextOrNull(1), r.GetString(2), r.GetString(3),
+                PlannersSql.Time(r.GetString(4))));
     }
 
     /// <summary>Makes the items inactive, in <paramref name="warehouse"/> or everywhere (null), all or none; those that are already stay as they were set.</summary>
@@ -63,7 +55,7 @@ public sealed class InactiveItems(string path)
     {
         if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Say why the items are left out.", nameof(reason));
         return Each(items, "INSERT INTO inactive_item (ITEMNUM, Warehouse, reason, set_by, set_at) VALUES ($item, $warehouse, $reason, $by, $at) ON CONFLICT DO NOTHING",
-            warehouse, by, command => command.Parameters.AddWithValue("$reason", reason.Trim()));
+            warehouse, by, ("$reason", reason.Trim()));
     }
 
     /// <summary>Makes the items active again, as they were set: in <paramref name="warehouse"/>, or everywhere (null).</summary>
@@ -71,24 +63,14 @@ public sealed class InactiveItems(string path)
     public int End(IEnumerable<string> items, string? warehouse, string by) =>
         Each(items, "UPDATE inactive_item SET ended_by = $by, ended_at = $at WHERE ITEMNUM = $item AND Warehouse IS $warehouse AND ended_at IS NULL", warehouse, by);
 
-    private int Each(IEnumerable<string> items, string sql, string? warehouse, string by, Action<SqliteCommand>? more = null)
+    private int Each(IEnumerable<string> items, string sql, string? warehouse, string by, params (string Name, object? Value)[] more)
     {
-        string at = DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture);
+        string at = PlannersSql.Now();
         int changed = 0;
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (string item in items.Distinct())
-        {
-            using SqliteCommand command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = sql;
-            command.Parameters.AddWithValue("$item", item);
-            command.Parameters.AddWithValue("$warehouse", (object?)warehouse ?? DBNull.Value);
-            command.Parameters.AddWithValue("$by", by);
-            command.Parameters.AddWithValue("$at", at);
-            more?.Invoke(command);
-            changed += command.ExecuteNonQuery();
-        }
+            changed += connection.Run(sql, [("$item", item), ("$warehouse", warehouse), ("$by", by), ("$at", at), .. more]);
         transaction.Commit();
         return changed;
     }

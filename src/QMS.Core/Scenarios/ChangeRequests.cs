@@ -37,8 +37,6 @@ public sealed class ChangeRequests(string path)
 {
     public const string Pending = "pending", Applied = "applied", Superseded = "superseded", Withdrawn = "withdrawn";
 
-    private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     private readonly OverridesFile _file = new(path);
 
     /// <summary>The change requests' part of the file's schema: its seventh migration. Never edit it: add the next.</summary>
@@ -69,10 +67,6 @@ public sealed class ChangeRequests(string path)
             BEGIN SELECT RAISE(ABORT, 'a change request is a record: it is never deleted'); END;
         """;
 
-    private static string Now() => DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture);
-
-    private static DateTime Time(string text) => DateTime.SpecifyKind(DateTime.ParseExact(text, TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc);
-
     /// <summary>Whether a cell becomes a change request when its scenario is published: one without a measured tier.</summary>
     public static bool Requested(ScenarioOverlay cell) => !Overlays.Overrides(cell);
 
@@ -88,33 +82,19 @@ public sealed class ChangeRequests(string path)
         Dictionary<string, string?> now = Values(requested, warehouse);
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        string at = Now();
+        string at = PlannersSql.Now();
         foreach (ScenarioOverlay cell in requested)
         {
             string? before = now[cell.Cell];
             bool held = Same(before, cell.Value);
-            using SqliteCommand insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = """
+            connection.Run("""
                 INSERT INTO change_request (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value_before, value_requested,
                     state, raised_at, resolved_at, resolved_by, note)
                 VALUES ($scenario, $table, $item, $warehouse, $vendor, $mode, $column, $before, $requested, $state, $at, $resolved, $by, $note)
-                """;
-            insert.Parameters.AddWithValue("$scenario", scenario);
-            insert.Parameters.AddWithValue("$table", cell.Table);
-            insert.Parameters.AddWithValue("$item", (object?)cell.ITEMNUM ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$warehouse", (object?)cell.Warehouse ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$vendor", (object?)cell.VendorCode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$mode", (object?)cell.TransportMode ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$column", cell.Column);
-            insert.Parameters.AddWithValue("$before", (object?)before ?? DBNull.Value);
-            insert.Parameters.AddWithValue("$requested", cell.Value.Trim());
-            insert.Parameters.AddWithValue("$state", held ? Applied : Pending);
-            insert.Parameters.AddWithValue("$at", at);
-            insert.Parameters.AddWithValue("$resolved", held ? at : DBNull.Value);
-            insert.Parameters.AddWithValue("$by", held ? raisedBy : DBNull.Value);
-            insert.Parameters.AddWithValue("$note", string.IsNullOrWhiteSpace(cell.Note) ? DBNull.Value : cell.Note.Trim());
-            insert.ExecuteNonQuery();
+                """,
+                ("$scenario", scenario), ("$table", cell.Table), ("$item", cell.ITEMNUM), ("$warehouse", cell.Warehouse), ("$vendor", cell.VendorCode),
+                ("$mode", cell.TransportMode), ("$column", cell.Column), ("$before", before), ("$requested", cell.Value.Trim()), ("$state", held ? Applied : Pending),
+                ("$at", at), ("$resolved", held ? at : null), ("$by", held ? raisedBy : null), ("$note", PlannersSql.Trimmed(cell.Note)));
         }
         transaction.Commit();
         return [.. List(scenario).OrderBy(r => r.State == Pending ? 0 : 1).ThenBy(r => r.Id)];
@@ -124,24 +104,16 @@ public sealed class ChangeRequests(string path)
     public List<ChangeRequest> List(long? scenario = null, string? state = null)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT r.id, r.scenario_id, s.name, r.table_name, r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode, r.column_name, r.value_before,
                 r.value_requested, r.state, r.raised_at, r.resolved_at, r.resolved_by, r.value_found, r.note
             FROM change_request r JOIN scenario s ON s.id = r.scenario_id
             WHERE ($scenario IS NULL OR r.scenario_id = $scenario) AND ($state IS NULL OR r.state = $state)
             ORDER BY r.id
-            """;
-        command.Parameters.AddWithValue("$scenario", (object?)scenario ?? DBNull.Value);
-        command.Parameters.AddWithValue("$state", (object?)state ?? DBNull.Value);
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ChangeRequest> found = [];
-        string? Text(int i) => r.IsDBNull(i) ? null : r.GetString(i);
-        while (r.Read())
-            found.Add(new(
-                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), Text(4), Text(5), Text(6), Text(7), r.GetString(8), r.GetString(10)), Text(9),
-                r.GetString(10), r.GetString(11), Time(r.GetString(12)), Text(13) is string at ? Time(at) : null, Text(14), Text(15), Text(16)));
-        return found;
+            """, ("$scenario", scenario), ("$state", state));
+        return command.Rows(r => new ChangeRequest(
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), r.TextOrNull(4), r.TextOrNull(5), r.TextOrNull(6), r.TextOrNull(7), r.GetString(8), r.GetString(10)), r.TextOrNull(9),
+                r.GetString(10), r.GetString(11), PlannersSql.Time(r.GetString(12)), r.TextOrNull(13) is string at ? PlannersSql.Time(at) : null, r.TextOrNull(14), r.TextOrNull(15), r.TextOrNull(16)));
     }
 
     /// <summary>
@@ -158,21 +130,14 @@ public sealed class ChangeRequests(string path)
         int applied = 0, superseded = 0;
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        string at = Now();
+        string at = PlannersSql.Now();
         foreach (ChangeRequest p in pending)
         {
             string? found = now[p.Cell.Cell];
             string? state = Same(found, p.Requested) ? Applied : !Same(found, p.Before) ? Superseded : null;
             if (state == null) continue;
-            using SqliteCommand update = connection.CreateCommand();
-            update.Transaction = transaction;
-            update.CommandText = "UPDATE change_request SET state = $state, resolved_at = $at, resolved_by = $by, value_found = $found WHERE id = $id";
-            update.Parameters.AddWithValue("$state", state);
-            update.Parameters.AddWithValue("$at", at);
-            update.Parameters.AddWithValue("$by", by);
-            update.Parameters.AddWithValue("$found", state == Superseded ? found ?? "(none)" : DBNull.Value);
-            update.Parameters.AddWithValue("$id", p.Id);
-            update.ExecuteNonQuery();
+            connection.Run("UPDATE change_request SET state = $state, resolved_at = $at, resolved_by = $by, value_found = $found WHERE id = $id",
+                ("$state", state), ("$at", at), ("$by", by), ("$found", state == Superseded ? found ?? "(none)" : null), ("$id", p.Id));
             if (state == Applied) applied++;
             else superseded++;
         }
@@ -188,15 +153,9 @@ public sealed class ChangeRequests(string path)
         note = new InputReasons(_file.Path).Say(InputReasons.Withdraw, reason, note);
         if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A request withdrawn says why.", nameof(note));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note, withdraw_reason_code = $reason WHERE id = $id AND state = 'pending'
-            """;
-        command.Parameters.AddWithValue("$at", Now());
-        command.Parameters.AddWithValue("$by", by);
-        command.Parameters.AddWithValue("$note", note.Trim());
-        command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
-        command.Parameters.AddWithValue("$id", id);
+            """, ("$at", PlannersSql.Now()), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no pending change request {id}.");
     }
 

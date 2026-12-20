@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace QMS.Core.Decisions;
@@ -30,20 +29,10 @@ public static class Approval
     /// <summary>An approval without a word of the approver's.</summary>
     internal const string Unsaid = "An approval says what the approver wrote, or which e-mail it is in.";
 
-    internal const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
-
     /// <summary>What is wrong with an answer, else null: it is one of the states, and not given tomorrow.</summary>
     public static string? Broken(string state, DateOnly on, DateTime now) =>
         state is not (Asked or Approved or Declined) ? $"An answer is {Asked}, {Approved} or {Declined}, not {state}."
         : on > DateOnly.FromDateTime(now.ToLocalTime()) ? $"{on:yyyy-MM-dd} is still to come." : null;
-
-    internal static string Text(DateOnly day) => day.ToString(DateFormat, CultureInfo.InvariantCulture);
-
-    internal static string Text(DateTime at) => at.ToString(TimeFormat, CultureInfo.InvariantCulture);
-
-    internal static DateOnly Date(string text) => DateOnly.ParseExact(text, DateFormat, CultureInfo.InvariantCulture);
-
-    internal static DateTime Time(string text) => DateTime.SpecifyKind(DateTime.ParseExact(text, TimeFormat, CultureInfo.InvariantCulture), DateTimeKind.Utc);
 }
 
 /// <summary>Who may approve what, in the planners' file.</summary>
@@ -61,13 +50,8 @@ public sealed class Approvers(string path)
     public List<Approver> All(bool retired = false)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT id, name, email, title, amount_limit, retired_at, flights, releases, orders_limit FROM approver {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY name, id";
-        using SqliteDataReader r = command.ExecuteReader();
-        List<Approver> found = [];
-        while (r.Read())
-            found.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : Approval.Time(r.GetString(5)), r.GetInt64(6) == 1, r.GetInt64(7) == 1, r.IsDBNull(8) ? null : r.GetInt64(8)));
-        return found;
+        using SqliteCommand command = connection.Command($"SELECT id, name, email, title, amount_limit, retired_at, flights, releases, orders_limit FROM approver {(retired ? "" : "WHERE retired_at IS NULL")} ORDER BY name, id");
+        return command.Rows(r => new Approver(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.IsDBNull(5) ? null : PlannersSql.Time(r.GetString(5)), r.GetInt64(6) == 1, r.GetInt64(7) == 1, r.LongOrNull(8)));
     }
 
     /// <summary>Those who may approve a flight.</summary>
@@ -92,15 +76,11 @@ public sealed class Approvers(string path)
         if (ordersLimit < 0) throw new ArgumentException($"The most an approver may approve is 0 yen or more, not {ordersLimit}.", nameof(ordersLimit));
         if (!flights && !releases && ordersLimit == null) throw new ArgumentException("An approver may approve something, flights, orders or releases: retire one who may not.", nameof(flights));
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        connection.Run("""
             INSERT INTO approver (name, email, title, amount_limit, flights, releases, orders_limit) VALUES ($name, $email, $title, $limit, $flights, $releases, $orders)
             ON CONFLICT (email) DO UPDATE SET name = excluded.name, title = excluded.title, amount_limit = excluded.amount_limit, flights = excluded.flights,
                 releases = excluded.releases, orders_limit = excluded.orders_limit, retired_at = NULL
-            """;
-        foreach (var (parameter, value) in new (string, object?)[] { ("$orders", ordersLimit), ("$name", name), ("$email", email), ("$title", title), ("$limit", amountLimit), ("$flights", flights ? 1 : 0), ("$releases", releases ? 1 : 0) })
-            command.Parameters.AddWithValue(parameter, value ?? DBNull.Value);
-        command.ExecuteNonQuery();
+            """, ("$orders", ordersLimit), ("$name", name), ("$email", email), ("$title", title), ("$limit", amountLimit), ("$flights", flights ? 1 : 0), ("$releases", releases ? 1 : 0));
         return All().Single(a => Same(a, email));
     }
 
@@ -109,10 +89,8 @@ public sealed class Approvers(string path)
     public bool Retire(string email)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE approver SET retired_at = $at WHERE email = $email AND retired_at IS NULL";
-        command.Parameters.AddWithValue("$email", email.Trim());
-        command.Parameters.AddWithValue("$at", Approval.Text(DateTime.UtcNow));
+        using SqliteCommand command = connection.Command("UPDATE approver SET retired_at = $at WHERE email = $email AND retired_at IS NULL",
+            ("$email", email.Trim()), ("$at", PlannersSql.Text(DateTime.UtcNow)));
         if (command.ExecuteNonQuery() == 1) return true;
         if (All(retired: true).Any(a => Same(a, email.Trim()))) return false;
         throw new ArgumentException($"There is no approver {email}.", nameof(email));
@@ -202,21 +180,14 @@ public sealed class ApprovalLog(string path, string kind)
     public List<ApprovalAnswer> Of(DateOnly day)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT id, subject, state, approver_id, approver_name, approver_email, approver_title, answered_on, note, recorded_by, recorded_at, quantity, amount
             FROM approval WHERE kind = $kind AND plan_date = $day ORDER BY id
-            """;
-        command.Parameters.AddWithValue("$kind", kind);
-        command.Parameters.AddWithValue("$day", Approval.Text(day));
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ApprovalAnswer> found = [];
-        while (r.Read())
-            found.Add(new(
-                r.GetInt64(0), day, r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), Approval.Date(r.GetString(7)),
-                r.IsDBNull(8) ? null : r.GetString(8), r.GetString(9), Approval.Time(r.GetString(10)), r.IsDBNull(11) ? null : r.GetInt64(11),
-                r.IsDBNull(12) ? null : r.GetInt64(12)));
-        return found;
+            """, ("$kind", kind), ("$day", PlannersSql.Text(day)));
+        return command.Rows(r => new ApprovalAnswer(
+                r.GetInt64(0), day, r.GetString(1), r.GetString(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), PlannersSql.Date(r.GetString(7)),
+                r.TextOrNull(8), r.GetString(9), PlannersSql.Time(r.GetString(10)), r.LongOrNull(11),
+                r.LongOrNull(12)));
     }
 
     /// <summary>Records one request or answer for everything in it, all or none.</summary>
@@ -227,26 +198,18 @@ public sealed class ApprovalLog(string path, string kind)
         List<ApprovalAnswer> made = [];
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
-        using SqliteCommand next = connection.CreateCommand();
-        next.Transaction = transaction;
-        next.CommandText = "SELECT coalesce(max(id), 0) + 1 FROM approval";
+        using SqliteCommand next = connection.Command("SELECT coalesce(max(id), 0) + 1 FROM approval");
         long batch = (long)next.ExecuteScalar()!;
         foreach (ApprovalEntry entry in entries)
         {
-            using SqliteCommand insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = """
+            using SqliteCommand insert = connection.Command("""
                 INSERT INTO approval (kind, plan_date, subject, state, approver_id, approver_name, approver_email, approver_title, answered_on, note, recorded_by, recorded_at,
                                       quantity, amount, approver_limit, batch_id, batch_amount)
                 VALUES ($kind, $day, $subject, $state, $approver, $name, $email, $title, $on, $note, $by, $at, $quantity, $amount, $limit, $batch, $together) RETURNING id
-                """;
-            foreach (var (name, value) in new (string, object?)[]
-                {
-                    ("$kind", kind), ("$day", Approval.Text(day)), ("$subject", entry.Subject), ("$state", state), ("$approver", approver.Id), ("$name", approver.Name), ("$email", approver.Email),
-                    ("$title", approver.Title), ("$on", Approval.Text(on)), ("$note", note), ("$by", by), ("$at", Approval.Text(at)), ("$quantity", entry.Quantity), ("$amount", entry.Amount),
-                    ("$limit", limit), ("$batch", batch), ("$together", entry.Amount == null ? null : entries.Sum(e => e.Amount)),
-                })
-                insert.Parameters.AddWithValue(name, value ?? DBNull.Value);
+                """,
+                ("$kind", kind), ("$day", PlannersSql.Text(day)), ("$subject", entry.Subject), ("$state", state), ("$approver", approver.Id), ("$name", approver.Name), ("$email", approver.Email),
+                ("$title", approver.Title), ("$on", PlannersSql.Text(on)), ("$note", note), ("$by", by), ("$at", PlannersSql.Text(at)), ("$quantity", entry.Quantity), ("$amount", entry.Amount),
+                ("$limit", limit), ("$batch", batch), ("$together", entry.Amount == null ? null : entries.Sum(e => e.Amount)));
             made.Add(new(
                 (long)insert.ExecuteScalar()!, day, entry.Subject, state, approver.Id, approver.Name, approver.Email, approver.Title, on, note, by, at, entry.Quantity, entry.Amount));
         }

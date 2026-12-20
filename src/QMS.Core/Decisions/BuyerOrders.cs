@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using Polars.CSharp.Linq;
@@ -78,8 +77,6 @@ public sealed class BuyerOrders(Worklist worklist, string path)
 
     /// <summary>What the buyers are to do with a line.</summary>
     public const string New = "new", Change = "change", Cancel = "cancel", Sent = "sent";
-
-    private const string DateFormat = "yyyy-MM-dd", TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     /// <summary>The columns of a worklist line the export reads.</summary>
     public sealed record Line(
@@ -165,27 +162,13 @@ public sealed class BuyerOrders(Worklist worklist, string path)
         if (lines.All(l => l.Action == Sent)) return (null, held);
         if (File.Exists(target)) throw new IOException($"{target} is there already: an earlier export is not overwritten, give another name.");
 
-        long id;
-        using (SqliteCommand export = connection.CreateCommand())
-        {
-            export.Transaction = transaction;
-            export.CommandText = "INSERT INTO order_export (plan_date, file, exported_by, exported_at) VALUES ($day, $file, $by, $at) RETURNING id";
-            export.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
-            export.Parameters.AddWithValue("$file", target);
-            export.Parameters.AddWithValue("$by", by);
-            export.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString(TimeFormat, CultureInfo.InvariantCulture));
-            id = (long)export.ExecuteScalar()!;
-        }
+        using SqliteCommand export = connection.Command("INSERT INTO order_export (plan_date, file, exported_by, exported_at) VALUES ($day, $file, $by, $at) RETURNING id",
+            ("$day", PlannersSql.Text(day)), ("$file", target), ("$by", by), ("$at", PlannersSql.Now()));
+        long id = (long)export.ExecuteScalar()!;
         foreach (BuyerLine line in lines.Where(l => l.Action != Sent))
         {
-            using SqliteCommand insert = connection.CreateCommand();
-            insert.Transaction = transaction;
-            insert.CommandText = "INSERT INTO order_export_line (export_id, decision_id, action, quantity) VALUES ($export, $decision, $action, $quantity)";
-            insert.Parameters.AddWithValue("$export", id);
-            insert.Parameters.AddWithValue("$decision", line.DecisionId);
-            insert.Parameters.AddWithValue("$action", line.Action);
-            insert.Parameters.AddWithValue("$quantity", line.Quantity);
-            insert.ExecuteNonQuery();
+            connection.Run("INSERT INTO order_export_line (export_id, decision_id, action, quantity) VALUES ($export, $decision, $action, $quantity)",
+                ("$export", id), ("$decision", line.DecisionId), ("$action", line.Action), ("$quantity", line.Quantity));
         }
         try
         {
@@ -204,32 +187,23 @@ public sealed class BuyerOrders(Worklist worklist, string path)
     private List<ApprovedOrder> Flown(DateOnly day)
     {
         using SqliteConnection connection = _file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT decision_id, approver_name, approver_title, answered_on FROM flight_answer WHERE plan_date = $day AND state = 'approved'";
-        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
-        using SqliteDataReader r = command.ExecuteReader();
-        List<ApprovedOrder> found = [];
-        while (r.Read()) found.Add(new(r.GetInt64(0), $"{r.GetString(1)}, {r.GetString(2)}, {r.GetString(3)}"));
-        return found;
+        using SqliteCommand command = connection.Command("SELECT decision_id, approver_name, approver_title, answered_on FROM flight_answer WHERE plan_date = $day AND state = 'approved'",
+            ("$day", PlannersSql.Text(day)));
+        return command.Rows(r => new ApprovedOrder(r.GetInt64(0), $"{r.GetString(1)}, {r.GetString(2)}, {r.GetString(3)}"));
     }
 
     /// <summary>What the buyers were last told of each line of the day's plan, by whatever version of it.</summary>
     internal static List<SentLine> LastSent(OverridesFile file, DateOnly day)
     {
         using SqliteConnection connection = file.Open();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = """
+        using SqliteCommand command = connection.Command("""
             SELECT ITEMNUM, Warehouse, VendorCode, TransportMode, quantity FROM (
                 SELECT d.ITEMNUM, d.Warehouse, d.VendorCode, d.TransportMode, l.quantity,
                        row_number() OVER (PARTITION BY d.ITEMNUM, d.Warehouse, d.VendorCode, d.TransportMode ORDER BY l.export_id DESC) AS newest
                 FROM order_export_line l JOIN order_export e ON e.id = l.export_id JOIN line_decision d ON d.id = l.decision_id
                 WHERE e.plan_date = $day)
             WHERE newest = 1 ORDER BY ITEMNUM, Warehouse, VendorCode, TransportMode
-            """;
-        command.Parameters.AddWithValue("$day", day.ToString(DateFormat, CultureInfo.InvariantCulture));
-        using SqliteDataReader r = command.ExecuteReader();
-        List<SentLine> found = [];
-        while (r.Read()) found.Add(new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4)));
-        return found;
+            """, ("$day", PlannersSql.Text(day)));
+        return command.Rows(r => new SentLine(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4)));
     }
 }

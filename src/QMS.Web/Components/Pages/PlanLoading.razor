@@ -41,24 +41,24 @@ else
             </label>
         }
     </section>
-    @if (_book == null)
+    @if (_book == null || _trial == null)
     {
         <p class="quiet">This plan keeps no sailings to load: it has no consolidation, or was made before they were kept with their charges. Run it again.</p>
     }
     else
     {
         <section class="bulk">
-            <span>@(_vendor): ¥@Freight(_sailings).ToString("N0") for @_sailings.Count sailings</span>
-            @if (_lines.Any(l => Week(l) != l.Planned))
+            <span>@(_vendor): ¥@LoadingTrial.Freight(_trial.Sailings).ToString("N0") for @_trial.Sailings.Count sailings</span>
+            @if (_trial.Lines.Any(l => _trial.Week(l) != l.Planned))
             {
-                double more = Freight(_sailings) - Freight(_planned);
+                double more = LoadingTrial.Freight(_trial.Sailings) - LoadingTrial.Freight(_trial.Planned);
                 <b class="@(more > 0 ? "late" : null)">@(more > 0 ? "+" : more < 0 ? "−" : "")¥@Math.Abs(more).ToString("N0") against the plan</b>
             }
-            @if (_moved.Count > 0)
+            @if (_trial.Moves > 0)
             {
                 <button type="button" class="small" @onclick="Reset">Undo my moves</button>
             }
-            <button type="button" class="small" disabled="@(_busy || Row.Sailings == null)" @onclick="Replan">@(_busy ? "Planning…" : "Plan the sailings again")</button>
+            <button type="button" class="small" disabled="@(_busy || _trial.Row.Sailings == null)" @onclick="Replan">@(_busy ? "Planning…" : "Plan the sailings again")</button>
             @if (_said != null)
             {
                 <span role="status">@_said</span>
@@ -66,7 +66,7 @@ else
             </section>
         <p class="quiet">Move a line to another week to see what it costs: a trial, until you settle the sailing. Planning again keeps what you moved and what is settled.@(_book.DecidedItems > 0 ? $" {_book.DecidedItems} of the items to order sail as decided on the Orders page, not as proposed." : "")</p>
         <div class="sailings">
-            @foreach (Sailing s in _sailings)
+            @foreach (Sailing s in _trial.Sailings)
             {
                 <button type="button" class="sailing" aria-pressed="@(s.Week == _week ? "true" : "false")" @onclick="() => Open(s.Week)">
                     <b>Week of @s.Start.ToString("MM-dd")</b>
@@ -82,10 +82,10 @@ else
                 <table>
                     <thead><tr><th>Cargo</th><th>Wh</th><th>PO</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Ready</th><th>Sail by</th><th>Sails</th></tr></thead>
                     <tbody>
-                        @foreach (LoadLine l in Cargo())
+                        @foreach (LoadLine l in _trial.Cargo(_week))
                         {
-                            int? week = Week(l);
-                            <tr @key="l.Id" class="@(_moved.ContainsKey(l.Id) ? "current" : null)">
+                            int? week = _trial.Week(l);
+                            <tr @key="l.Id" class="@(_trial.IsMoved(l) ? "current" : null)">
                                 <td><b>@l.ITEMNUM</b><span class="sub">@_book.Names.GetValueOrDefault(l.ITEMNUM)</span></td>
                                 <td>@l.Warehouse</td>
                                 <td>@if (l.PONUM != null) { <span>@l.PONUM-@l.POLINE</span> } else { <span class="tag">@(l.Planned == l.Ready ? "order now" : "to order")@(l.State == Consolidation.Pulled ? ", early" : "")</span> }</td>
@@ -93,17 +93,17 @@ else
                                 <td class="num">@l.Kg.ToString("N0")</td>
                                 <td class="num">@((l.Litres / 1000).ToString("0.00"))</td>
                                 <td>@l.ReadyDate.ToString("MM-dd")</td>
-                                <td>@(l.InTime is int by ? (by < 0 ? "past" : Monday(by).ToString("MM-dd")) : "")</td>
+                                <td>@(l.InTime is int by ? (by < 0 ? "past" : _trial.Monday(by).ToString("MM-dd")) : "")</td>
                                 <td>
                                     <select aria-label="@($"Week {l.ITEMNUM} {(l.PONUM == null ? "new" : $"{l.PONUM}-{l.POLINE}")} sails")" value="@(week?.ToString() ?? "")" @onchange="e => Move(l, (string?)e.Value)">
                                         <option value="">not planned</option>
-                                        @foreach (int w in Enumerable.Range(0, _weeks))
+                                        @foreach (int w in Enumerable.Range(0, _trial.Weeks))
                                         {
-                                            <option value="@w">@Monday(w).ToString("MM-dd")</option>
+                                            <option value="@w">@_trial.Monday(w).ToString("MM-dd")</option>
                                         }
                                     </select>
-                                    @if (Settled(l)) { <span class="tag">settled</span> }
-                                    @if (Mind(l, week) is string mind) { <span class="early">@mind</span> }
+                                    @if (_trial.Settled(l)) { <span class="tag">settled</span> }
+                                    @if (_trial.Mind(l, week) is string mind) { <span class="early">@mind</span> }
                                 </td>
                             </tr>
                         }
@@ -114,14 +114,14 @@ else
                 @if (Current is Sailing now)
                 {
                     <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Boxes > 1 ? $"{now.Boxes} boxes" : "a box")</p></div></header>
-                    <p class="@(now.Boxes == 0 ? "quiet" : "notice")">@Room(now)</p>
+                    <p class="@(now.Boxes == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
                     <section class="decide">
-                        <button type="button" class="primary" disabled="@(_busy || !Unsettled().Any())" @onclick="Settle">Settled with the vendor</button>
-                        @if (Here().Any(Settled))
+                        <button type="button" class="primary" disabled="@(_busy || !_trial.Unsettled(_week).Any())" @onclick="Settle">Settled with the vendor</button>
+                        @if (_trial.Of(_week).Any(_trial.Settled))
                         {
                             <button type="button" disabled="@_busy" @onclick="Release">Leave it to the plan again</button>
                         }
-                        <p class="quiet wide">@(Unsettled().Any() ? "Keeps this sailing's PO lines, and those you took out of it, in their weeks: every run plans around them." : Here().Any(l => l.PONUM != null) ? "This sailing is settled: every run plans around it." : "No PO line sails that week yet.") New orders are placed by the plan until they have a PO.</p>
+                        <p class="quiet wide">@(_trial.Unsettled(_week).Any() ? "Keeps this sailing's PO lines, and those you took out of it, in their weeks: every run plans around them." : _trial.Of(_week).Any(l => l.PONUM != null) ? "This sailing is settled: every run plans around it." : "No PO line sails that week yet.") New orders are placed by the plan until they have a PO.</p>
                     </section>
                     <section class="letter">
                         <h3>The instruction to @_vendor</h3>
@@ -139,7 +139,7 @@ else
                 }
             </aside>
         </div>
-        @if (Waiting().Count > 0)
+        @if (_trial.Waiting().Count > 0)
         {
             <p class="quiet">The lines marked "not planned" are PO lines the plan does not count on, long overdue or ready past its weeks. If the vendor has one ready, give it a week.</p>
         }
@@ -157,17 +157,12 @@ else
     private bool _read, _busy, _gone;
     private string? _said;
     private string _written = "";
-    private int _week, _weeks;
-    private List<Sailing> _sailings = [], _planned = [];
-    private List<LoadLine> _lines = [];
-    private readonly Dictionary<string, int?> _moved = [];
 
-    /// <summary>The lines the planner moved, not those planning again did.</summary>
-    private readonly HashSet<string> _byHand = [];
+    /// <summary>The vendor's sailings as the planner tries them, and the week open.</summary>
+    private LoadingTrial? _trial;
+    private int _week;
 
-    private LaneRow Row => _book!.Lanes[_vendor];
-    private Lane Charges => Row.ToLane();
-    private Sailing? Current => _sailings.FirstOrDefault(s => s.Week == _week);
+    private Sailing? Current => _trial!.Sailings.FirstOrDefault(s => s.Week == _week);
 
     protected override void OnInitialized() => Desk.Changed += OnChanged;
 
@@ -190,17 +185,10 @@ else
     private void Choose(string vendor)
     {
         _vendor = vendor;
-        Take();
-        _week = Loading.Sailings(_lines, Base, Charges, _day).FirstOrDefault()?.Week ?? 0;
-        Reset();
-    }
-
-    /// <summary>The vendor's cargo as it is now.</summary>
-    private void Take()
-    {
-        _lines = [.. _book!.Lines.Where(l => l.VendorCode == _vendor)];
-        _weeks = Math.Max((int)(Row.Sailings ?? 0), _lines.Max(l => Math.Max(l.Planned ?? 0, Base(l) ?? 0)) + 1);
-        _planned = Loading.Sailings(_lines, l => l.Planned, Charges, _day);
+        _trial = new(_book!, vendor);
+        _week = _trial.Sailings.FirstOrDefault()?.Week ?? 0;
+        _said = null;
+        Write();
     }
 
     /// <summary>An order decided or a sailing settled, here or on another page: the cargo anew, the planner's moves kept.</summary>
@@ -211,19 +199,16 @@ else
         if (_gone || book == null || day != _day || !book.Lanes.ContainsKey(_vendor)) return;
         _book = book;
         _said = null; // it was of the cargo before
-        Take();
-        foreach (string id in _moved.Keys.ToList())
-            if (_lines.FirstOrDefault(l => l.Id == id) is not LoadLine line || Base(line) == _moved[id]) { _moved.Remove(id); _byHand.Remove(id); }
-        Load();
+        _trial!.Take(book);
+        Write();
         StateHasChanged();
     });
 
     private void Reset()
     {
-        _moved.Clear();
-        _byHand.Clear();
+        _trial!.Reset();
         _said = null;
-        Load();
+        Write();
     }
 
     private async Task Replan()
@@ -231,22 +216,14 @@ else
         _busy = true;
         try
         {
-            List<LoadLine> lines = _lines;
-            Dictionary<string, int?> weeks = lines.ToDictionary(l => l.Id, Week);
-            HashSet<string> kept = [.. lines.Where(l => _byHand.Contains(l.Id) || Settled(l)).Select(l => l.Id)];
-            double before = Freight(_sailings);
-            LaneRow lane = Row;
-            Dictionary<string, int> found = await Task.Run(() => Loading.Replan(lines, l => weeks[l.Id], l => kept.Contains(l.Id), lane));
-            if (_gone || !ReferenceEquals(lines, _lines)) { _said = "The cargo changed meanwhile: plan again."; return; }
-            int changed = 0;
-            foreach (LoadLine l in lines.Where(l => found.ContainsKey(l.Id) && found[l.Id] != weeks[l.Id]))
-            {
-                changed++;
-                if (found[l.Id] == Base(l)) _moved.Remove(l.Id);
-                else _moved[l.Id] = found[l.Id];
-            }
-            Load();
-            double saved = before - Freight(_sailings);
+            LoadingTrial trial = _trial!;
+            List<LoadLine> lines = trial.Lines;
+            double before = LoadingTrial.Freight(trial.Sailings);
+            Dictionary<string, int> found = await Task.Run(trial.Replan());
+            if (_gone || trial != _trial || !ReferenceEquals(lines, trial.Lines)) { _said = "The cargo changed meanwhile: plan again."; return; }
+            int changed = trial.Follow(found);
+            Write();
+            double saved = before - LoadingTrial.Freight(trial.Sailings);
             _said = changed == 0 ? "Nothing cheaper: the sailings stay." : $"{changed} lines moved, the freight ¥{Math.Abs(saved):N0} {(saved >= 0 ? "less" : "more, for less holding")}.";
         }
         finally { _busy = false; }
@@ -254,14 +231,14 @@ else
 
     private Task Settle()
     {
-        List<LoadLine> lines = Unsettled();
-        Dictionary<string, int?> weeks = lines.ToDictionary(l => l.Id, Week);
+        List<LoadLine> lines = _trial!.Unsettled(_week);
+        Dictionary<string, int?> weeks = lines.ToDictionary(l => l.Id, _trial.Week);
         return Do(() => Desk.Settle(_day, lines, l => weeks[l.Id]));
     }
 
     private Task Release()
     {
-        List<LoadLine> lines = [.. Here().Where(Settled)];
+        List<LoadLine> lines = [.. _trial!.Of(_week).Where(_trial.Settled)];
         return Do(() => Desk.Release(_day, lines));
     }
 
@@ -271,19 +248,6 @@ else
         try { await Task.Run(work); } // the page hears of it as every other does
         finally { _busy = false; }
     }
-
-    /// <summary>The week the line sails before the planner moves it: as settled, else as planned.</summary>
-    private int? Base(LoadLine line) => !Settled(line) ? line.Planned : _book!.Agreed[line.Id].ShipWeekStart is DateOnly start ? Consolidation.WeekOf(start, _day) : null;
-
-    /// <summary>Settled with the vendor, for a week not past: one past with the line still here counts no more.</summary>
-    private bool Settled(LoadLine line) => _book!.Agreed.TryGetValue(line.Id, out LoadingAgreement? a) && !(a.ShipWeekStart < Monday(0));
-
-    /// <summary>What sails in the week open.</summary>
-    private IEnumerable<LoadLine> Here() => _lines.Where(l => Week(l) == _week);
-
-    /// <summary>What settling the sailing would record: its PO lines and those taken out of it or of every sailing, where they are not settled so.</summary>
-    private List<LoadLine> Unsettled() =>
-        [.. _lines.Where(l => l.PONUM != null && (Week(l) == _week || (_moved.ContainsKey(l.Id) && (Base(l) == _week || Week(l) == null))) && !(Settled(l) && Week(l) == Base(l)))];
 
     public void Dispose()
     {
@@ -299,54 +263,19 @@ else
 
     private void Move(LoadLine line, string? week)
     {
-        int? to = int.TryParse(week, CultureInfo.InvariantCulture, out int w) ? w : null;
-        if (to == Base(line)) { _moved.Remove(line.Id); _byHand.Remove(line.Id); }
-        else { _moved[line.Id] = to; _byHand.Add(line.Id); }
+        _trial!.Move(line, int.TryParse(week, CultureInfo.InvariantCulture, out int w) ? w : null);
         _said = null;
-        Load();
-    }
-
-    private void Load()
-    {
-        _sailings = Loading.Sailings(_lines, Week, Charges, _day);
         Write();
     }
 
     /// <summary>The instruction anew where the loading changed or another sailing is open; what the planner wrote stays until then.</summary>
     private void Write()
     {
-        string letter = Current is Sailing s ? LoadingLetter.Body(s, _lines, Week, _book!.Names, Monday(0), Environment.UserName) : "";
+        string letter = Current is Sailing s ? LoadingLetter.Body(s, _trial!.Lines, _trial.Week, _book!.Names, _trial.Monday(0), Environment.UserName) : "";
         if (letter != _written) _body = _written = letter;
     }
 
-    private int? Week(LoadLine line) => _moved.TryGetValue(line.Id, out int? week) ? week : Base(line);
-
-    private DateOnly Monday(int week) => Loading.Monday(_day, week);
-
-    private List<LoadLine> Waiting() => [.. _lines.Where(l => Week(l) == null)];
-
-    /// <summary>The sailing's cargo, what was moved out of it while it is open, and what is in none; the heaviest first in each.</summary>
-    private IEnumerable<LoadLine> Cargo() => _lines.Where(l => Week(l) == _week || Base(l) == _week || Week(l) == null)
-        .OrderBy(l => Week(l) == _week || Base(l) == _week ? 0 : 1).ThenBy(l => l.PONUM == null).ThenByDescending(l => l.Kg).ThenBy(l => l.Id, StringComparer.Ordinal);
-
-    private string? Mind(LoadLine line, int? week) =>
-        _book!.Agreed.TryGetValue(line.Id, out LoadingAgreement? a) && a.ShipWeekStart < Monday(0) && !_moved.ContainsKey(line.Id) ? $"was settled for {a.ShipWeekStart:MM-dd}, not shipped"
-        : week == null && Settled(line) ? "held"
-        : week == null ? (line.State == Consolidation.Stuck ? "long overdue: ask" : line.Planned == null ? "ready past the plan" : "left out")
-        : week < line.Ready ? "not ready by our estimate" : line.InTime is int by && week > Math.Max(by, line.Ready) ? "too late for its demand"
-        : line.InTime < week ? "late already" : null;
-
     private static string How(Sailing s) => s.Boxes == 0 ? "LCL" : $"{s.Boxes} box{(s.Boxes > 1 ? "es" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
-
-    private string Room(Sailing s)
-    {
-        if (s.Boxes > 0 && s.LclKg == 0)
-            return $"Room for {(s.Boxes * Charges.BoxKg - s.Kg) / 1000.0:0.0} t and {(s.Boxes * Charges.BoxLitres - s.Litres) / 1000.0:0.0} m³ more, at no more freight.";
-        if (s.Boxes > 0) return $"{s.LclKg / 1000.0:0.0} t go by LCL beside the {(s.Boxes > 1 ? "boxes" : "box")}.";
-        return ProposedOrders.BoxFrom(Charges, 1) is double from ? $"A box is cheaper from {from / 1000:0.0} t (or m³, if that is more)." : "By LCL.";
-    }
-
-    private static double Freight(IEnumerable<Sailing> sailings) => sailings.Sum(s => s.Freight);
 
     private bool Long(Sailing s) => MailLink.Of("", LoadingLetter.Subject(s), _body).Length > MailLink.Limit;
 }
