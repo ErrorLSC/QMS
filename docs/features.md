@@ -1,0 +1,77 @@
+# What QMS does
+
+What each part of the plan does, and what the planners see. Back to the [README](../README.md).
+
+## Demand classification
+
+Each item at each warehouse by the shape of its weekly demand (steady, intermittent, burst, trended, seasonal, …) and how active it is; a replaced item's demand counts for its replacement.
+
+## Forecast
+
+A method per demand type: weighted mean, Croston's method, a trend line, a seasonal profile; TSB as an option.
+
+## Safety stock
+
+By demand type and a service level set by the variability of demand, the lead time and the item's cost.
+
+## Lead times and ETAs
+
+Transport and prepare times measured from the deliveries, the mode a shipment really came by, freight per route; when each open purchase order line will arrive.
+
+## SmartMRP
+
+What to order now, from which vendor, by sea or by air: planned by the sea's lead time, flying only what would fall short before the sea arrives.
+
+## The planners' own forecasts and new products
+
+In a scenario, for an item, month by month: the same each month, like another item times a ratio, a total spread over the months, or by any of the statistical methods, each shown with how it did on the item's past; worked out, looked at, changed, and taken in place of the statistical one until its last month. A product nobody has ordered yet is planned from such a forecast, with a safety stock by the weeks of the item it is like, until its own orders tell enough.
+
+## Forecast score
+
+Once a month of a planner's forecast is over: was it nearer to what came than the item's history, both as they stood when it was published? By reason and by where the numbers came from; a new product, which has no history, apart.
+
+## Pegging, netting and return to forecast
+
+Which supply meets which demand; the demand told apart by what the plan before committed, and served by that priority where supply is short; what supply commits to each forecast week.
+
+## Supply network
+
+Warehouses that supply others (lanes in SUPPLY_LANE) are planned level by level: what a branch needs week by week is demand of the warehouse that sends it, beside its own customers', and leaves by parcel or by truck (2, 4 and 10 t, or whatever the settings name). Goods too long for parcels need a truck whose bed takes them; other goods ride along for nothing, and may leave up to two weeks early for it (CP-SAT). Orders of internal customers (CUSTOMER_MASTER) are no demand to forecast. The safety stock that covers the branch's customers is held once: item by item, either the warehouse that sends holds what the branch does not, and never less than its own customers need, or the branch covers the whole chain.
+
+## Container consolidation
+
+The heavy goods that go by sea, shipped by 20GP box or LCL, each week's lot sized by CP-SAT (OR-Tools) to the least freight and holding. The purchase order lines the vendor has not shipped yet are in the box first: when each is best loaded, and which are long overdue.
+
+## Backtest and simulations
+
+The chain run again at past cuts against the demand that followed, to compare forecast methods (an ML.NET model among them, fed through `Polars.NET.ML`) and safety-stock policies; shipping and consolidation policies played again week by week.
+
+## Inventory plan
+
+The ETAs coming in and the forecast going out over the planning horizon (26 weeks by default), kept by partial week (a week, beginning on any day, cut where a calendar month ends) so that weeks and months both add up from it. The statistics stay weekly; a week is shared by the buckets its days fall in, and a week or month the plan holds only part of (begun before the as-of, or cut by the horizon) is marked incomplete.
+
+## Demand alerts
+
+The items ordered far more, or far less, in the last four weeks than in any four of the year before: who ordered, whether the stock lasts until a new order comes, what is still on order for nothing. And whether the history can be trusted: order lines that fall away altogether, or weeks that hold fewer than the plan published last counted, are lost data before they are lost customers. So are orders that jump from line 1 to line 4. A plan made of such a history is held: no command publishes it until someone entitled to has approved it, for those data alone (`qms release`, the Plan release page).
+
+## Plans and decisions
+
+Every run's tables are kept by day in an Iceberg lake, drafted, compared and published. The orders proposed are one list: SmartMRP's, with the consolidation's in place of those by sea it replaces, saying what comes early to fill a box. Planners approve, change or reject them once published, each change with a reason, in an append-only SQLite log. `qms order export` writes what they approved for the buyers (Excel, CSV or JSON), each line once, then only what changed or was cancelled.
+
+## The planners' pages
+
+`src/QMS.Web` (Blazor on the server) reads the lake with the same LINQ as the chain and records decisions in the planners' file.
+
+- **Input.** Scenarios: entered, tried, published, and what they left in production ended.
+- **Orders.** The orders proposed, why, and what each item's supply meets; approved, changed or rejected one by one or together. Planners can place orders of their own.
+- **Loading.** The sailings: how full each is and what it costs, what moving a line to another week would change, and the loading instruction to the vendor. The page follows what is decided on the orders, plans the sailings again on request, and keeps a loading settled with the vendor, which every later run plans around.
+- **Approvals.**
+  - *Flights.* Goods that as a rule never fly (too long for air): what would fly were it allowed, who waits, the e-mail that asks for an exception, and whose approval, within their limit, ordered it. `qms approver` keeps who may approve what.
+  - *Large orders.* An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
+  - *Plan release.* A plan held because its order history is in doubt.
+- **Demand and forecast score.** The demand alerts, and how the planners' forecasts did.
+- **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
+- **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (`qms bin size` puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (`qms bin mark` says which of the ERP's codes are no bins).
+- **Network.** Who sends what to whom, and what leaves for the branches each week.
+
+Goods that pass through the books but never through the warehouse are left out of planning with `qms item deactivate`.
