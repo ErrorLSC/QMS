@@ -203,5 +203,22 @@ public sealed class RunDeskTests(MockEnvironment mock) : IClassFixture<MockEnvir
         // An import that died halfway is repeated before anything is planned on it.
         jobs.Begin(LakeJobs.Import, "warehouse.db", "bo").Dispose();
         Assert.Contains("Repeat the import", desk.Run(Someone.Manager, Day).Refusal);
+
+        // One that lost seven order lines in ten: its plan is held, shown so, and published by nobody.
+        using (Microsoft.Data.Sqlite.SqliteConnection lost = new($"Data Source={Path.Combine(mock.Root, MockDatabase.Database)};Pooling=False"))
+        {
+            lost.Open();
+            OverridesFile.Execute(lost, "DELETE FROM DEMANDHISTORY_RAW WHERE (rowid * 2654435761) % 10 < 7");
+        }
+        Assert.True(Ended(desk.Import(Someone.Admin)).Done);
+        LakeJob doubtful = Ended(desk.Run(Someone.Manager, Day));
+        Assert.True(doubtful.Done, doubtful.Failure);
+        Dictionary<string, long?> inForce = ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main));
+        Assert.True(desk.Review()!.Release.Held);
+        Assert.Contains("is on hold", desk.PublishDraft(Someone.Manager, doubtful.Id).Refusal);
+        Assert.Equal(inForce, ScenarioLake.Tables.ToDictionary(t => t, t => lake.SnapshotOf(t, PlanLake.Main)));
+        IRenderedComponent<PlanningRun> held = _page.Render<PlanningRun>();
+        held.WaitForAssertion(() => Assert.Contains("The plan is on hold", held.Markup));
+        Assert.True(held.FindAll("button").Single(b => b.TextContent == "Publish plan").HasAttribute("disabled"));
     }
 }

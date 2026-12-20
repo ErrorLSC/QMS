@@ -95,7 +95,7 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
             try
             {
                 List<Written> written = Chain.Run(Chain.Of(file), Stores.Open(file, asOf), file, job.Step);
-                return $"{written.Select(w => w.Table).Distinct().Count()} tables calculated.";
+                return $"{written.Select(w => w.Table).Distinct().Count()} tables calculated.{Notes(asOf)}";
             }
             catch
             {
@@ -158,7 +158,19 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
         return new(draft, before, Release(draft.Day), ScenarioKpis.Compare(now, ScenarioKpis.Of(lake, draft.Day, PlanLake.Draft, warehouse)), tables);
     }
 
-    private ReleaseCase Release(DateOnly day) => new PlanReleases(settings.Overrides).Of(Stores.Open(settings.Config(), day));
+    /// <summary>Whether the draft may be published, as the Plan release page sees it: without the settings, which its doubts do not depend on.</summary>
+    private ReleaseCase Release(DateOnly day) =>
+        new PlanReleases(settings.Overrides).Of(new LakeStore(lake, new LakeWarehouse(lake), day) { Inactive = new InactiveItems(settings.Overrides).Now() });
+
+    /// <summary>What the planners should know of a run: changes the ERP has not taken, which it therefore plans without, and overrides about to end.</summary>
+    private string Notes(DateOnly asOf)
+    {
+        int pending = new ChangeRequests(settings.Overrides).PendingByScenario().Sum(p => p.Count);
+        ProductionOverrides kept = new(settings.Overrides);
+        int ending = kept.Ending(asOf).Count() + kept.Priorities().Count(p => p.ValidOn(asOf) && p.EndedOn == null && p.Until <= asOf.AddDays(ProductionOverrides.WarnDays));
+        return (pending > 0 ? $" {pending} ERP change {(pending == 1 ? "request is" : "requests are")} pending and not included." : "")
+            + (ending > 0 ? $" {ending} active {(ending == 1 ? "override ends" : "overrides end")} within {ProductionOverrides.WarnDays} days." : "");
+    }
 
     /// <summary>Publishes the draft as the plan of its day; held, or refused, it says why.</summary>
     /// <param name="seen">The run whose draft was looked at (<see cref="LakeJob.Id"/>); another since is not published unseen.</param>
