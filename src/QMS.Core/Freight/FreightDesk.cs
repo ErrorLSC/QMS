@@ -3,59 +3,56 @@ using QMS.Core.Accounts;
 namespace QMS.Core.Freight;
 
 /// <summary>
-/// The freight tariffs, kept by a manager, for the pages and the API alike: who asks is checked here. What planning takes
-/// of them so far is <see cref="Used"/>; the rest is kept for the planning still to come.
+/// The freight tariffs, kept by a manager, entered by hand or imported from a file, for the pages and the API alike: who
+/// asks is checked here. What planning takes of them so far is <see cref="Used"/>; the rest is kept for the planning still to come.
 /// </summary>
-public sealed class FreightDesk(FreightTariffs tariffs)
+public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake = null)
 {
-    /// <summary>The tariffs: for everyone, so that they know what the plans are costed by.</summary>
+    /// <summary>The tariffs of every period: for everyone, so that they know what the plans are costed by.</summary>
     public FreightBook Book() => tariffs.Now();
 
-    public string? Set(Person by, FreightRate rate)
+    /// <summary>
+    /// What each lane of the newest published plan was charged by, and that plan's day; no lanes where none was published,
+    /// null ones where that plan kept no record of its tariffs.
+    /// </summary>
+    public (DateOnly? Day, List<LaneCharge>? Lanes) Planned()
     {
-        if (by.Lacks(Right.Freight) is string no) return no;
-        rate = rate with { Mode = rate.Mode?.Trim() ?? "", From = Node(rate.From), To = Node(rate.To) };
-        if (Lane(rate.Mode, rate.From, rate.To) is string wrong) return wrong;
-        if (!(double.IsFinite(rate.Base) && rate.Base >= 0)) return "The base charge must be zero or more.";
-        if (!(double.IsFinite(rate.PerTon) && rate.PerTon >= 0)) return "The rate per revenue ton must be zero or more.";
-        tariffs.Set(rate, by.Login);
-        return null;
+        if (lake == null || lake.PublishedDays(Demand.MrpTable.Name) is not [DateOnly day, ..]) return (null, []);
+        return (day, FreightUse.Of(lake, day));
     }
 
-    public string? Set(Person by, FreightUnit unit)
+    public string? Set(Person by, FreightRate rate) => Save(by, [rate with { Source = FreightSources.Entered }], []);
+
+    public string? Set(Person by, FreightUnit unit) => Save(by, [], [unit with { Source = FreightSources.Entered }]);
+
+    /// <summary>Sets every tariff of a file another system made, or none; each is marked imported.</summary>
+    /// <returns>How many rates and units were set, or why none was.</returns>
+    public (int Rates, int Units, string? Refusal) Import(Person by, byte[] file, string name)
     {
-        if (by.Lacks(Right.Freight) is string no) return no;
-        unit = unit with { Mode = unit.Mode?.Trim() ?? "", From = Node(unit.From), To = Node(unit.To), Unit = unit.Unit?.Trim() ?? "" };
-        if (Lane(unit.Mode, unit.From, unit.To) is string wrong) return wrong;
-        if (unit.Unit == "") return "A unit name is required, such as 20GP or 10 t.";
-        if (!(double.IsFinite(unit.Price) && unit.Price > 0)) return "The price must be more than zero.";
-        if (!(double.IsFinite(unit.Kg) && unit.Kg > 0)) return "The payload in kg must be more than zero.";
-        if (!(double.IsFinite(unit.Litres) && unit.Litres > 0)) return "The capacity in litres must be more than zero.";
-        if (unit.LengthM is double m && !(double.IsFinite(m) && m > 0)) return "The length must be more than zero, or left empty.";
-        if (unit.Mode == FreightModes.Truck && unit.LengthM == null) return "A truck's bed length is required: long goods need a bed that takes them.";
-        if (unit.Mode == FreightModes.Truck && unit.From.Kind == FreightNode.Warehouse && unit.To.Kind == FreightNode.Warehouse && !unit.From.IsAny)
-            return "Trucks between warehouses are chartered by destination: the warehouses that supply it load the same trucks. Enter the origin as any warehouse (*).";
-        if (unit.Mode == FreightModes.Vessel && tariffs.Now().Units.Any(u => u.Mode == unit.Mode && u.From == unit.From && u.To == unit.To && u.Unit != unit.Unit))
-            return "This sea lane already has a container type. Planning with several container types on one lane is not yet available.";
-        tariffs.Set(unit, by.Login);
-        return null;
+        if (by.Lacks(Right.Freight) is string no) return (0, 0, no);
+        List<FreightRate> rates;
+        List<FreightUnit> units;
+        try { (rates, units) = FreightFile.Read(file, name); }
+        catch (ArgumentException e) { return (0, 0, e.Message); }
+        string? refusal = Save(by, [.. rates.Select(r => r with { Source = FreightSources.Imported })], [.. units.Select(u => u with { Source = FreightSources.Imported })]);
+        return refusal == null ? (rates.Count, units.Count, null) : (0, 0, refusal);
     }
 
-    public string? RemoveRate(Person by, string mode, FreightNode from, FreightNode to)
+    public string? RemoveRate(Person by, string mode, FreightNode from, FreightNode to, DateOnly? validFrom = null)
     {
         if (by.Lacks(Right.Freight) is string no) return no;
         (from, to) = (Node(from), Node(to));
-        if (tariffs.Now().Rates.All(r => (r.Mode, r.From, r.To) != (mode, from, to))) return $"No {mode} rate exists from {from} to {to}.";
-        tariffs.RemoveRate(mode, from, to, by.Login);
+        if (tariffs.Now().Rates.All(r => (r.Mode, r.From, r.To, r.ValidFrom) != (mode, from, to, validFrom))) return $"No {mode} rate exists from {from} to {to}{Since(validFrom)}.";
+        tariffs.RemoveRate(mode, from, to, validFrom, by.Login);
         return null;
     }
 
-    public string? RemoveUnit(Person by, string mode, FreightNode from, FreightNode to, string unit)
+    public string? RemoveUnit(Person by, string mode, FreightNode from, FreightNode to, string unit, DateOnly? validFrom = null)
     {
         if (by.Lacks(Right.Freight) is string no) return no;
         (from, to, unit) = (Node(from), Node(to), unit?.Trim() ?? "");
-        if (tariffs.Now().Units.All(u => (u.Mode, u.From, u.To, u.Unit) != (mode, from, to, unit))) return $"No {mode} unit {unit} exists from {from} to {to}.";
-        tariffs.RemoveUnit(mode, from, to, unit, by.Login);
+        if (tariffs.Now().Units.All(u => (u.Mode, u.From, u.To, u.Unit, u.ValidFrom) != (mode, from, to, unit, validFrom))) return $"No {mode} unit {unit} exists from {from} to {to}{Since(validFrom)}.";
+        tariffs.RemoveUnit(mode, from, to, unit, validFrom, by.Login);
         return null;
     }
 
@@ -68,6 +65,82 @@ public sealed class FreightDesk(FreightTariffs tariffs)
         (FreightModes.Courier, FreightNode.Warehouse, FreightNode.Warehouse, false) => "Parcels between warehouses",
         _ => null,
     };
+
+    /// <summary>Checks them, each against the others and those kept, then sets them all; else why not, naming the first wrong.</summary>
+    private string? Save(Person by, List<FreightRate> rates, List<FreightUnit> units)
+    {
+        if (by.Lacks(Right.Freight) is string no) return no;
+        rates = [.. rates.Select(r => r with { Mode = r.Mode?.Trim() ?? "", From = Node(r.From), To = Node(r.To) })];
+        units = [.. units.Select(u => u with { Mode = u.Mode?.Trim() ?? "", From = Node(u.From), To = Node(u.To), Unit = u.Unit?.Trim() ?? "" })];
+        FreightBook kept = tariffs.Now();
+        for (int i = 0; i < rates.Count; i++)
+            if ((Wrong(rates[i]) ?? Overlap(rates[i], [.. kept.Rates, .. rates.Take(i)], r => (r.Mode, r.From, r.To), r => (r.ValidFrom, r.ValidTo), $"{rates[i].Mode} rate"))
+                is string wrong)
+                return Named(rates.Count + units.Count, $"{rates[i].Mode} rate from {rates[i].From} to {rates[i].To}", wrong);
+        for (int i = 0; i < units.Count; i++)
+            if ((Wrong(units[i]) ?? Overlap(units[i], [.. kept.Units, .. units.Take(i)], u => (u.Mode, u.From, u.To, u.Unit), u => (u.ValidFrom, u.ValidTo), $"{units[i].Mode} unit {units[i].Unit}")
+                ?? OneContainer(units[i], [.. kept.Units, .. units.Take(i)])) is string wrong)
+                return Named(rates.Count + units.Count, $"{units[i].Mode} unit {units[i].Unit} from {units[i].From} to {units[i].To}", wrong);
+        tariffs.SetAll(rates, units, by.Login);
+        return null;
+    }
+
+    private static string Named(int count, string what, string wrong) => count == 1 ? wrong : $"{what}: {wrong}";
+
+    private static string? Wrong(FreightRate rate)
+    {
+        if (Lane(rate.Mode, rate.From, rate.To) is string wrong) return wrong;
+        if (!(double.IsFinite(rate.Base) && rate.Base >= 0)) return "The base charge must be zero or more.";
+        if (!(double.IsFinite(rate.PerTon) && rate.PerTon >= 0)) return "The rate per revenue ton must be zero or more.";
+        return Period(rate.ValidFrom, rate.ValidTo);
+    }
+
+    private static string? Wrong(FreightUnit unit)
+    {
+        if (Lane(unit.Mode, unit.From, unit.To) is string wrong) return wrong;
+        if (unit.Unit == "") return "A unit name is required, such as 20GP or 10 t.";
+        if (!(double.IsFinite(unit.Price) && unit.Price > 0)) return "The price must be more than zero.";
+        if (!(double.IsFinite(unit.Kg) && unit.Kg > 0)) return "The payload in kg must be more than zero.";
+        if (!(double.IsFinite(unit.Litres) && unit.Litres > 0)) return "The capacity in litres must be more than zero.";
+        if (unit.LengthM is double m && !(double.IsFinite(m) && m > 0)) return "The length must be more than zero, or left empty.";
+        if (unit.Mode == FreightModes.Truck && unit.LengthM == null) return "A truck's bed length is required: long goods need a bed that takes them.";
+        if (unit.Mode == FreightModes.Truck && unit.From.Kind == FreightNode.Warehouse && unit.To.Kind == FreightNode.Warehouse && !unit.From.IsAny)
+            return "Trucks between warehouses are chartered by destination: the warehouses that supply it load the same trucks. Enter the origin as any warehouse (*).";
+        return Period(unit.ValidFrom, unit.ValidTo);
+    }
+
+    private static string? Period(DateOnly? from, DateOnly? to) => from is DateOnly f && to is DateOnly t && t < f ? "The end of validity must not be before its start." : null;
+
+    /// <summary>Why a tariff's period overlaps another's of the same lane (and unit), else null: the one of the same start it replaces.</summary>
+    private static string? Overlap<T, TKey>(T tariff, IEnumerable<T> others, Func<T, TKey> key, Func<T, (DateOnly? From, DateOnly? To)> period, string what)
+    {
+        (DateOnly? from, DateOnly? to) = period(tariff);
+        foreach (T other in others.Where(o => EqualityComparer<TKey>.Default.Equals(key(o), key(tariff))))
+        {
+            (DateOnly? f, DateOnly? t) = period(other);
+            if (f == from) continue;
+            if ((from ?? DateOnly.MinValue) <= (t ?? DateOnly.MaxValue) && (f ?? DateOnly.MinValue) <= (to ?? DateOnly.MaxValue))
+                return $"Its validity overlaps the {what} valid {Said(f, t)}. End that one first, or start this one after it.";
+        }
+        return null;
+    }
+
+    private static string? OneContainer(FreightUnit unit, IEnumerable<FreightUnit> others) =>
+        unit.Mode == FreightModes.Vessel && others.Any(u => u.Mode == unit.Mode && u.From == unit.From && u.To == unit.To && u.Unit != unit.Unit
+            && (unit.ValidFrom ?? DateOnly.MinValue) <= (u.ValidTo ?? DateOnly.MaxValue) && (u.ValidFrom ?? DateOnly.MinValue) <= (unit.ValidTo ?? DateOnly.MaxValue))
+            ? "This sea lane already has a container type for that period. Planning with several container types on one lane is not yet available."
+            : null;
+
+    /// <summary>"from 2027-01-01 to 2027-03-31", "until further notice".</summary>
+    public static string Said(DateOnly? from, DateOnly? to) => (from, to) switch
+    {
+        (null, null) => "at all times",
+        (DateOnly f, null) => $"from {f:yyyy-MM-dd}",
+        (null, DateOnly t) => $"until {t:yyyy-MM-dd}",
+        (DateOnly f, DateOnly t) => $"from {f:yyyy-MM-dd} to {t:yyyy-MM-dd}",
+    };
+
+    private static string Since(DateOnly? from) => from is DateOnly f ? $" valid from {f:yyyy-MM-dd}" : "";
 
     /// <summary>Why a lane cannot be so, else null.</summary>
     private static string? Lane(string mode, FreightNode from, FreightNode to)

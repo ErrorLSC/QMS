@@ -7,7 +7,8 @@ namespace QMS.Tests;
 /// <summary>The trucks between warehouses: which go, for what, and what rides along.</summary>
 public sealed class TruckPlanTests
 {
-    private static readonly SupplyLane Parts = new("a", "c", "v", "Truck", 1_500, 20_000), Yard = new("b", "c", "w", "Truck", 1_500, 20_000);
+    // Parcels from the parts warehouse and the yard to the branch.
+    private static readonly ParcelRate Parts = new(1_500, 20_000), Yard = new(1_500, 20_000);
 
     private static TruckPlan Plan(params TruckCargo[] lines) => TruckPlans.Solve(lines, 8, [Parts, Yard], TruckType.Common, new Holding(MaxEarlyWeeks: 2), workers: 1, seed: 1);
 

@@ -18,6 +18,9 @@ public sealed record TruckType(string Name, double Kg, double Litres, double Len
 /// </summary>
 public sealed record TruckCargo(double Kg, double Litres, double Value, int DueWeek, int Source = 0, bool Long = false, double? LengthM = null);
 
+/// <summary>What a parcel from a lane costs: <paramref name="Base"/> a week it sends any, and <paramref name="PerTon"/> a revenue ton (tonnes or cubic metres, the greater). Yen.</summary>
+public sealed record ParcelRate(double Base, double PerTon);
+
 /// <summary>What a warehouse is sent in a week: the trucks, and the kilograms, litres and freight, parcels with them.</summary>
 public sealed record TruckWeek(int Week, IReadOnlyList<TruckType> Trucks, double Kg, double Litres, double Freight);
 
@@ -47,9 +50,9 @@ public static class TruckPlans
     private const int Small = 1_000;
     private const double Yen = 100_000;
 
-    /// <param name="lanes">The lanes to the warehouse: each sends parcels of its own, and all load the same trucks.</param>
+    /// <param name="lanes">What parcels cost from each lane to the warehouse (<see cref="TruckCargo.Source"/>): each sends parcels of its own, and all load the same trucks.</param>
     public static TruckPlan Solve(
-        IReadOnlyList<TruckCargo> lines, int horizon, IReadOnlyList<SupplyLane> lanes, IReadOnlyList<TruckType> fleet, Holding holding, double seconds = 30, int workers = 8, int seed = 0)
+        IReadOnlyList<TruckCargo> lines, int horizon, IReadOnlyList<ParcelRate> lanes, IReadOnlyList<TruckType> fleet, Holding holding, double seconds = 30, int workers = 8, int seed = 0)
     {
         if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
         if (fleet.Count == 0) throw new ArgumentException("No trucks to charter.", nameof(fleet));
@@ -107,7 +110,7 @@ public static class TruckPlans
                 IntVar revenue = model.NewIntVar(0, Math.Max(parcels.Sum(i => grams[i]), parcels.Sum(i => millilitres[i])), $"r{from}w{s}");
                 model.Add(revenue >= LinearExpr.WeightedSum(by, parcels.Select(i => grams[i])));
                 model.Add(revenue >= LinearExpr.WeightedSum(by, parcels.Select(i => millilitres[i])));
-                cost.AddTerm(any, (long)Math.Round(lanes[from].ParcelBase * Yen)).AddTerm(revenue, (long)Math.Round(lanes[from].ParcelPerTon * Yen / 1_000_000));
+                cost.AddTerm(any, (long)Math.Round(lanes[from].Base * Yen)).AddTerm(revenue, (long)Math.Round(lanes[from].PerTon * Yen / 1_000_000));
             }
         }
         model.Minimize(cost);
@@ -124,7 +127,7 @@ public static class TruckPlans
             if (here.Length == 0) continue;
             TruckType[] going = [.. fleet.SelectMany((t, k) => Enumerable.Repeat(t, (int)solver.Value(trucks[s][k])))];
             double parcels = here.Where(i => !sent[i].OnTruck).GroupBy(i => lines[i].Source)
-                .Sum(g => lanes[g.Key].ParcelBase + lanes[g.Key].ParcelPerTon * Math.Max(g.Sum(i => lines[i].Kg), g.Sum(i => lines[i].Litres)) / 1000);
+                .Sum(g => lanes[g.Key].Base + lanes[g.Key].PerTon * Math.Max(g.Sum(i => lines[i].Kg), g.Sum(i => lines[i].Litres)) / 1000);
             weeks.Add(new(s, going, here.Sum(i => lines[i].Kg), here.Sum(i => lines[i].Litres), going.Sum(t => t.Price) + parcels));
         }
         double held = lines.Select((l, i) => holding.PerWeek(l.Litres, l.Value) * (Math.Clamp(l.DueWeek, 0, horizon - 1) - sent[i].Week)).Sum();

@@ -35,30 +35,50 @@ public sealed record FreightNode(string Kind, string Code)
     public override string ToString() => IsAny ? $"any {Kind.ToLowerInvariant()}" : $"{Kind.ToLowerInvariant()} {Code}";
 }
 
+/// <summary>Where a tariff came from: entered by hand, or imported from a file another system made.</summary>
+public static class FreightSources
+{
+    public const string Entered = "entered", Imported = "imported";
+}
+
 /// <summary>
 /// A charge by quantity on a lane, a leg of the network from one node to another: <paramref name="Base"/> a shipment and
 /// <paramref name="PerTon"/> a revenue ton (the tonnes or the cubic metres, whichever is more). LCL, parcels, groupage and
-/// consolidated air are charged so. Yen.
+/// consolidated air are charged so. Yen. It holds from <paramref name="ValidFrom"/> to <paramref name="ValidTo"/>, each
+/// day included; null: since always, for good.
 /// </summary>
-public sealed record FreightRate(string Mode, FreightNode From, FreightNode To, double Base, double PerTon, string SetBy = "", DateTime SetAt = default);
+public sealed record FreightRate(
+    string Mode, FreightNode From, FreightNode To, double Base, double PerTon, string SetBy = "", DateTime SetAt = default,
+    DateOnly? ValidFrom = null, DateOnly? ValidTo = null, string Source = FreightSources.Entered)
+{
+    public bool HoldsOn(DateOnly day) => (ValidFrom ?? DateOnly.MinValue) <= day && day <= (ValidTo ?? DateOnly.MaxValue);
+}
 
 /// <summary>
 /// A unit chartered whole on a lane, at <paramref name="Price"/> a trip full or not: a container, a truck, a railway container,
 /// an aircraft. It carries up to <paramref name="Kg"/> kilograms and <paramref name="Litres"/> litres, and goods up to
-/// <paramref name="LengthM"/> metres long where that is known. Yen.
+/// <paramref name="LengthM"/> metres long where that is known. Yen. Valid as <see cref="FreightRate"/> is.
 /// </summary>
 public sealed record FreightUnit(
-    string Mode, FreightNode From, FreightNode To, string Unit, double Price, double Kg, double Litres, double? LengthM = null, string SetBy = "", DateTime SetAt = default);
+    string Mode, FreightNode From, FreightNode To, string Unit, double Price, double Kg, double Litres, double? LengthM = null, string SetBy = "", DateTime SetAt = default,
+    DateOnly? ValidFrom = null, DateOnly? ValidTo = null, string Source = FreightSources.Entered)
+{
+    public bool HoldsOn(DateOnly day) => (ValidFrom ?? DateOnly.MinValue) <= day && day <= (ValidTo ?? DateOnly.MaxValue);
+}
 
 /// <summary>
 /// The freight tariffs the planners keep: the charges by quantity of each lane, and the units it charters. Where a lane has
-/// no tariff of its own, the nearest lane between any nodes of the same kinds stands for it.
+/// no tariff of its own, the nearest lane between any nodes of the same kinds stands for it. The lookups are of a book of
+/// one day (<see cref="On"/>), in which a lane has one tariff of each kind.
 /// </summary>
 public sealed record FreightBook(IReadOnlyList<FreightRate> Rates, IReadOnlyList<FreightUnit> Units)
 {
     public static readonly FreightBook Empty = new([], []);
 
     public bool IsEmpty => Rates.Count == 0 && Units.Count == 0;
+
+    /// <summary>The tariffs that hold on <paramref name="day"/>.</summary>
+    public FreightBook On(DateOnly day) => new([.. Rates.Where(r => r.HoldsOn(day))], [.. Units.Where(u => u.HoldsOn(day))]);
 
     /// <summary>The charge by quantity from <paramref name="from"/> to <paramref name="to"/>: the lane's own, else the nearest that stands for it; null where none.</summary>
     public FreightRate? Rate(string mode, FreightNode from, FreightNode to) =>
@@ -77,7 +97,10 @@ public sealed record FreightBook(IReadOnlyList<FreightRate> Rates, IReadOnlyList
         new[] { (from, to), (from, to.AnyOfKind()), (from.AnyOfKind(), to), (from.AnyOfKind(), to.AnyOfKind()) }.Distinct();
 }
 
-/// <summary>The freight tariffs in the planners' file: set, changed and removed by lane, every change kept.</summary>
+/// <summary>
+/// The freight tariffs in the planners' file, entered or imported: set, changed and removed by lane and the day they hold
+/// from, every change kept.
+/// </summary>
 public sealed class FreightTariffs(string path)
 {
     /// <summary>The thirty-seventh migration.</summary>
@@ -114,67 +137,95 @@ public sealed class FreightTariffs(string path)
         CREATE TRIGGER freight_unit_no_delete BEFORE DELETE ON freight_unit BEGIN SELECT RAISE(ABORT, 'freight_unit is append-only'); END;
         """;
 
+    /// <summary>
+    /// The thirty-eighth migration: the days a tariff holds (a lane may have one for each period, none overlapping), and where
+    /// it came from. A tariff is then known by its lane, its unit and the day it holds from.
+    /// </summary>
+    public const string ValiditySchema = """
+        ALTER TABLE freight_rate ADD COLUMN valid_from TEXT CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+        ALTER TABLE freight_rate ADD COLUMN valid_to TEXT CHECK (valid_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+        ALTER TABLE freight_rate ADD COLUMN source TEXT NOT NULL DEFAULT 'entered' CHECK (source IN ('entered', 'imported'));
+        ALTER TABLE freight_unit ADD COLUMN valid_from TEXT CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+        ALTER TABLE freight_unit ADD COLUMN valid_to TEXT CHECK (valid_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+        ALTER TABLE freight_unit ADD COLUMN source TEXT NOT NULL DEFAULT 'entered' CHECK (source IN ('entered', 'imported'));
+        """;
+
     private const string Lane = "mode, origin_kind, origin, destination_kind, destination";
+
+    private const string SameRate = "(b.mode, b.origin_kind, b.origin, b.destination_kind, b.destination) = (a.mode, a.origin_kind, a.origin, a.destination_kind, a.destination) AND b.valid_from IS a.valid_from";
 
     private readonly OverridesFile _file = new(path);
 
-    /// <summary>The tariffs that hold now.</summary>
+    /// <summary>The tariffs that are set, of every period.</summary>
     public FreightBook Now()
     {
         using SqliteConnection connection = _file.Open();
         using SqliteCommand rates = connection.Command($"""
-            SELECT {Lane}, base, per_ton, set_by, set_at FROM freight_rate a
-            WHERE state = 'set' AND id = (SELECT max(id) FROM freight_rate b WHERE ({Lane}) = (a.mode, a.origin_kind, a.origin, a.destination_kind, a.destination))
-            ORDER BY {Lane}
+            SELECT {Lane}, base, per_ton, set_by, set_at, valid_from, valid_to, source FROM freight_rate a
+            WHERE state = 'set' AND id = (SELECT max(id) FROM freight_rate b WHERE {SameRate})
+            ORDER BY {Lane}, valid_from
             """);
         using SqliteCommand units = connection.Command($"""
-            SELECT {Lane}, unit, price, kg, litres, length_m, set_by, set_at FROM freight_unit a
-            WHERE state = 'set' AND id = (SELECT max(id) FROM freight_unit b WHERE ({Lane}, unit) = (a.mode, a.origin_kind, a.origin, a.destination_kind, a.destination, a.unit))
-            ORDER BY {Lane}, unit
+            SELECT {Lane}, unit, price, kg, litres, length_m, set_by, set_at, valid_from, valid_to, source FROM freight_unit a
+            WHERE state = 'set' AND id = (SELECT max(id) FROM freight_unit b WHERE {SameRate} AND b.unit = a.unit)
+            ORDER BY {Lane}, unit, valid_from
             """);
         return new(
             rates.Rows(r => new FreightRate(r.GetString(0), new(r.GetString(1), r.GetString(2)), new(r.GetString(3), r.GetString(4)), r.GetDouble(5), r.GetDouble(6),
-                r.GetString(7), PlannersSql.Time(r.GetString(8)))),
+                r.GetString(7), PlannersSql.Time(r.GetString(8)), Day(r, 9), Day(r, 10), r.GetString(11))),
             units.Rows(r => new FreightUnit(r.GetString(0), new(r.GetString(1), r.GetString(2)), new(r.GetString(3), r.GetString(4)), r.GetString(5), r.GetDouble(6),
-                r.GetDouble(7), r.GetDouble(8), r.NumberOrNull(9), r.GetString(10), PlannersSql.Time(r.GetString(11)))));
+                r.GetDouble(7), r.GetDouble(8), r.NumberOrNull(9), r.GetString(10), PlannersSql.Time(r.GetString(11)), Day(r, 12), Day(r, 13), r.GetString(14))));
     }
 
-    /// <summary>Sets a lane's charge by quantity, in the place of what it had.</summary>
-    public void Set(FreightRate rate, string by)
+    /// <summary>Sets a lane's charge by quantity for its period, in the place of what it had for the same.</summary>
+    public void Set(FreightRate rate, string by) => SetAll([rate], [], by);
+
+    /// <summary>Sets a unit of a lane for its period, in the place of the one of that name for the same.</summary>
+    public void Set(FreightUnit unit, string by) => SetAll([], [unit], by);
+
+    /// <summary>Sets them all, or none: each as its own source says.</summary>
+    public void SetAll(IEnumerable<FreightRate> rates, IEnumerable<FreightUnit> units, string by)
+    {
+        string at = PlannersSql.Now();
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        foreach (FreightRate rate in rates)
+            connection.Run($"""
+                INSERT INTO freight_rate ({Lane}, state, base, per_ton, set_by, set_at, valid_from, valid_to, source)
+                VALUES ($mode, $fk, $from, $tk, $to, 'set', $base, $ton, $by, $at, $valid, $until, $source)
+                """,
+                [.. Values(rate.Mode, rate.From, rate.To, rate.ValidFrom), ("$base", rate.Base), ("$ton", rate.PerTon), ("$by", by), ("$at", at),
+                    ("$until", Text(rate.ValidTo)), ("$source", rate.Source)]);
+        foreach (FreightUnit unit in units)
+            connection.Run($"""
+                INSERT INTO freight_unit ({Lane}, unit, state, price, kg, litres, length_m, set_by, set_at, valid_from, valid_to, source)
+                VALUES ($mode, $fk, $from, $tk, $to, $unit, 'set', $price, $kg, $litres, $length, $by, $at, $valid, $until, $source)
+                """,
+                [.. Values(unit.Mode, unit.From, unit.To, unit.ValidFrom), ("$unit", unit.Unit), ("$price", unit.Price), ("$kg", unit.Kg), ("$litres", unit.Litres),
+                    ("$length", unit.LengthM), ("$by", by), ("$at", at), ("$until", Text(unit.ValidTo)), ("$source", unit.Source)]);
+        transaction.Commit();
+    }
+
+    /// <summary>Removes a lane's charge by quantity of the period from <paramref name="validFrom"/>.</summary>
+    public void RemoveRate(string mode, FreightNode from, FreightNode to, DateOnly? validFrom, string by)
     {
         using SqliteConnection connection = _file.Open();
-        connection.Run($"INSERT INTO freight_rate ({Lane}, state, base, per_ton, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, 'set', $base, $ton, $by, $at)",
-            [.. Values(rate.Mode, rate.From, rate.To), ("$base", rate.Base), ("$ton", rate.PerTon), ("$by", by), ("$at", PlannersSql.Now())]);
+        connection.Run($"INSERT INTO freight_rate ({Lane}, valid_from, state, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, $valid, 'removed', $by, $at)",
+            [.. Values(mode, from, to, validFrom), ("$by", by), ("$at", PlannersSql.Now())]);
     }
 
-    /// <summary>Sets a unit of a lane, in the place of the one of that name.</summary>
-    public void Set(FreightUnit unit, string by)
+    /// <summary>Removes a unit of a lane of the period from <paramref name="validFrom"/>.</summary>
+    public void RemoveUnit(string mode, FreightNode from, FreightNode to, string unit, DateOnly? validFrom, string by)
     {
         using SqliteConnection connection = _file.Open();
-        connection.Run($"""
-            INSERT INTO freight_unit ({Lane}, unit, state, price, kg, litres, length_m, set_by, set_at)
-            VALUES ($mode, $fk, $from, $tk, $to, $unit, 'set', $price, $kg, $litres, $length, $by, $at)
-            """,
-            [.. Values(unit.Mode, unit.From, unit.To), ("$unit", unit.Unit), ("$price", unit.Price), ("$kg", unit.Kg), ("$litres", unit.Litres), ("$length", unit.LengthM),
-                ("$by", by), ("$at", PlannersSql.Now())]);
+        connection.Run($"INSERT INTO freight_unit ({Lane}, unit, valid_from, state, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, $unit, $valid, 'removed', $by, $at)",
+            [.. Values(mode, from, to, validFrom), ("$unit", unit), ("$by", by), ("$at", PlannersSql.Now())]);
     }
 
-    /// <summary>Removes a lane's charge by quantity.</summary>
-    public void RemoveRate(string mode, FreightNode from, FreightNode to, string by)
-    {
-        using SqliteConnection connection = _file.Open();
-        connection.Run($"INSERT INTO freight_rate ({Lane}, state, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, 'removed', $by, $at)",
-            [.. Values(mode, from, to), ("$by", by), ("$at", PlannersSql.Now())]);
-    }
+    private static (string, object?)[] Values(string mode, FreightNode from, FreightNode to, DateOnly? validFrom) =>
+        [("$mode", mode), ("$fk", from.Kind), ("$from", from.Code), ("$tk", to.Kind), ("$to", to.Code), ("$valid", Text(validFrom))];
 
-    /// <summary>Removes a unit of a lane.</summary>
-    public void RemoveUnit(string mode, FreightNode from, FreightNode to, string unit, string by)
-    {
-        using SqliteConnection connection = _file.Open();
-        connection.Run($"INSERT INTO freight_unit ({Lane}, unit, state, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, $unit, 'removed', $by, $at)",
-            [.. Values(mode, from, to), ("$unit", unit), ("$by", by), ("$at", PlannersSql.Now())]);
-    }
+    private static string? Text(DateOnly? day) => day is DateOnly d ? PlannersSql.Text(d) : null;
 
-    private static (string, object?)[] Values(string mode, FreightNode from, FreightNode to) =>
-        [("$mode", mode), ("$fk", from.Kind), ("$from", from.Code), ("$tk", to.Kind), ("$to", to.Code)];
+    private static DateOnly? Day(SqliteDataReader r, int column) => r.IsDBNull(column) ? null : PlannersSql.Date(r.GetString(column));
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using QMS.Core.Freight;
 using QMS.Core.Network;
 
 namespace QMS.Mock;
@@ -49,8 +50,19 @@ public static class MockDatabase
             using FileStream to = File.Create(toml);
             from.CopyTo(to);
         }
+        Tariffs(Path.Combine(folder, Overrides));
         return new(path, toml, written);
     }
+
+    /// <summary>The planners' file the settings name.</summary>
+    public const string Overrides = "overrides.db";
+
+    /// <summary>
+    /// The freight tariffs planners would have entered: parcels to the branch from either warehouse; round figures, nobody's
+    /// tariff. The trucks are the settings' ([[network.trucks]]), the sea lanes' charges those fitted to the freight invoices.
+    /// </summary>
+    private static void Tariffs(string overrides) => new FreightTariffs(overrides).Set(
+        new FreightRate(FreightModes.Courier, new(FreightNode.Warehouse, FreightNode.Any), new(FreightNode.Warehouse, MockWorld.Branch), 1_500, 20_000), "mock");
 
     private static int Write(SqliteConnection connection, string table, string columns, IEnumerable<object?[]> rows)
     {
@@ -93,9 +105,9 @@ public static class MockDatabase
         yield return ("VENDOR_MASTER", "VendorCode TEXT, VendorName TEXT, TransportMode TEXT, TransportLeadTimeDays INTEGER, VendorType TEXT, GlobalCode TEXT, IS_ACTIVE TEXT",
             world.Vendors.SelectMany(v => v.Modes.Select(m => new object?[] { v.Code, v.Name, m.Mode, m.MasterDays, v.Type, v.GlobalCode, v.Active ? "Y" : "N" })));
         // Who supplies whom: the branch is sent its goods from the main warehouse and the yard run with it, and sends none
-        // back. By parcel or by truck (the settings' [[network.trucks]]); the yen are round figures, nobody's tariff.
-        yield return (SupplyLanes.Table, "FromWarehouse TEXT, ToWarehouse TEXT, VendorCode TEXT, TransportMode TEXT, ParcelBase REAL, ParcelPerTon REAL, IS_ACTIVE TEXT",
-            [[MockWorld.Main, MockWorld.Branch, MockWorld.InternalVendor, "Truck", 1_500.0, 20_000.0, "Y"], [MockWorld.Long, MockWorld.Branch, MockWorld.YardVendor, "Truck", 1_500.0, 20_000.0, "Y"]]);
+        // back. By parcel or by truck: what they cost is the freight tariffs' (Tariffs), not the ERP's.
+        yield return (SupplyLanes.Table, "FromWarehouse TEXT, ToWarehouse TEXT, VendorCode TEXT, TransportMode TEXT, IS_ACTIVE TEXT",
+            [[MockWorld.Main, MockWorld.Branch, MockWorld.InternalVendor, "Truck", "Y"], [MockWorld.Long, MockWorld.Branch, MockWorld.YardVendor, "Truck", "Y"]]);
         // The branch orders as a customer of its own code, and that is no demand; everyone else's orders are.
         yield return (Customer.Table, "CustomerCode TEXT, CustomerName TEXT, IS_DEMAND TEXT",
             world.Customers.Concat(world.BranchCustomers).Select(c => new object?[] { c, $"Mock customer {c}", "Y" }).Append([MockWorld.BranchCustomer, "Mock Regional Branch", "N"]));

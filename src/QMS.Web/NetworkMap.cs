@@ -19,7 +19,7 @@ public sealed record NetworkFlow(string From, string To, string Mode, long Lines
 public sealed record TransferLine(PlannedTransfer Transfer, string? Name, double Late);
 
 /// <summary>The supply network as it was used, and what the plan sends from warehouse to warehouse.</summary>
-public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, IReadOnlyList<NetworkFlow> Flows, IReadOnlyList<SupplyLane> Lanes, IReadOnlyList<TransferLine> Transfers)
+public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, IReadOnlyList<NetworkFlow> Flows, IReadOnlyList<SupplyLane> Lanes, IReadOnlyList<TransferLine> Transfers, QMS.Core.Freight.FreightBook Freight)
 {
     public const int WeeksBack = 13;
 
@@ -52,6 +52,8 @@ public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, 
     {
         using Sources source = new(store);
         IReadOnlyList<SupplyLane> lanes = source.Network;
+        // The tariffs the plan was made by, as it kept them.
+        QMS.Core.Freight.FreightBook freight = QMS.Core.Freight.FreightUse.Book(source.Table(QMS.Core.Freight.FreightUse.Name).AsQueryable<QMS.Core.Freight.FreightTariffRow>().ToList());
         Dictionary<string, SupplyLane> inside = lanes.ToDictionary(l => l.VendorCode);
         List<Moved> moved = [.. Received(source.Deliveries(), volumes, day)];
         Dictionary<string, string> sellers = source.Table("VENDOR_MASTER", "VendorCode", "VendorName").AsQueryable<Seller>().Distinct().ToList().DistinctBy(v => v.VendorCode).ToDictionary(v => v.VendorCode, v => v.VendorName ?? v.VendorCode);
@@ -87,6 +89,6 @@ public sealed record NetworkMap(DateOnly Day, IReadOnlyList<NetworkNode> Nodes, 
         string[] items = [.. transfers.Select(t => t.ITEMNUM).Distinct()];
         Dictionary<string, string?> called = source.Table("IIM", "ITEMNUM", "IDESC").AsQueryable<Named2>().Where(i => items.Contains(i.ITEMNUM)).ToList().DistinctBy(i => i.ITEMNUM).ToDictionary(i => i.ITEMNUM, i => i.IDESC);
         Dictionary<(string, string), double> late = pegs.Where(p => p.DemandKind == Pegging.Transfer && (p.SupplyKind == "" || p.DaysLate > 0)).GroupBy(p => (p.ITEMNUM, p.DemandRef)).ToDictionary(g => g.Key, g => g.Sum(p => p.Quantity));
-        return new(day, nodes, flows, lanes, [.. transfers.Select(t => new TransferLine(t, called.GetValueOrDefault(t.ITEMNUM), late.GetValueOrDefault((t.ITEMNUM, $"{t.ToWarehouse}|W{t.DueWeek:D2}"))))]);
+        return new(day, nodes, flows, lanes, [.. transfers.Select(t => new TransferLine(t, called.GetValueOrDefault(t.ITEMNUM), late.GetValueOrDefault((t.ITEMNUM, $"{t.ToWarehouse}|W{t.DueWeek:D2}"))))], freight);
     }
 }

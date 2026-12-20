@@ -78,7 +78,7 @@ public sealed class FreightTests : IDisposable
         Assert.StartsWith("Trucks between warehouses are chartered by destination",
             desk.Set(Someone.Manager, new FreightUnit(FreightModes.Truck, Warehouse("1"), Warehouse("2"), "4 t", 50_000, 4_000, 30_000, 6.2)));
         Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("a"), Port, "20GP", 150_000, 18_000, 28_000)));
-        Assert.StartsWith("This sea lane already has a container type.",
+        Assert.StartsWith("This sea lane already has a container type for that period.",
             desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("a"), Port, "40HQ", 230_000, 26_000, 68_000)));
         // Any odd way of travel is kept, though planning does not take it yet.
         Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Train, new(FreightNode.Centre, "c"), Warehouse("2"), "12 ft", 60_000, 5_000, 19_000)));
@@ -112,16 +112,82 @@ public sealed class FreightTests : IDisposable
     [Fact]
     public void Transfers_take_the_trucks_and_parcels_of_the_tariffs()
     {
-        SupplyLane lane = new("1", "2", "W1", "Truck", 1_500, 20_000);
+        SupplyLane lane = new("1", "2", "W1", "Truck");
         Assert.Same(TruckType.Common, Transfers.TrucksTo("2", TruckType.Common, FreightBook.Empty));
-        Assert.Equal(lane, Transfers.Tariffed(lane, FreightBook.Empty));
+        // Without a tariff, nothing is known of a parcel's cost: it is planned at none, and the lane is shown as such.
+        Assert.Equal(new ParcelRate(0, 0), Transfers.Parcels(lane, FreightBook.Empty));
 
         FreightBook book = new(
             [new(FreightModes.Courier, Warehouse("1"), Warehouse("2"), 1_000, 18_000)],
             [new(FreightModes.Truck, AnyWarehouse, Warehouse("2"), "13 t", 95_000, 13_000, 60_000, 9.6)]);
         Assert.Equal([new TruckType("13 t", 13_000, 60_000, 9.6, 95_000)], Transfers.TrucksTo("2", TruckType.Common, book));
         Assert.Same(TruckType.Common, Transfers.TrucksTo("3", TruckType.Common, book));
-        Assert.Equal(lane with { ParcelBase = 1_000, ParcelPerTon = 18_000 }, Transfers.Tariffed(lane, book));
+        Assert.Equal(new ParcelRate(1_000, 18_000), Transfers.Parcels(lane, book));
+    }
+
+    [Fact]
+    public void A_tariff_holds_in_its_period_and_periods_of_one_lane_do_not_overlap()
+    {
+        FreightDesk desk = new(new FreightTariffs(Planners));
+        DateOnly january = new(2027, 1, 1), march = new(2027, 3, 31), april = new(2027, 4, 1);
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 5_000, 20_000, ValidFrom: january, ValidTo: march)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 6_000, 24_000, ValidFrom: april)));
+        Assert.Equal("Its validity overlaps the Vessel rate valid from 2027-01-01 to 2027-03-31. End that one first, or start this one after it.",
+            desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 7_000, 24_000, ValidFrom: march)));
+        Assert.Equal("The end of validity must not be before its start.", desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("b"), Port, 1, 1, ValidFrom: april, ValidTo: march)));
+
+        FreightBook book = desk.Book();
+        Assert.Equal(2, book.Rates.Count);
+        Assert.Equal(5_000, book.On(new(2027, 2, 15)).Rate(FreightModes.Vessel, Vendor("a"), Port)!.Base);
+        Assert.Equal(6_000, book.On(new(2027, 9, 1)).Rate(FreightModes.Vessel, Vendor("a"), Port)!.Base);
+        Assert.Null(book.On(new(2026, 12, 31)).Rate(FreightModes.Vessel, Vendor("a"), Port));
+
+        // A period is changed by its start, and removed by it.
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 5_500, 20_000, ValidFrom: january, ValidTo: march)));
+        Assert.Equal(5_500, desk.Book().On(new(2027, 2, 15)).Rate(FreightModes.Vessel, Vendor("a"), Port)!.Base);
+        Assert.Null(desk.RemoveRate(Someone.Manager, FreightModes.Vessel, Vendor("a"), Port, april));
+        Assert.Equal([january], desk.Book().Rates.Select(r => r.ValidFrom));
+    }
+
+    [Fact]
+    public void A_file_of_tariffs_is_imported_whole_or_not_at_all()
+    {
+        FreightDesk desk = new(new FreightTariffs(Planners));
+        static byte[] Csv(params string[] rows) => System.Text.Encoding.UTF8.GetBytes(string.Join("\n", ["Charged,Mode,FromType,From,ToType,To,Unit,Base,PerTon,Price,Kg,Litres,LengthM,ValidFrom,ValidTo", .. rows]));
+
+        (int rates, int units, string? refusal) = desk.Import(Someone.Manager, Csv(
+            "quantity,Vessel,Vendor,a,Port,port,,5000,20000,,,,,2027-01-01,",
+            "unit,Vessel,Vendor,*,Port,port,40HQ,,,230000,26000,68000,,,",
+            "unit,Truck,Warehouse,*,Warehouse,2,10 t,,,80000,10000,55000,9.6,,"), "rates.csv");
+        Assert.Equal((1, 2, (string?)null), (rates, units, refusal));
+        FreightBook book = desk.Book();
+        Assert.All([.. book.Rates.Select(r => r.Source), .. book.Units.Select(u => u.Source)], s => Assert.Equal(FreightSources.Imported, s));
+        Assert.Equal(new DateOnly(2027, 1, 1), Assert.Single(book.Rates).ValidFrom);
+
+        // A wrong row stops the file: what was kept stays as it was.
+        (rates, units, refusal) = desk.Import(Someone.Manager, Csv(
+            "quantity,Vessel,Vendor,b,Port,port,,5000,20000,,,,,,",
+            "unit,Truck,Warehouse,*,Warehouse,2,4 t,,,50000,4000,30000,,,"), "more.csv");
+        Assert.Equal((0, 0, "Truck unit 4 t from any warehouse to warehouse 2: A truck's bed length is required: long goods need a bed that takes them."), (rates, units, refusal));
+        Assert.Equal(["a"], desk.Book().Rates.Select(r => r.From.Code));
+        Assert.Equal("more.csv, row 2: Charged must be quantity or unit.", desk.Import(Someone.Manager, Csv("box,Vessel,Vendor,b,Port,port,,1,1,,,,,,"), "more.csv").Refusal);
+        Assert.StartsWith("more.csv: Missing columns: Mode.", desk.Import(Someone.Manager, System.Text.Encoding.UTF8.GetBytes("Charged,FromType,From,ToType,To\nquantity,Vendor,a,Port,port"), "more.csv").Refusal);
+        // Entered by hand, an imported tariff is entered.
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 5_100, 20_000, ValidFrom: new(2027, 1, 1))));
+        Assert.Equal(FreightSources.Entered, Assert.Single(desk.Book().Rates).Source);
+    }
+
+    [Fact]
+    public void A_plan_keeps_the_tariffs_it_took_as_they_were()
+    {
+        FreightBook book = new(
+            [new(FreightModes.Courier, AnyWarehouse, Warehouse("3"), 1_500, 20_000, ValidFrom: new(2026, 1, 1), Source: FreightSources.Imported)],
+            [new(FreightModes.Truck, AnyWarehouse, Warehouse("3"), "10 t", 80_000, 10_000, 55_000, 9.6)]);
+        List<FreightTariffRow> rows = FreightUse.Rows(book, new(2026, 12, 31));
+        Assert.Equal(2, rows.Count);
+        FreightBook back = FreightUse.Book(rows);
+        Assert.Equal(book.Rates, back.Rates);
+        Assert.Equal(book.Units, back.Units);
     }
 
     [Fact]

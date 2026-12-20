@@ -6,13 +6,13 @@ using static QMS.Api.Answers;
 namespace QMS.Api;
 
 /// <summary>A lane's charge by quantity, as it is set: from a node to another, by a mode.</summary>
-public sealed record RatePut(string? Mode, FreightNode? From, FreightNode? To, double? Base, double? PerTon);
+public sealed record RatePut(string? Mode, FreightNode? From, FreightNode? To, double? Base, double? PerTon, DateOnly? ValidFrom = null, DateOnly? ValidTo = null);
 
 /// <summary>A unit a lane charters, as it is set.</summary>
-public sealed record UnitPut(string? Mode, FreightNode? From, FreightNode? To, string? Unit, double? Price, double? Kg, double? Litres, double? LengthM = null);
+public sealed record UnitPut(string? Mode, FreightNode? From, FreightNode? To, string? Unit, double? Price, double? Kg, double? Litres, double? LengthM = null, DateOnly? ValidFrom = null, DateOnly? ValidTo = null);
 
-/// <summary>A tariff removed: its lane, and of a unit its name.</summary>
-public sealed record TariffRemove(string? Mode, FreightNode? From, FreightNode? To, string? Unit = null);
+/// <summary>A tariff removed: its lane, of a unit its name, and the day it holds from (none: one valid since always).</summary>
+public sealed record TariffRemove(string? Mode, FreightNode? From, FreightNode? To, string? Unit = null, DateOnly? ValidFrom = null);
 
 /// <summary>
 /// The freight tariffs: read by every account, each with what planning takes it for (null: not yet); kept by a manager
@@ -27,22 +27,35 @@ internal static class FreightRoutes
             FreightBook book = desk.Book();
             return Results.Ok(new
             {
-                Rates = book.Rates.Select(r => new { r.Mode, r.From, r.To, r.Base, r.PerTon, r.SetBy, r.SetAt, UsedFor = FreightDesk.Used(r.Mode, r.From, r.To, unit: false) }),
-                Units = book.Units.Select(u => new { u.Mode, u.From, u.To, u.Unit, u.Price, u.Kg, u.Litres, u.LengthM, u.SetBy, u.SetAt, UsedFor = FreightDesk.Used(u.Mode, u.From, u.To, unit: true) }),
+                Rates = book.Rates.Select(r => new { r.Mode, r.From, r.To, r.Base, r.PerTon, r.ValidFrom, r.ValidTo, r.Source, r.SetBy, r.SetAt, UsedFor = FreightDesk.Used(r.Mode, r.From, r.To, unit: false) }),
+                Units = book.Units.Select(u => new { u.Mode, u.From, u.To, u.Unit, u.Price, u.Kg, u.Litres, u.LengthM, u.ValidFrom, u.ValidTo, u.Source, u.SetBy, u.SetAt, UsedFor = FreightDesk.Used(u.Mode, u.From, u.To, unit: true) }),
             });
         });
         app.MapPost("/api/freight/rates", (RatePut put, FreightDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", put.Mode), ("from", put.From), ("to", put.To), ("base", put.Base), ("perTon", put.PerTon))
-            ?? Done(desk.Set(TokenSignIn.Of(user), new FreightRate(put.Mode!, put.From!, put.To!, put.Base!.Value, put.PerTon!.Value)))).Takes(Right.Freight);
+            ?? Done(desk.Set(TokenSignIn.Of(user), new FreightRate(put.Mode!, put.From!, put.To!, put.Base!.Value, put.PerTon!.Value, ValidFrom: put.ValidFrom, ValidTo: put.ValidTo)))).Takes(Right.Freight);
         app.MapPost("/api/freight/units", (UnitPut put, FreightDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", put.Mode), ("from", put.From), ("to", put.To), ("unit", put.Unit), ("price", put.Price), ("kg", put.Kg), ("litres", put.Litres))
-            ?? Done(desk.Set(TokenSignIn.Of(user), new FreightUnit(put.Mode!, put.From!, put.To!, put.Unit!, put.Price!.Value, put.Kg!.Value, put.Litres!.Value, put.LengthM)))).Takes(Right.Freight);
+            ?? Done(desk.Set(TokenSignIn.Of(user), new FreightUnit(put.Mode!, put.From!, put.To!, put.Unit!, put.Price!.Value, put.Kg!.Value, put.Litres!.Value, put.LengthM, ValidFrom: put.ValidFrom, ValidTo: put.ValidTo)))).Takes(Right.Freight);
         app.MapPost("/api/freight/rates/remove", (TariffRemove remove, FreightDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", remove.Mode), ("from", remove.From), ("to", remove.To))
-            ?? Done(desk.RemoveRate(TokenSignIn.Of(user), remove.Mode!, remove.From!, remove.To!))).Takes(Right.Freight);
+            ?? Done(desk.RemoveRate(TokenSignIn.Of(user), remove.Mode!, remove.From!, remove.To!, remove.ValidFrom))).Takes(Right.Freight);
         app.MapPost("/api/freight/units/remove", (TariffRemove remove, FreightDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", remove.Mode), ("from", remove.From), ("to", remove.To), ("unit", remove.Unit))
-            ?? Done(desk.RemoveUnit(TokenSignIn.Of(user), remove.Mode!, remove.From!, remove.To!, remove.Unit!))).Takes(Right.Freight);
+            ?? Done(desk.RemoveUnit(TokenSignIn.Of(user), remove.Mode!, remove.From!, remove.To!, remove.Unit!, remove.ValidFrom))).Takes(Right.Freight);
+        // A file another system made is the body (text/csv): POST /api/freight/import[?name=tariffs.csv]. All its rows are set, or none.
+        app.MapPost("/api/freight/import", async (string? name, HttpRequest request, FreightDesk desk, ClaimsPrincipal user) =>
+        {
+            if (request.ContentLength > FreightFile.Most) return Results.Problem($"The file is too large. The maximum size is {FreightFile.Most / 1024 / 1024} MB.", statusCode: 413);
+            using MemoryStream file = new();
+            await request.Body.CopyToAsync(file, request.HttpContext.RequestAborted);
+            (int rates, int units, string? refusal) = desk.Import(TokenSignIn.Of(user), file.ToArray(), Blank(name) ?? "The file");
+            return refusal == null ? Results.Ok(new { Rates = rates, Units = units }) : Wrong(refusal);
+        }).Takes(Right.Freight);
+        // What each lane of a published plan was charged by: GET /api/freight/lanes?day=yyyy-MM-dd (the newest plan without one).
+        app.MapGet("/api/freight/lanes", (DateOnly? day, QMS.Core.Storage.PlanLake lake) =>
+            (day ?? (lake.PublishedDays(QMS.Core.Demand.MrpTable.Name) is [DateOnly newest, ..] ? newest : null)) is not DateOnly at ? None("No plan has been published.")
+            : FreightUse.Of(lake, at) is List<LaneCharge> charges ? Results.Ok(charges) : None($"The plan of {at:yyyy-MM-dd} kept no record of its freight tariffs."));
     }
 
     private static IResult Done(string? refusal) => refusal == null ? Results.NoContent() : Wrong(refusal);

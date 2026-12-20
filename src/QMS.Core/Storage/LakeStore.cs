@@ -64,6 +64,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [DemandAlerts.Pulse] = () => DataFrame.From<DemandPulse>([]),
         [DemandAlerts.Name] = () => DataFrame.From<DemandAlert>([]),
         [Runs.PlanParameters.Name] = () => DataFrame.From<Runs.PlanParameter>([]),
+        [Freight.FreightUse.Name] = () => DataFrame.From<Freight.FreightTariffRow>([]),
     };
 
     private readonly Dictionary<string, DateOnly?> _read = [];
@@ -204,7 +205,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     private List<Network.SupplyLane> Lanes()
     {
         if (!Lake.Has(SupplyLanes.Table)) return [];
-        using DataFrame rows = warehouse.Read(SupplyLanes.Table);
+        using DataFrame rows = warehouse.Read(SupplyLanes.Table, QMS.Core.Network.SupplyLane.Columns);
         return rows.AsQueryable<Network.SupplyLane>().Where(l => l.IS_ACTIVE == "Y").ToList();
     }
 

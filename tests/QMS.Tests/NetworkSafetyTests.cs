@@ -11,7 +11,7 @@ public sealed class NetworkSafetyTests
 
     private static IQueryable<Supply> Nothing => Array.Empty<Supply>().AsPolarsQueryable();
 
-    private static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck", 0, 0);
+    private static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck");
 
     private static ItemSafety Stock(string warehouse, double dynamic, double? final = null) => new("i", warehouse, 0.9, dynamic, final ?? dynamic, AsOf);
 

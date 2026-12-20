@@ -27,7 +27,9 @@ public sealed record ParameterBook(DateOnly? Day, bool Recorded, IReadOnlyList<P
 public sealed record SeaCharge(LaneRow Lane, double? BreakEvenKg);
 
 /// <summary>What containers and trucks are loaded by: the parameters of both, the vendors' sea charges, the trucks and the lanes between the warehouses.</summary>
-public sealed record LoadingRules(DateOnly? Day, bool Recorded, IReadOnlyList<ParameterRow> Parameters, IReadOnlyList<SeaCharge> Sea, IReadOnlyList<TruckType> Trucks, IReadOnlyList<SupplyLane> Lanes)
+/// <param name="Charges">What each lane of the plan was charged by; null where the plan kept no record of its tariffs.</param>
+public sealed record LoadingRules(DateOnly? Day, bool Recorded, IReadOnlyList<ParameterRow> Parameters, IReadOnlyList<SeaCharge> Sea, IReadOnlyList<TruckType> Trucks, IReadOnlyList<SupplyLane> Lanes,
+    IReadOnlyList<Freight.LaneCharge>? Charges = null)
 {
     /// <summary>A parameter's value: the plan's, or where it kept none the settings'.</summary>
     public string Value(string name) => Parameters.First(p => p.Name == name) is var p ? p.Plan ?? p.Current ?? p.Default : "";
@@ -82,11 +84,12 @@ public sealed class ParameterDesk(PlanLake lake, RunSettings settings)
         List<SupplyLane> lanes = [];
         if (lake.Has(SupplyLanes.Table))
         {
-            using DataFrame rows = new LakeWarehouse(lake).Read(SupplyLanes.Table);
+            using DataFrame rows = new LakeWarehouse(lake).Read(SupplyLanes.Table, SupplyLane.Columns);
             lanes = rows.AsQueryable<SupplyLane>().Where(l => l.IS_ACTIVE == "Y").OrderBy(l => l.FromWarehouse).ThenBy(l => l.ToWarehouse).ToList();
         }
         return new(book.Day, book.Recorded, [.. book.Rows.Where(p => p.Group is "Holding cost" or "Container loading" or "Truck loading")],
-            [.. sea.Select(l => new SeaCharge(l, BreakEven(l.ToLane())))], trucks == null ? [] : PlanParameters.Fleet(trucks), lanes);
+            [.. sea.Select(l => new SeaCharge(l, BreakEven(l.ToLane())))], trucks == null ? [] : PlanParameters.Fleet(trucks), lanes,
+            book.Day is DateOnly kept ? Freight.FreightUse.Of(lake, kept) : null);
     }
 
     /// <summary>The weight, by revenue, from which one container costs less than LCL; null where it does not within its payload.</summary>

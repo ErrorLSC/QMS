@@ -261,7 +261,7 @@ public static class ConsolidationTable
 
             Dictionary<string, Lane> lanes = Tariffed(FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice }), s.Freight, s.Domestic, s.ContainerPrice);
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice }), s.Freight?.On(asOf), s.Domestic, s.ContainerPrice);
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(

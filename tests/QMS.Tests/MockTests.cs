@@ -179,7 +179,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     [Fact]
     public void A_warehouse_is_planned_after_those_it_supplies()
     {
-        static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck", 0, 0);
+        static SupplyLane Lane(string from, string to) => new(from, to, "v", "Truck");
         Assert.Equal(["b>d,b>e", "a>b,a>c"], SupplyLanes.Levels([Lane("a", "b"), Lane("b", "e"), Lane("a", "c"), Lane("b", "d")])
             .Select(l => string.Join(",", l.Select(n => $"{n.FromWarehouse}>{n.ToWarehouse}"))));
         Assert.Equal([("a", "b"), ("a", "d"), ("b", "d")], SupplyLanes.Supplied([Lane("a", "b"), Lane("b", "d")]).Order());

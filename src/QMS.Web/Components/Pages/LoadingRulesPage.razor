@@ -1,5 +1,6 @@
 @page "/loading-rules"
 @using QMS.Core.Network
+@using QMS.Core.Freight
 @inject ParameterDesk Desk
 
 <PageTitle>Loading and freight rules · QMS</PageTitle>
@@ -85,16 +86,42 @@ else
             </div>
             <div class="grid">
                 <table aria-label="Supply between warehouses">
-                    <thead><tr><th>From warehouse</th><th>To warehouse</th><th class="num">Parcel base charge per week</th><th class="num">Parcel rate per revenue ton</th></tr></thead>
+                    <thead><tr><th>From warehouse</th><th>To warehouse</th></tr></thead>
                     <tbody>
                         @foreach (SupplyLane l in rules.Lanes)
                         {
-                            <tr><td>@l.FromWarehouse</td><td>@l.ToWarehouse</td><td class="num">@Yen(l.ParcelBase)</td><td class="num">@Yen(l.ParcelPerTon)</td></tr>
+                            <tr><td>@l.FromWarehouse</td><td>@l.ToWarehouse</td></tr>
                         }
                     </tbody>
                 </table>
             </div>
-            <p class="quiet">Parcel charges are current master data from the ERP.</p>
+            <p class="quiet">The supply lanes are master data from the ERP. Their parcel and truck charges are freight tariffs, listed below.</p>
+        }
+    </section>
+    <section class="sheet">
+        <h3>Charges by lane</h3>
+        @if (rules.Charges is not { } charges)
+        {
+            <p class="quiet">This plan was calculated before freight tariffs were recorded with each plan.</p>
+        }
+        else if (charges.Count == 0)
+        {
+            <p class="quiet">This plan has no sailings or supply lanes.</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="Charges by lane">
+                    <thead><tr><th>Mode</th><th>From</th><th>To</th><th>Charge</th><th>Basis</th><th>Charged at</th></tr></thead>
+                    <tbody>
+                        @foreach (LaneCharge c in charges)
+                        {
+                            <tr class="@(c.HasTariff ? null : "late")"><td>@c.Mode</td><td>@c.From</td><td>@c.To</td><td>@c.Charge</td><td>@c.Basis</td><td class="wrap">@c.Detail</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <p class="quiet">Lanes without a tariff are planned with charges estimated from freight invoices or taken from the settings, and are marked. Enter or import their tariffs under <a href="freight">Freight tariffs</a>.</p>
         }
     </section>
     @foreach (var group in rules.Parameters.GroupBy(p => p.Group))

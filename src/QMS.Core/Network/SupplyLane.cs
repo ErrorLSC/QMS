@@ -3,15 +3,18 @@ namespace QMS.Core.Network;
 /// <summary>
 /// A lane of the supply network between two warehouses (SUPPLY_LANE, the ERP's): <paramref name="ToWarehouse"/> is supplied
 /// from <paramref name="FromWarehouse"/>. The same goods are a purchase order there, from the internal vendor
-/// <paramref name="VendorCode"/>, and a transfer order here, of an internal customer (<see cref="Customer"/>). What goes by parcel costs <paramref name="ParcelBase"/> a week and
-/// <paramref name="ParcelPerTon"/> a revenue ton (tonnes or cubic metres, the greater); the trucks are the settings' (<see cref="TruckType"/>).
+/// <paramref name="VendorCode"/>, and a transfer order here, of an internal customer (<see cref="Customer"/>). The lane is
+/// all the ERP says: what goes by it costs what the freight tariffs say (<see cref="Freight.FreightBook"/>).
 /// </summary>
 /// <remarks>
 /// A lane goes one way. A branch that takes what it wants and gives nothing back is a lane to it and none from it: nothing
 /// more has to say so.
 /// </remarks>
-public sealed record SupplyLane(
-    string FromWarehouse, string ToWarehouse, string VendorCode, string TransportMode, double ParcelBase, double ParcelPerTon, string? IS_ACTIVE = "Y");
+public sealed record SupplyLane(string FromWarehouse, string ToWarehouse, string VendorCode, string TransportMode, string? IS_ACTIVE = "Y")
+{
+    /// <summary>The columns of SUPPLY_LANE that are read: an older one also had the parcels' charges, which the tariffs keep now.</summary>
+    public static readonly string[] Columns = [nameof(FromWarehouse), nameof(ToWarehouse), nameof(VendorCode), nameof(TransportMode), nameof(IS_ACTIVE)];
+}
 
 /// <summary>
 /// A customer, from CUSTOMER_MASTER. <paramref name="IS_DEMAND"/> is N where what it orders is no demand to forecast: an

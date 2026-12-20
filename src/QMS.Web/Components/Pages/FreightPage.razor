@@ -7,7 +7,7 @@
 
 <section class="head">
     <h1>Freight tariffs</h1>
-    <p class="quiet">The charges of each lane, a leg of the network from one node to another. A lane is charged by quantity (base charge per shipment plus a rate per revenue ton), by unit (a container, truck or other unit chartered whole), or both. Where a lane has no tariff of its own, the tariff for any node of the same type applies (*). Lanes without tariffs use the charges fitted to freight invoices and the settings.</p>
+    <p class="quiet">The charges of each lane, a leg of the network from one node to another. A lane is charged by quantity (base charge per shipment plus a rate per revenue ton), by unit (a container, truck or other unit chartered whole), or both. Where a lane has no tariff of its own, the tariff for any node of the same type applies (*). Tariffs are entered here or imported from a file, and apply to plans calculated within their validity.</p>
 </section>
 @if (_refused != null)
 {
@@ -20,14 +20,14 @@
 <h3>Charges by quantity</h3>
 <div class="grid">
     <table aria-label="Charges by quantity">
-        <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Base charge, yen</th><th class="num">Rate per revenue ton, yen</th><th>Used for</th><th>Set by</th><th></th></tr></thead>
+        <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Base charge, yen</th><th class="num">Rate per revenue ton, yen</th><th>Valid</th><th>Used for</th><th>Source</th><th>Set by</th><th></th></tr></thead>
         <tbody>
             @foreach (FreightRate r in _book.Rates)
             {
-                <tr @key="Key(r.Mode, r.From, r.To, null)">
+                <tr @key="Key(r.Mode, r.From, r.To, null, r.ValidFrom)">
                     <td>@r.Mode</td><td>@Node(r.From)</td><td>@Node(r.To)</td><td class="num">@r.Base.ToString("N0")</td><td class="num">@r.PerTon.ToString("N0")</td>
-                    <td>@(FreightDesk.Used(r.Mode, r.From, r.To, unit: false) ?? "Not yet used in planning")</td><td>@r.SetBy</td>
-                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(r.Mode, r.From, r.To, null)}")" @onclick="() => Open(r)">Edit</button> }</td>
+                    <td>@Valid(r.ValidFrom, r.ValidTo)</td><td>@(FreightDesk.Used(r.Mode, r.From, r.To, unit: false) ?? "Not yet used in planning")</td><td>@Source(r.Source)</td><td>@r.SetBy</td>
+                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(r.Mode, r.From, r.To, null, r.ValidFrom)}")" @onclick="() => Open(r)">Edit</button> }</td>
                 </tr>
             }
         </tbody>
@@ -36,20 +36,48 @@
 <h3>Units chartered</h3>
 <div class="grid">
     <table aria-label="Units chartered">
-        <thead><tr><th>Mode</th><th>From</th><th>To</th><th>Unit</th><th class="num">Price, yen</th><th class="num">Payload, kg</th><th class="num">Capacity, litres</th><th class="num">Length, m</th><th>Used for</th><th>Set by</th><th></th></tr></thead>
+        <thead><tr><th>Mode</th><th>From</th><th>To</th><th>Unit</th><th class="num">Price, yen</th><th class="num">Payload, kg</th><th class="num">Capacity, litres</th><th class="num">Length, m</th><th>Valid</th><th>Used for</th><th>Source</th><th>Set by</th><th></th></tr></thead>
         <tbody>
             @foreach (FreightUnit u in _book.Units)
             {
-                <tr @key="Key(u.Mode, u.From, u.To, u.Unit)">
+                <tr @key="Key(u.Mode, u.From, u.To, u.Unit, u.ValidFrom)">
                     <td>@u.Mode</td><td>@Node(u.From)</td><td>@Node(u.To)</td><td>@u.Unit</td><td class="num">@u.Price.ToString("N0")</td><td class="num">@u.Kg.ToString("N0")</td>
-                    <td class="num">@u.Litres.ToString("N0")</td><td class="num">@(u.LengthM?.ToString("0.0") ?? "–")</td>
-                    <td>@(FreightDesk.Used(u.Mode, u.From, u.To, unit: true) ?? "Not yet used in planning")</td><td>@u.SetBy</td>
-                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(u.Mode, u.From, u.To, u.Unit)}")" @onclick="() => Open(u)">Edit</button> }</td>
+                    <td class="num">@u.Litres.ToString("N0")</td><td class="num">@(u.LengthM?.ToString("0.0") ?? "–")</td><td>@Valid(u.ValidFrom, u.ValidTo)</td>
+                    <td>@(FreightDesk.Used(u.Mode, u.From, u.To, unit: true) ?? "Not yet used in planning")</td><td>@Source(u.Source)</td><td>@u.SetBy</td>
+                    <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(u.Mode, u.From, u.To, u.Unit, u.ValidFrom)}")" @onclick="() => Open(u)">Edit</button> }</td>
                 </tr>
             }
         </tbody>
     </table>
 </div>
+<h3>Lanes of the published plan</h3>
+@if (_planned.Day is not DateOnly day)
+{
+    <p class="quiet">No plan has been published yet.</p>
+}
+else if (_planned.Lanes is not { } lanes)
+{
+    <p class="quiet">The plan of @day.ToString("yyyy-MM-dd") was calculated before freight tariffs were recorded with each plan.</p>
+}
+else if (lanes.All(l => l.HasTariff))
+{
+    <p class="quiet">Every lane of the plan of @day.ToString("yyyy-MM-dd") was charged by a tariff.</p>
+}
+else
+{
+    <p>Lanes of the plan of @day.ToString("yyyy-MM-dd") without a tariff were planned with estimated charges:</p>
+    <div class="grid">
+        <table aria-label="Lanes without a tariff">
+            <thead><tr><th>Mode</th><th>From</th><th>To</th><th>Charge</th><th>Basis</th><th>Charged at</th></tr></thead>
+            <tbody>
+                @foreach (LaneCharge c in lanes.Where(l => !l.HasTariff))
+                {
+                    <tr><td>@c.Mode</td><td>@Node(c.From)</td><td>@Node(c.To)</td><td>@c.Charge</td><td>@c.Basis</td><td class="wrap">@c.Detail</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
 @if (Me.May(Right.Freight))
 {
     <form class="sheet" @onsubmit="Save">
@@ -91,6 +119,8 @@
                 <label>Base charge, yen <input type="number" class="yen" min="0" step="1" @bind="_base" @bind:event="oninput" aria-label="Base charge" /></label>
                 <label>Rate per revenue ton, yen <input type="number" class="yen" min="0" step="1" @bind="_perTon" @bind:event="oninput" aria-label="Rate per revenue ton" /></label>
             }
+            <label>Valid from <input type="date" @bind="_validFrom" aria-label="Valid from" disabled="@_editing" /></label>
+            <label>Valid to <input type="date" @bind="_validTo" aria-label="Valid to" /></label>
             <button type="submit" class="primary">@(_editing ? "Save" : "Add")</button>
             @if (_editing)
             {
@@ -98,35 +128,52 @@
                 <button type="button" class="plain" @onclick="Remove">Remove tariff</button>
             }
         </div>
-        <p class="quiet">Sea lanes run from a vendor to port @FreightNode.SharedPort.Code, which all warehouses share. Trucks between warehouses are entered from any warehouse (*) to their destination, as the warehouses supplying it load the same trucks. A revenue ton is a tonne or a cubic metre, whichever is greater.</p>
+        <p class="quiet">Sea lanes run from a vendor, by its vendor code, to port @FreightNode.SharedPort.Code, which all warehouses share. Trucks between warehouses are entered from any warehouse (*) to their destination, as the warehouses supplying it load the same trucks. A revenue ton is a tonne or a cubic metre, whichever is greater. Leave the validity empty for a tariff without limit; periods of the same tariff may not overlap.</p>
     </form>
+    <section class="sheet">
+        <h3>Import tariffs</h3>
+        <div class="entry">
+            <label class="grow">CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="Upload" aria-label="CSV file" /></label>
+        </div>
+        <p class="quiet">Columns: @string.Join(", ", FreightFile.Columns). Charged is quantity (with Base and PerTon) or unit (with Unit, Price, Kg, Litres and, for trucks, LengthM). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
+    </section>
 }
 
 @code {
     private FreightBook _book = FreightBook.Empty;
+    private (DateOnly? Day, List<LaneCharge>? Lanes) _planned = (null, []);
     private string? _refused, _said, _from, _to, _unit;
     private string _mode = FreightModes.Vessel, _fromKind = FreightNode.Vendor, _toKind = FreightNode.Port;
     private double? _base, _perTon, _price, _kg, _litres, _length;
+    private DateOnly? _validFrom, _validTo;
     private bool _byUnit, _editing;
 
     protected override void OnInitialized() => Read();
 
-    private void Read() => _book = Desk.Book();
+    private void Read() => (_book, _planned) = (Desk.Book(), Desk.Planned());
 
     private static string Node(FreightNode n) => n.IsAny ? $"Any {n.Kind.ToLowerInvariant()}" : $"{n.Kind} {n.Code}";
 
-    private static string Key(string mode, FreightNode from, FreightNode to, string? unit) => $"{mode} {Node(from)} to {Node(to)}{(unit == null ? "" : $" {unit}")}";
+    private static string Valid(DateOnly? from, DateOnly? to) => from == null && to == null ? "Always" : FreightDesk.Said(from, to);
 
-    private void Open(FreightRate r) =>
+    private static string Source(string source) => source == FreightSources.Imported ? "Imported" : "Entered";
+
+    private static string Key(string mode, FreightNode from, FreightNode to, string? unit, DateOnly? validFrom) =>
+        $"{mode} {Node(from)} to {Node(to)}{(unit == null ? "" : $" {unit}")}{(validFrom is DateOnly f ? $" from {f:yyyy-MM-dd}" : "")}";
+
+    private void Open(FreightRate r)
+    {
         (_editing, _byUnit, _mode, _fromKind, _from, _toKind, _to, _base, _perTon, _refused, _said) = (true, false, r.Mode, r.From.Kind, r.From.Code, r.To.Kind, r.To.Code, r.Base, r.PerTon, null, null);
+        (_validFrom, _validTo) = (r.ValidFrom, r.ValidTo);
+    }
 
     private void Open(FreightUnit u)
     {
         (_editing, _byUnit, _mode, _fromKind, _from, _toKind, _to, _unit, _refused, _said) = (true, true, u.Mode, u.From.Kind, u.From.Code, u.To.Kind, u.To.Code, u.Unit, null, null);
-        (_price, _kg, _litres, _length) = (u.Price, u.Kg, u.Litres, u.LengthM);
+        (_price, _kg, _litres, _length, _validFrom, _validTo) = (u.Price, u.Kg, u.Litres, u.LengthM, u.ValidFrom, u.ValidTo);
     }
 
-    private void Clear() => (_editing, _from, _to, _unit, _base, _perTon, _price, _kg, _litres, _length) = (false, null, null, null, null, null, null, null, null, null);
+    private void Clear() => (_editing, _from, _to, _unit, _base, _perTon, _price, _kg, _litres, _length, _validFrom, _validTo) = (false, null, null, null, null, null, null, null, null, null, null, null);
 
     private FreightNode From => new(_fromKind, _from ?? "");
 
@@ -134,17 +181,32 @@
 
     private void Save()
     {
-        string lane = Key(_mode, From, To, _byUnit ? _unit?.Trim() : null);
+        string lane = Key(_mode, From, To, _byUnit ? _unit?.Trim() : null, _validFrom);
         string? refusal = _byUnit
-            ? _price is double price && _kg is double kg && _litres is double litres ? Desk.Set(Me.Now, new FreightUnit(_mode, From, To, _unit ?? "", price, kg, litres, _length)) : "Price, payload and capacity are required."
-            : _base is double b && _perTon is double t ? Desk.Set(Me.Now, new FreightRate(_mode, From, To, b, t)) : "Base charge and rate per revenue ton are required.";
+            ? _price is double price && _kg is double kg && _litres is double litres
+                ? Desk.Set(Me.Now, new FreightUnit(_mode, From, To, _unit ?? "", price, kg, litres, _length, ValidFrom: _validFrom, ValidTo: _validTo))
+                : "Price, payload and capacity are required."
+            : _base is double b && _perTon is double t ? Desk.Set(Me.Now, new FreightRate(_mode, From, To, b, t, ValidFrom: _validFrom, ValidTo: _validTo)) : "Base charge and rate per revenue ton are required.";
         if (Done(refusal, $"{lane} was saved.")) Clear();
     }
 
     private void Remove()
     {
-        string lane = Key(_mode, From, To, _byUnit ? _unit : null);
-        if (Done(_byUnit ? Desk.RemoveUnit(Me.Now, _mode, From, To, _unit ?? "") : Desk.RemoveRate(Me.Now, _mode, From, To), $"{lane} was removed.")) Clear();
+        string lane = Key(_mode, From, To, _byUnit ? _unit : null, _validFrom);
+        if (Done(_byUnit ? Desk.RemoveUnit(Me.Now, _mode, From, To, _unit ?? "", _validFrom) : Desk.RemoveRate(Me.Now, _mode, From, To, _validFrom), $"{lane} was removed.")) Clear();
+    }
+
+    private async Task Upload(InputFileChangeEventArgs e)
+    {
+        if (e.File.Size > FreightFile.Most)
+        {
+            (_refused, _said) = ($"{e.File.Name} is too large. The maximum size is {FreightFile.Most / 1024 / 1024} MB.", null);
+            return;
+        }
+        using MemoryStream read = new();
+        await using (Stream file = e.File.OpenReadStream(FreightFile.Most)) await file.CopyToAsync(read);
+        (int rates, int units, string? refusal) = Desk.Import(Me.Now, read.ToArray(), e.File.Name);
+        Done(refusal, $"{rates:N0} {(rates == 1 ? "rate" : "rates")} and {units:N0} {(units == 1 ? "unit" : "units")} were imported from {e.File.Name}.");
     }
 
     private bool Done(string? refusal, string done)

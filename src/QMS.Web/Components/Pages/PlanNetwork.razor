@@ -67,7 +67,7 @@ else
         }
         else
         {
-            <p class="why">@Why([.. week.Select(t => t.Transfer)], lanes)</p>
+            <p class="why">@Why([.. week.Select(t => t.Transfer)], lanes, _map.Freight)</p>
             <div class="table">
                 <table>
                     <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">kg</th><th>Carrier</th><th>Due</th><th>On time</th></tr></thead>
@@ -137,11 +137,11 @@ else
     private void Choose(string code) => _chosen = _chosen == code ? null : code;
 
     /// <summary>What a week's truck goes for, what rides along, and what that spares in parcels.</summary>
-    private static string Why(IReadOnlyList<PlannedTransfer> week, IEnumerable<SupplyLane> lanes)
+    private static string Why(IReadOnlyList<PlannedTransfer> week, IEnumerable<SupplyLane> lanes, QMS.Core.Freight.FreightBook freight)
     {
         if (week.Count == 0 || week[0].WeekTrucks is not > 0) return "";
         List<PlannedTransfer> goes = [.. week.Where(t => t.Carrier is Transfers.TruckOnly or Transfers.TooLong)], rides = [.. week.Where(t => t.Carrier == Transfers.OnTruck)];
-        double Parcels(IEnumerable<PlannedTransfer> sent) => sent.GroupBy(t => t.FromWarehouse).Sum(g => lanes.First(l => l.FromWarehouse == g.Key) is var l ? l.ParcelBase + l.ParcelPerTon * Math.Max(g.Sum(t => t.Kg), g.Sum(t => t.Litres)) / 1000 : 0);
+        double Parcels(IEnumerable<PlannedTransfer> sent) => sent.GroupBy(t => t.FromWarehouse).Sum(g => Transfers.Parcels(lanes.First(l => l.FromWarehouse == g.Key), freight) is var p ? p.Base + p.PerTon * Math.Max(g.Sum(t => t.Kg), g.Sum(t => t.Litres)) / 1000 : 0);
         double spared = Parcels(week.Except(goes)) - Parcels(week.Where(t => t.Carrier == Transfers.Parcel));
         static string Lines(int n) => $"{n:N0} line{(n == 1 ? "" : "s")}";
         string along = rides.Count == 0 ? "" : $"{Lines(rides.Count)} ({rides.Sum(t => t.Kg):N0} kg)";

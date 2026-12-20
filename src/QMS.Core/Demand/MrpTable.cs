@@ -13,7 +13,7 @@ namespace QMS.Core.Demand;
 /// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast, the orders proposed, the flights its rule stops, the items' volumes and the transfers between the warehouses.</summary>
 public sealed record MrpRun(
     TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
-    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers);
+    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -36,12 +36,13 @@ public static class MrpTable
     /// <param name="cargo">Which goods may never fly (none if null).</param>
     /// <param name="fleet">The trucks between the warehouses of the network (<see cref="TruckType.Common"/> if null).</param>
     /// <param name="holding">What goods sent early cost to hold; null for the default.</param>
-    /// <param name="freight">The planners' freight tariffs, which come before <paramref name="fleet"/> and the lanes' own parcel charges.</param>
+    /// <param name="freight">The planners' freight tariffs (those valid as of the day are taken, and kept with the plan: FREIGHT_TARIFFS), which come before <paramref name="fleet"/>.</param>
     public static MrpRun Update(
         ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, CargoRules? cargo = null,
         RtfParams? rtfSettings = null, NettingParams? netting = null, IReadOnlyList<TruckType>? fleet = null, Fcl.Holding? holding = null, Freight.FreightBook? freight = null)
     {
         RtfParams rtf = rtfSettings ?? new();
+        freight = freight?.On(asOf);
         int horizon = (forecastSettings ?? new()).HorizonWeeks;
         MrpRun? replaced = null;
         store.Step(() =>
@@ -108,7 +109,9 @@ public static class MrpTable
             TableReplacement volume = store.Replace(Cargo.Name, volumes, new(Cargo.Key));
             using DataFrame transferRows = DataFrame.From<PlannedTransfer>(sent.Lines);
             TableReplacement transfers = store.Replace(Transfers.Name, transferRows, new(Transfers.Key));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers);
+            using DataFrame tariffRows = DataFrame.From<Freight.FreightTariffRow>(Freight.FreightUse.Rows(freight ?? Freight.FreightBook.Empty, asOf));
+            TableReplacement tariffs = store.Replace(Freight.FreightUse.Name, tariffRows, new(Freight.FreightUse.Key));
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs);
         });
         return replaced!;
     }

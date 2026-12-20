@@ -40,6 +40,7 @@ public static class PlanTables
         new(DemandAlerts.Pulse, DemandAlerts.PulseKey),
         new(DemandAlerts.Name, DemandAlerts.Key),
         new(Runs.PlanParameters.Name, Runs.PlanParameters.Key),
+        new(Freight.FreightUse.Name, Freight.FreightUse.Key),
     ];
 
     /// <summary>The logs the chain appends to, which the lake keeps whole, not by day.</summary>
