@@ -154,13 +154,14 @@ internal static class ScenarioCommands
         Argument<string> which = Which();
         Argument<long> number = new("priority") { Description = "1 first: in the scenario's run it comes before every other priority" };
         Option<string?> note = new("--note") { Description = "why" };
+        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for priority)", HelpName = "code" };
         CellOptions match = CellOptions.Make();
         return On("prioritize", "Sets a route priority in the scenario (again: the new one) for the routes the options name (one left out: any). The scenario goes back to draft.",
-            [which, number], [.. match.All, note], (parsed, _, _, store) =>
+            [which, number], [.. match.All, reason, note], (parsed, _, lake, store) =>
             {
                 Scenario scenario = Find(store, parsed.GetRequiredValue(which));
                 store.SetPriority(scenario.Id, parsed.GetValue(match.Item), parsed.GetValue(match.Warehouse), parsed.GetValue(match.Vendor), parsed.GetValue(match.Mode),
-                    parsed.GetValue(number), parsed.GetValue(note), Environment.UserName);
+                    parsed.GetValue(number), parsed.GetValue(note), Environment.UserName, parsed.GetValue(reason), new LakeWarehouse(lake));
                 AnsiConsole.MarkupLine($"[green]✔[/] priority {parsed.GetValue(number)} set in {Markup.Escape(scenario.Name)}.");
                 return 0;
             });

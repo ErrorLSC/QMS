@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Polars.CSharp;
+using QMS.Core.Storage;
 using Spectre.Console;
 
 namespace QMS.Cli;
@@ -7,7 +8,7 @@ namespace QMS.Cli;
 /// <summary>A frame written to a file people open: CSV, JSON or Excel.</summary>
 internal static class FrameFile
 {
-    private static readonly string[] Kinds = ["csv", "json", "xlsx"];
+    private static readonly string[] Kinds = [.. ExportFile.Formats.Select(f => f.Kind)];
 
     public static Option<string?> Format()
     {
@@ -25,13 +26,5 @@ internal static class FrameFile
         return null;
     }
 
-    public static void Write(DataFrame rows, string path, string kind, string sheet)
-    {
-        switch (kind)
-        {
-            case "csv": rows.WriteCsv(path); break;
-            case "json": rows.WriteJson(path); break;
-            default: rows.WriteExcel(path, sheetName: sheet, autofit: true, freezeHeader: true); break;
-        }
-    }
+    public static void Write(DataFrame rows, string path, string kind, string sheet) => ExportFile.Write(rows, path, kind, sheet);
 }

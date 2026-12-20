@@ -68,12 +68,13 @@ public sealed class InputPageTests : IDisposable
     [Fact]
     public void Everything_a_scenario_may_set_can_be_entered()
     {
-        Assert.Equal(Overlays.Tables.SelectMany(t => t.Columns.Select(c => (t.Name, c))).Order(), InputKinds.All.Select(k => (k.Table, k.Column)).Order());
-        Assert.All(InputKinds.All, k =>
+        InputKind[] cells = [.. InputKinds.All.Where(k => k.Table != InputKinds.RoutePriority)];
+        Assert.Equal(Overlays.Tables.SelectMany(t => t.Columns.Select(c => (t.Name, c))).Order(), cells.Select(k => (k.Table, k.Column)).Order());
+        Assert.All(cells, k =>
         {
             OverlayTable table = Overlays.Of(k.Table)!;
             Assert.Equal(table.Key.Concat(table.Optional ?? []).Order(), k.Fields.Order());
-            Assert.Equal(table.Optional?.Single(), k.Optional);
+            Assert.Equal(table.Optional ?? [], k.Optional ?? []);
         });
     }
 
@@ -143,7 +144,8 @@ public sealed class InputPageTests : IDisposable
         Field(page, "Days").Input("60");
         Assert.Contains("until 2025-09-15", page.Markup);
         Button(page, "Publish").Click();
-        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in production until 2025-09-15. 1 to change in the ERP", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 entry stays in production until 2025-09-15.", page.Markup));
+        Assert.Contains("1 to change", page.Find("[role=status]").TextContent);
         Assert.Equal(Friday, told);
         Assert.Equal(ScenarioStore.PublishedState, Store.Find($"{id}")!.State);
         Assert.Empty(page.FindAll("[aria-label='What']")); // a record now
@@ -158,6 +160,70 @@ public sealed class InputPageTests : IDisposable
         Button(left, "End it").Click();
         left.WaitForAssertion(() => Assert.Equal((Friday.AddDays(1), "Back to normal"),
             new ProductionOverrides(File).List().Select(o => (o.EndedOn!.Value, o.EndNote!)).Single()));
+    }
+
+    [Fact]
+    public void A_route_priority_is_entered_of_routes_there_are_and_taken_out_again()
+    {
+        Scenario s = Store.Create("by air", null, "planner");
+        IRenderedComponent<InputScenarios> page = Open(s.Id);
+        page.WaitForElement("[aria-label='What']");
+        Field(page, "What").Change($"{InputKinds.All.ToList().FindIndex(k => k.Table == InputKinds.RoutePriority)}");
+        Field(page, "Value").Input("1");
+        Field(page, "Because").Change("faster");
+        Assert.True(Button(page, "Add").HasAttribute("disabled")); // of no route in particular
+        Field(page, "Vendor").Input("w");
+        Field(page, "By").Change("Truck");
+        Field(page, "Item").Input("nothing");
+        Button(page, "Add").Click();
+        page.WaitForAssertion(() => Assert.Contains("IIM has no item nothing", page.Find("[role=alert]").TextContent));
+        Assert.Empty(Store.Priorities(s.Id));
+        Field(page, "Item").Input("a");
+        Button(page, "Add").Click();
+        page.WaitForAssertion(() => Assert.Contains("w, Truck, item a", page.Markup));
+        Assert.Equal("scenario 'by air': Faster than the route the plan takes", Assert.Single(Store.Priorities(s.Id)).Why);
+        Assert.DoesNotContain("scenario 'by air'", page.Markup);
+        Button(page, "Remove").Click();
+        page.WaitForAssertion(() => Assert.Contains("Nothing yet", page.Markup));
+        Assert.Empty(Store.Priorities(s.Id));
+
+        // Of a vendor and a mode that do not go together, or a warehouse without the item: refused by the store too.
+        foreach (var (item, warehouse, vendor, mode) in new (string?, string?, string?, string?)[] { (null, null, "w", "Air"), (null, "9", null, null), ("b", "1", null, null) })
+            Assert.Throws<ArgumentException>(() => Store.SetPriority(s.Id, item, warehouse, vendor, mode, 1, null, "planner", "faster", new LakeWarehouse(Lake)));
+        Store.SetPriority(s.Id, "a", "1", "v", "Air", 1, null, "planner", "faster", new LakeWarehouse(Lake));
+    }
+
+    [Fact]
+    public void Changes_for_the_ERP_are_listed_downloaded_in_a_format_chosen_and_withdrawn_with_a_reason()
+    {
+        ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
+        Assert.Null(desk.Publish(Tried(), 30).Refusal);
+        IRenderedComponent<InputRequests> page = _page.Render<InputRequests>();
+        page.WaitForAssertion(() => Assert.Contains("New terms with the vendor", page.Markup));
+        Assert.Contains("50 pieces", page.Markup);
+
+        string Link() => page.Find("dialog a[download]").GetAttribute("href")!;
+        Assert.Equal("requests/export?format=xlsx&settled=false", Link());
+        page.Find("dialog input[value=json]").Change("json");
+        Assert.Equal("requests/export?format=json&settled=false", Link());
+        using (DataFrame rows = ChangeRequests.Frame(desk.Requests(settled: false)))
+        {
+            Assert.Equal("PK"u8.ToArray(), ExportFile.Bytes(rows, "xlsx", "erp")[..2]); // an Excel file is a zip
+            string csv = System.Text.Encoding.UTF8.GetString(ExportFile.Bytes(rows, "csv", "erp"));
+            Assert.StartsWith("\uFEFFId,Scenario,Table", csv);
+            Assert.Contains("IWI,a,1,,,MOQ,1,50,pending", csv);
+            using System.Text.Json.JsonDocument json = System.Text.Json.JsonDocument.Parse(ExportFile.Bytes(rows, "json", "erp"));
+            Assert.Equal("50", json.RootElement.EnumerateArray().Single().GetProperty("Requested").GetString());
+        }
+
+        Button(page, "Withdraw").Click();
+        page.Find("[aria-label='Because']").Change("erp_keeps");
+        Button(page, "Withdraw it").Click();
+        page.WaitForAssertion(() => Assert.Contains("Nothing for the ERP to change", page.Markup));
+        Assert.Equal((ChangeRequests.Withdrawn, "The ERP is to keep its value"), new ChangeRequests(File).List().Select(r => (r.State, r.Note!)).Single());
+        page.Find("input[type=checkbox]").Change(true);
+        Assert.Contains("withdrawn", page.Markup);
+        Assert.Equal("requests/export?format=json&settled=true", Link());
     }
 
     [Fact]

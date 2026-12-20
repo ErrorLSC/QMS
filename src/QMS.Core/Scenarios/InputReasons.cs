@@ -11,10 +11,10 @@ namespace QMS.Core.Scenarios;
 /// </summary>
 public sealed class InputReasons(string path)
 {
-    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, ending an override early.</summary>
-    public const string Prepare = "prepare", Transport = "transport", Master = "master", End = "end";
+    /// <summary>What a reason is for: prepare days, transport days, a cell of the master data, a route priority, ending an override early, withdrawing a change asked of the ERP.</summary>
+    public const string Prepare = "prepare", Transport = "transport", Master = "master", Priority = "priority", End = "end", Withdraw = "withdraw";
 
-    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, End];
+    public static readonly IReadOnlyList<string> Uses = [Prepare, Transport, Master, Priority, End, Withdraw];
 
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
@@ -62,6 +62,26 @@ public sealed class InputReasons(string path)
         ALTER TABLE scenario_overlay ADD COLUMN reason_code TEXT;
         ALTER TABLE production_override ADD COLUMN reason_code TEXT;
         ALTER TABLE production_override ADD COLUMN end_reason_code TEXT;
+        """;
+
+    /// <summary>The twenty-fourth migration: the reasons of route priorities and of changes withdrawn, kept with them. Never edit it: add the next.</summary>
+    public const string MoreSchema = """
+        INSERT INTO input_reason (use, code, label, needs_note, sort) VALUES
+            ('priority', 'cheaper', 'Cheaper than the route the plan takes', 0, 10),
+            ('priority', 'faster', 'Faster than the route the plan takes', 0, 20),
+            ('priority', 'agreed', 'Volume agreed with the vendor or carrier', 0, 30),
+            ('priority', 'capacity', 'No room on the other route', 0, 40),
+            ('priority', 'quality', 'Trouble with quality or damage on the other route', 0, 50),
+            ('priority', 'other', 'Other', 1, 90),
+            ('withdraw', 'erp_keeps', 'The ERP is to keep its value', 0, 10),
+            ('withdraw', 'not_needed', 'No longer needed', 0, 20),
+            ('withdraw', 'replaced', 'Replaced by another', 0, 30),
+            ('withdraw', 'mistake', 'Entered by mistake', 0, 40),
+            ('withdraw', 'other', 'Other', 1, 90)
+        ON CONFLICT (use, code) DO NOTHING;
+        ALTER TABLE scenario_priority ADD COLUMN reason_code TEXT;
+        ALTER TABLE production_priority ADD COLUMN reason_code TEXT;
+        ALTER TABLE change_request ADD COLUMN withdraw_reason_code TEXT;
         """;
 
     /// <summary>What a cell's reason is chosen from.</summary>

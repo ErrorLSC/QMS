@@ -181,18 +181,21 @@ public sealed class ChangeRequests(string path)
     }
 
     /// <summary>Withdraws a pending request, saying why: the scenario's value is not to reach the ERP after all.</summary>
+    /// <param name="reason">The reason chosen (<see cref="InputReasons.Withdraw"/>), which gives the note its words.</param>
     /// <exception cref="InvalidOperationException">There is no such request, or it is no longer pending.</exception>
-    public void Withdraw(long id, string by, string note)
+    public void Withdraw(long id, string by, string? note, string? reason = null)
     {
+        note = new InputReasons(_file.Path).Say(InputReasons.Withdraw, reason, note);
         if (string.IsNullOrWhiteSpace(note)) throw new ArgumentException("A request withdrawn says why.", nameof(note));
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = """
-            UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note WHERE id = $id AND state = 'pending'
+            UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note, withdraw_reason_code = $reason WHERE id = $id AND state = 'pending'
             """;
         command.Parameters.AddWithValue("$at", Now());
         command.Parameters.AddWithValue("$by", by);
         command.Parameters.AddWithValue("$note", note.Trim());
+        command.Parameters.AddWithValue("$reason", (object?)reason ?? DBNull.Value);
         command.Parameters.AddWithValue("$id", id);
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"There is no pending change request {id}.");
     }

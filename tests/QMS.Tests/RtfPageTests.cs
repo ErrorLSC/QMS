@@ -33,8 +33,7 @@ public sealed class RtfPageTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
     /// <summary>a: 4 of 10 late in week 1, all of 10 in week 2 by an order to come; b: 5 of 5 with nothing planned in week 2; c: all on hand.</summary>

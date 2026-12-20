@@ -4,21 +4,30 @@ namespace QMS.Web;
 
 /// <summary>
 /// What a planner may enter, as the page names it, and the cell it sets (<see cref="Overlays"/>): the fields that name its
-/// row, of which <paramref name="Optional"/> may be left empty.
+/// row, of which <paramref name="Optional"/> may be left empty, though not all. A route priority is no cell, but entered alike.
 /// </summary>
-public sealed record InputKind(string Name, string Table, string Column, string Unit, IReadOnlyList<string> Fields, string? Optional = null)
+public sealed record InputKind(string Name, string Table, string Column, string Unit, IReadOnlyList<string> Fields, IReadOnlyList<string>? Optional = null)
 {
+    /// <summary>The list its reasons are chosen from (<see cref="InputReasons.Uses"/>).</summary>
+    public string Reasons => Table == InputKinds.RoutePriority ? InputReasons.Priority : InputReasons.UseOf(new(Table, null, null, null, null, Column, ""));
+
+    public bool MayLack(string field) => Optional?.Contains(field) == true;
+
     public bool Has(string field) => Fields.Contains(field);
 }
 
 public static class InputKinds
 {
+    /// <summary>In the place of a table: a priority of the routes the fields match.</summary>
+    public const string RoutePriority = "ROUTE_PRIORITY";
+
     public const string Item = "ITEMNUM", Warehouse = "Warehouse", Vendor = "VendorCode", Mode = "TransportMode";
 
     public static readonly IReadOnlyList<InputKind> All =
     [
-        new("Prepare days", Overlays.VendorPrepare, Overlays.PrepareDays, "days", [Vendor, Item], Optional: Item),
+        new("Prepare days", Overlays.VendorPrepare, Overlays.PrepareDays, "days", [Vendor, Item], Optional: [Item]),
         new("Transport days", Overlays.VendorMaster, "TransportLeadTimeDays", "days", [Vendor, Mode]),
+        new("Route priority", RoutePriority, "Priority", "priority, 1 first", [Vendor, Mode, Item, Warehouse], Optional: [Vendor, Mode, Item, Warehouse]),
         new("Safety stock set by hand", Overlays.ItemWarehouse, "WSAFE", "pieces", [Item, Warehouse]),
         new("Minimum order", Overlays.ItemWarehouse, "MOQ", "pieces", [Item, Warehouse]),
         new("Lot size", Overlays.ItemWarehouse, "WLOTS", "pieces", [Item, Warehouse]),
@@ -30,7 +39,7 @@ public static class InputKinds
     public static string Name(ScenarioOverlay cell) => Of(cell)?.Name ?? $"{cell.Table}.{cell.Column}";
 
     /// <summary>"240 days".</summary>
-    public static string Value(ScenarioOverlay cell) => cell.Column == "IS_ACTIVE" ? cell.Value == "Y" ? "yes" : "no" : $"{cell.Value} {Of(cell)?.Unit}".Trim();
+    public static string Value(ScenarioOverlay cell) => cell.Column == "IS_ACTIVE" ? cell.Value == "Y" ? "yes" : "no" : $"{cell.Value} {(cell.Value == "1" ? Of(cell)?.Unit.TrimEnd('s') : Of(cell)?.Unit)}".Trim();
 
     /// <summary>"F01, item A1": what the cell is of.</summary>
     public static string Subject(ScenarioOverlay cell) => Subject(cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode);

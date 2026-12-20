@@ -40,7 +40,7 @@ public sealed record Standing(long Id, bool IsPriority, string What, string Subj
 /// What the Input pages do: scenarios made, given cells, run in the background, published, and what they left in production
 /// ended. One for everyone: a run goes on when its page is left, and there is one at a time, for it takes the whole machine.
 /// </summary>
-public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, InputReasons reasons, PlannerDesk desk, RunSettings settings)
+public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, ProductionOverrides production, ChangeRequests requests, InputReasons reasons, PlannerDesk desk, RunSettings settings)
 {
     private readonly Lock _gate = new();
     private bool _working;
@@ -69,7 +69,8 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         ScenarioRun? run = scenarios.LastRun(id);
         bool published = scenario.State == ScenarioStore.PublishedState;
         List<string> moved = run == null || published ? [] : ScenarioLake.Moved(lake, run);
-        return new(scenario, scenarios.Overlays(id), scenarios.Priorities(id), run, moved,
+        return new(scenario, scenarios.Overlays(id),
+            [.. scenarios.Priorities(id).Select(p => p with { Why = Because(p.Why, $"scenario '{scenario.Name}'") })], run, moved,
             run != null && scenario.State == ScenarioStore.Computed && moved.Count == 0 ? ScenarioRuns.Figures(lake, scenarios, scenario, run.BaseDay) : null);
     }
 
@@ -95,9 +96,27 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         return (made, refusal);
     }
 
-    public string? Set(long id, ScenarioOverlay cell) => Try(() => scenarios.Set(id, [cell], new LakeWarehouse(lake), Environment.UserName));
+    /// <summary>Sets a cell, or a route priority (<see cref="InputKinds.RoutePriority"/>).</summary>
+    public string? Set(long id, ScenarioOverlay cell) => Try(() =>
+    {
+        LakeWarehouse masters = new(lake);
+        if (cell.Table != InputKinds.RoutePriority) scenarios.Set(id, [cell], masters, Environment.UserName);
+        else if (!long.TryParse(cell.Value, System.Globalization.CultureInfo.InvariantCulture, out long priority)) throw new ArgumentException($"A priority is a whole number, not '{cell.Value}'.");
+        else scenarios.SetPriority(id, cell.ITEMNUM, cell.Warehouse, cell.VendorCode, cell.TransportMode, priority, cell.Note, Environment.UserName, cell.ReasonCode, masters);
+    });
 
     public string? Remove(long id, ScenarioOverlay cell) => Try(() => scenarios.Remove(id, [cell]));
+
+    public string? Remove(long id, RoutePriority p) => Try(() => scenarios.UnsetPriority(id, p.ITEMNUM, p.Warehouse, p.VendorCode, p.TransportMode));
+
+    /// <summary>The changes published scenarios ask of the ERP, the oldest first: those it has still to take, or the <paramref name="settled"/> too.</summary>
+    public List<ChangeRequest> Requests(bool settled) => requests.List(state: settled ? null : ChangeRequests.Pending);
+
+    /// <summary>Asks no longer for a change the ERP has not taken.</summary>
+    public string? Withdraw(long id, string reason, string? note) => Try(() => requests.Withdraw(id, Environment.UserName, note, reason));
+
+    /// <summary>The words of a reason, without whose it is, which the pages show apart.</summary>
+    private static string? Because(string? why, string whose) => why == null || !why.StartsWith(whose + ": ", StringComparison.Ordinal) ? null : why[(whose.Length + 2)..];
 
     /// <summary>Starts the scenario's run in the background; what keeps it from starting, else null.</summary>
     public string? Start(long id)
@@ -164,7 +183,7 @@ public sealed class ScenarioDesk(PlanLake lake, ScenarioStore scenarios, Product
         .. production.List().Select(o => new Standing(o.Id, false, InputKinds.Name(o.Cell), InputKinds.Subject(o.Cell), InputKinds.Value(o.Cell), o.Cell.Note, o.Scenario, o.From, o.Until, o.EndedOn, o.EndNote)),
         .. production.Priorities().Select(p => new Standing(
             p.Id, true, "Route priority", InputKinds.Subject(p.Priority.ITEMNUM, p.Priority.Warehouse, p.Priority.VendorCode, p.Priority.TransportMode), $"{p.Priority.Priority}",
-            null, p.Scenario, p.From, p.Until, p.EndedOn, p.EndNote)),
+            Because(p.Priority.Why, $"scenario '{p.Scenario}' until {p.Until:yyyy-MM-dd}"), p.Scenario, p.From, p.Until, p.EndedOn, p.EndNote)),
     ];
 
     /// <summary>Ends it early: plans of <paramref name="on"/> and after no longer take it.</summary>

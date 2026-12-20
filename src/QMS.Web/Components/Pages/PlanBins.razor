@@ -190,7 +190,7 @@ else
                         </tbody>
                     </table>
                 </section>
-                <p><a href="@($"warehouse/bins.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}")" download>Every bin, its kind and size (CSV)</a></p>
+                <div><DownloadDialog Text="Every bin, its kind and size…" Title="Every bin, its kind and size" Link="@(kind => $"warehouse/bins/export?format={kind}&warehouse={Uri.EscapeDataString(_map.Warehouse)}")" /></div>
                 <p class="quiet">Sizes are guessed from where the bins are, volumes from what goods weigh: goods that lie in a bin are taken to fit it. qms bin size puts a bin right.</p>
             }
             else if (_view == Ahead)
@@ -387,7 +387,7 @@ else
                             <button type="button" class="plain" @onclick="() => _whole = true">All @_placings.Count</button>
                         }
                     </section>
-                    <p><a href="@($"warehouse/places.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
+                    <div><DownloadDialog Text="Download all…" Title="Where goods without a bin may go" Link="@(kind => $"warehouse/places/export?format={kind}&warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
                     <p class="quiet">By where goods of the same line, group, name and weight lie now; whether there is room is to be seen on the spot.@(_map.OffTheMap > 0 ? $" {_map.OffTheMap:N0} more items have a bin that is not on the map: they are not here." : "")</p>
                 }
             }
@@ -426,7 +426,7 @@ else
                             <p class="quiet">The map has no picking point to walk from.</p>
                         }
                     </section>
-                    <p><a href="@($"warehouse/moves.csv?warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg}")" download>All as a list (CSV)</a></p>
+                    <div><DownloadDialog Text="Download all…" Title="What to move" Link="@(kind => $"warehouse/moves/export?format={kind}&warehouse={Uri.EscapeDataString(_map.Warehouse)}&kg={_kg.ToString(CultureInfo.InvariantCulture)}")" /></div>
                     <p class="quiet">Goods stay in racks of their kind. Sizes and volumes are estimates: look whether it fits before you move it. The ERP keeps the home bins, so change them there.</p>
                 }
             }

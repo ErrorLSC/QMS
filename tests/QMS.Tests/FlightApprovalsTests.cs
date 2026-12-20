@@ -35,8 +35,7 @@ public sealed class FlightApprovalsTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
     /// <summary>The goods of 5 pieces cost 50,000 and fly for 20,000: 70,000 to approve.</summary>

@@ -279,8 +279,8 @@ public sealed class ProductionOverrides(string path)
             using SqliteCommand insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO production_priority (scenario_id, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, valid_from, valid_until, created_by, created_at)
-                SELECT $scenario, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, $from, $until, $by, $at FROM scenario_priority
+                INSERT INTO production_priority (scenario_id, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, valid_from, valid_until, created_by, created_at, reason_code)
+                SELECT $scenario, ITEMNUM, Warehouse, VendorCode, TransportMode, priority, note, $from, $until, $by, $at, reason_code FROM scenario_priority
                 WHERE scenario_id = $scenario AND ITEMNUM IS $item AND Warehouse IS $warehouse AND VendorCode IS $vendor AND TransportMode IS $mode
                 """;
             insert.Parameters.AddWithValue("$scenario", scenario);

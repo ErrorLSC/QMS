@@ -11,7 +11,7 @@
     @if (Kind.Has(InputKinds.Vendor))
     {
         <label>Vendor
-            <input type="text" list="vendors" autocomplete="off" @bind="_vendor" @bind:event="oninput" aria-label="Vendor" />
+            <input type="text" list="vendors" autocomplete="off" @bind="_vendor" @bind:event="oninput" placeholder="@(Kind.MayLack(InputKinds.Vendor) ? "Any" : "")" aria-label="Vendor" />
         </label>
         <datalist id="vendors">
             @foreach (VendorChoice v in Choices.Vendors)
@@ -24,7 +24,7 @@
     {
         <label>By
             <select @bind="_mode" aria-label="By">
-                <option value="">Choose…</option>
+                <option value="">@(Kind.MayLack(InputKinds.Mode) ? "Any" : "Choose…")</option>
                 @foreach (string m in Modes)
                 {
                     <option value="@m">@m</option>
@@ -35,14 +35,14 @@
     @if (Kind.Has(InputKinds.Item))
     {
         <label>Item
-            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="@(Kind.Optional == InputKinds.Item ? "All of the vendor's" : "")" aria-label="Item" />
+            <input type="text" autocomplete="off" @bind="_item" @bind:event="oninput" placeholder="@(!Kind.MayLack(InputKinds.Item) ? "" : Kind.Table == InputKinds.RoutePriority ? "Any" : "All of the vendor's")" aria-label="Item" />
         </label>
     }
     @if (Kind.Has(InputKinds.Warehouse))
     {
         <label>Warehouse
             <select @bind="_warehouse" aria-label="Warehouse">
-                <option value="">Choose…</option>
+                <option value="">@(Kind.MayLack(InputKinds.Warehouse) ? "Any" : "Choose…")</option>
                 @foreach (var (code, name) in Choices.Warehouses)
                 {
                     <option value="@(code)">@(code) @name</option>
@@ -59,7 +59,7 @@
     else
     {
         <label>@(char.ToUpperInvariant(Kind.Unit[0]) + Kind.Unit[1..])
-            <input type="number" min="0" step="@(Kind.Unit == "kg" ? "any" : "1")" @bind="_value" @bind:event="oninput" aria-label="Value" />
+            <input type="number" min="@(Kind.Table == InputKinds.RoutePriority ? 1 : 0)" step="@(Kind.Unit == "kg" ? "any" : "1")" @bind="_value" @bind:event="oninput" aria-label="Value" />
         </label>
     }
     <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
@@ -97,15 +97,15 @@
     }
 
     private bool Ready => !string.IsNullOrWhiteSpace(_value) && ReasonPick.Ready(_reasons, _reason, _note)
-        && Kind.Fields.All(f => f == Kind.Optional || Cell.KeyValue(f) != null);
+        && Kind.Fields.All(f => Kind.MayLack(f) || Cell.KeyValue(f) != null) && Kind.Fields.Any(f => Cell.KeyValue(f) != null);
 
-    protected override void OnInitialized() => _reasons = ReasonsFor(InputReasons.UseOf(Cell));
+    protected override void OnInitialized() => _reasons = ReasonsFor(Kind.Reasons);
 
     private void Switch(ChangeEventArgs e)
     {
         Index = int.Parse((string)e.Value!, CultureInfo.InvariantCulture);
         (_value, _reason, _note) = (null, null, null);
-        _reasons = ReasonsFor(InputReasons.UseOf(Cell));
+        _reasons = ReasonsFor(Kind.Reasons);
     }
 
     private async Task Add()

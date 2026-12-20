@@ -37,8 +37,7 @@ public sealed class LoadingPageTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
     /// <summary>1 t to load now, needed by the sailing of next week; 1 t held for week 2, 5 t there ready then; 1 t long overdue.</summary>

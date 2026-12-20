@@ -79,20 +79,21 @@ internal static class RequestCommands
     private static Command Withdraw()
     {
         Argument<long> id = new("id") { Description = "the request (qms request list)" };
-        Option<string> note = new("--note") { Description = "why it is not to reach the ERP", Required = true };
+        Option<string?> note = new("--note") { Description = "why it is not to reach the ERP, by this or by --reason" };
+        Option<string?> reason = new("--reason") { Description = "why, chosen from the list (qms reason list --for withdraw)", HelpName = "code" };
         Option<FileInfo?> config = Cli.Config();
-        Command command = new("withdraw", "Withdraws a pending change request, saying why: the scenario's value is not to reach the ERP after all.") { id, note, config };
+        Command command = new("withdraw", "Withdraws a pending change request, saying why: the scenario's value is not to reach the ERP after all.") { id, reason, note, config };
         command.SetAction(parsed =>
         {
             ChangeRequests requests = new(Stores.Overrides(QmsConfig.Find(parsed.GetValue(config))));
             Cli.Title("qms request withdraw");
             try
             {
-                requests.Withdraw(parsed.GetValue(id), Environment.UserName, parsed.GetRequiredValue(note));
+                requests.Withdraw(parsed.GetValue(id), Environment.UserName, parsed.GetValue(note), parsed.GetValue(reason));
                 AnsiConsole.MarkupLine($"[green]✔[/] Change request {parsed.GetValue(id)} withdrawn.");
                 return 0;
             }
-            catch (InvalidOperationException e)
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
                 AnsiConsole.MarkupLine($"[red]✖[/] {Markup.Escape(e.Message)}");
                 return 1;

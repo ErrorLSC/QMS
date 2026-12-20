@@ -1,3 +1,4 @@
+using Polars.CSharp;
 using QMS.Core.Decisions;
 using QMS.Core.Scenarios;
 using QMS.Core.Storage;
@@ -20,16 +21,24 @@ public sealed class Web
         WebApplication app = builder.Build();
         app.UseAntiforgery();
         app.MapStaticAssets();
-        // With a byte order mark, by which Excel knows the text is UTF-8.
-        static IResult Csv(string name, string text) => Results.File([.. System.Text.Encoding.UTF8.GetPreamble(), .. System.Text.Encoding.UTF8.GetBytes(text)], "text/csv", name);
-        app.MapGet("/warehouse/moves.csv", (string warehouse, double kg, PlannerDesk desk) =>
-            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"moves-{warehouse}.csv", desk.MovesCsv(warehouse, kg)) : Results.NotFound());
-        app.MapGet("/warehouse/bins.csv", (string warehouse, PlannerDesk desk) =>
-            desk.BinWarehouses().Contains(warehouse) ? Csv($"bins-{warehouse}.csv", desk.BinsCsv(warehouse)) : Results.NotFound());
-        app.MapGet("/warehouse/places.csv", (string warehouse, double kg, PlannerDesk desk) =>
-            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Csv($"places-{warehouse}.csv", desk.PlacesCsv(warehouse, kg)) : Results.NotFound());
+        // The tables to download, each in the format asked for.
+        app.MapGet("/warehouse/moves/export", (string warehouse, double kg, string format, PlannerDesk desk) =>
+            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Table($"moves-{warehouse}", format, () => desk.MoveRows(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/warehouse/bins/export", (string warehouse, string format, PlannerDesk desk) =>
+            desk.BinWarehouses().Contains(warehouse) ? Table($"bins-{warehouse}", format, () => desk.BinRows(warehouse)) : Results.NotFound());
+        app.MapGet("/warehouse/places/export", (string warehouse, double kg, string format, PlannerDesk desk) =>
+            kg > 0 && desk.BinWarehouses().Contains(warehouse) ? Table($"places-{warehouse}", format, () => desk.PlaceRows(warehouse, kg)) : Results.NotFound());
+        app.MapGet("/requests/export", (string format, bool? settled, ScenarioDesk desk) => Table("erp-changes", format, () => ChangeRequests.Frame(desk.Requests(settled == true))));
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
         app.Run();
+    }
+
+    /// <summary>The rows as a file to download in the format asked for (<see cref="ExportFile.Formats"/>); 404 where there is no such format.</summary>
+    private static IResult Table(string name, string format, Func<DataFrame> rows)
+    {
+        if (ExportFile.Of(format) is not ExportFormat f) return Results.NotFound();
+        using DataFrame table = rows();
+        return Results.File(ExportFile.Bytes(table, f.Kind, name), f.ContentType, $"{name}-{DateTime.Today:yyyy-MM-dd}.{f.Kind}");
     }
 
     /// <summary>What the pages work with: one desk for everyone, so that a decision shows on every open page.</summary>
@@ -52,6 +61,7 @@ public sealed class Web
         services.AddSingleton<PlannerDesk>();
         services.AddSingleton(_ => new ScenarioStore(overrides));
         services.AddSingleton(_ => new ProductionOverrides(overrides));
+        services.AddSingleton(_ => new ChangeRequests(overrides));
         services.AddSingleton(_ => new InputReasons(overrides));
         services.AddSingleton(new RunSettings(lake, overrides, settings));
         services.AddSingleton<ScenarioDesk>();

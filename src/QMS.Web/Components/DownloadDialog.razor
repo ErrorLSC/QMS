@@ -1,0 +1,61 @@
+@* A button that asks in what format to download a table. *@
+@implements IAsyncDisposable
+@inject IJSRuntime Script
+
+<button type="button" disabled="@Disabled" @onclick="Open">@Text</button>
+<dialog class="ask" @ref="_dialog" aria-label="@Title">
+    <h2>@Title</h2>
+    @if (ChildContent != null)
+    {
+        <p class="quiet">@ChildContent</p>
+    }
+    <fieldset>
+        <legend>Format</legend>
+        @foreach (ExportFormat f in ExportFile.Formats)
+        {
+            <label><input type="radio" name="@_name" value="@f.Kind" checked="@(f.Kind == _kind)" @onchange="() => _kind = f.Kind" /> @f.Name</label>
+        }
+    </fieldset>
+    <div class="bulk">
+        <a class="button" href="@Link(_kind)" download @onclick="Close">Download</a>
+        <button type="button" @onclick="Close">Cancel</button>
+    </div>
+</dialog>
+
+@code {
+    [Parameter] public string Text { get; set; } = "Download…";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    /// <summary>The address of the file in a format (<see cref="ExportFile.Formats"/>).</summary>
+    [Parameter, EditorRequired] public Func<string, string> Link { get; set; } = null!;
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>What is in it.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private readonly string _name = $"format-{Guid.NewGuid():N}";
+    private ElementReference _dialog;
+    private IJSObjectReference? _module;
+    private string _kind = ExportFile.Formats[0].Kind;
+
+    private Task Open() => Do("open");
+
+    private Task Close() => Do("close");
+
+    private async Task Do(string what)
+    {
+        try
+        {
+            _module ??= await Script.InvokeAsync<IJSObjectReference>("import", "./" + Assets["dialog.js"]);
+            if (_module != null) await _module.InvokeVoidAsync(what, _dialog);
+        }
+        catch (JSDisconnectedException) { } // the page is gone: nothing to open or close
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (_module != null) await _module.DisposeAsync(); }
+        catch (JSDisconnectedException) { } // the page is gone, and the script with it
+    }
+}

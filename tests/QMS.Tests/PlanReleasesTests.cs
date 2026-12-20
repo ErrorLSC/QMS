@@ -38,8 +38,7 @@ public sealed class PlanReleasesTests : IDisposable
     public void Dispose()
     {
         _page.Dispose();
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_root, recursive: true);
+        PageWaits.DeleteFolder(_root);
     }
 
     private static DemandAlert Doubt(string kind, double now, double usual, string warehouse = "") =>

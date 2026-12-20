@@ -1,0 +1,114 @@
+@page "/requests"
+@implements IDisposable
+@inject ScenarioDesk Desk
+
+<PageTitle>For the ERP · QMS</PageTitle>
+
+<section class="head">
+    <h1>For the ERP</h1>
+    <p class="quiet">Master data published scenarios ask to change. Plans have a value once the ERP does: the next import settles what it took.</p>
+    <label><input type="checkbox" checked="@_settled" @onchange="e => { _settled = e.Value is true; _withdrawing = null; }" /> The settled too</label>
+    @if (_all != null)
+    {
+        <DownloadDialog Title="Changes for the ERP" Disabled="@(Shown.Count == 0)" Link="@(kind => $"requests/export?format={kind}&settled={(_settled ? "true" : "false")}")">
+            @Shown.Count @(Shown.Count == 1 ? "change" : "changes")@(_settled ? ", the settled too" : " the ERP has still to take"): the key of each, its value before and the one asked for.
+        </DownloadDialog>
+    }
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_all == null)
+{
+    <p class="quiet">Reading them…</p>
+}
+else if (Shown.Count == 0)
+{
+    <p>Nothing for the ERP to change. Safety stock, order sizes, weights and vendors switched off come here when their <a href="input">scenario</a> is published.</p>
+}
+else
+{
+    <div class="grid">
+        <table>
+            <thead><tr><th>What</th><th>Of</th><th class="num">ERP had</th><th class="num">Asked for</th><th>Because</th><th>Scenario</th><th>Since</th><th></th></tr></thead>
+            <tbody>
+                @foreach (ChangeRequest r in Shown)
+                {
+                    <tr @key="r.Id" class="@(r.Id == _withdrawing?.Id ? "current" : null)">
+                        <td>@InputKinds.Name(r.Cell)</td><td>@InputKinds.Subject(r.Cell)</td>
+                        <td class="num">@(r.Before == null ? "–" : InputKinds.Value(r.Cell with { Value = r.Before }))</td><td class="num"><b>@InputKinds.Value(r.Cell)</b></td>
+                        <td>@r.Note</td><td>@r.Scenario</td><td>@r.RaisedAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                        <td>
+                            @if (r.State == ChangeRequests.Pending)
+                            {
+                                <button type="button" class="small" @onclick="() => (_withdrawing, _reason, _note, _refused) = (r, null, null, null)">Withdraw</button>
+                            }
+                            else
+                            {
+                                <span class="quiet">@(r.State switch { ChangeRequests.Applied => "the ERP has it", ChangeRequests.Superseded => $"the ERP has {r.Found} now", _ => "withdrawn" })@(r.ResolvedAt is DateTime at ? $", {at.ToLocalTime():yyyy-MM-dd}" : "")</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+@if (_withdrawing is ChangeRequest w)
+{
+    <form class="sheet" @onsubmit="Withdraw">
+        <h3>No longer ask for @InputKinds.Name(w.Cell).ToLowerInvariant() of @InputKinds.Subject(w.Cell)</h3>
+        <div class="entry">
+            <ReasonPick Reasons="_reasons" @bind-Code="_reason" @bind-Note="_note" />
+            <button type="submit" class="primary" disabled="@(_busy || !ReasonPick.Ready(_reasons, _reason, _note))">Withdraw it</button>
+            <button type="button" @onclick="() => _withdrawing = null">Keep it</button>
+        </div>
+    </form>
+}
+
+@code {
+    private List<ChangeRequest>? _all;
+    private List<Reason> _reasons = [];
+    private ChangeRequest? _withdrawing;
+    private string? _reason, _note, _refused;
+    private bool _settled, _busy, _gone;
+
+    private List<ChangeRequest> Shown => [.. _all!.Where(r => _settled || r.State == ChangeRequests.Pending)];
+
+    protected override void OnInitialized() => Desk.Changed += OnChanged;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read()
+    {
+        var (all, reasons) = await Task.Run(() => (Desk.Requests(settled: true), Desk.Reasons(InputReasons.Withdraw)));
+        if (!_gone) (_all, _reasons) = (all, reasons);
+    }
+
+    private async Task Withdraw()
+    {
+        if (_busy || _withdrawing is not ChangeRequest w || !ReasonPick.Ready(_reasons, _reason, _note)) return;
+        _busy = true;
+        try
+        {
+            _refused = await Task.Run(() => Desk.Withdraw(w.Id, _reason!, _note));
+            if (_refused == null) _withdrawing = null;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () =>
+    {
+        if (_gone || _busy) return;
+        await Read();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        _gone = true;
+        Desk.Changed -= OnChanged;
+    }
+}
