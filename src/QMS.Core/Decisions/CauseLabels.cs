@@ -35,7 +35,7 @@ public sealed class CauseLabels
             "Maintain a vendor and route for the item in the ERP."),
         [PlanExceptions.NoLeadTime] = ("No lead time: no vendor preparation time has been measured for the item or vendor",
             "Maintain the lead time of the route, or place a manual order so that it can be measured."),
-        [PlanExceptions.LateByLeadTime] = ("Insufficient lead time: an order placed now arrives after the required week",
+        [PlanExceptions.LateByLeadTime] = ("Lead time too long: an order placed now arrives after the required date",
             "Expedite the order, use another route, or cover the shortage from other stock."),
         [PlanExceptions.OrderAboveForecast] = ("Order exceeds forecast: open orders exceed the forecast for the period",
             "The quantity is planned in full. Check whether the forecast is too low or the order is non-recurring (project, stock-up)."),
@@ -50,6 +50,14 @@ public sealed class CauseLabels
         [PlanExceptions.OrderNotAllocated] = ("Order not allocated: the stock allocation does not include this customer order",
             "The order is planned as demand. Check it in the ERP and allocate it, or cancel it if it was only placed to reserve stock."),
     };
+
+    /// <summary>
+    /// The thirty-ninth migration: "Insufficient lead time" read as a lead time too short, where it means one longer than the
+    /// time left; and a date, not a week, since the safety stock is needed on a day. As delivered only: a planner's own words stay.
+    /// </summary>
+    public const string LeadTooLongSchema = """
+        UPDATE exception_cause SET label = 'Lead time too long: an order placed now arrives after the required date' WHERE code = 'LATE_BY_LEADTIME' AND label = 'Insufficient lead time: an order placed now arrives after the required week';
+        """;
 
     private readonly OverridesFile _file;
 
