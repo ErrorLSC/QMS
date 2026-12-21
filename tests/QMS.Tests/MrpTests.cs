@@ -47,10 +47,10 @@ public sealed class MrpTests
     }
 
     [Theory]
-    [InlineData(null, 130.246)] // no lead time, no route: what it would need over the planning horizon (26 weeks, the 12th's again after)
+    [InlineData(null, 60.078 + 14 * 5.0105)] // no lead time, no route: what it would need over the planning horizon (26 weeks, the mean of the last four again after the 12th)
     [InlineData(7, 5.001)] // one week
     [InlineData(8, 10.003)] // a second begun: two
-    [InlineData(105, 60.078 + 3 * 5.012)] // 15 weeks, beyond the forecast's 12: its last again
+    [InlineData(105, 60.078 + 3 * 5.0105)] // 15 weeks, beyond the forecast's 12: the mean of its last four again
     public void The_lead_time_counts_in_weeks_begun(int? lead, double forecast)
     {
         SmartOrder order = Assert.Single(Orders([new(Lead: lead, Available: -100)]));

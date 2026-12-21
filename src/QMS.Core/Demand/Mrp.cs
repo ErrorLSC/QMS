@@ -198,16 +198,23 @@ public static class Mrp
                 asOf);
     }
 
+    /// <summary>The weeks at the end of the forecast whose mean stands for each week beyond it (<see cref="OverLead"/>).</summary>
+    public const int TailWeeks = 4;
+
     /// <summary>
-    /// The forecast over each item's lead time: its weeks up to the lead weeks, and beyond the forecast its last week
-    /// again for each week more. An item without a forecast has none.
+    /// The forecast over each item's lead time: its weeks up to the lead weeks, and beyond the forecast, for each week more,
+    /// the mean of its last <see cref="TailWeeks"/> weeks. Not the last week alone: the forecast is the one net of the
+    /// orders known, and an order due in the last week would stand for every week after it. An item without a forecast has none.
     /// </summary>
     internal static IQueryable<LeadDemand> OverLead(IQueryable<ForecastWeek> forecast, IQueryable<LeadWindow> windows) =>
-        from i in windows
-        join w in forecast on new { i.ITEMNUM, i.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
-        group new { Quantity = w.Quantity ?? 0, w.Step, i.Weeks } by new { i.ITEMNUM, i.Warehouse } into g
+        from x in (
+            from i in windows
+            join w in forecast on new { i.ITEMNUM, i.Warehouse } equals new { w.ITEMNUM, w.Warehouse }
+            select new { i.ITEMNUM, i.Warehouse, Quantity = w.Quantity ?? 0, w.Step, i.Weeks, Last = w.Step.Max().Over(new { i.ITEMNUM, i.Warehouse }) })
+        group x by new { x.ITEMNUM, x.Warehouse } into g
         select new LeadDemand(
             g.Key.ITEMNUM,
             g.Key.Warehouse,
-            g.Where(w => w.Step <= w.Weeks).Sum(w => w.Quantity) + Math.Max(g.Max(w => w.Weeks) - g.Max(w => w.Step), 0) * g.OrderBy(w => w.Step).Last().Quantity);
+            g.Where(w => w.Step <= w.Weeks).Sum(w => w.Quantity)
+                + Math.Max(g.Max(w => w.Weeks) - g.Max(w => w.Step), 0) * g.Where(w => w.Step > w.Last - TailWeeks).Average(w => w.Quantity));
 }

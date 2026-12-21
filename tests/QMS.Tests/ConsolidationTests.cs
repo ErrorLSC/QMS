@@ -203,6 +203,11 @@ public sealed class ConsolidationTests
         Assert.Equal(["1 Load 0", "big NotReady 2", "stuck Load 0"], Loads(Agreed("1", 0), Agreed("stuck", 0)));
         Assert.Equal(["1 Held ", "big Wait 6", "stuck Stuck "], Loads(Agreed("1", null), Agreed("big", 6))); // past the weeks planned
         Assert.Equal(["1 Wait 2", "big NotReady 2", "stuck Stuck "], Loads(Agreed("1", -1), Agreed("stuck", -1))); // its week has passed
+
+        // Agreed for the last week a loading may be settled for: the plan takes 53 sailings, the rest planned as without it.
+        System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(["1 Load 0", "big Wait 52", "stuck Stuck "], Loads(Agreed("big", QMS.Core.Decisions.LoadingDesk.MostWeeks)));
+        Assert.True(took.Elapsed < TimeSpan.FromSeconds(10), $"{took.Elapsed}");
     }
 
     [Fact]
