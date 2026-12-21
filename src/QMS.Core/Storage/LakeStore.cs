@@ -96,8 +96,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
 
     public void Step(Action work) => work();
 
-    public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules)
+    public TableReplacement Replace(string table, DataFrame computed, DeltaRules rules)
     {
+        using DataFrame rows = PlanTables.Rounded(table, computed);
         using DataFrame existing = Current(table, inactive: true); // what was planned of items inactive since counts as removed
         Migrated(table, existing, rows);
         TableReplacement replaced;
@@ -111,8 +112,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         return replaced;
     }
 
-    public TableDelta Update(string table, DataFrame incoming, DeltaRules rules, DateTime changedAt, string changeReason, string? logTable = null)
+    public TableDelta Update(string table, DataFrame computed, DeltaRules rules, DateTime changedAt, string changeReason, string? logTable = null)
     {
+        using DataFrame incoming = PlanTables.Rounded(table, computed);
         using DataFrame existing = Current(table);
         Migrated(table, existing, incoming);
         TableDelta delta = TableDelta.Between(existing, incoming, rules, changedAt, changeReason);
@@ -137,7 +139,11 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         }
     }
 
-    public void Overwrite(string table, DataFrame rows) => Write(table, rows);
+    public void Overwrite(string table, DataFrame rows)
+    {
+        using DataFrame kept = PlanTables.Rounded(table, rows);
+        Write(table, kept);
+    }
 
     /// <summary>Refuses rows with columns the table lacks: the lake was written by an earlier QMS.</summary>
     private static void Migrated(string table, DataFrame existing, DataFrame rows)

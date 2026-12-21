@@ -87,7 +87,9 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         Assert.NotEmpty(placed);
         Assert.All(placed, o => Assert.Equal((Transfers.SendNow, 0L, "3"), (o.State, o.ShipWeek!.Value, o.ToWarehouse)));
         PlannedTransfer now = transfers.First(t => t.ShipWeek == 0 && t.Carrier != null);
-        Assert.Equal(now.WeekKg!.Value, transfers.Where(t => t.ShipWeek == 0 && t.Carrier != null).Sum(t => t.Kg) + placed.Sum(o => o.Kg), 3);
+        // The lake keeps each weight to the gram: a sum of them is the week's within half a gram each.
+        List<double> weights = [.. transfers.Where(t => t.ShipWeek == 0 && t.Carrier != null).Select(t => t.Kg), .. placed.Select(o => o.Kg)];
+        Assert.Equal(now.WeekKg!.Value, weights.Sum(), 0.0005 * (weights.Count + 1));
         Assert.All(placed.Where(o => o.Carrier != Transfers.Parcel), o => Assert.Equal(now.Trucks, o.Trucks));
         Assert.All(transfers, t => Assert.InRange(t.ShipWeek, Math.Max(t.DueWeek - Transfers.MostEarly, 0), t.DueWeek)); // a little earlier to share a truck, never later
 

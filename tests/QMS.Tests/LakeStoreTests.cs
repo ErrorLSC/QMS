@@ -94,6 +94,25 @@ public sealed class LakeStoreTests : IDisposable
         Assert.Equal(July11, eighteenth.DaysRead[DemandTypeTable.Name]);
     }
 
+    private sealed record Level(string ITEMNUM, string Warehouse, double OnHand, double WeeklyDeviation, double? MeasuredOverStock);
+
+    [Fact]
+    public void Quantities_are_kept_to_three_places_a_negative_zero_as_zero_and_rates_as_computed()
+    {
+        PlanLake lake = new(_root);
+        using DataFrame computed = DataFrame.From<Level>(
+            [new("a", "1", 10.000000000000002, 2.8284271247461903, -1e-15), new("b", "1", 1.23456, 0.1234567, null), new("c", "1", 2.0005000001, 1, 0.0004)]);
+
+        new LakeStore(lake, new Warehouse(), July18).Replace(StockHealth.Name, computed, new(["ITEMNUM", "Warehouse"]));
+
+        using DataFrame kept = lake.ReadDay(StockHealth.Name, July18, PlanLake.Draft);
+        Assert.Equal(
+        [
+            new("a", "1", 10, 2.8284271247461903, 0), new("b", "1", 1.235, 0.1234567, null), new Level("c", "1", 2.001, 1, 0),
+        ], kept.AsQueryable<Level>().OrderBy(l => l.ITEMNUM).ToList());
+        Assert.False(double.IsNegative(kept.AsQueryable<Level>().ToList().Single(l => l.ITEMNUM == "a").MeasuredOverStock!.Value)); // not -0
+    }
+
     [Fact]
     public void A_new_days_draft_is_compared_with_the_newest_day_published_before_it()
     {
