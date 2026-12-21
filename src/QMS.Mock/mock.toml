@@ -36,24 +36,3 @@ review = false
 
 [overrides]
 path = "overrides.db"
-
-[[network.trucks]]
-name = "2 t"
-kg = 2000
-litres = 10000
-length_m = 3.1
-price = 35000
-
-[[network.trucks]]
-name = "4 t"
-kg = 4000
-litres = 30000
-length_m = 6.2
-price = 50000
-
-[[network.trucks]]
-name = "10 t"
-kg = 10000
-litres = 55000
-length_m = 9.6
-price = 80000

@@ -58,11 +58,16 @@ public static class MockDatabase
     public const string Overrides = "overrides.db";
 
     /// <summary>
-    /// The freight tariffs planners would have entered: parcels to the branch from either warehouse; round figures, nobody's
-    /// tariff. The trucks are the settings' ([[network.trucks]]), the sea lanes' charges those fitted to the freight invoices.
+    /// The freight tariffs planners would have entered: parcels to the branch from either warehouse, and the common trucks
+    /// between any warehouses; round figures, nobody's tariff. The sea lanes' charges are those fitted to the freight invoices.
     /// </summary>
-    private static void Tariffs(string overrides) => new FreightTariffs(overrides).Set(
-        new FreightRate(FreightModes.Courier, new(FreightNode.Warehouse, FreightNode.Any), new(FreightNode.Warehouse, MockWorld.Branch), 1_500, 20_000), "mock");
+    private static void Tariffs(string overrides)
+    {
+        FreightNode warehouses = new(FreightNode.Warehouse, FreightNode.Any);
+        new FreightTariffs(overrides).SetAll(
+            [new FreightRate(FreightModes.Courier, warehouses, new(FreightNode.Warehouse, MockWorld.Branch), 1_500, 20_000)],
+            TruckType.Common.Select(t => new FreightUnit(FreightModes.Truck, warehouses, warehouses, t.Name, t.Price, t.Kg, t.Litres, t.LengthM)), "mock");
+    }
 
     private static int Write(SqliteConnection connection, string table, string columns, IEnumerable<object?[]> rows)
     {

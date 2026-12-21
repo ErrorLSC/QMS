@@ -6,7 +6,7 @@ namespace QMS.Core.Network;
 /// <summary>A truck to charter: what it carries, how long its bed is in metres, and the yen a trip costs, full or not.</summary>
 public sealed record TruckType(string Name, double Kg, double Litres, double LengthM, double Price)
 {
-    /// <summary>The common Japanese sizes, in round figures; the prices are nobody's tariff. The settings' take their place ([[network.trucks]]).</summary>
+    /// <summary>The common Japanese sizes, in round figures; the prices are nobody's tariff. The freight tariffs' trucks take their place, else the settings' ([[network.trucks]]).</summary>
     public static readonly IReadOnlyList<TruckType> Common =
         [new("2 t", 2_000, 10_000, 3.1, 35_000), new("4 t", 4_000, 30_000, 6.2, 50_000), new("10 t", 10_000, 55_000, 9.6, 80_000)];
 }

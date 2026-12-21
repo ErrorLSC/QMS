@@ -91,7 +91,7 @@ public static class PlanParameters
         new("holding.max_early_weeks", "Holding cost", "Maximum early arrival", "The maximum number of weeks goods may arrive by container before they are required.", Weeks, Containers, f => N(Holding(f).MaxEarlyWeeks)),
 
         new("consolidation.hub", "Container loading", "Hub", "The vendor through which all consolidated goods are shipped.", Text, Containers, f => f.ConsolidationSettings().Hub ?? "", "Each item's own vendor"),
-        new("consolidation.container_price", "Container loading", "Container price", "The price of a 20-foot container including local charges.", Yen, Containers, f => N(f.ConsolidationSettings().ContainerPrice), "Price of 7.5 t as LCL"),
+        new("consolidation.container_price", "Container loading", "Container price", "The price of a 20-foot container including local charges, used where the freight tariffs have no container for the lane.", Yen, Containers, f => N(f.ConsolidationSettings().ContainerPrice), "Price of 7.5 t as LCL"),
         Method("consolidation.container_kg", "Container loading", "Container payload", "The maximum gross weight of a container.", Kg, Containers, N(new Lane(0, 0, 0).ContainerKg)),
         Method("consolidation.container_litres", "Container loading", "Container volume", "The usable volume of a container.", Litres, Containers, N(new Lane(0, 0, 0).ContainerLitres)),
         new("consolidation.domestic", "Container loading", "Customs clearance and delivery", "The cost per sailing for customs clearance and domestic delivery.", Yen, Containers, f => N(f.ConsolidationSettings().Domestic)),
@@ -100,7 +100,7 @@ public static class PlanParameters
         new("consolidation.max_wait", "Container loading", "Maximum waiting time", "The number of weeks finished goods may wait at the vendor for a fuller container.", Weeks, Containers, f => N(f.ConsolidationSettings().MaxWait)),
         new("consolidation.stuck_days", "Container loading", "Overdue limit", "Purchase order lines not shipped this many days after the expected ready date are excluded and listed for follow-up.", Days, Containers, f => N(f.ConsolidationSettings().StuckDays)),
 
-        new("network.trucks", "Truck loading", "Trucks", "The trucks available between warehouses.", Trucks, Mrp, f => string.Join("; ", f.Fleet.Select(t => string.Join("|", t.Name, N(t.Kg), N(t.Litres), N(t.LengthM), N(t.Price))))),
+        new("network.trucks", "Truck loading", "Trucks", "The trucks between warehouses, used for a destination that has no trucks in the freight tariffs.", Trucks, Mrp, f => string.Join("; ", f.Fleet.Select(t => string.Join("|", t.Name, N(t.Kg), N(t.Litres), N(t.LengthM), N(t.Price))))),
         Method("network.most_early", "Truck loading", "Maximum early departure", "The number of weeks goods may leave early to share a truck.", Weeks, Mrp, N(Transfers.MostEarly)),
     ];
 
