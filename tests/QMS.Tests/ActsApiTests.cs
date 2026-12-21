@@ -209,6 +209,7 @@ public sealed class ActsApiTests : IDisposable
     public async Task A_PO_line_is_settled_with_the_vendor_and_left_to_the_plan_again()
     {
         JsonElement seen = await Read(_viewer, "/api/loading?day=2025-07-18");
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await _viewer.GetAsync("/api/loading/transfers?day=2025-07-18")).StatusCode); // no network here
         Assert.Equal("7", Text(Assert.Single(seen.GetProperty("lines").EnumerateArray()), "poline"));
         int weeks = seen.GetProperty("weeks").GetProperty("v").GetInt32();
         string version = Text(seen, "version");

@@ -172,6 +172,8 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>The day's sailings to load; null where its plan kept none, or was kept before it kept their charges.</summary>
     public LoadingBook? Loading(DateOnly day) => loadings.Open(day);
 
+    public TransferBook? Transfers(DateOnly day) => loadings.Transfers(day);
+
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
     public string? Settle(Person by, DateOnly day, IEnumerable<LoadLine> lines, Func<LoadLine, int?> week) =>
         Told(day, loadings.Settle(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new SettledLine(l.PONUM!, l.POLINE!, week(l)))]).Message);

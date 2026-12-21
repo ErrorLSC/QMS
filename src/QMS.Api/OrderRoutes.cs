@@ -96,6 +96,10 @@ internal static class OrderRoutes
             worklist.Version(day) is long version && desk.Open(day) is LoadingBook book
                 ? Results.Ok(new { Version = Token(version, day), book.Day, book.Lines, book.Lanes, book.Names, book.Agreed, book.DecidedItems, Weeks = book.Lanes.Keys.Where(v => book.Lines.Any(l => l.VendorCode == v)).ToDictionary(v => v, book.Weeks) })
                 : None($"No published loading plan exists for {day:yyyy-MM-dd}."));
+        app.MapGet("/api/loading/transfers", (DateOnly day, LoadingDesk desk) =>
+            desk.Transfers(day) is TransferBook book
+                ? Results.Ok(new { book.Day, book.Lines, book.Names, Weeks = book.Destinations.ToDictionary(to => to, book.Weeks) })
+                : None($"No published transfers exist for {day:yyyy-MM-dd}."));
         app.MapPost("/api/loading/settle", (LoadingPost post, LoadingDesk desk, Worklist worklist, ClaimsPrincipal user) =>
         {
             if (Incomplete(post) is IResult missing) return missing;

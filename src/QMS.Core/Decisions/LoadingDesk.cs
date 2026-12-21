@@ -2,6 +2,7 @@ using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Accounts;
 using QMS.Core.Fcl;
+using QMS.Core.Network;
 using QMS.Core.Storage;
 
 namespace QMS.Core.Decisions;
@@ -14,6 +15,34 @@ public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IR
     /// <summary>The weeks a line of the vendor may sail in, from the plan's own, 0: those planned, and any one is in already.</summary>
     public int Weeks(string vendor) => Math.Max((int)(Lanes.GetValueOrDefault(vendor)?.Sailings ?? 0), Lines.Where(l => l.VendorCode == vendor)
         .Max(l => Math.Max(l.Planned ?? 0, Agreed.GetValueOrDefault(l.Id)?.ShipWeekStart is DateOnly start ? Consolidation.WeekOf(start, Day) : 0)) + 1);
+}
+
+/// <summary>
+/// A week's trucks to a warehouse: their names ("10 t + 4 t") and count, all it is sent that week (by truck and parcel), the
+/// freight, and how full the trucks are, the fuller of weight and volume; null without trucks.
+/// </summary>
+public sealed record TruckLoad(int Week, DateOnly Start, string Trucks, int Count, double Kg, double Litres, double Freight, double? Fill);
+
+/// <summary>A day's transfers between the warehouses (PLANNED_TRANSFERS) and the items' descriptions.</summary>
+public sealed record TransferBook(DateOnly Day, IReadOnlyList<PlannedTransfer> Lines, IReadOnlyDictionary<string, string?> Names)
+{
+    /// <summary>The warehouses sent to: each one's trucks are loaded from all its sources together.</summary>
+    public IReadOnlyList<string> Destinations => [.. Lines.Select(l => l.ToWarehouse).Distinct().Order(StringComparer.Ordinal)];
+
+    /// <summary>The weeks a warehouse is sent something in, within the weeks trucks are planned for.</summary>
+    public List<TruckLoad> Weeks(string to) =>
+    [
+        .. from l in Lines
+           where l.ToWarehouse == to && l.Carrier != null
+           group l by l.ShipWeek into g
+           orderby g.Key
+           let first = g.First()
+           let truck = g.Where(l => l.Carrier != Transfers.Parcel).ToList()
+           select new TruckLoad(
+               (int)g.Key, first.ShipWeekStart, first.Trucks ?? "", (int)(first.WeekTrucks ?? 0), first.WeekKg ?? 0, first.WeekLitres ?? 0, first.WeekFreight ?? 0,
+               first.WeekTrucks > 0 && first.TrucksKg > 0 && first.TrucksLitres > 0
+                   ? Math.Max(truck.Sum(l => l.Kg) / first.TrucksKg.Value, truck.Sum(l => l.Litres) / first.TrucksLitres.Value) : null),
+    ];
 }
 
 /// <summary>A PO line and the week it was settled to sail in, counted from the plan's own, 0; null: held.</summary>
@@ -57,6 +86,17 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return new(day, cargo, lanes.AsQueryable<LaneRow>().ToList().ToDictionary(l => l.VendorCode),
             masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC),
             loadings.Now().ToDictionary(a => $"{a.PONUM}|{a.POLINE}"), changed);
+    }
+
+    /// <summary>The day's transfers between the warehouses; null where its plan kept none.</summary>
+    public TransferBook? Transfers(DateOnly day)
+    {
+        using DataFrame? rows = lake.Published(Network.Transfers.Name, day);
+        if (rows == null || rows.IsEmpty) return null;
+        List<PlannedTransfer> lines = rows.AsQueryable<PlannedTransfer>().ToList();
+        string[] items = [.. lines.Select(l => l.ITEMNUM).Distinct()];
+        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC");
+        return new(day, lines, masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC));
     }
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>

@@ -4,6 +4,7 @@ using Polars.CSharp;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
 using QMS.Core.Fcl;
+using QMS.Core.Network;
 using QMS.Core.Storage;
 using QMS.Web.Components.Pages;
 
@@ -122,6 +123,36 @@ public sealed class LoadingPageTests : IDisposable
         Again();
         page.WaitForAssertion(() => Assert.Contains("No cheaper schedule", page.Markup), TimeSpan.FromSeconds(20));
         Assert.Equal("0", page.Find("select[aria-label='Week bit PO-2 sails']").GetAttribute("value"));
+    }
+
+    [Fact]
+    public void The_trucks_to_a_warehouse_are_a_lane_of_their_own()
+    {
+        Publish();
+        // Week 0: rods by a 4 t truck, a bit along on it, a bit by parcel; week 1: parcels; due beyond the trucks' weeks: when due.
+        static PlannedTransfer Sent(string item, string from, long due, long ship, double kg, string? carrier, long? trucks, string? names, double? weekKg) => new(
+            item, from, "3", due, ship, Monday.AddDays(7 * (int)ship), 10, kg, kg / 2, trucks, weekKg, weekKg / 2, trucks > 0 ? 50_000 : 1_500, Friday,
+            carrier, null, names, trucks > 0 ? 4_000 : null, trucks > 0 ? 30_000 : null);
+        using DataFrame sent = DataFrame.From<PlannedTransfer>([
+            Sent("rod", "1", 0, 0, 2_000, QMS.Core.Network.Transfers.TruckOnly, 1, "4 t", 2_200), Sent("bit", "2", 1, 0, 100, QMS.Core.Network.Transfers.OnTruck, 1, "4 t", 2_200),
+            Sent("bit", "1", 0, 0, 100, QMS.Core.Network.Transfers.Parcel, 1, "4 t", 2_200), Sent("rod", "1", 1, 1, 50, QMS.Core.Network.Transfers.Parcel, 0, "", 50),
+            Sent("bit", "1", 9, 9, 10, null, null, null, null)]);
+        Lake.Write(QMS.Core.Network.Transfers.Name, sent, Friday);
+
+        IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
+        page.WaitForElement("select[aria-label='Week rod PO-1 sails']");
+        Assert.Equal(["Sea from v", "Trucks to warehouse 3"], page.FindAll("label select")[1].Children.Select(o => o.TextContent));
+        page.FindAll("label select")[1].Change("truck:3");
+
+        page.WaitForAssertion(() => Assert.Equal(["Week of 07-14 4 t ¥50,000", "Week of 07-21 Parcels ¥1,500"],
+            page.FindAll(".sailing").Select(s => string.Join(" ", s.QuerySelectorAll("b, span:not(.quiet):not(.fill)").Select(x => x.TextContent)))));
+        Assert.Equal("53% of the trucks", page.Find(".sailing .fill").GetAttribute("aria-label")); // 2.1 t of 4 t on it: the parcel is not
+        Assert.Equal([("rod", "Truck"), ("bit", "Truck"), ("bit", "Parcel")],
+            page.FindAll("[aria-label='Transfers'] tbody tr").Select(r => (r.QuerySelector("b")!.TextContent, r.Children[^1].TextContent)));
+        Assert.Contains("07-21 (early)", page.Find("[aria-label='Transfers'] tbody").TextContent);
+        Assert.Contains("1 further lines are due after the 8 weeks", page.Markup);
+        page.FindAll(".sailing")[1].Click();
+        page.WaitForAssertion(() => Assert.Equal(["rod"], page.FindAll("[aria-label='Transfers'] tbody tr b").Select(b => b.TextContent)));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 @page "/loading"
+@using QMS.Core.Network
 @implements IDisposable
 @inject PlannerDesk Desk
 @inject Session Me
@@ -30,21 +31,64 @@ else
                 }
             </select>
         </label>
-        @if (_book != null && _book.Lanes.Count > 1)
+        @if (Lanes.Count > 1)
         {
-            <label>Vendor
-                <select value="@_vendor" @onchange="e => Choose((string)e.Value!)">
-                    @foreach (string v in _book.Lanes.Keys.Order())
+            <label>Lane
+                <select value="@_lane" @onchange="e => Choose((string)e.Value!)">
+                    @foreach (var (key, name) in Lanes)
                     {
-                        <option value="@v">@v</option>
+                        <option value="@key">@name</option>
                     }
                 </select>
             </label>
         }
     </section>
-    @if (_book == null || _trial == null)
+    @if (_to != null && _transfers != null)
     {
-        <p class="quiet">This plan contains no sailings. Container consolidation was not run or its freight charges are missing. Run the plan again.</p>
+        List<TruckLoad> weeks = _transfers.Weeks(_to);
+        <p class="quiet">Transfers to warehouse @_to from all of its source warehouses share the same trucks. Goods leave in the week they are due, or up to @Transfers.MostEarly weeks earlier to share a truck. This view is read-only.</p>
+        <div class="sailings">
+            @foreach (TruckLoad w in weeks)
+            {
+                <button type="button" class="sailing" aria-pressed="@(w.Week == _truckWeek ? "true" : "false")" @onclick="() => _truckWeek = w.Week">
+                    <b>Week of @w.Start.ToString("MM-dd")</b>
+                    <span>@(w.Count == 0 ? "Parcels" : w.Trucks)</span>
+                    @if (w.Fill is double fill)
+                    {
+                        <span class="fill" role="img" aria-label="@($"{fill:P0} of the trucks")"><i style="width: @(Math.Min(fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%"></i></span>
+                    }
+                    <span class="quiet">@((w.Kg / 1000.0).ToString("0.0")) t, @((w.Litres / 1000.0).ToString("0.0")) m³</span>
+                    <span>¥@w.Freight.ToString("N0")</span>
+                </button>
+            }
+        </div>
+        <div class="grid">
+            <table aria-label="Transfers">
+                <thead><tr><th>Item</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Due</th><th>By</th></tr></thead>
+                <tbody>
+                    @foreach (PlannedTransfer l in _transfers.Lines.Where(l => l.ToWarehouse == _to && l.ShipWeek == _truckWeek && l.Carrier != null).OrderBy(l => l.Carrier == Transfers.Parcel).ThenByDescending(l => l.Kg))
+                    {
+                        <tr @key="(l.ITEMNUM, l.DueWeek)">
+                            <td><b>@l.ITEMNUM</b><span class="sub">@_transfers.Names.GetValueOrDefault(l.ITEMNUM)</span></td>
+                            <td>@l.FromWarehouse</td>
+                            <td class="num">@l.Quantity.ToString("N0")</td>
+                            <td class="num">@l.Kg.ToString("N0")</td>
+                            <td class="num">@((l.Litres / 1000).ToString("0.00"))</td>
+                            <td>@Loading.Monday(_day, (int)l.DueWeek).ToString("MM-dd")@(l.ShipWeek < l.DueWeek ? " (early)" : "")</td>
+                            <td>@(l.Carrier == Transfers.TooLong ? "Truck (longer than any bed)" : l.Carrier == Transfers.Parcel ? "Parcel" : "Truck")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (_transfers.Lines.Any(l => l.ToWarehouse == _to && l.Carrier == null))
+        {
+            <p class="quiet">@_transfers.Lines.Count(l => l.ToWarehouse == _to && l.Carrier == null) further lines are due after the @Transfers.TruckWeeks weeks for which trucks are planned. They are planned to leave when due.</p>
+        }
+    }
+    else if (_book == null || _trial == null)
+    {
+        <p class="quiet">This plan contains no sailings or transfers. Container consolidation was not run or its freight charges are missing. Run the plan again.</p>
     }
     else
     {
@@ -156,7 +200,19 @@ else
     private List<DateOnly>? _days;
     private DateOnly _day;
     private LoadingBook? _book;
-    private string _vendor = "", _body = "";
+    private TransferBook? _transfers;
+    private string _vendor = "", _body = "", _lane = "";
+
+    /// <summary>The warehouse whose trucks are shown, else null: a vendor's sailings.</summary>
+    private string? _to;
+    private int _truckWeek;
+
+    /// <summary>The lanes to choose: each vendor's sailings, then the trucks to each warehouse.</summary>
+    private List<(string Key, string Name)> Lanes =>
+    [
+        .. (_book?.Lanes.Keys.Order() ?? Enumerable.Empty<string>()).Select(v => ("sea:" + v, $"Sea from {v}")),
+        .. (_transfers?.Destinations ?? []).Select(w => ("truck:" + w, $"Trucks to warehouse {w}")),
+    ];
     private string? _failure;
     private bool _read, _busy, _gone;
     private string? _said;
@@ -181,13 +237,24 @@ else
             return;
         }
         if (_read && day == _day) return;
-        (_failure, _day, _book) = (null, day, await Task.Run(() => Desk.Loading(day)));
+        (_failure, _day, _book, _transfers) = (null, day, await Task.Run(() => Desk.Loading(day)), await Task.Run(() => Desk.Transfers(day)));
         _read = true;
-        if (_book != null) Choose(_book.Lanes.Keys.Order().First());
+        (_trial, _to) = (null, null);
+        if (Lanes.Count > 0) Choose(Lanes[0].Key);
     }
 
-    private void Choose(string vendor)
+    private void Choose(string lane)
     {
+        _lane = lane;
+        if (lane.StartsWith("truck:", StringComparison.Ordinal))
+        {
+            _to = lane["truck:".Length..];
+            _truckWeek = _transfers!.Weeks(_to).FirstOrDefault()?.Week ?? 0;
+            _trial = null;
+            return;
+        }
+        _to = null;
+        string vendor = lane["sea:".Length..];
         _vendor = vendor;
         _trial = new(_book!, vendor);
         _week = _trial.Sailings.FirstOrDefault()?.Week ?? 0;
@@ -198,7 +265,7 @@ else
     /// <summary>An order decided or a sailing settled, here or on another page: the cargo anew, the planner's moves kept.</summary>
     private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
     {
-        if (_gone || _book == null || day != _day) return;
+        if (_gone || _book == null || _trial == null || day != _day) return;
         LoadingBook? book = await Task.Run(() => Desk.Loading(day));
         if (_gone || book == null || day != _day || !book.Lanes.ContainsKey(_vendor)) return;
         _book = book;
