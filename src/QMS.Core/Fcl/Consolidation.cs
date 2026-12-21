@@ -186,7 +186,7 @@ public static class Consolidation
                     return new CargoLine($"{o.PONUM}|{o.POLINE}", o.Kg, o.Litres, o.Value, Math.Max(Math.Min(ready + settings.MaxWait, inTime), ready), ready, Ordered: true);
                 }),
             ];
-            LotPlan? plan = lanes.TryGetValue(vendor, out Lane? rates) ? LotSizing.SolveByDue(cargo, sailings, rates, holding, seconds: 30) : null;
+            LotPlan? plan = lanes.TryGetValue(vendor, out Lane? rates) ? LotSizing.SolveByDue(cargo, sailings, rates, holding, work: 30) : null;
             ShipWeek? Sailing(int week) => plan?.Weeks.FirstOrDefault(w => w.Week == week);
             for (int i = 0; i < lines.Count; i++)
             {

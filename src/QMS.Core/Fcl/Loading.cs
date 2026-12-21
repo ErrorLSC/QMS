@@ -116,7 +116,7 @@ public static class Loading
             }),
         ];
         Holding holding = new(storage, capital, (int)early);
-        LotPlan found = LotSizing.SolveByDue(cargo, horizon, lane.ToLane(), holding, seconds: 10), asIs = LotSizing.Plan(cargo, now, horizon, lane.ToLane(), holding, false);
+        LotPlan found = LotSizing.SolveByDue(cargo, horizon, lane.ToLane(), holding, work: 10), asIs = LotSizing.Plan(cargo, now, horizon, lane.ToLane(), holding, false);
         int[] weeks = found.Cost < asIs.Cost ? found.LineWeeks : now;
         return sailing.Select((l, i) => (l.Id, Week: weeks[i])).ToDictionary(x => x.Id, x => x.Week);
     }

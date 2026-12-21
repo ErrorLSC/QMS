@@ -92,7 +92,8 @@ public sealed record ShipWeek(int Week, int Containers, long Kg, long Litres, lo
 /// A plan for a lane: the week each line leaves (as the lines were given), the weeks' shipments, the freight and the
 /// holding; <paramref name="Optimal"/> if the solver proved it best.
 /// </summary>
-public sealed record LotPlan(bool Optimal, double Freight, double Holding, int[] LineWeeks, ShipWeek[] Weeks)
+/// <remarks><paramref name="Work"/>: the solver's deterministic time, in its own seconds, the same on any machine however busy.</remarks>
+public sealed record LotPlan(bool Optimal, double Freight, double Holding, int[] LineWeeks, ShipWeek[] Weeks, double Work = 0)
 {
     public double Cost => Freight + Holding;
 }
@@ -161,7 +162,7 @@ public static class LotSizing
     /// <param name="workers">CP-SAT's workers; with 1 and a <paramref name="seed"/> it is deterministic.</param>
     /// <param name="hint">A week for each line to start the search from, such as last week's plan a week on.</param>
     public static LotPlan Solve(
-        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0,
+        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double work = Work, int workers = 1, int seed = 0,
         IReadOnlyList<int>? hint = null)
     {
         if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
@@ -204,9 +205,9 @@ public static class LotSizing
         }
         model.Minimize(objective);
 
-        (CpSolver solver, CpSolverStatus status) = Run(model, seconds, workers, seed);
+        (CpSolver solver, CpSolverStatus status) = Run(model, work, workers, seed);
         int[] weeks = [.. leaves.Select(l => l.First(x => solver.BooleanValue(x.Value)).Key)];
-        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal);
+        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal) with { Work = solver.Response?.DeterministicTime ?? 0 };
     }
 
     /// <summary>
@@ -231,7 +232,7 @@ public static class LotSizing
     /// </para>
     /// </remarks>
     public static LotPlan SolveByDue(
-        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double seconds = 10, int workers = 8, int seed = 0,
+        IReadOnlyList<CargoLine> lines, int horizon, Lane lane, Holding holding, double work = Work, int workers = 1, int seed = 0,
         IReadOnlyList<int>? hint = null)
     {
         if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
@@ -309,7 +310,7 @@ public static class LotSizing
         for (int s = 0; s < horizon; s++) Charge(model, objective, lane, bounds, s, weekKg[s], weekLitres[s], ships[s]);
         model.Minimize(objective);
 
-        (CpSolver solver, CpSolverStatus status) = Run(model, seconds, workers, seed);
+        (CpSolver solver, CpSolverStatus status) = Run(model, work, workers, seed);
 
         // Deal the kilograms out: the cheapest to hold first, into the earliest week, by each line's middle kilogram.
         int[] weeks = new int[lines.Count];
@@ -330,7 +331,7 @@ public static class LotSizing
                 at += kg[i];
             }
         }
-        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal);
+        return Plan(lines, weeks, horizon, lane, holding, status == CpSolverStatus.Optimal) with { Work = solver.Response?.DeterministicTime ?? 0 };
     }
 
     /// <summary>The upper bounds of a week's variables: kilograms, litres (in <paramref name="LitreScale"/>ths of a litre).</summary>
@@ -362,11 +363,20 @@ public static class LotSizing
         objective.AddTerm(revenue, tonCents / 1000);
     }
 
-    private static (CpSolver, CpSolverStatus) Run(CpModel model, double seconds, int workers, int seed)
+    /// <summary>The most a plan works, in the solver's deterministic seconds (<see cref="LotPlan.Work"/>): a lane's model is small, and proved in far less.</summary>
+    public const double Work = 30;
+
+    /// <summary>A stop for a machine far slower than meant: where it is reached, the plan depends on the machine after all.</summary>
+    public const double SafetySeconds = 300;
+
+    // A limit of work, not of time, and one worker (several only interleaved): the same lines give the same plan on any machine,
+    // however busy. A lane's model is solved by one worker in a fraction of a second; interleaving eight is far slower.
+    private static (CpSolver, CpSolverStatus) Run(CpModel model, double work, int workers, int seed)
     {
         CpSolver solver = new()
         {
-            StringParameters = $"num_workers:{workers},random_seed:{seed},max_time_in_seconds:{seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
+            StringParameters = FormattableString.Invariant(
+                $"num_workers:{workers},random_seed:{seed},{(workers > 1 ? "interleave_search:true," : "")}max_deterministic_time:{work},max_time_in_seconds:{SafetySeconds}"),
         };
         CpSolverStatus status = solver.Solve(model);
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))

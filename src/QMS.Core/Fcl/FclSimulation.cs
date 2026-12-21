@@ -336,8 +336,8 @@ public static class FclSimulation
                     List<CargoLine> cargo = [.. candidates.Select((c, i) => new CargoLine(
                         $"{i}", c.Quantity * c.State.Item.GrossKg, c.Quantity * c.State.Item.Litres, c.Quantity * c.State.Item.Value, c.Due))];
                     LotPlan lot = exact
-                        ? LotSizing.Solve(cargo, Math.Min(horizon, weeks - k), rates, holding, seconds: 5)
-                        : LotSizing.SolveByDue(cargo, Math.Min(horizon, weeks - k), rates, holding, seconds: 5);
+                        ? LotSizing.Solve(cargo, Math.Min(horizon, weeks - k), rates, holding, work: 5)
+                        : LotSizing.SolveByDue(cargo, Math.Min(horizon, weeks - k), rates, holding, work: 5);
                     now = [.. candidates.Where((c, i) => lot.LineWeeks[i] == 0).Select(c => (c.State, c.Quantity))];
                     if (!lot.Optimal) notProven++;
                 }
