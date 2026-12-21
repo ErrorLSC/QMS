@@ -88,6 +88,8 @@ public sealed class Web
         services.AddSingleton<CauseDesk>();
         services.AddSingleton(_ => new RoutePriorities(overrides));
         services.AddSingleton<PriorityDesk>();
+        services.AddSingleton(_ => new CustomerTypeRanks(overrides));
+        services.AddSingleton<CustomerTypeDesk>();
         services.AddSingleton<BinMasterDesk>();
         services.AddSingleton<PurchasingDesk>();
         services.AddSingleton<ReasonDesk>();

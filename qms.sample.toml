@@ -157,6 +157,14 @@ overstock_quantile = 0.9
 # goes before a forecast not committed yet; where stable plans matter more, put UNF_ORDER last.
 priority = ["COM_ORDER", "COM_FCST", "NEW_ORDER", "UNF_ORDER", "NEW_FCST"]
 
+[demand_priority]
+# The keys demand within the lead time is served by where supply falls short (mrp: PEGGING), the first deciding first:
+# commitment (the netting priority above), order (DEMANDHISTORY_RAW.ORDER_PRIORITY, the ERP's, 1 the most urgent) and
+# customer (the rank of CUSTOMER_MASTER.CustomerType, kept on the Customer priorities page). Demand without a value at a
+# key comes after all that have one, and the next key decides; stock allocated in the ERP is always served first. An order
+# served after one of higher priority, though in time by date, says so among the causes of its lateness.
+sequence = ["commitment"]
+
 [rtf]
 # The return to forecast (RETURN_TO_FORECAST, written by mrp): what supply commits to each forecast week. true counts
 # the orders MRP plans now and those a later run places in time (needed beyond the lead time); false only the supply

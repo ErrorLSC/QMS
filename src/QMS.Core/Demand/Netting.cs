@@ -31,6 +31,9 @@ public sealed record NettingParams
     /// stable plans matter more, the unforeseen orders go last.
     /// </summary>
     public IReadOnlyList<string> Priority { get; init; } = [Netting.ComOrder, Netting.ComFcst, Netting.NewOrder, Netting.UnfOrder, Netting.NewFcst];
+
+    /// <summary>The Demand Priority module's keys, of which the netting class is one (<see cref="DemandPriorityParams"/>).</summary>
+    public DemandPriorityParams Demand { get; init; } = new();
 }
 
 /// <summary>

@@ -17,6 +17,13 @@ public interface ITableStore
     /// <summary>A table's rows: every column, or those named, in that order.</summary>
     DataFrame Read(string table, params string[] columns);
 
+    /// <summary>The columns a table has: for a column the ERP may or may not send (<see cref="Storage.Sources.OrderPriorities"/>). By default by reading it.</summary>
+    IReadOnlyList<string> ColumnsOf(string table)
+    {
+        using DataFrame rows = Read(table);
+        return [.. rows.Columns];
+    }
+
     /// <summary>Runs one step: what it writes is kept when it returns, and nothing when it throws. Steps do not nest: a step within one is part of it.</summary>
     void Step(Action work);
 

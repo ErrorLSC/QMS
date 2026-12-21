@@ -3,6 +3,7 @@ using Polars.CSharp.Linq;
 using QMS.Core.Changes;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Runs;
 using QMS.Core.Storage;
 
 namespace QMS.Tests;
@@ -95,16 +96,66 @@ public sealed class NettingTests : IDisposable
 
     private static List<string> Pegs(
         OrderLine[] orders, (int, double)[] forecast, (int, double)[] before, double onHand, (DateOnly Day, double Quantity)[] lines, long? lead, double safety = 0,
-        NettingParams? netting = null)
+        NettingParams? netting = null, IReadOnlyList<OrderPriority>? ranks = null, List<Preempted>? preempted = null)
     {
         var (net, netted) = Net(orders, forecast, before);
         EtaRow[] etas = [.. lines.Select((l, i) => new EtaRow("a", "1", $"PO{i + 1}", "10", "v1", "Vessel", l.Quantity, l.Day, "", null, null, null, 1, "Y", "N"))];
         using DataFrame pegs = Pegging.ByPriority(
             net, new ItemSafety[] { new("a", "1", 0.85, safety, safety, AsOf) }.AsPolarsQueryable(), new OnHand[] { new("a", "1", onHand, onHand) }.AsPolarsQueryable(),
             etas.AsPolarsQueryable(), Array.Empty<SmartOrder>().AsPolarsQueryable(), History, Array.Empty<Replacement>().AsPolarsQueryable(), AsOf, netted.Demand,
-            new Dictionary<(string, string), long?> { [("a", "1")] = lead }, netting);
+            new Dictionary<(string, string), long?> { [("a", "1")] = lead }, netting, ranks, preempted);
         return [.. pegs.AsQueryable<Peg>().ToList().Where(p => p.DemandKind != "").Select(p => FormattableString.Invariant(
             $"{p.DemandKind} {p.DemandRef} <- {p.SupplyKind} {p.SupplyRef} {p.Quantity}{(p.DaysLate > 0 ? $" late {p.DaysLate}" : "")}")).Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
+    public void Within_the_lead_time_an_order_of_higher_priority_takes_the_supply_and_the_one_it_takes_from_is_told()
+    {
+        // 5 on hand, a PO line of 5 in week 13; two orders of 5, the second wanted a week later but urgent.
+        OrderLine[] orders = [Order("1", Week(2), 5), Order("2", Week(3), 5)];
+        List<string> Run(NettingParams? netting, IReadOnlyList<OrderPriority> ranks, List<Preempted>? preempted = null) =>
+            Pegs(orders, [], [], 5, [(Week(13), 5)], 87, netting: netting, ranks: ranks, preempted: preempted);
+        string[] byDate = ["order o|1 <- on_hand  5", "order o|2 <- po_line PO1|10 5 late 70"], urgentFirst = ["order o|1 <- po_line PO1|10 5 late 77", "order o|2 <- on_hand  5"];
+        OrderPriority[] urgent = [new("1", "o|2", 1, null)];
+
+        // By default the netting class alone decides: as by date, whatever the order's priority.
+        Assert.Equal(byDate, Run(null, urgent));
+        NettingParams byOrder = new() { Demand = new() { Sequence = [DemandPriorityParams.Order, DemandPriorityParams.Commitment] } };
+        List<Preempted> told = [];
+        Assert.Equal(urgentFirst, Run(byOrder, urgent, told));
+        Assert.Equal([new Preempted("a", "1", "o|1")], told);
+
+        // A line without a priority comes after one with any: the first, of priority 9, is served before the second, of none.
+        Assert.Equal(byDate, Run(byOrder, [new("1", "o|1", 9, null)]));
+
+        // The customer's type, as the planners rank it.
+        NettingParams byCustomer = new() { Demand = new() { Sequence = [DemandPriorityParams.Customer], CustomerRanks = [new("key", 1), new("dealer", 5)] } };
+        Assert.Equal(urgentFirst, Run(byCustomer, [new("1", "o|1", null, "dealer"), new("1", "o|2", null, "key")]));
+        Assert.Equal(byDate, Run(byCustomer, [new("1", "o|1", null, "dealer"), new("1", "o|2", null, "unranked")]));
+
+        // Which key first is the settings': the customer's type before the order's own priority, and the other way round.
+        OrderPriority[] mixed = [new("1", "o|1", 1, "dealer"), new("1", "o|2", 5, "key")];
+        Assert.Equal(urgentFirst, Run(new() { Demand = byCustomer.Demand with { Sequence = [DemandPriorityParams.Customer, DemandPriorityParams.Order] } }, mixed));
+        Assert.Equal(byDate, Run(new() { Demand = byCustomer.Demand with { Sequence = [DemandPriorityParams.Order, DemandPriorityParams.Customer] } }, mixed));
+    }
+
+    [Fact]
+    public void An_order_served_after_one_of_higher_priority_says_so_among_its_causes()
+    {
+        Peg late = new("a", "1", Pegging.Order, "o|1", Week(2), Pegging.PoLine, "PO1|10", "v1", Week(13), 5, 77);
+        var (symptoms, causes) = Pegging.Exceptions([late], new HashSet<string>(), null, null, [new Preempted("a", "1", "o|1")]);
+        Assert.Equal("a|1|OrderLate|o|1", Assert.Single(symptoms).ExceptionId);
+        Assert.Equal([PlanExceptions.SupplyLate, PlanExceptions.Preempted], causes.Select(c => c.CauseCode));
+        Assert.Equal((PlanExceptions.OrderLineObject, "o-1"), (causes[1].ObjectKind, causes[1].ObjectRef));
+    }
+
+    [Fact]
+    public void The_sequence_names_each_key_once()
+    {
+        Assert.Equal(["commitment"], QmsConfig.Parse("").NettingParams.Demand.Sequence);
+        Assert.Equal(["order", "customer", "commitment"], QmsConfig.Parse("[demand_priority]\nsequence = [\"order\", \"customer\", \"commitment\"]\n").NettingParams.Demand.Sequence);
+        Assert.Contains("\"urgency\"", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[demand_priority]\nsequence = [\"urgency\"]\n")).Message);
+        Assert.Contains("twice", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[demand_priority]\nsequence = [\"order\", \"order\"]\n")).Message);
     }
 
     [Fact]

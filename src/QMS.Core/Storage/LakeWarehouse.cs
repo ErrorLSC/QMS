@@ -15,6 +15,13 @@ public sealed class LakeWarehouse(PlanLake lake) : ITableStore
         return some.Collect();
     }
 
+    public IReadOnlyList<string> ColumnsOf(string table)
+    {
+        if (!lake.Has(table)) throw new InvalidOperationException($"The lake has no table {table}: import the warehouse into it (qms lake import).");
+        using DataFrame shape = lake.Shape(table);
+        return [.. shape.Columns];
+    }
+
     public void Step(Action work) => work();
 
     public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules) => throw ReadOnly(table);

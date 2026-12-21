@@ -192,6 +192,34 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void The_customer_types_are_the_erps_and_a_manager_ranks_them_and_the_orders_carry_their_priorities()
+    {
+        Assert.True(mock.ExitCode == 0, mock.Output);
+        using BunitContext page = new();
+        AddDesk(page.Services);
+        CustomerTypeDesk desk = page.Services.GetRequiredService<CustomerTypeDesk>();
+        Assert.True(desk.Typed());
+        Assert.Equal(["DEALER", "KEY"], desk.List().Select(r => r.CustomerType));
+        Assert.All(desk.List(), r => Assert.True(r.Customers > 0 && r.Rank == null));
+        Assert.Contains("Required role: Manager", desk.Set(Someone.Planner, "KEY", 1, null));
+        Assert.Contains("does not exist in the latest data import", desk.Set(Someone.Manager, "VIP", 1, null));
+        Assert.Null(desk.Set(Someone.Manager, "KEY", 1, "key accounts"));
+
+        IRenderedComponent<CustomerTypesPage> shown = page.Render<CustomerTypesPage>();
+        shown.WaitForAssertion(() => Assert.Equal("KEY", shown.Find("[aria-label='Customer types'] tbody tr b").TextContent));
+        Assert.Contains("key accounts", shown.Find("[aria-label='Customer types'] tbody tr").TextContent);
+        Assert.Null(desk.Remove(Someone.Manager, "KEY", "test over"));
+
+        // The orders as the engine reads them: about one in twelve with a priority of its own, every customer's typed.
+        PlanLake lake = new(Path.Combine(mock.Root, "lake"));
+        LakeStore store = new(lake, new LakeWarehouse(lake), Day);
+        using Sources source = new(store);
+        List<OrderPriority> ranks = source.OrderPriorities().ToList();
+        Assert.Contains(ranks, r => r.Priority is >= 1 and <= 3);
+        Assert.Contains(ranks, r => r.CustomerType == "KEY");
+    }
+
+    [Fact]
     public void Every_excess_has_a_reason_and_the_business_has_each_reason()
     {
         List<Peg> excess = [.. Rows<Peg>(Pegging.Name).Where(p => p.DemandKind == "" && p.SupplyKind != "")];

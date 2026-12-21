@@ -256,6 +256,8 @@ public sealed class ScenarioWarehouse(ITableStore warehouse, IReadOnlyList<Scena
         return laid.Select([.. (columns.Length == 0 ? rows.Columns : columns).Select(c => (IntoExprColumn)Col(c))]);
     }
 
+    public IReadOnlyList<string> ColumnsOf(string table) => warehouse.ColumnsOf(table);
+
     public void Step(Action work) => work();
 
     public TableReplacement Replace(string table, DataFrame rows, DeltaRules rules) => throw ReadOnly(table);

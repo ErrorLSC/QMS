@@ -78,6 +78,49 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     private sealed record NumberedRow(string LORD, string LLINE, DateOnly LODTE);
 
+    /// <summary>The ERP's optional fields of the Demand Priority module: an order line's priority, a customer's type.</summary>
+    public const string OrderPriorityColumn = "ORDER_PRIORITY", CustomerTypeColumn = "CustomerType";
+
+    private sealed record PriorityRow(string LORD, string LLINE, string Warehouse, string? HCUST, long? ORDER_PRIORITY, long IS_CHANGED, DateOnly? CHANGE_DATE);
+
+    private sealed record TypedCustomer(string CustomerCode, string? CustomerType);
+
+    /// <summary>
+    /// Each customer order line's priorities (<see cref="OrderPriority"/>): DEMANDHISTORY_RAW.ORDER_PRIORITY, the latest
+    /// version of the line, and its customer's CUSTOMER_MASTER.CustomerType; none where the ERP sends neither column, and
+    /// a line without either where it sends only one. Empty strings count as none.
+    /// </summary>
+    public IQueryable<OrderPriority> OrderPriorities()
+    {
+        bool ordered = store.ColumnsOf("DEMANDHISTORY_RAW").Contains(OrderPriorityColumn);
+        bool typed = TryColumns(Customer.Table)?.Contains(CustomerTypeColumn) == true;
+        if (!ordered && !typed) return Array.Empty<OrderPriority>().AsPolarsQueryable();
+        IQueryable<PriorityRow> rows = ordered
+            ? Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "Warehouse", "HCUST", OrderPriorityColumn, "IS_CHANGED", "CHANGE_DATE").AsQueryable<PriorityRow>()
+            : Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "Warehouse", "HCUST", "IS_CHANGED", "CHANGE_DATE").AsQueryable<DemandKey>()
+                .Select(r => new PriorityRow(r.LORD, r.LLINE, r.Warehouse, r.HCUST, null, r.IS_CHANGED, r.CHANGE_DATE));
+        IQueryable<TypedCustomer> customers = typed
+            ? Table(Customer.Table, "CustomerCode", CustomerTypeColumn).AsQueryable<TypedCustomer>().Where(c => c.CustomerType != null && c.CustomerType != "")
+            : Array.Empty<TypedCustomer>().AsPolarsQueryable();
+        return
+            from l in rows
+            let line = new { l.LORD, l.LLINE, l.Warehouse }
+            where l.IS_CHANGED == l.IS_CHANGED.Max().Over(line) && (l.CHANGE_DATE == null || l.CHANGE_DATE == l.CHANGE_DATE.Max().Over(line))
+            join c in customers on l.HCUST equals c.CustomerCode into kind
+            from c in kind.DefaultIfEmpty()
+            where l.ORDER_PRIORITY != null || c != null
+            select new OrderPriority(l.Warehouse, l.LORD + "|" + l.LLINE, l.ORDER_PRIORITY, c == null ? null : c.CustomerType);
+    }
+
+    private sealed record DemandKey(string LORD, string LLINE, string Warehouse, string? HCUST, long IS_CHANGED, DateOnly? CHANGE_DATE);
+
+    /// <summary>A table's columns; null where the store has no such table.</summary>
+    private IReadOnlyList<string>? TryColumns(string table)
+    {
+        try { return store.ColumnsOf(table); }
+        catch (InvalidOperationException) { return null; }
+    }
+
     /// <summary>Every order line there is, demand or not, once however often it was changed: to see which numbers an order lacks.</summary>
     public IQueryable<NumberedLine> Numbered() =>
         Table("DEMANDHISTORY_RAW", "LORD", "LLINE", "LODTE").AsQueryable<NumberedRow>().GroupBy(l => new { l.LORD, l.LLINE }).Select(g => new NumberedLine(g.Key.LORD, g.Key.LLINE, g.Min(l => l.LODTE)));

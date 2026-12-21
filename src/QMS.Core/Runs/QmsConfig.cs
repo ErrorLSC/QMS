@@ -181,6 +181,12 @@ public sealed record NettingConfig(IReadOnlyList<string>? Priority)
     }
 }
 
+/// <summary>[demand_priority]: the keys demand within the lead time is served by where supply falls short (<see cref="DemandPriorityParams"/>).</summary>
+public sealed record DemandPriorityConfig(IReadOnlyList<string>? Sequence)
+{
+    public DemandPriorityParams ToParams() => (Sequence == null ? new DemandPriorityParams() : new() { Sequence = Sequence }).Checked();
+}
+
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -198,7 +204,7 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
     ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
-    RtfConfig? Rtf = null, NettingConfig? Netting = null, WarehouseConfig? Warehouse = null)
+    RtfConfig? Rtf = null, NettingConfig? Netting = null, WarehouseConfig? Warehouse = null, DemandPriorityConfig? DemandPriority = null)
 {
     /// <summary>What a setting that has gone says: prices are the freight tariffs', kept in the planners' file.</summary>
     private const string Moved = "Prices are kept in the freight tariffs (Input, Freight tariffs, or /api/freight), not in the settings";
@@ -224,7 +230,17 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public MrpParams MrpParams => Mrp?.ToParams() ?? new();
 
     /// <summary>The netting's settings of the file; without [netting], the code's defaults.</summary>
-    public NettingParams NettingParams => Netting?.ToParams() ?? new();
+    /// <summary>
+    /// The netting's settings of the file (without [netting], the code's defaults), with the Demand Priority module's
+    /// ([demand_priority]) and the customer types' ranks the planners keep in their file (none where the settings name none).
+    /// </summary>
+    public NettingParams NettingParams => (Netting?.ToParams() ?? new()) with
+    {
+        Demand = (DemandPriority?.ToParams() ?? new()) with
+        {
+            CustomerRanks = OverridesPath is string path && File.Exists(path) ? new Decisions.CustomerTypeRanks(path).Ranks() : [],
+        },
+    };
 
     /// <summary>The return to forecast's settings of the file; without [rtf], the code's defaults.</summary>
     public RtfParams RtfParams => Rtf?.ToParams() ?? new();
@@ -263,7 +279,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
         if (root.ContainsKey("network"))
             throw new InvalidDataException($"[[network.trucks]] is no longer a setting. {Moved}: enter the trucks as Truck units from any warehouse.");
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "warehouse");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "warehouse", "demand_priority");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
@@ -332,6 +348,13 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             netting = new(Texts(nt, "priority"));
             netting.ToParams(); // checked as the file is read
         }
+        DemandPriorityConfig? priority = null;
+        if (Table(root, "demand_priority") is TomlTable dp)
+        {
+            Known(dp, "demand_priority.", "sequence");
+            priority = new(Texts(dp, "sequence"));
+            priority.ToParams(); // checked as the file is read
+        }
         RtfConfig? rtf = null;
         if (Table(root, "rtf") is TomlTable rt)
         {
@@ -367,7 +390,7 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, warehouse);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, warehouse, priority);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>

@@ -22,6 +22,10 @@ Stock health suggests changes item by item, from the latest forecast and safety 
 
 A planner may set a floor under an item's safety stock, with a reason: a scenario's cell IWI.WSAFE that, published, holds for 180 days and asks the ERP to hold the same as WSAFE; when it ends, or runs out, the ERP is asked to clear it. The safety stock is the computed one or the floor, whichever is higher, and ITEM_SAFETY says which (SafetySource) and where the floor comes from (FloorSource): a planner's, or a WSAFE in the ERP that no planner has taken over, a value to review. A floor raises the safety stock only: a lower one for statistical reasons is not its job.
 
+## Demand priority
+
+Where supply within the lead time does not meet all that is needed, pegging serves demand by a configurable sequence of keys ([demand_priority] sequence): the netting class (what the plan before committed, new orders, the forecast: `commitment`), the order line's own priority sent by the ERP (DEMANDHISTORY_RAW.ORDER_PRIORITY, 1 the most urgent: `order`), and the rank of its customer's type (CUSTOMER_MASTER.CustomerType, ranked by managers on the Customer priorities page: `customer`); then the earliest needed. A higher priority may take supply that would have met a lower one in time: that order is late, and its causes say it was served after demand of higher priority (PREEMPTED). Demand without a value at a key comes after all that have one, and the next key decides, so a key the ERP does not send changes nothing; the stock the ERP allocated is always served first. Beyond the lead time, demand is served by date. The default sequence is the netting class alone.
+
 ## Lead times and ETAs
 
 Transport and prepare times measured from the deliveries, the mode a shipment really came by, freight per route; when each open purchase order line will arrive.

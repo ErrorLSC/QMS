@@ -62,10 +62,10 @@ public static class PlanExceptions
     public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", NoLeadTime = "NO_LEAD_TIME",
         LateByLeadTime = "LATE_BY_LEADTIME", OrderAboveForecast = "ORDER_ABOVE_FORECAST",
         SupplyLate = "SUPPLY_LATE", NoSupply = "NO_SUPPLY", OrderNotAllocated = "ORDER_NOT_ALLOCATED",
-        SafetyPoAfterLead = "SAFETY_PO_AFTER_LEAD", FlightNotApproved = "FLIGHT_NOT_APPROVED";
+        SafetyPoAfterLead = "SAFETY_PO_AFTER_LEAD", FlightNotApproved = "FLIGHT_NOT_APPROVED", Preempted = "PREEMPTED";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply, OrderNotAllocated, SafetyPoAfterLead, FlightNotApproved];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply, OrderNotAllocated, SafetyPoAfterLead, FlightNotApproved, Preempted];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route

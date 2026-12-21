@@ -159,11 +159,23 @@ public static class Pegging
     /// </para>
     /// </remarks>
     /// <param name="leads">The lead time each item is planned by; an item without one has all its demand within it.</param>
+    /// <param name="orders">The customer order lines' priorities (<see cref="Storage.Sources.OrderPriorities"/>), which the Demand Priority module ranks by (<see cref="NettingParams.Demand"/>).</param>
+    /// <param name="preempted">Where given, told of each order line met in time by date that is met late, or not at all, by priority.</param>
     public static DataFrame ByPriority(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IReadOnlyList<NettedDemand> netted,
-        IReadOnlyDictionary<(string, string), long?> leads, NettingParams? netting = null)
+        IReadOnlyDictionary<(string, string), long?> leads, NettingParams? netting = null, IReadOnlyList<OrderPriority>? orders = null,
+        List<Preempted>? preempted = null)
     {
+        DemandPriorityParams priority = (netting ?? new()).Demand;
+        Dictionary<(string, string), OrderPriority> lineRanks = (orders ?? []).GroupBy(o => (o.Warehouse, o.Ref)).ToDictionary(g => g.Key, g => g.First());
+        Dictionary<string, long> typeRanks = priority.CustomerRanks.GroupBy(r => r.CustomerType).ToDictionary(g => g.Key, g => g.First().Rank);
+        long[] Keys(Element e, long commitment)
+        {
+            OrderPriority? line = e.Kind == Order ? lineRanks.GetValueOrDefault((e.Warehouse, e.Ref)) : null;
+            long? customer = line?.CustomerType is string type && typeRanks.TryGetValue(type, out long rank) ? rank : null;
+            return priority.Rank(commitment, line?.Priority, customer);
+        }
         using DataFrame leadRows = DataFrame.From<ItemLead>([.. leads.Select(l => new ItemLead(l.Key.Item1, l.Key.Item2, l.Value))]);
         Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf, leadRows.AsQueryable<ItemLead>());
         DataFrame byDate = Match(Intervals(sides.Demand), Intervals(sides.Supply)).ToDataFrame();
@@ -192,7 +204,7 @@ public static class Pegging
             foreach (var item in demand.GroupBy(e => (e.ITEMNUM, e.Warehouse)))
             {
                 // What each element is of: its classes, in their order of priority (the allocated block before them).
-                var parts =
+                var parts = (
                     from e in item
                     where e.Kind != Safety
                     from part in e.Kind == Allocated
@@ -203,9 +215,13 @@ public static class Pegging
                         : e.Kind == Transfer ? [(Rank: Array.IndexOf(ranks, Netting.NewOrder), Millionths: Netting.Millionths(e.Quantity))]
                         : classes[(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref)].Select(n => (Rank: Array.IndexOf(ranks, n.DemandClass), Millionths: Netting.Millionths(n.Quantity)))
                     let beyond = e.Kind != Allocated && !(e.Kind == Transfer && IsPlaced(e.Ref) && e.Rank == 0) && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
-                    // Beyond the lead time by date, as Of has it.
-                    orderby beyond, beyond ? 0 : part.Rank, e.Date, e.Rank, e.Ref, part.Rank
-                    select (Element: e, part.Millionths);
+                    select (Element: e, Part: part, Beyond: beyond))
+                    // Beyond the lead time by date, as Of has it; within it what the ERP allocated first, then the Demand Priority keys.
+                    .OrderBy(x => x.Beyond)
+                    .ThenBy(x => x.Beyond || x.Part.Rank < 0 ? 0 : 1)
+                    .ThenBy(x => x.Beyond || x.Part.Rank < 0 ? [] : Keys(x.Element, x.Part.Rank), DemandPriorityParams.ByKeys)
+                    .ThenBy(x => x.Element.Date).ThenBy(x => x.Element.Rank).ThenBy(x => x.Element.Ref).ThenBy(x => x.Part.Rank)
+                    .Select(x => (x.Element, x.Part.Millionths));
                 promises.AddRange(Promised(parts, [.. supplies[item.Key]]));
                 promises.AddRange(item.Where(e => e.Kind == Safety).Select(e => new Promise(e, e.Date, Netting.Millionths(e.Quantity))));
             }
@@ -223,12 +239,27 @@ public static class Pegging
                 let end = e.Quantity.CumSum().Over(new { e.ITEMNUM, e.Warehouse }, new { e.Tier, e.Day, e.Date, e.Rank, e.Ref })
                 select new Interval(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref, e.Date, "", Math.Round(end * 1e6) / 1e6);
             using DataFrame byPriority = Match(needed, Intervals(there.AsQueryable<Element>())).ToDataFrame();
+            if (preempted != null) preempted.AddRange(Preemptions(byDate, byPriority, InLead));
             return (
                 from p in byDate.AsQueryable<Peg>().Where(p => !places.AsQueryable<Route.ItemPlace>().Any(i => i.ITEMNUM == p.ITEMNUM && i.Warehouse == p.Warehouse))
                     .Concat(byPriority.AsQueryable<Peg>())
                 orderby p.ITEMNUM, p.Warehouse, p.NeedDate, p.DemandKind, p.DemandRef, p.AvailableDate, p.SupplyRef
                 select p).ToDataFrame();
         }
+    }
+
+    /// <summary>The order lines within their lead time met in time by date, every part, but late or not at all by priority.</summary>
+    private static IEnumerable<Preempted> Preemptions(DataFrame byDate, DataFrame byPriority, Func<string, string, DateOnly, bool> inLead)
+    {
+        static bool Late(Peg p) => p.SupplyKind == "" || p.DaysLate > 0;
+        HashSet<(string, string, string)> timely =
+        [
+            .. byDate.AsQueryable<Peg>().Where(p => p.DemandKind == Order).ToList().GroupBy(p => (p.ITEMNUM, p.Warehouse, p.DemandRef))
+                .Where(g => g.All(p => !Late(p))).Select(g => g.Key),
+        ];
+        return byPriority.AsQueryable<Peg>().Where(p => p.DemandKind == Order).ToList()
+            .Where(p => Late(p) && timely.Contains((p.ITEMNUM, p.Warehouse, p.DemandRef)) && inLead(p.ITEMNUM, p.Warehouse, p.NeedDate!.Value))
+            .Select(p => new Preempted(p.ITEMNUM, p.Warehouse, p.DemandRef)).Distinct();
     }
 
     /// <summary>A demand, or the part of it, promised for a day.</summary>
@@ -423,9 +454,23 @@ public static class Pegging
     /// No supply is an exception only for an order wanted within its item's lead time (<paramref name="leads"/>, days; all
     /// where it has none): MRP orders what is needed now, and one wanted later is bought in time by a later order.
     /// </summary>
+    /// <param name="preempted">The order lines served after demand of higher priority (<see cref="ByPriority"/>): each late one has that cause too (<see cref="PlanExceptions.Preempted"/>).</param>
     public static (List<PlanException> Symptoms, List<ExceptionCause> Causes) Exceptions(
-        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null) =>
-        Late(pegs, exceptionIds, leads, asOf, Order, PlanExceptions.OrderLate, p => p.Warehouse);
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null,
+        IReadOnlyCollection<Preempted>? preempted = null)
+    {
+        var (symptoms, causes) = Late(pegs, exceptionIds, leads, asOf, Order, PlanExceptions.OrderLate, p => p.Warehouse);
+        HashSet<string> ids = [.. symptoms.Select(s => s.ExceptionId)];
+        foreach (Preempted p in preempted ?? [])
+        {
+            string id = p.ITEMNUM + "|" + p.Warehouse + "|" + PlanExceptions.OrderLate + "|" + p.Ref;
+            if (!ids.Contains(id)) continue;
+            PlanException symptom = symptoms.First(s => s.ExceptionId == id);
+            causes.Add(new(id, PlanExceptions.Preempted, symptom.NeedDate, p.ITEMNUM, p.Warehouse, PlanExceptions.OrderLineObject, p.Ref.Replace('|', '-'), null,
+                "In time by date; its supply went first to demand of higher priority"));
+        }
+        return (symptoms, causes);
+    }
 
     /// <summary>
     /// The transfers sent late or not at all (<see cref="PlanExceptions.TransferLate"/>), as <see cref="Exceptions"/> has the orders: an

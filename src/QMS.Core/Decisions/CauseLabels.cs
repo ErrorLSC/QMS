@@ -47,6 +47,8 @@ public sealed class CauseLabels
             "Expedite the PO line or bring its delivery forward; a new order would not arrive sooner."),
         [PlanExceptions.FlightNotApproved] = ("Air freight not approved: the item may not fly without an approval, so the shortage waits for the sea shipment",
             "Request approval of the flight on the Air freight page, or accept the shortage until the sea shipment arrives."),
+        [PlanExceptions.Preempted] = ("Served after higher-priority demand: supply that would have met the order in time went to demand ranked higher",
+            "Check the priority of the order and of its customer type, expedite the supply, or agree a later date with the customer."),
         [PlanExceptions.OrderNotAllocated] = ("Order not allocated: the stock allocation does not include this customer order",
             "The order is planned as demand. Check it in the ERP and allocate it, or cancel it if it was only placed to reserve stock."),
     };

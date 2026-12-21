@@ -119,16 +119,23 @@ public static class MockDatabase
         yield return (SupplyLanes.Table, "FromWarehouse TEXT, ToWarehouse TEXT, VendorCode TEXT, TransportMode TEXT, IS_ACTIVE TEXT",
             [[MockWorld.Main, MockWorld.Branch, MockWorld.InternalVendor, "Truck", "Y"], [MockWorld.Long, MockWorld.Branch, MockWorld.YardVendor, "Truck", "Y"]]);
         // The branch orders as a customer of its own code, and that is no demand; everyone else's orders are.
-        yield return (Customer.Table, "CustomerCode TEXT, CustomerName TEXT, IS_DEMAND TEXT",
-            world.Customers.Concat(world.BranchCustomers).Select(c => new object?[] { c, $"Mock customer {c}", "Y" }).Append([MockWorld.BranchCustomer, "Mock Regional Branch", "N"]));
+        // Its customer type (the Demand Priority module's): every fifth a key account, the rest dealers; the branch none.
+        yield return (Customer.Table, "CustomerCode TEXT, CustomerName TEXT, IS_DEMAND TEXT, CustomerType TEXT",
+            world.Customers.Concat(world.BranchCustomers).Select((c, n) => new object?[] { c, $"Mock customer {c}", "Y", n % 5 == 0 ? "KEY" : "DEALER" })
+                .Append([MockWorld.BranchCustomer, "Mock Regional Branch", "N", null]));
         yield return ("CHANGELOG_IWI", "ITEMNUM TEXT, Warehouse TEXT, FIELD_NAME TEXT, OLD_VALUE TEXT, NEW_VALUE TEXT, CHANGE_DATE DATE, CHANGE_REASON TEXT",
             world.Items.Where((_, n) => n % 97 == 0).Select(i => new object?[] { i.Number, i.Warehouse, "WLEAD", "30", "21", today.AddDays(-random.Next(30, 300)), "ERP Sync" }));
 
         // The order lines; one that was changed has both its versions, the later one marked.
         OrderLine[] orders = [.. business.Orders.Where(o => o.Ordered >= s.From).OrderBy(o => o.Ordered).ThenBy(o => o.Order, StringComparer.Ordinal).ThenBy(o => o.Number)];
+        // An order's priority, the same on each of its lines: about one in twelve has one, 1 (machine down) to 3; from a Random of
+        // its own, so that nothing else of the business changes.
+        Random urgency = new(20261221);
+        Dictionary<string, int?> priorities = [];
+        int? Priority(OrderLine o) => priorities.TryGetValue(o.Order, out int? p) ? p : priorities[o.Order] = urgency.Next(12) == 0 ? urgency.Next(1, 4) : null;
         object?[] Line(OrderLine o, int quantity, int changed, DateOnly? day) =>
-            [o.Order, $"{o.Number}", o.Item.Warehouse, o.Type, o.Customer, o.Ordered, o.Item.Number, (double)quantity, o.Wanted, o.Shipped ?? o.Wanted, o.Work, changed, day, changed == 1 ? "Field(s) changed: LQORD" : null];
-        yield return ("DEMANDHISTORY_RAW", "LORD TEXT, LLINE TEXT, Warehouse TEXT, HDTYP TEXT, HCUST TEXT, LODTE DATE, ITEMNUM TEXT, LQORD FLOAT, LRDTE DATE, LSDTE DATE, SBSWKT TEXT, IS_CHANGED INTEGER, CHANGE_DATE DATE, CHANGE_REASON TEXT",
+            [o.Order, $"{o.Number}", o.Item.Warehouse, o.Type, o.Customer, o.Ordered, o.Item.Number, (double)quantity, o.Wanted, o.Shipped ?? o.Wanted, o.Work, changed, day, changed == 1 ? "Field(s) changed: LQORD" : null, Priority(o)];
+        yield return ("DEMANDHISTORY_RAW", "LORD TEXT, LLINE TEXT, Warehouse TEXT, HDTYP TEXT, HCUST TEXT, LODTE DATE, ITEMNUM TEXT, LQORD FLOAT, LRDTE DATE, LSDTE DATE, SBSWKT TEXT, IS_CHANGED INTEGER, CHANGE_DATE DATE, CHANGE_REASON TEXT, ORDER_PRIORITY INTEGER",
             orders.Select(o => Line(o, o.Before ?? o.Quantity, 0, null)).Concat(orders.Where(o => o.Changed != null).Select(o => Line(o, o.Quantity, 1, o.Changed))));
 
         // Delivered, on its way, not shipped yet.

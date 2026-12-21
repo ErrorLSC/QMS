@@ -52,6 +52,8 @@ public enum Right
     Freight,
     /// <summary>To adopt the safety stock's calibration factors a backtest offers, and to end them.</summary>
     Calibration,
+    /// <summary>To rank the customer types, which demand is served by where supply falls short.</summary>
+    DemandPriorities,
 }
 
 /// <summary>Someone signed in: <paramref name="Login"/>, their e-mail, is who did it in every record; the name is for people to read.</summary>
@@ -77,7 +79,7 @@ public static class Rights
     public static Role Least(Right right) => right switch
     {
         Right.Scenarios or Right.Orders or Right.AskApproval or Right.Requests or Right.Items or Right.Bins => Role.Planner,
-        Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Backtest or Right.Reasons or Right.Freight or Right.Calibration => Role.Manager,
+        Right.Publish or Right.EndInForce or Right.Priorities or Right.Run or Right.Backtest or Right.Reasons or Right.Freight or Right.Calibration or Right.DemandPriorities => Role.Manager,
         Right.Import or Right.Accounts or Right.Approvers or Right.DataLimits => Role.Admin,
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
@@ -102,6 +104,7 @@ public static class Rights
         Right.DataLimits => "change the data check limits",
         Right.Freight => "manage freight tariffs",
         Right.Calibration => "adopt safety stock calibration",
+        Right.DemandPriorities => "rank customer types",
         _ => throw new ArgumentOutOfRangeException(nameof(right), right, null),
     };
 }

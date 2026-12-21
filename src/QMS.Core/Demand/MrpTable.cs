@@ -79,13 +79,16 @@ public static class MrpTable
             IQueryable<ItemPlace> wanted = netted.Demand.Select(d => new ItemPlace(d.ITEMNUM, d.Warehouse)).Distinct().AsPolarsQueryable();
             using DataFrame leadRows = SmartMrp.PlannedLeads(wanted, SmartMrp.Masters(data)).ToDataFrame();
             Dictionary<(string, string), long?> leads = leadRows.AsQueryable<ItemLead>().ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
+            // The Demand Priority module: the order lines' own priorities and their customers' types, ranked by the settings.
+            List<OrderPriority> ranks = source.OrderPriorities().ToList();
+            List<Preempted> preempted = [];
             using DataFrame byPriority = Pegging.ByPriority(
-                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads, netting);
+                net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads, netting, ranks, preempted);
             // Each excess with its reason.
             using DataFrame pegRows = Pegging.WithExcessReasons(byPriority.AsQueryable<Peg>(), kinds).ToDataFrame();
             List<Peg> pegs = pegRows.AsQueryable<Peg>().ToList();
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
-            var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);
+            var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf, preempted);
             var (waitingSymptoms, waitingCauses) = Pegging.TransferExceptions(pegs, mrpIds, leads, asOf);
             // Across the warehouses: what a transfer brings, and when; an order it brings late though it looked in time.
             List<PegLink> links = PegChain.Of(pegs, net.Placed, net.Transfers, source.Network, leads, asOf);
@@ -98,7 +101,7 @@ public static class MrpTable
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
-                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads, netting);
+                : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads, netting, ranks);
             using DataFrame nettedRows = DataFrame.From<NettedWeek>(netted.Weeks);
             using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. waitingSymptoms, .. chainSymptoms, .. unreturnedSymptoms, .. safetySymptoms]);
             using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. waitingCauses, .. chainCauses, .. unreturnedCauses, .. safetyCauses]);

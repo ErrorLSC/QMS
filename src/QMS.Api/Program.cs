@@ -33,6 +33,8 @@ builder.Services.AddSingleton<InactiveDesk>();
 builder.Services.AddSingleton<CauseDesk>();
 builder.Services.AddSingleton(services => new RoutePriorities(Overrides()));
 builder.Services.AddSingleton<PriorityDesk>();
+builder.Services.AddSingleton(services => new CustomerTypeRanks(Overrides()));
+builder.Services.AddSingleton<CustomerTypeDesk>();
 builder.Services.AddSingleton(services => new BinCodes(Overrides()));
 builder.Services.AddSingleton(services => new BinMeasures(Overrides()));
 builder.Services.AddSingleton<BinMasterDesk>();

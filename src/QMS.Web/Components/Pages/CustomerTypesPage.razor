@@ -1,0 +1,102 @@
+@page "/customer-types"
+@inject CustomerTypeDesk Desk
+@inject Session Me
+
+<PageTitle>Customer priorities · QMS</PageTitle>
+
+<section class="head">
+    <h1>Customer priorities</h1>
+    <p class="quiet"><span>The order in which customer types are served where supply within the lead time falls short. The types are maintained in the ERP (CUSTOMER_MASTER.CustomerType); the ranks are maintained here, 1 being served first. Ranks take effect from the next planning run when the Demand Priority sequence includes the customer (<a href="parameters">Calculation parameters</a>).</span></p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_rows == null)
+{
+    <p class="quiet">Loading customer types…</p>
+}
+else
+{
+    @if (!_typed)
+    {
+        <p class="notice">The latest data import has no customer types: CUSTOMER_MASTER has no CustomerType column. Customers are served without a customer priority.</p>
+    }
+    @if (_rows.Count > 0)
+    {
+        <div class="grid">
+            <table aria-label="Customer types">
+                <thead><tr><th>Customer type</th><th class="num">Customers</th><th class="num">Rank</th><th>Reason</th><th>Entered by</th><th>Since</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (CustomerTypeRow r in _rows)
+                    {
+                        <tr @key="r.CustomerType">
+                            <td><b>@r.CustomerType</b>@if (r.Customers == 0) { <span class="sub">Not in the latest data import.</span> }</td>
+                            <td class="num">@r.Customers.ToString("N0")</td>
+                            <td class="num">@(r.Rank?.Rank.ToString() ?? "None")</td>
+                            <td class="wrap">@r.Rank?.Note</td><td>@r.Rank?.SetBy</td><td>@r.Rank?.SetAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                            <td>@if (r.Rank != null && Me.May(Right.DemandPriorities)) { <button type="button" class="small" disabled="@_busy" aria-label="@($"Remove rank of {r.CustomerType}")" @onclick="@(() => Do(() => Desk.Remove(Me.Now, r.CustomerType, null), $"The rank of {r.CustomerType} was removed."))">Remove</button> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">Customers of a type without a rank, and orders of customers without a type, are served after all ranked ones; the next key of the sequence then decides.</p>
+    }
+    @if (_typed && Me.May(Right.DemandPriorities))
+    {
+        <form class="sheet" @onsubmit="Save">
+            <h3>Set rank</h3>
+            <div class="entry">
+                <label>Customer type
+                    <select @bind="_type" aria-label="Customer type">
+                        <option value="">Select a type</option>
+                        @foreach (CustomerTypeRow r in _rows.Where(r => r.Customers > 0))
+                        {
+                            <option value="@r.CustomerType">@r.CustomerType</option>
+                        }
+                    </select>
+                </label>
+                <label>Rank (1 = served first) <input type="number" min="1" max="99" step="1" @bind="_rank" @bind:event="oninput" aria-label="Rank" /></label>
+                <label>Reason <input type="text" @bind="_note" @bind:event="oninput" aria-label="Reason" /></label>
+                <button type="submit" class="primary" disabled="@(_busy || string.IsNullOrEmpty(_type) || _rank is not (>= 1 and <= 99))">Save</button>
+            </div>
+        </form>
+    }
+}
+
+@code {
+    private List<CustomerTypeRow>? _rows;
+    private bool _typed, _busy;
+    private string? _type, _note, _refused, _said;
+    private long? _rank;
+
+    protected override Task OnInitializedAsync() => Read();
+
+    private async Task Read() => (_rows, _typed) = await Task.Run(() => (Desk.List(), Desk.Typed()));
+
+    private async Task Save()
+    {
+        if (string.IsNullOrEmpty(_type) || _rank is not long rank) return;
+        string type = _type;
+        await Do(() => Desk.Set(Me.Now, type, rank, _note), $"The rank of {type} was saved and takes effect from the next planning run.");
+        if (_refused == null) (_type, _rank, _note) = (null, null, null);
+    }
+
+    private async Task Do(Func<string?> work, string done)
+    {
+        if (_busy) return;
+        (_busy, _said) = (true, null);
+        try
+        {
+            _refused = await Task.Run(work);
+            if (_refused == null) _said = done;
+            await Read();
+        }
+        finally { _busy = false; }
+    }
+}

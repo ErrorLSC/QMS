@@ -94,6 +94,13 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         using (rows) return rows.Select(columns);
     }
 
+    public IReadOnlyList<string> ColumnsOf(string table)
+    {
+        if (!Kept(table)) return warehouse.ColumnsOf(table);
+        using DataFrame rows = Current(table);
+        return [.. rows.Columns];
+    }
+
     public void Step(Action work) => work();
 
     public TableReplacement Replace(string table, DataFrame computed, DeltaRules rules)

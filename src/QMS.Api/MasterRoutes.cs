@@ -11,6 +11,9 @@ namespace QMS.Api;
 /// <summary>A cause's words; an action left out keeps its own.</summary>
 public sealed record CausePut(string? Label, string? Action = null);
 
+/// <summary>A customer type's rank (1 served first); left out to take the rank away.</summary>
+public sealed record CustomerTypePost(string? CustomerType, long? Rank = null, string? Note = null);
+
 /// <summary>The routes whose priority ends.</summary>
 public sealed record PriorityEnd(string? ItemNum = null, string? Warehouse = null, string? VendorCode = null, string? TransportMode = null);
 
@@ -45,6 +48,14 @@ internal static class MasterRoutes
         app.MapPost("/api/route-priorities/end", (PriorityEnd end, PriorityDesk desk, ClaimsPrincipal user) =>
             Done(desk.Remove(TokenSignIn.Of(user), end.ItemNum, end.Warehouse, end.VendorCode, end.TransportMode))).Takes(Right.Priorities);
         app.MapGet("/api/route-priorities/events", (PriorityDesk desk, ClaimsPrincipal user) => Results.Ok(desk.Events(TokenSignIn.Of(user)).Events)).Takes(Right.Priorities);
+
+        // The customer types of the latest import and the ranks the planners gave them (the Demand Priority module).
+        app.MapGet("/api/customer-types", (CustomerTypeDesk desk) => Results.Ok(new { Typed = desk.Typed(), Types = desk.List() }));
+        app.MapPost("/api/customer-types", (CustomerTypePost post, CustomerTypeDesk desk, ClaimsPrincipal user) =>
+            post.CustomerType is not string type ? Wrong("The field 'customerType' is required.")
+            : post.Rank is long rank ? Done(desk.Set(TokenSignIn.Of(user), type, rank, post.Note))
+            : Done(desk.Remove(TokenSignIn.Of(user), type, post.Note))).Takes(Right.DemandPriorities);
+        app.MapGet("/api/customer-types/events", (CustomerTypeDesk desk) => Results.Ok(desk.Log()));
 
         app.MapGet("/api/bins/codes", (BinMasterDesk desk) => Results.Ok(desk.Codes()));
         app.MapPost("/api/bins/codes", (BinMeaning meaning, BinMasterDesk desk, ClaimsPrincipal user) => Done(desk.Mark(TokenSignIn.Of(user), meaning))).Takes(Right.Bins);
