@@ -37,7 +37,7 @@ project=tests/QMS.Tests
 # Group -> test classes. What is in neither pages, desks nor slow is the engine's, and runs in full only.
 pages="ApprovalInbox BinMap DataSummary DemandAlerts FlightApprovals ForecastScore InputPage ItemDesk Layout LoadingPage ManualOrder
     MasterDesk Mock OrderApprovals OrderRecords OrdersPage ParameterDesk PlanReleases Rights RtfPage ExcessPage StockPage SignIn StockWeeks"
-desks="Account ActsApi BacktestStudy Freight BinSizes BuyerOrders Decisions InactiveItems InputReason LakeJobs LakeMigration PlanLake
+desks="Account ActsApi BacktestStudy Freight Shipment BinSizes BuyerOrders Decisions InactiveItems InputReason LakeJobs LakeMigration PlanLake
     PlanParameters PlansApi PrepareOverride QmsConfig ScenarioApi Scenario Slotting"
 engine="Backtest Consolidation DemandClassification DemandForecast DemandPattern DemandTypeTable Eta FclSimulation
     ForecastAdjustment ForecastBasis ForecastConsumption ForecastTrial LakeImport LakeStore LeadTime LotSizing MergedTable

@@ -132,3 +132,5 @@ dialog.ask fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px;
 td.meaning { width: 46%; min-width: 260px; }
 .notice ul { margin: 4px 0 0; padding-left: 20px; } tr.alarm td { background: var(--bad-bg); } tfoot td { border-top: 1px solid var(--line); border-bottom: 0; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; align-items: start; } .sum { max-width: 620px; } .sum td:first-child { white-space: normal; } .sum .total td { border-top: 1px solid var(--soft); font-weight: 600; }
+
+.shipment { max-width: 900px; margin-bottom: 12px; } .entry input.short { width: 56px; text-transform: uppercase; } .documents { padding-left: 18px; } .documents li { margin: 4px 0; } .documents .quiet { font-size: 12px; overflow-wrap: anywhere; }

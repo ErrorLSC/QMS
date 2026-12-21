@@ -1,0 +1,343 @@
+@page "/shipments"
+@using QMS.Core.Freight
+@using QMS.Core.Shipments
+@inject ShipmentDesk Desk
+@inject Session Me
+
+<PageTitle>Shipments · QMS</PageTitle>
+
+<section class="head">
+    <h1>Shipments</h1>
+    <p class="quiet">The shipments that went, by waybill: the international invoices received by EDI or imported, with their PO lines, packing lists and documents, and the ERP's freight invoices, which give the header and the freight only. The charges at the port and of the domestic leg are entered here. Freight tariffs, port charges and lead times are to be calibrated from these actuals; duties are recorded but are not a logistics cost.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_open is ShipmentView v)
+{
+    Shipment s = v.Summary.Shipment;
+    <section class="sheet" aria-label="Shipment detail">
+        <h3>Shipment @s.ShipmentNo <button type="button" class="plain" @onclick="Close">Close</button></h3>
+        <dl class="shipment">
+            <div><dt>Source</dt><dd>@ShipmentSources.Said(s.Source)</dd></div>
+            <div><dt>Mode</dt><dd>@s.Mode</dd></div>
+            <div><dt>From</dt><dd>@Node(s.From)</dd></div>
+            <div><dt>To</dt><dd>@Node(s.To)</dd></div>
+            <div><dt>Port</dt><dd>@(s.Port ?? "–")</dd></div>
+            <div><dt>Shipped</dt><dd>@s.Shipped.ToString("yyyy-MM-dd")</dd></div>
+            <div><dt>Arrived at port</dt><dd>@Day(s.Arrived)</dd></div>
+            <div><dt>Delivered</dt><dd>@Day(s.Delivered)</dd></div>
+            <div><dt>Net weight, kg</dt><dd>@Number(s.NetKg, "N1")</dd></div>
+            <div><dt>Gross weight, kg</dt><dd>@Number(s.GrossKg, "N1")</dd></div>
+            <div><dt>Volume, litres</dt><dd>@Number(s.Litres, "N0")</dd></div>
+            <div><dt>Duties, yen</dt><dd>@(v.Charges.Any(c => c.Kind == ChargeKinds.Duty) ? Yen(v.Summary.DutiesYen) : "–")</dd></div>
+        </dl>
+        <h4>Invoices</h4>
+        <div class="grid">
+            <table aria-label="Invoices">
+                <thead><tr><th>Invoice</th><th>Date</th><th>Currency</th><th class="num">Goods value</th><th class="num">Freight</th></tr></thead>
+                <tbody>
+                    @foreach (ShipmentInvoice i in s.Invoices)
+                    {
+                        <tr><td>@(i.InvoiceNo == "" ? "Not recorded" : i.InvoiceNo)</td><td>@i.InvoiceDate.ToString("yyyy-MM-dd")</td><td>@i.Currency</td><td class="num">@Money(i.GoodsValue)</td><td class="num">@Money(i.Freight)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <h4>PO lines</h4>
+        @if (s.Lines.Count == 0)
+        {
+            <p class="quiet">@(s.Source == ShipmentSources.Erp ? "The ERP's freight invoices do not list the PO lines." : "No PO lines were received.")</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="PO lines">
+                    <thead><tr><th>Invoice</th><th>PO</th><th>Line</th><th>Item</th><th class="num">Quantity</th></tr></thead>
+                    <tbody>
+                        @foreach (ShipmentLine l in s.Lines)
+                        {
+                            <tr><td>@l.InvoiceNo</td><td>@l.PONUM</td><td>@l.POLINE</td><td><a href="items?item=@Uri.EscapeDataString(l.ITEMNUM)">@l.ITEMNUM</a></td><td class="num">@l.Quantity.ToString("N0")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <h4>Packing list</h4>
+        @if (v.Packages.Count == 0)
+        {
+            <p class="quiet">No packing list was received.</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="Packing list">
+                    <thead><tr><th>Package</th><th class="num">Length, cm</th><th class="num">Width, cm</th><th class="num">Height, cm</th><th class="num">Volume, litres</th><th class="num">Net, kg</th><th class="num">Gross, kg</th></tr></thead>
+                    <tbody>
+                        @foreach (ShipmentPackage p in v.Packages)
+                        {
+                            <tr><td>@p.PackageNo</td><td class="num">@Number(p.LengthCm, "N0")</td><td class="num">@Number(p.WidthCm, "N0")</td><td class="num">@Number(p.HeightCm, "N0")</td><td class="num">@Number(p.Litres, "N0")</td><td class="num">@Number(p.NetKg, "N1")</td><td class="num">@Number(p.GrossKg, "N1")</td></tr>
+                        }
+                    </tbody>
+                    <tfoot><tr><td>@v.Packages.Count.ToString("N0") packages</td><td></td><td></td><td></td><td class="num">@Number(Total(v.Packages.Select(p => p.Litres)), "N0")</td><td class="num">@Number(Total(v.Packages.Select(p => p.NetKg)), "N1")</td><td class="num">@Number(Total(v.Packages.Select(p => p.GrossKg)), "N1")</td></tr></tfoot>
+                </table>
+            </div>
+        }
+        <h4>Charges</h4>
+        @if (v.Charges.Count == 0)
+        {
+            <p class="quiet">No charges have been entered.</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="Charges">
+                    <thead><tr><th>Type</th><th>Currency</th><th class="num">Amount</th><th>Note</th><th>Entered by</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (ShipmentCharge c in v.Charges)
+                        {
+                            <tr @key="c.Id"><td>@ChargeKinds.Said(c.Kind)</td><td>@c.Currency</td><td class="num">@Money(c.Amount)</td><td>@c.Note</td><td>@c.SetBy</td>
+                                <td>@if (Me.May(Right.Shipments)) { <button type="button" class="small" aria-label="@($"Remove charge {c.Id}")" @onclick="() => RemoveCharge(c.Id)">Remove</button> }</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (Me.May(Right.Shipments))
+        {
+            <form class="entry" @onsubmit="AddCharge">
+                <label>Type
+                    <select @bind="_chargeKind" aria-label="Charge type">
+                        @foreach (string k in ChargeKinds.All) { <option value="@k">@ChargeKinds.Said(k)</option> }
+                    </select>
+                </label>
+                <label>Currency <input type="text" class="short" maxlength="3" @bind="_chargeCurrency" @bind:event="oninput" aria-label="Charge currency" /></label>
+                <label>Amount <input type="number" min="0" step="0.01" @bind="_chargeAmount" @bind:event="oninput" aria-label="Charge amount" /></label>
+                <label class="grow">Note <input type="text" @bind="_chargeNote" @bind:event="oninput" autocomplete="off" aria-label="Charge note" /></label>
+                <button type="submit" class="primary">Add charge</button>
+            </form>
+        }
+        <h4>Documents</h4>
+        @if (v.Documents.Count == 0)
+        {
+            <p class="quiet">No documents have been linked.</p>
+        }
+        else
+        {
+            <ul class="documents">
+                @foreach (ShipmentDocument d in v.Documents)
+                {
+                    <li @key="d.Id"><a href="@d.Link" target="_blank" rel="noopener noreferrer">@DocumentKinds.Said(d.Kind)@(d.Reference != null ? $" {d.Reference}" : "")</a> <span class="quiet">@d.Link</span>
+                        @if (Me.May(Right.Shipments)) { <button type="button" class="small" aria-label="@($"Unlink document {d.Id}")" @onclick="() => RemoveDocument(d.Id)">Unlink</button> }</li>
+                }
+            </ul>
+        }
+        @if (Me.May(Right.Shipments))
+        {
+            <form class="entry" @onsubmit="AddDocument">
+                <label>Type
+                    <select @bind="_documentKind" aria-label="Document type">
+                        @foreach (string k in DocumentKinds.All) { <option value="@k">@DocumentKinds.Said(k)</option> }
+                    </select>
+                </label>
+                <label>Number <input type="text" @bind="_documentReference" @bind:event="oninput" autocomplete="off" aria-label="Document number" /></label>
+                <label class="grow">Link <input type="text" @bind="_documentLink" @bind:event="oninput" placeholder="https://, ftp://, s3:// or \\server\share\file.pdf" autocomplete="off" aria-label="Document link" /></label>
+                <button type="submit" class="primary">Link document</button>
+            </form>
+        }
+    </section>
+}
+<div class="entry">
+    <label>Mode
+        <select @bind="_mode" aria-label="Mode filter">
+            <option value="">All</option>
+            @foreach (string m in FreightModes.All) { <option value="@m">@m</option> }
+        </select>
+    </label>
+    <label>Source
+        <select @bind="_source" aria-label="Source filter">
+            <option value="">All</option>
+            @foreach (string s in new[] { ShipmentSources.Edi, ShipmentSources.Imported, ShipmentSources.Entered, ShipmentSources.Erp }) { <option value="@s">@ShipmentSources.Said(s)</option> }
+        </select>
+    </label>
+    <label>Shipment <input type="search" @bind="_find" @bind:event="oninput" placeholder="Number or vendor" autocomplete="off" aria-label="Find shipment" /></label>
+    <label>Missing charges only <input type="checkbox" @bind="_missingOnly" aria-label="Missing charges only" /></label>
+</div>
+<p class="quiet">@Shown.Count.ToString("N0") of @_all.Count.ToString("N0") shipments@(Missing > 0 ? $"; {Missing:N0} without charges at the port" : "").</p>
+<div class="grid">
+    <table aria-label="Shipments">
+        <thead><tr><th>Shipment</th><th>Source</th><th>Mode</th><th>From</th><th>To</th><th>Shipped</th><th>Delivered</th><th class="num">Gross, kg</th><th class="num">Volume, litres</th><th class="num">Lines</th><th class="num">Packages</th><th class="num">Freight, yen</th><th class="num">Charges, yen</th><th>Missing</th><th></th></tr></thead>
+        <tbody>
+            @foreach (ShipmentSummary s in Shown.Take(Most))
+            {
+                <tr @key="s.Shipment.ShipmentNo" class="@(s.Shipment.ShipmentNo == _open?.Summary.Shipment.ShipmentNo ? "current" : null)">
+                    <td>@s.Shipment.ShipmentNo</td><td>@ShipmentSources.Said(s.Shipment.Source)</td><td>@s.Shipment.Mode</td><td>@Node(s.Shipment.From)</td><td>@Node(s.Shipment.To)</td>
+                    <td>@s.Shipment.Shipped.ToString("yyyy-MM-dd")</td><td>@Day(s.Shipment.Delivered)</td><td class="num">@Number(s.Shipment.GrossKg, "N1")</td><td class="num">@Number(s.Shipment.Litres, "N0")</td>
+                    <td class="num">@(s.Shipment.Source == ShipmentSources.Erp ? "–" : s.Shipment.Lines.Count.ToString("N0"))</td><td class="num">@s.Packages.ToString("N0")</td>
+                    <td class="num">@Yen(s.FreightYen)</td><td class="num">@(s.Charges == 0 ? "–" : Yen(s.ChargesYen))</td><td>@s.Missing</td>
+                    <td><button type="button" class="small" aria-label="@($"Open {s.Shipment.ShipmentNo}")" @onclick="() => Open(s.Shipment.ShipmentNo)">Open</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@if (Shown.Count > Most)
+{
+    <p class="quiet">The first @Most.ToString("N0") are shown. Narrow the list with the filters.</p>
+}
+@if (Me.May(Right.Shipments))
+{
+    <form class="sheet" @onsubmit="Enter">
+        <h3>New shipment</h3>
+        <div class="entry">
+            <label>Shipment <input type="text" @bind="_no" @bind:event="oninput" placeholder="Waybill number" autocomplete="off" aria-label="Shipment number" /></label>
+            <label>Mode
+                <select @bind="_newMode" aria-label="Mode">
+                    @foreach (string m in FreightModes.All) { <option value="@m">@m</option> }
+                </select>
+            </label>
+            <label>From
+                <select @bind="_fromKind" aria-label="From type">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_from" @bind:event="oninput" placeholder="Code" autocomplete="off" aria-label="From code" />
+            </label>
+            <label>To
+                <select @bind="_toKind" aria-label="To type">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_to" @bind:event="oninput" placeholder="Code" autocomplete="off" aria-label="To code" />
+            </label>
+            <label>Shipped <input type="date" @bind="_shipped" aria-label="Shipped" /></label>
+            <label>Gross weight, kg <input type="number" min="0" step="0.1" @bind="_gross" @bind:event="oninput" aria-label="Gross weight" /></label>
+            <label>Invoice <input type="text" @bind="_invoice" @bind:event="oninput" autocomplete="off" aria-label="Invoice number" /></label>
+            <label>Currency <input type="text" class="short" maxlength="3" @bind="_currency" @bind:event="oninput" aria-label="Currency" /></label>
+            <label>Freight <input type="number" min="0" step="0.01" @bind="_freight" @bind:event="oninput" aria-label="Freight" /></label>
+            <button type="submit" class="primary">Add</button>
+        </div>
+        <p class="quiet">A shipment entered by hand has its header and one invoice; its PO lines and packing list come with the EDI or an imported file. A shipment of the same number is replaced, its charges and documents kept.</p>
+    </form>
+    <section class="sheet">
+        <h3>Import</h3>
+        <div class="entry">
+            <label class="grow">Shipments, CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="UploadShipments" aria-label="Shipments CSV file" /></label>
+            <label class="grow">Packing lists, CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="UploadPackages" aria-label="Packing lists CSV file" /></label>
+        </div>
+        <p class="quiet">Shipments, one invoice line a row: @string.Join(", ", ShipmentFile.Columns). What belongs to the shipment or the invoice is repeated on each of its rows or written once. Packing lists, one package a row: @string.Join(", ", PackingListFile.Columns). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
+    </section>
+}
+
+@code {
+    private const int Most = 200;
+
+    private List<ShipmentSummary> _all = [];
+    private ShipmentView? _open;
+    private string? _refused, _said, _find, _chargeNote, _documentReference, _documentLink, _no, _from, _to, _invoice;
+    private string _mode = "", _source = "", _chargeKind = ChargeKinds.Customs, _chargeCurrency = "JPY", _documentKind = DocumentKinds.Invoice;
+    private string _newMode = FreightModes.Vessel, _fromKind = FreightNode.Vendor, _toKind = FreightNode.Warehouse, _currency = "JPY";
+    private decimal? _chargeAmount, _freight;
+    private double? _gross;
+    private DateOnly? _shipped;
+    private bool _missingOnly;
+
+    protected override void OnInitialized() => Read();
+
+    private void Read()
+    {
+        _all = Desk.List();
+        if (_open != null) _open = Desk.Get(_open.Summary.Shipment.ShipmentNo);
+    }
+
+    private List<ShipmentSummary> Shown => [.. _all.Where(s =>
+        (_mode == "" || s.Shipment.Mode == _mode) && (_source == "" || s.Shipment.Source == _source) && (!_missingOnly || s.Missing != null)
+        && (string.IsNullOrWhiteSpace(_find) || s.Shipment.ShipmentNo.Contains(_find.Trim(), StringComparison.OrdinalIgnoreCase) || s.Shipment.From.Code.Contains(_find.Trim(), StringComparison.OrdinalIgnoreCase)))];
+
+    private int Missing => _all.Count(s => s.Missing != null);
+
+    private void Open(string no) => (_open, _refused, _said) = (Desk.Get(no), null, null);
+
+    private void Close() => _open = null;
+
+    private static string Node(FreightNode n) => $"{n.Kind} {n.Code}";
+
+    private static string Day(DateOnly? day) => day?.ToString("yyyy-MM-dd") ?? "–";
+
+    private static string Number(double? n, string format) => n?.ToString(format) ?? "–";
+
+    private static string Yen(double? yen) => yen?.ToString("N0") ?? "Rate not known";
+
+    private static string Money(decimal? amount) => amount?.ToString("N2") ?? "–";
+
+    private static double? Total(IEnumerable<double?> values) => values.Any(v => v == null) ? null : values.Sum();
+
+    private void AddCharge()
+    {
+        if (_open is not ShipmentView v) return;
+        if (_chargeAmount is not decimal amount) { (_refused, _said) = ("An amount is required.", null); return; }
+        var (_, refusal) = Desk.AddCharge(Me.Now, v.Summary.Shipment.ShipmentNo, _chargeKind, _chargeCurrency, amount, _chargeNote);
+        if (Done(refusal, $"{ChargeKinds.Said(_chargeKind)} was added to shipment {v.Summary.Shipment.ShipmentNo}.")) (_chargeAmount, _chargeNote) = (null, null);
+    }
+
+    private void RemoveCharge(long id) => Done(Desk.RemoveCharge(Me.Now, id), "The charge was removed.");
+
+    private void AddDocument()
+    {
+        if (_open is not ShipmentView v) return;
+        var (_, refusal) = Desk.AddDocument(Me.Now, v.Summary.Shipment.ShipmentNo, _documentKind, _documentLink ?? "", _documentReference);
+        if (Done(refusal, $"{DocumentKinds.Said(_documentKind)} was linked to shipment {v.Summary.Shipment.ShipmentNo}.")) (_documentLink, _documentReference) = (null, null);
+    }
+
+    private void RemoveDocument(long id) => Done(Desk.RemoveDocument(Me.Now, id), "The document was unlinked.");
+
+    private void Enter()
+    {
+        if (_shipped is not DateOnly shipped) { (_refused, _said) = ("The shipping date is required.", null); return; }
+        string no = _no?.Trim() ?? "";
+        Shipment s = new(no, _newMode, new(_fromKind, _from ?? ""), new(_toKind, _to ?? ""), null, shipped, null, null, null, _gross, null, ShipmentSources.Entered,
+            [new(_invoice ?? "", shipped, _currency, null, _freight)], []);
+        if (Done(Desk.Enter(Me.Now, s), $"Shipment {no} was saved."))
+        {
+            (_no, _from, _to, _invoice, _freight, _gross, _shipped) = (null, null, null, null, null, null, null);
+            Open(no);
+            _said = $"Shipment {no} was saved.";
+        }
+    }
+
+    private async Task UploadShipments(InputFileChangeEventArgs e)
+    {
+        if (await Bytes(e) is not byte[] file) return;
+        var (shipments, invoices, lines, refusal) = Desk.Import(Me.Now, file, e.File.Name);
+        Done(refusal, $"{shipments:N0} {(shipments == 1 ? "shipment" : "shipments")} with {invoices:N0} {(invoices == 1 ? "invoice" : "invoices")} and {lines:N0} PO {(lines == 1 ? "line" : "lines")} were imported from {e.File.Name}.");
+    }
+
+    private async Task UploadPackages(InputFileChangeEventArgs e)
+    {
+        if (await Bytes(e) is not byte[] file) return;
+        var (shipments, packages, refusal) = Desk.ImportPackages(Me.Now, file, e.File.Name);
+        Done(refusal, $"{packages:N0} {(packages == 1 ? "package" : "packages")} of {shipments:N0} {(shipments == 1 ? "shipment" : "shipments")} were imported from {e.File.Name}.");
+    }
+
+    private async Task<byte[]?> Bytes(InputFileChangeEventArgs e)
+    {
+        if (e.File.Size > QMS.Core.Storage.CsvUpload.Most)
+        {
+            (_refused, _said) = ($"{e.File.Name} is too large. The maximum size is {QMS.Core.Storage.CsvUpload.Most / 1024 / 1024} MB.", null);
+            return null;
+        }
+        using MemoryStream read = new();
+        await using (Stream file = e.File.OpenReadStream(QMS.Core.Storage.CsvUpload.Most)) await file.CopyToAsync(read);
+        return read.ToArray();
+    }
+
+    private bool Done(string? refusal, string done)
+    {
+        (_refused, _said) = (refusal, refusal == null ? done : null);
+        Read();
+        return refusal == null;
+    }
+}

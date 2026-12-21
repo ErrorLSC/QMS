@@ -58,6 +58,8 @@ builder.Services.AddSingleton<ItemDesk>();
 builder.Services.AddSingleton(services => new LoadingAgreements(Overrides()));
 builder.Services.AddSingleton(services => new QMS.Core.Freight.FreightTariffs(Overrides()));
 builder.Services.AddSingleton<QMS.Core.Freight.FreightDesk>();
+builder.Services.AddSingleton(services => new QMS.Core.Shipments.ShipmentStore(Overrides()));
+builder.Services.AddSingleton<QMS.Core.Shipments.ShipmentDesk>();
 builder.Services.AddSingleton(services => new PlanReleases(Overrides()));
 builder.Services.AddSingleton(services => new ProductionOverrides(Overrides()));
 builder.Services.AddSingleton<OrdersDesk>();
@@ -92,6 +94,7 @@ RunRoutes.Map(app);
 // The plan exceptions are tables of the lake (GET /api/plans/plan_exceptions, plan_exception_causes); their causes' words are among these.
 MasterRoutes.Map(app);
 FreightRoutes.Map(app);
+ShipmentRoutes.Map(app);
 app.MapGet("/api/scenarios", Scenarios.List);
 app.MapPost("/api/scenarios", Scenarios.Create).Takes(Right.Scenarios);
 app.MapGet("/api/scenarios/{id:long}", Scenarios.Get);

@@ -40,7 +40,7 @@ public sealed class LayoutTests : IDisposable
 
         navigation.NavigateTo("/");
         IRenderedComponent<MainLayout> orders = _page.Render<MainLayout>();
-        Assert.Equal(["Input", "Plan", "Orders", "Loading", "Order release", "BI"], orders.FindAll(".top nav a").Select(a => a.TextContent));
+        Assert.Equal(["Input", "Plan", "Orders", "Loading", "Shipments", "Order release", "BI"], orders.FindAll(".top nav a").Select(a => a.TextContent));
         Assert.Equal(["Order proposals", "Large orders", "Air freight"], orders.FindAll(".side a").Select(a => a.TextContent));
         Assert.Equal(["Approvals", "Settings"], orders.FindAll(".who a").Take(2).Select(a => a.TextContent)); // nothing waits: no count
 

@@ -52,6 +52,7 @@ public static class MockDatabase
             from.CopyTo(to);
         }
         Tariffs(Path.Combine(folder, Overrides));
+        MockShipments.Write(Path.Combine(folder, Overrides), path, s, business);
         return new(path, toml, written);
     }
 
@@ -214,6 +215,6 @@ public static class MockDatabase
     }
 
     /// <summary>Yen for a currency in a month: round figures that swing a little, not a market's.</summary>
-    private static double Rate(string currency, DateOnly day) =>
+    internal static double Rate(string currency, DateOnly day) =>
         Math.Round((currency switch { "USD" => 150, "EUR" => 165, _ => 21 }) * (1 + 0.05 * Math.Sin((day.Year * 12 + day.Month) / 5.0)), 4);
 }

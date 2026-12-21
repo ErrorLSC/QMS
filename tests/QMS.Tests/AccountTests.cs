@@ -96,8 +96,10 @@ public sealed class AccountTests : IDisposable
     {
         Right[] May(Role role) => [.. Enum.GetValues<Right>().Where(new Person(Ada, "Ada", role).May)];
         Assert.Empty(May(Role.Viewer));
-        Assert.Equal([Right.Scenarios, Right.Orders, Right.AskApproval, Right.Requests, Right.Items, Right.Bins], May(Role.Planner));
-        Assert.Equal([.. May(Role.Planner), Right.Publish, Right.EndInForce, Right.Priorities, Right.Run, Right.Backtest, Right.Reasons, Right.Freight, Right.Calibration, Right.DemandPriorities], May(Role.Manager));
+        Right[] planner = [Right.Scenarios, Right.Orders, Right.AskApproval, Right.Requests, Right.Items, Right.Bins, Right.Shipments];
+        Assert.Equal(planner, May(Role.Planner));
+        Assert.Equal([.. planner, Right.Publish, Right.EndInForce, Right.Priorities, Right.Run, Right.Backtest, Right.Reasons, Right.Freight, Right.Calibration, Right.DemandPriorities],
+            May(Role.Manager).OrderBy(r => Array.IndexOf(planner, r) is int i and >= 0 ? i : planner.Length));
         Assert.Equal(Enum.GetValues<Right>(), May(Role.Admin));
         Assert.All(Enum.GetValues<Right>(), r => Assert.Contains("Please sign in again", Person.Nobody.Lacks(r)));
     }

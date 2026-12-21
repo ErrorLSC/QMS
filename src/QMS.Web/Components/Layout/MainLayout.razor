@@ -47,7 +47,7 @@ else
 @code {
     /// <summary>
     /// The tabs, the work from left to right: what the plan is calculated with, the plan itself, the orders that follow, how
-    /// they are loaded, and their release to the buyers; last what is to be looked at rather than decided on. What someone must
+    /// they are loaded and what really went, and their release to the buyers; last what is to be looked at rather than decided on. What someone must
     /// approve stands where it arises. A tab of several pages has a list of them at the side.
     /// </summary>
     private static readonly (string Name, (string Href, string Name)[] Pages)[] Tabs =
@@ -56,6 +56,7 @@ else
         ("Plan", [("run", "Run and publish"), ("release", "Flagged plans"), ("input", "Scenarios"), ("overrides", "Published plan"), ("requests", "ERP change requests")]),
         ("Orders", [("", "Order proposals"), ("large", "Large orders"), ("flights", "Air freight")]),
         ("Loading", [("loading", "Loading")]),
+        ("Shipments", [("shipments", "Shipments")]),
         ("Order release", [("purchasing", "Order release")]),
         ("BI", [("demand", "Demand"), ("score", "Forecast accuracy"), ("backtest", "Backtest"), ("rtf", "Return to forecast"), ("excess", "Excess"), ("stock", "Stock health"), ("warehouse", "Warehouse"), ("network", "Network")]),
     ];

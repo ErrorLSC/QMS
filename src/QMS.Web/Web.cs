@@ -67,6 +67,8 @@ public sealed class Web
         services.AddSingleton(_ => new LoadingAgreements(overrides));
         services.AddSingleton(_ => new QMS.Core.Freight.FreightTariffs(overrides));
         services.AddSingleton<QMS.Core.Freight.FreightDesk>();
+        services.AddSingleton(_ => new QMS.Core.Shipments.ShipmentStore(overrides));
+        services.AddSingleton<QMS.Core.Shipments.ShipmentDesk>();
         services.AddSingleton(_ => new InactiveItems(overrides));
         services.AddSingleton(_ => new BinCodes(overrides));
         services.AddSingleton(_ => new BinMeasures(overrides));
