@@ -29,6 +29,10 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
 
     public string? Set(Person by, FreightNodeCharge charge) => Save(by, [], [], [charge with { Source = FreightSources.Entered }]);
 
+    /// <summary>Sets them all, or none, as entered: what a manager adopted of the calibration, say.</summary>
+    public string? SetAll(Person by, IEnumerable<FreightRate> rates, IEnumerable<FreightNodeCharge> charges) =>
+        Save(by, [.. rates.Select(r => r with { Source = FreightSources.Entered })], [], [.. charges.Select(c => c with { Source = FreightSources.Entered })]);
+
     public string? RemoveCharge(Person by, string mode, FreightNode node, string kind, string basis, DateOnly? validFrom = null)
     {
         if (by.Lacks(Right.Freight) is string no) return no;

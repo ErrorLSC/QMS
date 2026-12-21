@@ -35,10 +35,13 @@ public sealed record FreightNode(string Kind, string Code)
     public override string ToString() => IsAny ? $"any {Kind.ToLowerInvariant()}" : $"{Kind.ToLowerInvariant()} {Code}";
 }
 
-/// <summary>Where a tariff came from: entered by hand, or imported from a file another system made.</summary>
+/// <summary>Where a tariff came from: entered by hand, imported from a file another system made, or derived from the shipments.</summary>
 public static class FreightSources
 {
     public const string Entered = "entered", Imported = "imported";
+
+    /// <summary>Worked out from the actual shipments for a run, where nothing was entered; never kept in the planners' file.</summary>
+    public const string Derived = "derived";
 }
 
 /// <summary>

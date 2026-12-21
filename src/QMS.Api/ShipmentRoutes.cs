@@ -17,6 +17,9 @@ public sealed record ShipmentPut(
 /// <summary>A charge added to a shipment, in its currency.</summary>
 public sealed record ChargePut(string? Kind, string? Currency, decimal? Amount, string? Note = null);
 
+/// <summary>What of the calibration a manager adopts: the charges at a port (<c>port</c>) or a lane's freight (<c>from</c>, <c>to</c>), by a mode.</summary>
+public sealed record CalibrationAdopt(string? Mode, string? Port = null, FreightNode? From = null, FreightNode? To = null);
+
 /// <summary>A charge or a document's link removed, by its id.</summary>
 public sealed record ChargeRemove(long? Id);
 
@@ -64,6 +67,21 @@ internal static class ShipmentRoutes
         }).Takes(Right.Shipments);
         app.MapPost("/api/shipments/charges/remove", (ChargeRemove remove, ShipmentDesk desk, ClaimsPrincipal user) =>
             Missing(("id", remove.Id)) ?? (desk.RemoveCharge(TokenSignIn.Of(user), remove.Id!.Value) is string refusal ? None(refusal) : Results.NoContent())).Takes(Right.Shipments);
+        // The tariffs against the shipments of the year to the latest one: the charges at ports, the lanes' freight, the legs' days.
+        app.MapGet("/api/shipments/calibration", (CalibrationDesk desk) => desk.Of() is CalibrationResult result
+            ? Results.Ok(new
+            {
+                result.From, result.To, Gap = Calibration.Gap, Least = Calibration.Least,
+                Ports = result.Ports.Select(p => new { p.Mode, p.Port, p.Kind, p.Shipments, p.ActualYen, p.MeanYen, p.FitBase, p.FitPerKg, p.RSquare, p.TariffYen, p.Gap }),
+                Lanes = result.Lanes.Select(l => new { l.Mode, l.From, l.To, l.Shipments, l.ActualYen, l.FitBase, l.FitPerKg, l.RSquare, l.TariffYen, l.Gap }),
+                result.Legs,
+            })
+            : None("No shipments are recorded."));
+        app.MapPost("/api/shipments/calibration/adopt", (CalibrationAdopt adopt, CalibrationDesk desk, ClaimsPrincipal user) =>
+            Missing(("mode", adopt.Mode))
+            ?? (adopt.Port != null ? Done(desk.AdoptPort(TokenSignIn.Of(user), adopt.Mode!, adopt.Port))
+                : adopt.From != null && adopt.To != null ? Done(desk.AdoptLane(TokenSignIn.Of(user), adopt.Mode!, adopt.From, adopt.To))
+                : Wrong("Name the port, or the lane's from and to."))).Takes(Right.Freight);
         app.MapPost("/api/shipments/{no}/documents", (string no, DocumentPut put, ShipmentDesk desk, ClaimsPrincipal user) =>
         {
             if (Missing(("kind", put.Kind), ("link", put.Link)) is IResult missing) return missing;

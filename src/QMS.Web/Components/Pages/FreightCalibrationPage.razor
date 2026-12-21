@@ -1,0 +1,130 @@
+@page "/freight-calibration"
+@using QMS.Core.Freight
+@using QMS.Core.Shipments
+@inject CalibrationDesk Desk
+@inject Session Me
+
+<PageTitle>Calibration · QMS</PageTitle>
+
+<section class="head">
+    <h1>Calibration</h1>
+    <p class="quiet">The freight tariffs against what the shipments were actually charged, over the year to the latest shipment. Where no sea charges are entered at the port, plans use the mean charges per shipment derived here and mark them as derived. A tariff that differs from the actuals by more than @Calibration.Gap.ToString("P0") either way is flagged; a manager can adopt the actuals as the tariff. Fits need @Calibration.Least shipments at least.</p>
+</section>
+@if (_refused != null)
+{
+    <p class="notice bad" role="alert">@_refused</p>
+}
+@if (_said != null)
+{
+    <p class="notice good" role="status">@_said</p>
+}
+@if (_result is not CalibrationResult r)
+{
+    <p class="quiet">No shipments are recorded.</p>
+}
+else
+{
+    <p class="quiet">Shipments from @r.From.ToString("yyyy-MM-dd") to @r.To.ToString("yyyy-MM-dd"); tariffs valid on @r.To.ToString("yyyy-MM-dd").</p>
+    <h3>Charges at ports</h3>
+    @if (r.Ports.Count == 0)
+    {
+        <p class="quiet">No charges at ports have been entered for @Calibration.Least or more shipments of one mode and port.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Charges at ports">
+                <thead><tr><th>Mode</th><th>Port</th><th>Charge</th><th class="num">Shipments</th><th class="num">Mean per shipment, yen</th><th class="num">Fit: base, yen</th><th class="num">Fit: per chargeable kg, yen</th><th class="num">R²</th><th class="num">Actual, yen</th><th class="num">By tariff, yen</th><th class="num">Difference</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var g in r.Ports.GroupBy(p => (p.Mode, p.Port)))
+                    {
+                        bool first = true;
+                        foreach (PortChargeCalibration p in g)
+                        {
+                            <tr @key="(p.Mode, p.Port, p.Kind)" class="@(Off(p.Gap) ? "late" : null)">
+                                <td>@p.Mode</td><td>@p.Port</td><td>@ChargeKinds.Said(p.Kind)</td><td class="num">@p.Shipments.ToString("N0")</td><td class="num">@p.MeanYen.ToString("N0")</td>
+                                <td class="num">@Number(p.FitBase, "N0")</td><td class="num">@Number(p.FitPerKg, "N1")</td><td class="num">@Number(p.RSquare, "0.00")</td>
+                                <td class="num">@p.ActualYen.ToString("N0")</td><td class="num">@(p.TariffYen?.ToString("N0") ?? "No tariff")</td><td class="num">@Share(p.Gap)</td>
+                                <td>@if (first && Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Adopt {p.Mode} charges at port {p.Port}")" @onclick="() => AdoptPort(p.Mode, p.Port)">Adopt means</button> }</td>
+                            </tr>
+                            first = false;
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <h3>Freight by lane</h3>
+    @if (r.Lanes.Count == 0)
+    {
+        <p class="quiet">No lane has @Calibration.Least or more shipments with freight.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Freight by lane">
+                <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Shipments</th><th class="num">Fit: base, yen</th><th class="num">Fit: per chargeable kg, yen</th><th class="num">R²</th><th class="num">Actual, yen</th><th class="num">By tariff, yen</th><th class="num">Difference</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (LaneCalibration l in r.Lanes)
+                    {
+                        <tr @key="(l.Mode, l.From, l.To)" class="@(Off(l.Gap) ? "late" : null)">
+                            <td>@l.Mode</td><td>@Node(l.From)</td><td>@Node(l.To)</td><td class="num">@l.Shipments.ToString("N0")</td>
+                            <td class="num">@Number(l.FitBase, "N0")</td><td class="num">@Number(l.FitPerKg, "N1")</td><td class="num">@Number(l.RSquare, "0.00")</td>
+                            <td class="num">@l.ActualYen.ToString("N0")</td><td class="num">@(l.TariffYen?.ToString("N0") ?? "No tariff")</td><td class="num">@Share(l.Gap)</td>
+                            <td>@if (Me.May(Right.Freight) && l.FitBase != null) { <button type="button" class="small" aria-label="@($"Adopt {l.Mode} {Node(l.From)} to {Node(l.To)}")" @onclick="() => AdoptLane(l)">Adopt fit</button> }</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">Tariffs are compared by their charges by quantity (base charge plus rate per revenue ton); container units are not priced here. A fit adopted becomes the lane's charge by quantity, a revenue ton taken as a tonne of chargeable weight.</p>
+    }
+    <h3>Transit times</h3>
+    @if (r.Legs.Count == 0)
+    {
+        <p class="quiet">No lane has @Calibration.Least or more shipments with dates of arrival at the port or of delivery.</p>
+    }
+    else
+    {
+        <div class="grid">
+            <table aria-label="Transit times">
+                <thead><tr><th>Mode</th><th>From</th><th>Port</th><th class="num">Shipments</th><th class="num">To port, median days</th><th class="num">To port, 90th percentile</th><th class="num">Port to delivery, median days</th><th class="num">Port to delivery, 90th percentile</th></tr></thead>
+                <tbody>
+                    @foreach (LegCalibration leg in r.Legs)
+                    {
+                        <tr @key="(leg.Mode, leg.From, leg.Port)">
+                            <td>@leg.Mode</td><td>@Node(leg.From)</td><td>@leg.Port</td><td class="num">@leg.Shipments.ToString("N0")</td>
+                            <td class="num">@Number(leg.ToPortMedian, "N1")</td><td class="num">@Number(leg.ToPortP90, "N1")</td><td class="num">@Number(leg.OnMedian, "N1")</td><td class="num">@Number(leg.OnP90, "N1")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="quiet">For information: plans take their lead times from the deliveries recorded in the ERP. Lanes have no transit times of their own yet.</p>
+    }
+}
+
+@code {
+    private CalibrationResult? _result;
+    private string? _refused, _said;
+
+    protected override void OnInitialized() => _result = Desk.Of();
+
+    private static bool Off(double? gap) => gap is double g && Math.Abs(g) > Calibration.Gap;
+
+    private static string Share(double? gap) => gap is double g ? g.ToString("+0%;-0%;0%") : "–";
+
+    private static string Number(double? n, string format) => n?.ToString(format) ?? "–";
+
+    private static string Node(FreightNode n) => $"{n.Kind} {n.Code}";
+
+    private void AdoptPort(string mode, string port) => Done(Desk.AdoptPort(Me.Now, mode, port), $"The mean {mode} charges per shipment at port {port} are now the tariff.");
+
+    private void AdoptLane(LaneCalibration l) => Done(Desk.AdoptLane(Me.Now, l.Mode, l.From, l.To), $"The fit is now the {l.Mode} charge by quantity from {Node(l.From)} to {Node(l.To)}.");
+
+    private void Done(string? refusal, string done)
+    {
+        (_refused, _said) = (refusal, refusal == null ? done : null);
+        _result = Desk.Of();
+    }
+}

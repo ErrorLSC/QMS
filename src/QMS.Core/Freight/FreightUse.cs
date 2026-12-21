@@ -37,7 +37,7 @@ public static class FreightUse
     public const string Quantity = "quantity", ByUnit = "unit", AtNode = "node";
 
     public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Unknown = "No tariff",
-        Assumed = "No charge entered: assumed", FromSettings = "Settings";
+        Assumed = "No charge entered: assumed", FromSettings = "Settings", Derived = "Derived from shipments";
 
     /// <summary>The rows of a book of one day.</summary>
     public static List<FreightTariffRow> Rows(FreightBook day, DateOnly asOf) =>
@@ -92,7 +92,7 @@ public static class FreightUse
                 FreightNode atPort = FreightNode.SharedPort, warehouses = new(FreightNode.Warehouse, FreightNode.Any);
                 FreightNodeCharge[] entered = [.. book.Charges.Where(c => c.Mode == FreightModes.Vessel && (c.Node == atPort || c.Node == atPort.AnyOfKind()))];
                 charges.Add(entered.Length > 0
-                    ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", Tariff, $"¥{domestic:N0} a sailing: " + string.Join(", ", entered.Select(c => $"{c.Kind} {Said(c)}")))
+                    ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", entered.All(c => c.Source == FreightSources.Derived) ? Derived : Tariff, $"¥{domestic:N0} a sailing: " + string.Join(", ", entered.Select(c => $"{c.Kind} {Said(c)}")))
                     : SettingsDay(lake, day)
                         ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", FromSettings, $"¥{domestic:N0} a sailing for customs clearance and delivery, as the settings had it.")
                         : new(FreightModes.Vessel, atPort, warehouses, "Port charges", Assumed, $"¥{domestic:N0} a sailing for customs clearance and delivery."));

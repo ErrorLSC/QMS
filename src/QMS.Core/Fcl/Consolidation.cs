@@ -79,7 +79,7 @@ public static class PortCharges
 public sealed record ConsolidationSettings(
     string? Hub = null, double Domestic = PortCharges.Assumed, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
     CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
-    IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null, Freight.FreightBook? Freight = null);
+    IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null, Freight.FreightBook? Freight = null, Shipments.KeptShipments? Shipments = null);
 
 /// <summary>
 /// SmartMRP's sea-only orders consolidated: the lines it orders now and those it would order in the coming weeks, each
@@ -272,10 +272,12 @@ public static class ConsolidationTable
             using DataFrame forecast = PlannedForecast.Planned(source, asOf, s.Forecast).ToDataFrame(); // as MRP planned it
             RouteMasters masters = source.Routes(s.Cargo ?? CargoRules.None);
 
-            double domestic = PortCharges.Of(s.Freight?.On(asOf), s.Domestic);
+            // As the mrp step took them: where no sea charge is entered at the port, that derived from the shipments.
+            Freight.FreightBook? book = s.Freight == null ? null : Shipments.Calibration.Freight(s.Freight, s.Shipments ?? Shipments.KeptShipments.None, store, asOf);
+            double domestic = PortCharges.Of(book?.On(asOf), s.Domestic);
             Dictionary<string, Lane> lanes = Tariffed(FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = domestic }), s.Freight?.On(asOf), domestic);
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = domestic }), book?.On(asOf), domestic);
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(

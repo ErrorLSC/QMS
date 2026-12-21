@@ -43,7 +43,8 @@ public static class Chain
             [Replaced(EtaTable.Name, EtaTable.Update(db, asOf))]),
         new("mrp", "SmartMRP: what to order, from whom, by sea or by air (SMART_MRP_ORDERS, one PO line a row); what cannot be bought or comes late, and why (PLAN_EXCEPTIONS, PLAN_EXCEPTION_CAUSES); the demand by what the plan before committed (DEMAND_NETTING); which supply meets which demand (PEGGING); what supply commits to the forecast, week by week (RETURN_TO_FORECAST); the orders proposed to the planners (PROPOSED_ORDERS); the flights of goods that never fly, for someone to approve (BLOCKED_FLIGHTS); what a piece of each item weighs and takes up (ITEM_CARGO); the freight tariffs it took (FREIGHT_TARIFFS).", (db, asOf, config) =>
         {
-            MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules, config.RtfParams, config.NettingParams, config.Holding?.ToHolding(), Stores.Freight(config), Stores.Agreed(config));
+            MrpRun run = MrpTable.Update(db, asOf, config.MrpParams, config.ForecastParams, config.CargoRules, config.RtfParams, config.NettingParams, config.Holding?.ToHolding(),
+                Core.Shipments.Calibration.Freight(Stores.Freight(config), Stores.Shipments(config), db, asOf), Stores.Agreed(config));
             return [Replaced(MrpTable.Name, run.Orders, "PO lines"), Replaced(PlanExceptions.Name, run.Exceptions, "symptoms"), Replaced(PlanExceptions.Causes, run.Causes, "their causes"),
                 Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks"),
                 Replaced(ProposedOrders.Name, run.Proposed, "lines for the planners"), Replaced(Flights.Name, run.Flights, "flights only an approval can order"), Replaced(Cargo.Name, run.Cargo, "items' weights and volumes"),
@@ -67,7 +68,7 @@ public static class Chain
     public static List<ChainStep> Of(QmsConfig file)
     {
         List<ChainStep> chain = [.. Steps];
-        if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings() with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file) }));
+        if (file.Consolidation != null) chain.Insert(chain.FindIndex(s => s.Name == "mrp") + 1, ConsolidateStep(file.ConsolidationSettings() with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file), Shipments = Stores.Shipments(file) }));
         return chain;
     }
 

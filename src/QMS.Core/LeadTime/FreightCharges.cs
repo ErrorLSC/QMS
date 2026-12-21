@@ -55,7 +55,23 @@ public static class FreightCharges
         IQueryable<FreightInvoice> invoices, IQueryable<CurrencyRate> rates, IQueryable<VendorGlobalCode> vendors, DateOnly asOf)
     {
         IQueryable<FreightShipment> kept = Shipments(invoices, rates, asOf);
+        var codes = vendors.Where(v => v.GlobalCode != null).Select(v => new { v.VendorCode, v.GlobalCode }).Distinct();
 
+        return
+            from f in Fit(kept)
+            join v in codes on f.SupplierGlobalCode equals v.GlobalCode into coded
+            from v in coded.DefaultIfEmpty()
+            orderby f.SupplierGlobalCode, f.Warehouse, f.TransportMode
+            select new FreightFit(v == null ? null : v.VendorCode, f.SupplierGlobalCode, f.Warehouse, f.TransportMode, f.BaseCharge, f.CostPerKg, f.SampleCount, f.RSquare);
+    }
+
+    /// <summary>
+    /// The line through charge against weight that fits the shipments of each key (global code, warehouse, mode) best with
+    /// neither its base nor its slope below zero, for keys with three shipments at least whose weights differ; no vendor
+    /// code. Base and cost are rounded to yen cents (halves to even), R² to four places.
+    /// </summary>
+    public static IQueryable<FreightFit> Fit(IQueryable<FreightShipment> kept)
+    {
         var lines =
             from k in kept
             group k by new { k.SupplierGlobalCode, k.Warehouse, k.TransportMode } into g
@@ -104,15 +120,10 @@ public static class FreightCharges
                 Total = g.Sum(x => x.Total),
             };
 
-        var codes = vendors.Where(v => v.GlobalCode != null).Select(v => new { v.VendorCode, v.GlobalCode }).Distinct();
-
         return
             from f in fits
-            join v in codes on f.SupplierGlobalCode equals v.GlobalCode into coded
-            from v in coded.DefaultIfEmpty()
-            orderby f.SupplierGlobalCode, f.Warehouse, f.TransportMode
             select new FreightFit(
-                v == null ? null : v.VendorCode,
+                null,
                 f.SupplierGlobalCode,
                 f.Warehouse,
                 f.TransportMode,

@@ -58,7 +58,7 @@ internal static class ChainCommands
             DateOnly day = parsed.GetValue(asOf);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             ConsolidationSettings settings = file.ConsolidationSettings(
-                parsed.GetValue(hub), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file) };
+                parsed.GetValue(hub), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file), Shipments = Stores.Shipments(file) };
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);

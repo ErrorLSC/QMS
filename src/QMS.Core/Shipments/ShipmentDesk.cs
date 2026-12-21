@@ -24,7 +24,7 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
     /// <summary>Every shipment, the latest first, with its freight and charges in yen.</summary>
     public List<ShipmentSummary> List()
     {
-        Rates rates = Rates.Of(lake);
+        SpotRates rates = Spot();
         ILookup<string, ShipmentCharge> charges = store.Charges().ToLookup(c => c.ShipmentNo);
         Dictionary<string, int> packages = store.PackageCounts();
         return [.. All().Select(s => Summary(s, [.. charges[s.ShipmentNo]], packages.GetValueOrDefault(s.ShipmentNo), rates))
@@ -37,7 +37,7 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         if (All().FirstOrDefault(s => s.ShipmentNo == shipmentNo?.Trim()) is not Shipment found) return null;
         List<ShipmentCharge> charges = [.. store.Charges().Where(c => c.ShipmentNo == found.ShipmentNo)];
         List<ShipmentPackage> packages = store.Packages(found.ShipmentNo);
-        return new(Summary(found, charges, packages.Count, Rates.Of(lake)), charges, packages, [.. store.Documents().Where(d => d.ShipmentNo == found.ShipmentNo)]);
+        return new(Summary(found, charges, packages.Count, Spot()), charges, packages, [.. store.Documents().Where(d => d.ShipmentNo == found.ShipmentNo)]);
     }
 
     /// <summary>What was imported, entered and removed, the newest first.</summary>
@@ -144,63 +144,31 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
     }
 
     /// <summary>The planners' file's shipments, and the ERP's invoices of numbers it has not.</summary>
-    private List<Shipment> All()
+    private List<Shipment> All() => ShipmentActuals.Merge(store.All(), Raw<FreightInvoice>("PO_FREIGHT_CHARGE"), Raw<VendorGlobalCode>("VENDOR_MASTER", "VendorCode", "GlobalCode"));
+
+    /// <summary>The spot rates of the latest import.</summary>
+    private SpotRates Spot() => new(Raw<CurrencyRate>("MULTICURRENCY"));
+
+    /// <summary>A table of the latest import, none where it was not imported.</summary>
+    private List<T> Raw<T>(string table, params string[] columns)
     {
-        List<Shipment> kept = store.All();
-        HashSet<string> numbers = [.. kept.Select(s => s.ShipmentNo)];
-        return [.. kept, .. Erp().Where(s => !numbers.Contains(s.ShipmentNo))];
+        if (lake == null || !lake.Has(table)) return [];
+        using DataFrame rows = new LakeWarehouse(lake).Read(table, columns);
+        return rows.AsQueryable<T>().ToList();
     }
 
-    private sealed record Coded(string VendorCode, string? GlobalCode);
+    /// <summary>Every shipment in yen, with what the planners' file keeps of it: what calibration is worked from.</summary>
+    public List<ActualShipment> Actuals() => ShipmentActuals.Of(All(), KeptShipments.Of(store), Spot());
 
-    /// <summary>
-    /// The ERP's freight invoices of the latest import, a shipment each number: from the vendor under the invoice's global code
-    /// where there is one only, else from the global code itself.
-    /// </summary>
-    private List<Shipment> Erp()
+
+    private static ShipmentSummary Summary(Shipment s, List<ShipmentCharge> charges, int packages, SpotRates rates)
     {
-        if (lake == null || !lake.Has("PO_FREIGHT_CHARGE")) return [];
-        LakeWarehouse warehouse = new(lake);
-        Dictionary<string, string> single = [];
-        if (lake.Has("VENDOR_MASTER"))
-        {
-            using DataFrame vendors = warehouse.Read("VENDOR_MASTER", "VendorCode", "GlobalCode");
-            single = vendors.AsQueryable<Coded>().Where(v => v.GlobalCode != null).Distinct().ToList()
-                .GroupBy(v => v.GlobalCode!).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().VendorCode);
-        }
-        using DataFrame rows = warehouse.Read("PO_FREIGHT_CHARGE");
-        List<FreightInvoice> invoices = rows.AsQueryable<FreightInvoice>().ToList();
-        return [.. invoices.Where(i => i.ShipmentNum != "").GroupBy(i => i.ShipmentNum).Select(g =>
-        {
-            FreightInvoice first = g.OrderBy(i => i.InvoiceDate).First();
-            return new Shipment(g.Key, first.TransportMode ?? "", new(FreightNode.Vendor, single.GetValueOrDefault(first.SupplierGlobalCode, first.SupplierGlobalCode)),
-                new(FreightNode.Warehouse, first.Warehouse ?? ""), null, first.InvoiceDate, null, null, null, g.Sum(i => i.GrossWeight), null, ShipmentSources.Erp,
-                [.. g.Select(i => new ShipmentInvoice("", i.InvoiceDate, i.POCurrency ?? FreightCharges.Yen, Exact(i.ItemTotal), Exact(i.FreightCharge)))], []);
-        })];
-    }
-
-    private static decimal? Exact(double? amount) => amount is double a && double.IsFinite(a) ? Math.Round((decimal)a, 2) : null;
-
-    private static ShipmentSummary Summary(Shipment s, List<ShipmentCharge> charges, int packages, Rates rates)
-    {
-        double? freight = Sum(s.Invoices.Where(i => i.Freight != null).Select(i => rates.Yen(i.Freight!.Value, i.Currency, i.InvoiceDate)));
-        double? logistics = Sum(charges.Where(c => ChargeKinds.IsLogistics(c.Kind)).Select(c => rates.Yen(c.Amount, c.Currency, s.Shipped)));
-        double? duties = Sum(charges.Where(c => !ChargeKinds.IsLogistics(c.Kind)).Select(c => rates.Yen(c.Amount, c.Currency, s.Shipped)));
+        double? freight = ShipmentActuals.Sum(s.Invoices.Where(i => i.Freight != null).Select(i => rates.Yen(i.Freight!.Value, i.Currency, i.InvoiceDate)));
+        double? logistics = ShipmentActuals.Sum(charges.Where(c => ChargeKinds.IsLogistics(c.Kind)).Select(c => rates.Yen(c.Amount, c.Currency, s.Shipped)));
+        double? duties = ShipmentActuals.Sum(charges.Where(c => !ChargeKinds.IsLogistics(c.Kind)).Select(c => rates.Yen(c.Amount, c.Currency, s.Shipped)));
         // Cleared at a port, as the international invoice says: the ERP's invoices do not tell, and are not taken as missing anything.
         string? missing = s.Port != null && !charges.Any(c => ChargeKinds.IsLogistics(c.Kind)) ? "No charges at the port" : null;
         return new(s, freight, logistics, duties, charges.Count, packages, missing);
-    }
-
-    /// <summary>The sum, null where one of them is not known in yen; zero of none.</summary>
-    private static double? Sum(IEnumerable<double?> yen)
-    {
-        double sum = 0;
-        foreach (double? y in yen)
-        {
-            if (y is not double d) return null;
-            sum += d;
-        }
-        return sum;
     }
 
     private static Shipment Trimmed(Shipment s) => s with
@@ -253,24 +221,4 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         : a < 0 ? $"{what} must be zero or more."
         : decimal.Round(a, 2) != a ? $"{what} may have two decimal places at most."
         : a > 1_000_000_000_000m ? $"{what} is too large." : null;
-
-    /// <summary>The spot rates to yen of the latest import, by currency and month (MULTICURRENCY).</summary>
-    private sealed class Rates(Dictionary<(string Currency, DateOnly Month), double> factors)
-    {
-        public static Rates Of(PlanLake? lake)
-        {
-            if (lake == null || !lake.Has("MULTICURRENCY")) return new([]);
-            using DataFrame rows = new LakeWarehouse(lake).Read("MULTICURRENCY");
-            Dictionary<(string, DateOnly), double> factors = [];
-            foreach (CurrencyRate r in rows.AsQueryable<CurrencyRate>().Where(r => r.ToCurrency == FreightCharges.Yen && r.UsageType == "SPOT").ToList())
-                if ((r.ExchangeMethod, r.ExchangeRate) switch { ("M", double m) => m, ("D", double d) when d != 0 => 1 / d, _ => (double?)null } is double f)
-                    factors[(r.FromCurrency, new DateOnly(r.ValidDate.Year, r.ValidDate.Month, 1))] = f;
-            return new(factors);
-        }
-
-        /// <summary>An amount in yen by the spot rate of its day's month; null where that is not known.</summary>
-        public double? Yen(decimal amount, string currency, DateOnly day) =>
-            currency == FreightCharges.Yen ? (double)amount
-            : factors.TryGetValue((currency, new DateOnly(day.Year, day.Month, 1)), out double f) ? (double)amount * f : null;
-    }
 }
