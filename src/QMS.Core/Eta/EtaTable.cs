@@ -29,7 +29,7 @@ public static class EtaTable
                 source.OpenLines(), source.Table(LeadTimeTables.Smart).AsQueryable<SmartLeadTime>(), source.Table(LeadTimeTables.Profiles).AsQueryable<BatchProfile>(),
                 source.Table(LeadTimeTables.Behaviors).AsQueryable<DeliveryBehavior>(), source.Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
                 source.Vendors(activeOnly: false), source.WarehouseItems(), source.Deliveries(), source.TransportOverrides(),
-                source.Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), source.PrepareOverrides());
+                source.Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), source.PrepareOverrides(), source.LaneTransits());
             using DataFrame etas = Etas.Of(data, asOf).ToDataFrame();
             replaced = store.Replace(Name, etas, new(Key));
         });

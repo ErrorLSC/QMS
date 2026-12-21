@@ -46,6 +46,9 @@ public interface ITableStore
     /// </summary>
     IReadOnlyList<ScenarioOverlay> Overrides => [];
 
+    /// <summary>The freight tariffs valid on the run's day, the lanes' transit days of which come before the measured; none by default.</summary>
+    Freight.FreightBook Tariffs => Core.Freight.FreightBook.Empty;
+
     /// <summary>
     /// A table of the chain as the plan before this one was published: the newest day before the as-of, never the as-of's
     /// own, so that a day planned again nets against the same plan. Null where there is none.

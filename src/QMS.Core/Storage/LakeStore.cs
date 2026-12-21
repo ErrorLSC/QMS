@@ -244,6 +244,9 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
     /// </summary>
     public IReadOnlyList<ScenarioOverlay> Standing { get; init; } = [];
 
+    /// <summary>The planners' freight tariffs valid on the run's day; none by default.</summary>
+    public Core.Freight.FreightBook Tariffs { get; init; } = Core.Freight.FreightBook.Empty;
+
     /// <summary>
     /// What comes before what is measured: a scenario's own cells (the warehouse's overrides), then the production
     /// overrides of the cells it does not set.

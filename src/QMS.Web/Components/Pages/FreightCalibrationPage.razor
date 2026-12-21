@@ -89,19 +89,20 @@ else
     {
         <div class="grid">
             <table aria-label="Transit times">
-                <thead><tr><th>Mode</th><th>From</th><th>Port</th><th class="num">Shipments</th><th class="num">To port, median days</th><th class="num">To port, 90th percentile</th><th class="num">Port to delivery, median days</th><th class="num">Port to delivery, 90th percentile</th></tr></thead>
+                <thead><tr><th>Mode</th><th>From</th><th>Port</th><th class="num">Shipments</th><th class="num">To port, median days</th><th class="num">To port, 90th percentile</th><th class="num">Port to delivery, median days</th><th class="num">Port to delivery, 90th percentile</th><th></th></tr></thead>
                 <tbody>
                     @foreach (LegCalibration leg in r.Legs)
                     {
                         <tr @key="(leg.Mode, leg.From, leg.Port)">
                             <td>@leg.Mode</td><td>@Node(leg.From)</td><td>@leg.Port</td><td class="num">@leg.Shipments.ToString("N0")</td>
                             <td class="num">@Number(leg.ToPortMedian, "N1")</td><td class="num">@Number(leg.ToPortP90, "N1")</td><td class="num">@Number(leg.OnMedian, "N1")</td><td class="num">@Number(leg.OnP90, "N1")</td>
+                            <td>@if (Me.May(Right.Freight) && leg.ToPortQ60 != null) { <button type="button" class="small" aria-label="@($"Adopt {leg.Mode} legs from {Node(leg.From)}")" @onclick="() => AdoptLegs(leg)" title="@($"{leg.ToPortQ60:0.#} days to the port, {leg.OnQ60?.ToString("0.#") ?? "–"} on: the 60th percentiles")">Adopt days</button> }</td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        <p class="quiet">For information: plans take their lead times from the deliveries recorded in the ERP. Lanes have no transit times of their own yet.</p>
+        <p class="quiet">Plans take a lane's transit days from the freight tariffs where entered, before the transport days measured from the ERP's deliveries. Adopting a lane's legs enters their 60th percentiles, as the measured days are taken: to the port, and from the port on to any warehouse.</p>
     }
 }
 
@@ -120,6 +121,8 @@ else
     private static string Node(FreightNode n) => $"{n.Kind} {n.Code}";
 
     private void AdoptPort(string mode, string port) => Done(Desk.AdoptPort(Me.Now, mode, port), $"The mean {mode} charges per shipment at port {port} are now the tariff.");
+
+    private void AdoptLegs(LegCalibration leg) => Done(Desk.AdoptLegs(Me.Now, leg.Mode, leg.From, leg.Port), $"The {leg.Mode} legs from {Node(leg.From)} through port {leg.Port} are now its lanes' transit days.");
 
     private void AdoptLane(LaneCalibration l) => Done(Desk.AdoptLane(Me.Now, l.Mode, l.From, l.To), $"The fit is now the {l.Mode} charge by quantity from {Node(l.From)} to {Node(l.To)}.");
 

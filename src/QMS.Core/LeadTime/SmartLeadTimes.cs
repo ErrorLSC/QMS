@@ -31,9 +31,10 @@ public static class SmartLeadTimes
     public static IQueryable<SmartLeadTime> Of(
         IQueryable<TransportPreference> preferences, IQueryable<PrepareStats> prepare, IQueryable<TransportStats> transport,
         IQueryable<VendorLeadTime> vendors, DateOnly asOf, IQueryable<TransportOverride>? overrides = null,
-        IQueryable<PrepareOverride>? prepareOverrides = null)
+        IQueryable<PrepareOverride>? prepareOverrides = null, IQueryable<LaneTransit>? laneDays = null)
     {
         IQueryable<TransportOverride> manual = overrides ?? Array.Empty<TransportOverride>().AsPolarsQueryable();
+        IQueryable<LaneTransit> entered = laneDays ?? Array.Empty<LaneTransit>().AsPolarsQueryable();
         // The prepare time by its tiers (RouteLeadTimes.Prepare): overridden, the item's here, elsewhere, else its vendor's here.
         IQueryable<ItemPrepare> tiers = RouteLeadTimes.Prepare(preferences.Select(f => new ItemSupply(f.ITEMNUM, f.VendorCode, f.Warehouse)).Distinct(), prepare, prepareOverrides);
         var joined =
@@ -46,9 +47,11 @@ public static class SmartLeadTimes
             from v in set.DefaultIfEmpty()
             join o in manual on new { f.VendorCode, f.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
             from o in overridden.DefaultIfEmpty()
+            join e in entered on new { f.VendorCode, f.TransportMode, f.Warehouse } equals new { e.VendorCode, e.TransportMode, e.Warehouse } into tariffed
+            from e in tariffed.DefaultIfEmpty()
             join k in tiers on new { f.ITEMNUM, f.VendorCode, f.Warehouse } equals new { k.ITEMNUM, k.VendorCode, k.Warehouse }
-            // A manual override is kept to: it stands for every measure of the transport, or of the prepare time.
-            let overriding = o == null ? null : (double?)o.TransportLeadTimeDays
+            // A manual override is kept to: it stands for every measure of the transport, or of the prepare time; so do a lane's transit days of the tariffs, after it.
+            let overriding = o != null ? (double?)o.TransportLeadTimeDays : e != null ? (double?)e.Days : null
             let setDays = v == null ? null : (double?)v.TransportLeadTimeDays
             let q60Prep = k.Days
             // Without the item's own prepare stats here, or with an override before them, its tier's days stand for each of their measures.
@@ -68,7 +71,7 @@ public static class SmartLeadTimes
                 Q60 = overriding ?? q60Measured ?? setDays,
                 Q90 = overriding ?? (t == null ? null : t.Q90TransportLeadTime) ?? setDays,
                 Described = "prepare " + k.Source + ", transport "
-                    + (o != null ? RouteLeadTimes.Overridden + " (" + o.Why + ")" : q60Measured != null ? RouteLeadTimes.Measured : setDays != null ? RouteLeadTimes.FromMaster : RouteLeadTimes.None),
+                    + (o != null ? RouteLeadTimes.Overridden + " (" + o.Why + ")" : e != null ? RouteLeadTimes.Lane + " (" + e.Why + ")" : q60Measured != null ? RouteLeadTimes.Measured : setDays != null ? RouteLeadTimes.FromMaster : RouteLeadTimes.None),
                 Smoothed = t == null ? null : t.SmoothedTransportLeadTime,
                 Deviation = t == null ? null : t.TransportLeadTimeStd,
                 Shipments = t == null ? null : t.SampleCount,

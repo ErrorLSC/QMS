@@ -35,6 +35,21 @@ public sealed class CalibrationDesk(ShipmentDesk shipments, FreightTariffs tarif
         return null;
     }
 
+    /// <summary>
+    /// Makes a lane's legs its transit days, at the 60th percentile, as the measured transport days are taken: from the
+    /// vendor to the port, and from the port on to any warehouse where deliveries are dated.
+    /// </summary>
+    public string? AdoptLegs(Person by, string mode, FreightNode from, string port)
+    {
+        if (by.Lacks(Right.Freight) is string no) return no;
+        if (Of()?.Legs.FirstOrDefault(l => l.Mode == mode && l.From == from && l.Port == port) is not LegCalibration leg || leg.ToPortQ60 is not double toPort)
+            return $"No {mode} legs from {from} to port {port} were calibrated.";
+        FreightNode at = new(FreightNode.Port, port);
+        List<FreightTransit> transits = [new(mode, from, at, Math.Round(toPort, 1))];
+        if (leg.OnQ60 is double on) transits.Add(new(mode, at, new(FreightNode.Warehouse, FreightNode.Any), Math.Round(on, 1)));
+        return freight.SetAll(by, [], [], transits);
+    }
+
     /// <summary>Makes a lane's fit its charge by quantity: the base a shipment, and a revenue ton at a tonne of chargeable weight.</summary>
     public string? AdoptLane(Person by, string mode, FreightNode from, FreightNode to)
     {

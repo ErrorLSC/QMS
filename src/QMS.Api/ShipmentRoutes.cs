@@ -18,7 +18,7 @@ public sealed record ShipmentPut(
 public sealed record ChargePut(string? Kind, string? Currency, decimal? Amount, string? Note = null);
 
 /// <summary>What of the calibration a manager adopts: the charges at a port (<c>port</c>) or a lane's freight (<c>from</c>, <c>to</c>), by a mode.</summary>
-public sealed record CalibrationAdopt(string? Mode, string? Port = null, FreightNode? From = null, FreightNode? To = null);
+public sealed record CalibrationAdopt(string? Mode, string? Port = null, FreightNode? From = null, FreightNode? To = null, bool Legs = false);
 
 /// <summary>A charge or a document's link removed, by its id.</summary>
 public sealed record ChargeRemove(long? Id);
@@ -90,7 +90,8 @@ internal static class ShipmentRoutes
             : None("No shipments are recorded."));
         app.MapPost("/api/shipments/calibration/adopt", (CalibrationAdopt adopt, CalibrationDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", adopt.Mode))
-            ?? (adopt.Port != null ? Done(desk.AdoptPort(TokenSignIn.Of(user), adopt.Mode!, adopt.Port))
+            ?? (adopt.Legs ? adopt.From != null && adopt.Port != null ? Done(desk.AdoptLegs(TokenSignIn.Of(user), adopt.Mode!, adopt.From, adopt.Port)) : Wrong("Name the lane's from and port.")
+                : adopt.Port != null ? Done(desk.AdoptPort(TokenSignIn.Of(user), adopt.Mode!, adopt.Port))
                 : adopt.From != null && adopt.To != null ? Done(desk.AdoptLane(TokenSignIn.Of(user), adopt.Mode!, adopt.From, adopt.To))
                 : Wrong("Name the port, or the lane's from and to."))).Takes(Right.Freight);
         app.MapPost("/api/shipments/{no}/documents", (string no, DocumentPut put, ShipmentDesk desk, ClaimsPrincipal user) =>

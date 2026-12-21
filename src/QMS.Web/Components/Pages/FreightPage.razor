@@ -53,6 +53,29 @@
         </tbody>
     </table>
 </div>
+<h3>Transit days</h3>
+@if (_book.Transits.Count == 0)
+{
+    <p class="quiet">No transit days have been entered. Plans take the transport days measured from the deliveries.</p>
+}
+else
+{
+    <div class="grid">
+        <table aria-label="Transit days">
+            <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Days</th><th>Valid</th><th>Used for</th><th>Source</th><th>Set by</th><th></th></tr></thead>
+            <tbody>
+                @foreach (FreightTransit t in _book.Transits)
+                {
+                    <tr @key="Key(t.Mode, t.From, t.To, null, t.ValidFrom)">
+                        <td>@t.Mode</td><td>@Node(t.From)</td><td>@Node(t.To)</td><td class="num">@t.Days.ToString("0.#")</td><td>@Valid(t.ValidFrom, t.ValidTo)</td>
+                        <td>@(FreightDesk.Used(t) ?? "Not yet used in planning")</td><td>@Source(t.Source)</td><td>@t.SetBy</td>
+                        <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Remove transit {Key(t.Mode, t.From, t.To, null, t.ValidFrom)}")" @onclick="() => RemoveTransit(t)">Remove</button> }</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
 <h3>Charges at nodes</h3>
 @if (_book.Charges.Count == 0)
 {
@@ -158,6 +181,33 @@ else
         </div>
         <p class="quiet">Sea lanes run from a vendor, by its vendor code, to port @FreightNode.SharedPort.Code, which all warehouses share. Trucks between warehouses are entered from any warehouse (*) to their destination, as the warehouses supplying it load the same trucks. A revenue ton is a tonne or a cubic metre, whichever is greater. Leave the validity empty for a tariff without limit; periods of the same tariff may not overlap.</p>
     </form>
+    <form class="sheet" @onsubmit="SaveTransit">
+        <h3>New transit days</h3>
+        <div class="entry">
+            <label>Mode
+                <select @bind="_transitMode" aria-label="Transit mode">
+                    @foreach (string m in FreightModes.All) { <option value="@m">@m</option> }
+                </select>
+            </label>
+            <label>From
+                <select @bind="_transitFromKind" aria-label="Transit from type">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_transitFrom" @bind:event="oninput" placeholder="Code or *" autocomplete="off" aria-label="Transit from code" />
+            </label>
+            <label>To
+                <select @bind="_transitToKind" aria-label="Transit to type">
+                    @foreach (string k in FreightNode.Kinds) { <option value="@k">@k</option> }
+                </select>
+                <input type="text" @bind="_transitTo" @bind:event="oninput" placeholder="Code or *" autocomplete="off" aria-label="Transit to code" />
+            </label>
+            <label>Days <input type="number" min="0" step="0.5" @bind="_transitDays" @bind:event="oninput" aria-label="Transit days" /></label>
+            <label>Valid from <input type="date" @bind="_transitValidFrom" aria-label="Transit valid from" /></label>
+            <label>Valid to <input type="date" @bind="_transitValidTo" aria-label="Transit valid to" /></label>
+            <button type="submit" class="primary">Add</button>
+        </div>
+        <p class="quiet">The days goods take from leaving one node to reaching the next. A vendor's route to a warehouse takes its lane's days where entered, else those to port @FreightNode.SharedPort.Code and on from it, both; these come before the transport days measured from the deliveries (a scenario's override comes first of all).</p>
+    </form>
     <form class="sheet" @onsubmit="SaveCharge">
         <h3>New charge at a node</h3>
         <div class="entry">
@@ -198,7 +248,7 @@ else
         <div class="entry">
             <label class="grow">CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="Upload" aria-label="CSV file" /></label>
         </div>
-        <p class="quiet">Columns: @string.Join(", ", FreightFile.Columns). Charged is quantity (with Base and PerTon), unit (with Unit, Price, Kg, Litres and, for trucks, LengthM) or node (a charge at the node FromType, From, with Kind, Basis, Amount and KgPerM3). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
+        <p class="quiet">Columns: @string.Join(", ", FreightFile.Columns). Charged is quantity (with Base and PerTon), unit (with Unit, Price, Kg, Litres and, for trucks, LengthM) node (a charge at the node FromType, From, with Kind, Basis, Amount and KgPerM3) or transit (a lane's Days). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
     </section>
 }
 
@@ -210,6 +260,21 @@ else
     private double? _base, _perTon, _price, _kg, _litres, _length;
     private DateOnly? _validFrom, _validTo;
     private bool _byUnit, _editing;
+    private string _transitMode = FreightModes.Vessel, _transitFromKind = FreightNode.Vendor, _transitToKind = FreightNode.Port;
+    private string? _transitFrom, _transitTo;
+    private double? _transitDays;
+    private DateOnly? _transitValidFrom, _transitValidTo;
+
+    private void SaveTransit()
+    {
+        if (_transitDays is not double days) { (_refused, _said) = ("The transit days are required.", null); return; }
+        FreightTransit transit = new(_transitMode, new(_transitFromKind, _transitFrom ?? ""), new(_transitToKind, _transitTo ?? ""), days, ValidFrom: _transitValidFrom, ValidTo: _transitValidTo);
+        string lane = Key(_transitMode, new(_transitFromKind, _transitFrom?.Trim() ?? ""), new(_transitToKind, _transitTo?.Trim() ?? ""), null, _transitValidFrom);
+        if (Done(Desk.Set(Me.Now, transit), $"Transit days {lane} were saved.")) (_transitFrom, _transitTo, _transitDays, _transitValidFrom, _transitValidTo) = (null, null, null, null, null);
+    }
+
+    private void RemoveTransit(FreightTransit t) => Done(Desk.RemoveTransit(Me.Now, t.Mode, t.From, t.To, t.ValidFrom), $"Transit days {Key(t.Mode, t.From, t.To, null, t.ValidFrom)} were removed.");
+
     private string _chargeMode = FreightModes.Vessel, _nodeKind = FreightNode.Port, _chargeKind = QMS.Core.Shipments.ChargeKinds.Customs, _basis = ChargeBases.Shipment;
     private string? _node;
     private double? _amount, _kgPerM3;
@@ -304,8 +369,8 @@ else
         }
         using MemoryStream read = new();
         await using (Stream file = e.File.OpenReadStream(FreightFile.Most)) await file.CopyToAsync(read);
-        (int rates, int units, int charges, string? refusal) = Desk.ImportAll(Me.Now, read.ToArray(), e.File.Name);
-        Done(refusal, $"{rates:N0} {(rates == 1 ? "rate" : "rates")}, {units:N0} {(units == 1 ? "unit" : "units")} and {charges:N0} {(charges == 1 ? "charge" : "charges")} at nodes were imported from {e.File.Name}.");
+        var (rates, units, charges, transits, refusal) = Desk.ImportEvery(Me.Now, read.ToArray(), e.File.Name);
+        Done(refusal, $"{rates:N0} {(rates == 1 ? "rate" : "rates")}, {units:N0} {(units == 1 ? "unit" : "units")}, {charges:N0} {(charges == 1 ? "charge" : "charges")} at nodes and {transits:N0} transit {(transits == 1 ? "lane" : "lanes")} were imported from {e.File.Name}.");
     }
 
     private bool Done(string? refusal, string done)

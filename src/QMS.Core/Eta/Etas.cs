@@ -25,7 +25,7 @@ public sealed record EtaData(
     IQueryable<OpenLine> Lines, IQueryable<SmartLeadTime> Smart, IQueryable<BatchProfile> Profiles, IQueryable<DeliveryBehavior> Behaviors,
     IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors, IQueryable<WarehouseItem> WarehouseItems, IQueryable<Delivery> Deliveries,
     IQueryable<TransportOverride>? Overrides = null, IQueryable<PrepareStats>? Prepare = null,
-    IQueryable<PrepareOverride>? PrepareOverrides = null);
+    IQueryable<PrepareOverride>? PrepareOverrides = null, IQueryable<LaneTransit>? Lanes = null);
 
 public static partial class Etas
 {
@@ -107,7 +107,7 @@ public static partial class Etas
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
             data.Lines.Select(l => new VendorLane(l.VendorCode, l.TransportMode, l.Warehouse))
                 .Union(data.Lines.Select(l => new VendorLane(l.VendorCode, TransportModes.Vessel, l.Warehouse))),
-            data.Transport, data.Vendors, data.Overrides);
+            data.Transport, data.Vendors, data.Overrides, data.Lanes);
 
         var flown =
             from l in data.Lines

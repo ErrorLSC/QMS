@@ -22,7 +22,7 @@ public sealed record RouteMasters(
     IQueryable<TransportPreference> Preferences, IQueryable<ItemWeight> Items, IQueryable<TransportStats> Transport, IQueryable<VendorLeadTime> Vendors,
     IQueryable<PrepareStats> Prepare, IQueryable<WarehouseItem> WarehouseItems, IQueryable<VendorMode>? Inactive = null, IQueryable<TransportOverride>? Overrides = null,
     IQueryable<ItemKey>? NeverFly = null, IQueryable<RoutePriority>? Priorities = null, IQueryable<Network.SupplyLane>? Network = null,
-    IQueryable<PrepareOverride>? PrepareOverrides = null);
+    IQueryable<PrepareOverride>? PrepareOverrides = null, IQueryable<LaneTransit>? Lanes = null);
 
 /// <summary>An item and a warehouse to find routes for.</summary>
 public sealed record ItemPlace(string ITEMNUM, string Warehouse);
@@ -128,7 +128,7 @@ public static class Routes
         IQueryable<ItemKey> neverFly = data.NeverFly ?? Array.Empty<ItemKey>().AsPolarsQueryable();
 
         IQueryable<LaneTransport> lanes = RouteLeadTimes.Transport(
-            routes.Select(r => new VendorLane(r.VendorCode, r.TransportMode, r.Warehouse)).Distinct(), data.Transport, data.Vendors, data.Overrides);
+            routes.Select(r => new VendorLane(r.VendorCode, r.TransportMode, r.Warehouse)).Distinct(), data.Transport, data.Vendors, data.Overrides, data.Lanes);
         IQueryable<RouteRank> ranks = RoutePriorities.Resolve(
             routes.Select(r => new VendorRoute(r.ITEMNUM, r.Warehouse, r.VendorCode, r.TransportMode)).Distinct(),
             data.Priorities ?? Array.Empty<RoutePriority>().AsPolarsQueryable());

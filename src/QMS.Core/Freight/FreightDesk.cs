@@ -29,9 +29,21 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
 
     public string? Set(Person by, FreightNodeCharge charge) => Save(by, [], [], [charge with { Source = FreightSources.Entered }]);
 
+    public string? Set(Person by, FreightTransit transit) => Save(by, [], [], [], [transit with { Source = FreightSources.Entered }]);
+
+    public string? RemoveTransit(Person by, string mode, FreightNode from, FreightNode to, DateOnly? validFrom = null)
+    {
+        if (by.Lacks(Right.Freight) is string no) return no;
+        (from, to) = (Node(from), Node(to));
+        if (tariffs.Now().Transits.All(t => (t.Mode, t.From, t.To, t.ValidFrom) != (mode, from, to, validFrom))) return $"No {mode} transit days exist from {from} to {to}{Since(validFrom)}.";
+        tariffs.RemoveTransit(mode, from, to, validFrom, by.Login);
+        return null;
+    }
+
     /// <summary>Sets them all, or none, as entered: what a manager adopted of the calibration, say.</summary>
-    public string? SetAll(Person by, IEnumerable<FreightRate> rates, IEnumerable<FreightNodeCharge> charges) =>
-        Save(by, [.. rates.Select(r => r with { Source = FreightSources.Entered })], [], [.. charges.Select(c => c with { Source = FreightSources.Entered })]);
+    public string? SetAll(Person by, IEnumerable<FreightRate> rates, IEnumerable<FreightNodeCharge> charges, IEnumerable<FreightTransit>? transits = null) =>
+        Save(by, [.. rates.Select(r => r with { Source = FreightSources.Entered })], [], [.. charges.Select(c => c with { Source = FreightSources.Entered })],
+            [.. (transits ?? []).Select(t => t with { Source = FreightSources.Entered })]);
 
     public string? RemoveCharge(Person by, string mode, FreightNode node, string kind, string basis, DateOnly? validFrom = null)
     {
@@ -54,15 +66,23 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
     /// <summary>Sets every tariff of a file, charges at nodes too, or none; each is marked imported.</summary>
     public (int Rates, int Units, int Charges, string? Refusal) ImportAll(Person by, byte[] file, string name)
     {
-        if (by.Lacks(Right.Freight) is string no) return (0, 0, 0, no);
+        var (rates, units, charges, _, refusal) = ImportEvery(by, file, name);
+        return (rates, units, charges, refusal);
+    }
+
+    /// <summary>Sets every tariff of a file, charges at nodes and transit days too, or none; each is marked imported.</summary>
+    public (int Rates, int Units, int Charges, int Transits, string? Refusal) ImportEvery(Person by, byte[] file, string name)
+    {
+        if (by.Lacks(Right.Freight) is string no) return (0, 0, 0, 0, no);
         List<FreightRate> rates;
         List<FreightUnit> units;
         List<FreightNodeCharge> charges;
-        try { (rates, units, charges) = FreightFile.ReadAll(file, name); }
-        catch (ArgumentException e) { return (0, 0, 0, e.Message); }
+        List<FreightTransit> transits;
+        try { (rates, units, charges, transits) = FreightFile.ReadEvery(file, name); }
+        catch (ArgumentException e) { return (0, 0, 0, 0, e.Message); }
         string? refusal = Save(by, [.. rates.Select(r => r with { Source = FreightSources.Imported })], [.. units.Select(u => u with { Source = FreightSources.Imported })],
-            [.. charges.Select(c => c with { Source = FreightSources.Imported })]);
-        return refusal == null ? (rates.Count, units.Count, charges.Count, null) : (0, 0, 0, refusal);
+            [.. charges.Select(c => c with { Source = FreightSources.Imported })], [.. transits.Select(t => t with { Source = FreightSources.Imported })]);
+        return refusal == null ? (rates.Count, units.Count, charges.Count, transits.Count, null) : (0, 0, 0, 0, refusal);
     }
 
     public string? RemoveRate(Person by, string mode, FreightNode from, FreightNode to, DateOnly? validFrom = null)
@@ -100,13 +120,14 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
             : null;
 
     /// <summary>Checks them, each against the others and those kept, then sets them all; else why not, naming the first wrong.</summary>
-    private string? Save(Person by, List<FreightRate> rates, List<FreightUnit> units, List<FreightNodeCharge>? charges = null)
+    private string? Save(Person by, List<FreightRate> rates, List<FreightUnit> units, List<FreightNodeCharge>? charges = null, List<FreightTransit>? transits = null)
     {
         if (by.Lacks(Right.Freight) is string no) return no;
+        transits = [.. (transits ?? []).Select(t => t with { Mode = t.Mode?.Trim() ?? "", From = Node(t.From), To = Node(t.To) })];
         charges = [.. (charges ?? []).Select(c => c with { Mode = c.Mode?.Trim() ?? "", Node = Node(c.Node), Kind = c.Kind?.Trim() ?? "", Basis = c.Basis?.Trim() ?? "" })];
         rates = [.. rates.Select(r => r with { Mode = r.Mode?.Trim() ?? "", From = Node(r.From), To = Node(r.To) })];
         units = [.. units.Select(u => u with { Mode = u.Mode?.Trim() ?? "", From = Node(u.From), To = Node(u.To), Unit = u.Unit?.Trim() ?? "" })];
-        if (Unknown([.. rates.SelectMany(r => new[] { r.From, r.To }), .. units.SelectMany(u => new[] { u.From, u.To }), .. charges.Select(c => c.Node)]) is string unknown) return unknown;
+        if (Unknown([.. rates.SelectMany(r => new[] { r.From, r.To }), .. units.SelectMany(u => new[] { u.From, u.To }), .. charges.Select(c => c.Node), .. transits.SelectMany(t => new[] { t.From, t.To })]) is string unknown) return unknown;
         FreightBook kept = tariffs.Now();
         for (int i = 0; i < rates.Count; i++)
             if ((Wrong(rates[i]) ?? Overlap(rates[i], [.. kept.Rates, .. rates.Take(i)], r => (r.Mode, r.From, r.To), r => (r.ValidFrom, r.ValidTo), $"{rates[i].Mode} rate"))
@@ -115,17 +136,37 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
         for (int i = 0; i < units.Count; i++)
             if ((Wrong(units[i]) ?? Overlap(units[i], [.. kept.Units, .. units.Take(i)], u => (u.Mode, u.From, u.To, u.Unit), u => (u.ValidFrom, u.ValidTo), $"{units[i].Mode} unit {units[i].Unit}")) is string wrong)
                 return Named(rates.Count + units.Count, $"{units[i].Mode} unit {units[i].Unit} from {units[i].From} to {units[i].To}", wrong);
-        int count = rates.Count + units.Count + charges.Count;
+        int count = rates.Count + units.Count + charges.Count + transits.Count;
+        for (int i = 0; i < transits.Count; i++)
+            if ((Wrong(transits[i]) ?? Overlap(transits[i], [.. kept.Transits, .. transits.Take(i)], t => (t.Mode, t.From, t.To), t => (t.ValidFrom, t.ValidTo), $"{transits[i].Mode} transit days"))
+                is string wrong)
+                return Named(count, $"{transits[i].Mode} transit days from {transits[i].From} to {transits[i].To}", wrong);
         for (int i = 0; i < charges.Count; i++)
             if ((Wrong(charges[i]) ?? Overlap(charges[i], [.. kept.Charges, .. charges.Take(i)], c => (c.Mode, c.Node, c.Kind, c.Basis), c => (c.ValidFrom, c.ValidTo),
                     $"{charges[i].Mode} {charges[i].Kind} charge")) is string wrong)
                 return Named(count, $"{charges[i].Mode} {charges[i].Kind} charge at {charges[i].Node}", wrong);
-        tariffs.SetAll(rates, units, charges, by.Login);
+        tariffs.SetAll(rates, units, charges, transits, by.Login);
         return null;
     }
 
     /// <summary>The kinds of charge a node may have: those of a shipment's charges but duties, which are no logistics cost.</summary>
     public static readonly IReadOnlyList<string> NodeChargeKinds = [.. Shipments.ChargeKinds.All.Where(Shipments.ChargeKinds.IsLogistics)];
+
+    private static string? Wrong(FreightTransit transit)
+    {
+        if (Lane(transit.Mode, transit.From, transit.To) is string wrong) return wrong;
+        if (!(double.IsFinite(transit.Days) && transit.Days >= 0 && transit.Days <= 365)) return "The transit days must be from 0 to 365.";
+        return Period(transit.ValidFrom, transit.ValidTo);
+    }
+
+    /// <summary>What planning takes a lane's transit days for: the routes from a vendor to a warehouse, whole or by the port.</summary>
+    public static string? Used(FreightTransit transit) => (transit.From.Kind, transit.To.Kind) switch
+    {
+        (FreightNode.Vendor, FreightNode.Warehouse) => "Transport days of the vendor's routes",
+        (FreightNode.Vendor, FreightNode.Port) when transit.To == FreightNode.SharedPort || transit.To.IsAny => "Transport days to the port, with the port's on",
+        (FreightNode.Port, FreightNode.Warehouse) when transit.From == FreightNode.SharedPort || transit.From.IsAny => "Transport days on from the port",
+        _ => null,
+    };
 
     private static string? Wrong(FreightNodeCharge charge)
     {

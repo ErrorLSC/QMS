@@ -201,6 +201,23 @@ public sealed class Sources(ITableStore store) : IDisposable
                 o.VendorCode!, o.TransportMode!, long.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture), o.Note ?? "override"))]))
         .AsQueryable<TransportOverride>();
 
+    /// <summary>
+    /// The transit days the store's freight tariffs give each vendor's lane by a mode to each warehouse (a lane of its own,
+    /// else through the port the warehouses share): none where no transit days are entered.
+    /// </summary>
+    public IQueryable<LaneTransit> LaneTransits()
+    {
+        Freight.FreightBook book = store.Tariffs;
+        if (book.Transits.Count == 0) return Array.Empty<LaneTransit>().AsPolarsQueryable();
+        string[] warehouses = [.. WarehouseItems().Select(w => w.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal)];
+        List<LaneTransit> found = [];
+        foreach (var v in Vendors(activeOnly: false).Select(v => new { v.VendorCode, v.TransportMode }).Distinct().ToList())
+            foreach (string w in warehouses)
+                if (book.TransitDays(v.TransportMode, new(Freight.FreightNode.Vendor, v.VendorCode), new(Freight.FreightNode.Warehouse, w)) is var (days, how))
+                    found.Add(new(v.VendorCode, v.TransportMode, w, days, how));
+        return Keep(DataFrame.From<LaneTransit>(found)).AsQueryable<LaneTransit>();
+    }
+
     /// <summary>The prepare days of vendors, or of one of their items, that come before the measured ones, as <see cref="TransportOverrides"/>.</summary>
     public IQueryable<PrepareOverride> PrepareOverrides() =>
         Keep(DataFrame.From<PrepareOverride>([.. store.Overrides
@@ -325,7 +342,7 @@ public sealed class Sources(ITableStore store) : IDisposable
         new(
             Table(LeadTimeTables.Preferences).AsQueryable<TransportPreference>(), Weights(cargo), Table(LeadTimeTables.Transport).AsQueryable<TransportStats>(),
             Vendors(activeOnly: true), Table(LeadTimeTables.Prepare).AsQueryable<PrepareStats>(), WarehouseItems(), Inactive(), TransportOverrides(), Priorities: Priorities(),
-            Network: Network.Count == 0 ? null : Network.AsPolarsQueryable(), PrepareOverrides: PrepareOverrides());
+            Network: Network.Count == 0 ? null : Network.AsPolarsQueryable(), PrepareOverrides: PrepareOverrides(), Lanes: LaneTransits());
 
     /// <summary>
     /// The changes of items' lead times (CHANGELOG_IWI, field WLEAD), each with what it was before: text such as 24.0 in

@@ -23,6 +23,9 @@ public sealed record VendorLane(string VendorCode, string TransportMode, string 
 /// which a prepare time left by a total lead time is found with. Days are as measured, not rounded.
 /// </summary>
 /// <remarks>No property but the columns: the LINQ provider reads a record's properties as its columns.</remarks>
+/// <summary>A lane's transit days from the freight tariffs (a vendor's lane to a warehouse by a mode), and how they were found.</summary>
+public sealed record LaneTransit(string VendorCode, string TransportMode, string Warehouse, double Days, string Why);
+
 public sealed record LaneTransport(string VendorCode, string TransportMode, string Warehouse, double? Days, double? BaseDays, string Source, string? Why);
 
 /// <summary>An item from a vendor to a warehouse: what a prepare time is found for.</summary>
@@ -44,7 +47,7 @@ public sealed record ItemPrepare(string ITEMNUM, string VendorCode, string Wareh
 /// </remarks>
 public static class RouteLeadTimes
 {
-    public const string Overridden = "Override", Measured = "Stats", FromMaster = "VendorMaster", None = "None";
+    public const string Overridden = "Override", Lane = "Lane", Measured = "Stats", FromMaster = "VendorMaster", None = "None";
 
     public const string OtherWarehouse = "OtherWarehouse", VendorStats = "VendorStats";
 
@@ -91,13 +94,16 @@ public static class RouteLeadTimes
     public static string Describe(string what, string source, string? why) => what + " " + source + (why == null ? "" : " (" + why + ")");
 
     /// <summary>
-    /// The transport days of each lane of <paramref name="lanes"/>: overridden, else measured, else set by hand
-    /// (<paramref name="master"/>); none where none is (<see cref="None"/>).
+    /// The transport days of each lane of <paramref name="lanes"/>: overridden, else the lane's transit days of the freight
+    /// tariffs (<paramref name="laneDays"/>), else measured, else set by hand (<paramref name="master"/>); none where none is
+    /// (<see cref="None"/>).
     /// </summary>
     public static IQueryable<LaneTransport> Transport(
-        IQueryable<VendorLane> lanes, IQueryable<TransportStats> stats, IQueryable<VendorLeadTime> master, IQueryable<TransportOverride>? overrides)
+        IQueryable<VendorLane> lanes, IQueryable<TransportStats> stats, IQueryable<VendorLeadTime> master, IQueryable<TransportOverride>? overrides,
+        IQueryable<LaneTransit>? laneDays = null)
     {
         IQueryable<TransportOverride> manual = overrides ?? Array.Empty<TransportOverride>().AsPolarsQueryable();
+        IQueryable<LaneTransit> entered = laneDays ?? Array.Empty<LaneTransit>().AsPolarsQueryable();
         return
             from l in lanes
             join s in stats on new { l.VendorCode, l.TransportMode, l.Warehouse } equals new { s.VendorCode, s.TransportMode, s.Warehouse } into shipped
@@ -106,14 +112,16 @@ public static class RouteLeadTimes
             from m in set.DefaultIfEmpty()
             join o in manual on new { l.VendorCode, l.TransportMode } equals new { o.VendorCode, o.TransportMode } into overridden
             from o in overridden.DefaultIfEmpty()
+            join t in entered on new { l.VendorCode, l.TransportMode, l.Warehouse } equals new { t.VendorCode, t.TransportMode, t.Warehouse } into tariffed
+            from t in tariffed.DefaultIfEmpty()
             let measured = s == null ? null : s.Q60TransportLeadTime
-            let based = measured ?? (m == null ? null : (double?)m.TransportLeadTimeDays)
+            let based = (t == null ? null : (double?)t.Days) ?? measured ?? (m == null ? null : (double?)m.TransportLeadTimeDays)
             select new LaneTransport(
                 l.VendorCode, l.TransportMode, l.Warehouse,
                 o != null ? (double?)o.TransportLeadTimeDays : based,
                 based,
-                o != null ? Overridden : measured != null ? Measured : m != null ? FromMaster : None,
-                o == null ? null : o.Why);
+                o != null ? Overridden : t != null ? Lane : measured != null ? Measured : m != null ? FromMaster : None,
+                o != null ? o.Why : t != null ? t.Why : null);
     }
 
     /// <summary>The lanes of some routes, once each.</summary>

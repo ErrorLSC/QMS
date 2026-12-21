@@ -373,7 +373,7 @@ public static class ConsolidationTable
     {
         Dictionary<string, ItemCargo> goods = Cargo.Of(source.Goods(), rules).ToList().ToDictionary(g => g.ITEMNUM);
         Dictionary<(string, string), double?> sea = RouteLeadTimes.Transport(
-                lines.Select(l => new VendorLane(l.VendorCode, l.TransportMode, l.Warehouse)).Distinct().AsPolarsQueryable(), masters.Transport, masters.Vendors, masters.Overrides)
+                lines.Select(l => new VendorLane(l.VendorCode, l.TransportMode, l.Warehouse)).Distinct().AsPolarsQueryable(), masters.Transport, masters.Vendors, masters.Overrides, masters.Lanes)
             .ToList().ToDictionary(t => (t.VendorCode, t.Warehouse), t => t.Days);
         Dictionary<string, DateOnly> needed = (
                 from p in source.Table(Pegging.Name).AsQueryable<Peg>()

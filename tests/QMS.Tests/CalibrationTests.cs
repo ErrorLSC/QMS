@@ -96,6 +96,7 @@ public sealed class CalibrationTests : IDisposable
 
         LegCalibration leg = Assert.Single(result.Legs);
         Assert.Equal((20.0, 3.0), (leg.ToPortMedian!.Value, leg.OnMedian!.Value));
+        Assert.Equal((20.0, 3.0), (leg.ToPortQ60!.Value, leg.OnQ60!.Value));
     }
 
     [Fact]
@@ -137,6 +138,8 @@ public sealed class CalibrationTests : IDisposable
         FreightRate rate = Assert.Single(tariffs.Now().Rates);
         Assert.Equal((10_000.0, 40_000.0), (rate.Base, rate.PerTon));
         Assert.Equal("No Air lane from vendor v1 to port port was calibrated.", desk.AdoptLane(Someone.Manager, FreightModes.Air, Vendor, Port));
+        // The legs: too few shipments with dates here.
+        Assert.Equal("No Vessel legs from vendor v1 to port port were calibrated.", desk.AdoptLegs(Someone.Manager, FreightModes.Vessel, Vendor, Port.Code));
     }
 
     [Fact]

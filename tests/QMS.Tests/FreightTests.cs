@@ -1,3 +1,4 @@
+using Polars.CSharp.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -194,7 +195,7 @@ public sealed class FreightTests : IDisposable
             "unit,Truck,Warehouse,*,Warehouse,2,4 t,,,50000,4000,30000,,,"), "more.csv");
         Assert.Equal((0, 0, "Truck unit 4 t from any warehouse to warehouse 2: A truck's bed length is required: long goods need a bed that takes them."), (rates, units, refusal));
         Assert.Equal(["a"], desk.Book().Rates.Select(r => r.From.Code));
-        Assert.Equal("more.csv, row 2: Charged must be quantity, unit or node.", desk.Import(Someone.Manager, Csv("box,Vessel,Vendor,b,Port,port,,1,1,,,,,,"), "more.csv").Refusal);
+        Assert.Equal("more.csv, row 2: Charged must be quantity, unit, node or transit.", desk.Import(Someone.Manager, Csv("box,Vessel,Vendor,b,Port,port,,1,1,,,,,,"), "more.csv").Refusal);
         Assert.StartsWith("more.csv: Missing columns: Mode.", desk.Import(Someone.Manager, System.Text.Encoding.UTF8.GetBytes("Charged,FromType,From,ToType,To\nquantity,Vendor,a,Port,port"), "more.csv").Refusal);
         // Entered by hand, an imported tariff is entered.
         Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 5_100, 20_000, ValidFrom: new(2027, 1, 1))));
@@ -277,5 +278,35 @@ public sealed class FreightTests : IDisposable
         Assert.Equal((0, 0, 1, (string?)null), (rates, units, charges, refusal));
         Assert.Equal(15_000, PortCharges.Of(new FreightTariffs(Planners).Now()));
         Assert.Equal(FreightSources.Imported, new FreightTariffs(Planners).Now().Charges.Single(c => c.Kind == "Devanning").Source);
+    }
+
+    [Fact]
+    public void A_route_takes_its_lanes_transit_days_whole_or_through_the_port_before_the_measured()
+    {
+        FreightDesk desk = new(new FreightTariffs(Planners));
+        Assert.Null(desk.Set(Someone.Manager, new FreightTransit(FreightModes.Vessel, Vendor("a"), Port, 12)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightTransit(FreightModes.Vessel, Port, AnyWarehouse, 3)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightTransit(FreightModes.Air, Vendor("a"), Warehouse("1"), 4)));
+        Assert.Equal("The transit days must be from 0 to 365.", desk.Set(Someone.Manager, new FreightTransit(FreightModes.Air, Vendor("a"), Warehouse("2"), -1)));
+        Assert.Contains("Required role: Manager", desk.Set(Someone.Planner, new FreightTransit(FreightModes.Air, Vendor("a"), Warehouse("2"), 4)));
+
+        FreightBook book = new FreightTariffs(Planners).Now();
+        Assert.Equal(15, book.TransitDays(FreightModes.Vessel, Vendor("a"), Warehouse("1"))!.Value.Days);
+        Assert.Equal(4, book.TransitDays(FreightModes.Air, Vendor("a"), Warehouse("1"))!.Value.Days);
+        Assert.Null(book.TransitDays(FreightModes.Vessel, Vendor("b"), Warehouse("1"))); // no lane of b to the port
+        Assert.Equal(book.Transits.Select(t => (t.Mode, t.From, t.To, t.Days)), FreightUse.Book(FreightUse.Rows(book, new DateOnly(2025, 7, 18))).Transits.Select(t => (t.Mode, t.From, t.To, t.Days)));
+
+        // Overridden, else the lane's, else measured, else the vendor master's.
+        IQueryable<QMS.Core.LeadTime.VendorLane> lanes = new QMS.Core.LeadTime.VendorLane[] { new("a", "Vessel", "1"), new("a", "Air", "1"), new("b", "Vessel", "1") }.AsPolarsQueryable();
+        IQueryable<QMS.Core.LeadTime.LaneTransit> days = new QMS.Core.LeadTime.LaneTransit[] { new("a", "Vessel", "1", 15, "lanes"), new("a", "Air", "1", 4, "lane") }.AsPolarsQueryable();
+        IQueryable<QMS.Core.LeadTime.TransportOverride> overrides = new QMS.Core.LeadTime.TransportOverride[] { new("a", "Air", 2, "scenario 'x'") }.AsPolarsQueryable();
+        IQueryable<QMS.Core.LeadTime.TransportStats> none = Array.Empty<QMS.Core.LeadTime.TransportStats>().AsPolarsQueryable();
+        IQueryable<QMS.Core.LeadTime.VendorLeadTime> master = new QMS.Core.LeadTime.VendorLeadTime[] { new("b", "Vessel", 30) }.AsPolarsQueryable();
+        var chosen = QMS.Core.LeadTime.RouteLeadTimes.Transport(lanes, none, master, overrides, days).ToList().OrderBy(t => t.VendorCode).ThenBy(t => t.TransportMode)
+            .Select(t => (t.VendorCode, t.TransportMode, t.Days, t.Source)).ToList();
+        Assert.Equal([("a", "Air", (double?)2, "Override"), ("a", "Vessel", 15, "Lane"), ("b", "Vessel", 30, "VendorMaster")], chosen);
+
+        Assert.Null(desk.RemoveTransit(Someone.Manager, FreightModes.Air, Vendor("a"), Warehouse("1")));
+        Assert.Equal("No Air transit days exist from vendor a to warehouse 1.", desk.RemoveTransit(Someone.Manager, FreightModes.Air, Vendor("a"), Warehouse("1")));
     }
 }

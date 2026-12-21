@@ -10,7 +10,8 @@ namespace QMS.Core.Freight;
 /// A row of FREIGHT_TARIFFS: a tariff as a run took it, valid on its day. <paramref name="Charged"/> is
 /// <see cref="FreightUse.Quantity"/> (with the base and the rate a revenue ton), <see cref="FreightUse.ByUnit"/>, or
 /// <see cref="FreightUse.AtNode"/>: a charge at the node From, its kind in To, its basis in Unit, its amount in Price and
-/// the kilograms a cubic metre counts for in Kg; <paramref name="Unit"/> is "" of the first.
+/// the kilograms a cubic metre counts for in Kg; or <see cref="FreightUse.Transit"/>, a lane's transit days in Price;
+/// <paramref name="Unit"/> is "" but of a unit or a charge.
 /// </summary>
 public sealed record FreightTariffRow(
     string Charged, string Mode, string FromType, string From, string ToType, string To, string Unit, double? Base, double? PerTon, double? Price, double? Kg,
@@ -34,7 +35,7 @@ public static class FreightUse
 
     public static readonly string[] Key = ["Charged", "Mode", "FromType", "From", "ToType", "To", "Unit"];
 
-    public const string Quantity = "quantity", ByUnit = "unit", AtNode = "node";
+    public const string Quantity = "quantity", ByUnit = "unit", AtNode = "node", Transit = "transit";
 
     public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Unknown = "No tariff",
         Assumed = "No charge entered: assumed", FromSettings = "Settings", Derived = "Derived from shipments";
@@ -48,6 +49,8 @@ public static class FreightUse
             u.ValidFrom, u.ValidTo, u.Source, asOf)),
         .. day.Charges.Select(c => new FreightTariffRow(AtNode, c.Mode, c.Node.Kind, c.Node.Code, "", c.Kind, c.Basis, null, null, c.Amount, c.KgPerM3, null, null,
             c.ValidFrom, c.ValidTo, c.Source, asOf)),
+        .. day.Transits.Select(t => new FreightTariffRow(Transit, t.Mode, t.From.Kind, t.From.Code, t.To.Kind, t.To.Code, "", null, null, t.Days, null, null, null,
+            t.ValidFrom, t.ValidTo, t.Source, asOf)),
     ];
 
     /// <summary>The book the rows were.</summary>
@@ -60,6 +63,8 @@ public static class FreightUse
             [.. all.Where(r => r.Charged == ByUnit).Select(r => new FreightUnit(r.Mode, new(r.FromType, r.From), new(r.ToType, r.To), r.Unit, r.Price ?? 0, r.Kg ?? 0, r.Litres ?? 0,
                 r.LengthM, ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))],
             [.. all.Where(r => r.Charged == AtNode).Select(r => new FreightNodeCharge(r.Mode, new(r.FromType, r.From), r.To, r.Unit, r.Price ?? 0, r.Kg,
+                ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))],
+            [.. all.Where(r => r.Charged == Transit).Select(r => new FreightTransit(r.Mode, new(r.FromType, r.From), new(r.ToType, r.To), r.Price ?? 0,
                 ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))]);
     }
 

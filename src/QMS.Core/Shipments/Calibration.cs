@@ -33,7 +33,8 @@ public sealed record LaneCalibration(
 }
 
 /// <summary>The days of a lane's legs: from leaving to reaching the port, and from the port to the delivery; medians and 90th percentiles.</summary>
-public sealed record LegCalibration(string Mode, FreightNode From, string Port, int Shipments, double? ToPortMedian, double? ToPortP90, double? OnMedian, double? OnP90);
+public sealed record LegCalibration(string Mode, FreightNode From, string Port, int Shipments, double? ToPortMedian, double? ToPortP90, double? OnMedian, double? OnP90,
+    double? ToPortQ60 = null, double? OnQ60 = null);
 
 /// <summary>What the shipments of a window say, against the tariffs of its last day.</summary>
 public sealed record CalibrationResult(DateOnly From, DateOnly To, IReadOnlyList<PortChargeCalibration> Ports, IReadOnlyList<LaneCalibration> Lanes, IReadOnlyList<LegCalibration> Legs);
@@ -184,7 +185,8 @@ public static class Calibration
         let toPort = g.Where(a => a.Arrived != null).Select(a => (double)(a.Arrived!.Value.DayNumber - a.Shipped.DayNumber)).ToList()
         let onward = g.Where(a => a.Arrived != null && a.Delivered != null).Select(a => (double)(a.Delivered!.Value.DayNumber - a.Arrived!.Value.DayNumber)).ToList()
         orderby g.Key.Mode, g.Key.From.Kind, g.Key.From.Code
-        select new LegCalibration(g.Key.Mode, g.Key.From, g.Key.Port, g.Count(), Quantile(toPort, 0.5), Quantile(toPort, 0.9), Quantile(onward, 0.5), Quantile(onward, 0.9))];
+        select new LegCalibration(g.Key.Mode, g.Key.From, g.Key.Port, g.Count(), Quantile(toPort, 0.5), Quantile(toPort, 0.9), Quantile(onward, 0.5), Quantile(onward, 0.9),
+            Quantile(toPort, 0.6), Quantile(onward, 0.6))];
 
     /// <summary>The sum of what <paramref name="price"/> says of each; null where it cannot price one.</summary>
     private static double? Priced(IEnumerable<ActualShipment> shipments, Func<ActualShipment, double?> price) => ShipmentActuals.Sum(shipments.Select(price));
