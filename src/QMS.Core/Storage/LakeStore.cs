@@ -51,6 +51,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [PlanExceptions.Causes] = () => DataFrame.From<ExceptionCause>([]),
         [Transfers.Name] = () => DataFrame.From<PlannedTransfer>([]),
         [Transfers.OpenName] = () => DataFrame.From<OpenTransfer>([]),
+        [PegChain.Name] = () => DataFrame.From<PegLink>([]),
         [Pegging.Name] = () => DataFrame.From<Peg>([]),
         [Netting.Name] = () => DataFrame.From<NettedWeek>([]),
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),

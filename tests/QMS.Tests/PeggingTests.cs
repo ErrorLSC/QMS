@@ -1,6 +1,7 @@
 using Polars.CSharp.Linq;
 using QMS.Core.Demand;
 using QMS.Core.Eta;
+using QMS.Core.Network;
 
 namespace QMS.Tests;
 
@@ -88,5 +89,38 @@ public sealed class PeggingTests
         var (_, causes) = Pegging.Exceptions(pegs, new HashSet<string> { "a|1|Late" });
         ExceptionCause cause = Assert.Single(causes);
         Assert.Equal((PlanExceptions.PlannedOrder, "v2|Courier", "a|1|Late"), (cause.ObjectKind, cause.ObjectRef, cause.ParentExceptionId));
+    }
+
+    [Fact]
+    public void A_branchs_demand_met_by_a_transfer_order_is_chained_to_what_meets_that_order_at_the_source()
+    {
+        DateOnly now = new(2025, 7, 18), later = new(2025, 8, 1);
+        // Transfer order T|1 of 5 from warehouse 1 to 3: at 3 it meets the allocated 2 and the forecast of week 3; at 1 it takes 1 on hand and 4 of a PO line coming later.
+        Peg[] pegs =
+        [
+            new("x", "3", Pegging.Allocated, "", now, Pegging.PoLine, "T|1", "W1", now, 2, 0),
+            new("x", "3", Pegging.Forecast, "W03", new(2025, 8, 4), Pegging.PoLine, "T|1", "W1", now, 3, 0),
+            new("x", "1", Pegging.Transfer, "3|T|1", now, Pegging.OnHandSupply, "", "", now, 1, 0),
+            new("x", "1", Pegging.Transfer, "3|T|1", now, Pegging.PoLine, "P|9", "v", later, 4, 14),
+        ];
+        OpenTransfer order = new("T", "1", "x", "1", "3", 5, 5, 5, now, QMS.Core.Network.Transfers.SendNow, 0, now, "Truck", 1, "2 t", 5, 35_000, now);
+        List<PegLink> chain = PegChain.Of(pegs, [order], [], [new("1", "3", "W1", "Truck")]);
+        Assert.Equal(
+            [(Pegging.Allocated, "", Pegging.OnHandSupply, "", 1.0), (Pegging.Allocated, "", Pegging.PoLine, "P|9", 1.0), (Pegging.Forecast, "W03", Pegging.PoLine, "P|9", 3.0)],
+            chain.Select(l => (l.DemandKind, l.DemandRef, l.SupplyKind, l.SupplyRef, l.Quantity)));
+        Assert.All(chain, l => Assert.Equal(("3", "3|T|1", "1"), (l.Warehouse, l.Transfer, l.FromWarehouse)));
+
+        // A transfer to leave now: one planned order at 3 for the weeks due 0 and 1, and their demand at 1 in that order; 1 of it short there.
+        PlannedTransfer Due(long week, long quantity) => new("y", "1", "3", week, 0, now, quantity, 1, 1, 1, 2, 2, 1_500, now, "Parcel");
+        Peg[] planned =
+        [
+            new("y", "3", Pegging.Forecast, "W01", new(2025, 7, 21), Pegging.Planned, "W1|Truck", "W1", new(2025, 7, 25), 3, 4),
+            new("y", "1", Pegging.Transfer, "3|W00", now, Pegging.OnHandSupply, "", "", now, 2, 0),
+            new("y", "1", Pegging.Transfer, "3|W01", new(2025, 7, 21), Pegging.OnHandSupply, "", "", now, 0.5, 0),
+            new("y", "1", Pegging.Transfer, "3|W01", new(2025, 7, 21), "", "", "", null, 0.5, null),
+        ];
+        Assert.Equal(
+            [("3|W00", Pegging.OnHandSupply, 2.0), ("3|W01", "", 0.5), ("3|W01", Pegging.OnHandSupply, 0.5)], // what is short there, first
+            PegChain.Of(planned, [], [Due(0, 2), Due(1, 1)], [new("1", "3", "W1", "Truck")]).Select(l => (l.Transfer, l.SupplyKind, l.Quantity)));
     }
 }

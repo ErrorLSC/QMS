@@ -96,8 +96,25 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         static double Round(double x) => Math.Round(x, 3);
         Assert.Equal(
             transfers.GroupBy(t => t.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(t => t.Quantity)))),
-            pegs.Where(p => p.DemandKind == Pegging.Transfer).GroupBy(p => p.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(p => p.Quantity)))));
+            pegs.Where(p => p.DemandKind == Pegging.Transfer && !Pegging.IsPlaced(p.DemandRef)).GroupBy(p => p.ITEMNUM).OrderBy(g => g.Key).Select(g => (g.Key, Round(g.Sum(p => p.Quantity)))));
         Assert.All(pegs.Where(p => p.DemandKind == Pegging.Transfer), p => Assert.Contains(p.Warehouse, new[] { "1", "2" }));
+
+        // And so is each transfer order placed, under its PO line, at the warehouse that sends it.
+        List<OpenTransfer> orders0 = Rows<OpenTransfer>(Transfers.OpenName);
+        Assert.Equal(
+            orders0.OrderBy(o => o.PONUM).ThenBy(o => o.POLINE).Select(o => (o.ITEMNUM, o.FromWarehouse, Pegging.PlacedRef(o.ToWarehouse, o.PONUM, o.POLINE), o.Quantity)),
+            pegs.Where(p => p.DemandKind == Pegging.Transfer && Pegging.IsPlaced(p.DemandRef)).GroupBy(p => (p.ITEMNUM, p.Warehouse, p.DemandRef))
+                .OrderBy(g => g.Key.DemandRef.Split('|')[1]).ThenBy(g => g.Key.DemandRef.Split('|')[2]).Select(g => (g.Key.ITEMNUM, g.Key.Warehouse, g.Key.DemandRef, Round(g.Sum(p => p.Quantity)))));
+
+        // The chain: what the branch's demand met by a transfer order is met by at the sending warehouse, all of it; what no demand needs yet too (an excess there).
+        List<PegLink> chain = Rows<PegLink>(PegChain.Name);
+        Assert.NotEmpty(chain);
+        foreach (OpenTransfer o in orders0)
+        {
+            double atBranch = pegs.Where(p => p.Warehouse == o.ToWarehouse && p.SupplyKind == Pegging.PoLine && p.SupplyRef == o.PONUM + "|" + o.POLINE).Sum(p => p.Quantity);
+            Assert.Equal(Round(atBranch), Round(chain.Where(l => l.Transfer == Pegging.PlacedRef(o.ToWarehouse, o.PONUM, o.POLINE)).Sum(l => l.Quantity)));
+        }
+        Assert.Contains(chain, l => l.SupplyKind == Pegging.PoLine && l.Transfer.Contains("|W00")); // a PO line at the source, a transfer now, the branch's demand
 
         // What leaves now is the branch's order now, and it orders nothing else: no vendor sells to it.
         List<SmartOrder> orders = Rows<SmartOrder>(MrpTable.Name);

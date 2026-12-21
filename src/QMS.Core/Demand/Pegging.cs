@@ -79,6 +79,17 @@ public static class Pegging
 
     private sealed record KnownLine(string ITEMNUM, string Warehouse, string LORD, string LLINE, DateOnly Requested, double Quantity);
 
+    private sealed record PlacedLine(string ITEMNUM, string Warehouse, string Ref, double Quantity);
+
+    /// <summary>
+    /// How pegging names a transfer order placed and not sent, at the warehouse that sends it: the one it goes to and the PO
+    /// line it is there ("3|P1|2"), as a transfer planned is named by the week it is due ("3|W02").
+    /// </summary>
+    public static string PlacedRef(string toWarehouse, string poNum, string poLine) => toWarehouse + "|" + poNum + "|" + poLine;
+
+    /// <summary>A transfer's reference names a transfer order placed, not one planned.</summary>
+    public static bool IsPlaced(string transferRef) => transferRef.Count(c => c == '|') == 2;
+
     /// <summary>The pegs of the plan as of <paramref name="asOf"/>; see <see cref="Pegging"/>.</summary>
     /// <param name="lines">The demand history, which says where a replaced item's stock went.</param>
     /// <param name="planned">SmartMRP's orders that are bought (not its unsourced lines).</param>
@@ -148,9 +159,11 @@ public static class Pegging
                     from part in e.Kind == Allocated
                         ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
                         // Another warehouse's need is served as a customer's new order is: whoever is first, has it.
+                        // A transfer order placed has its stock allocated already, as the allocated block does.
+                        : e.Kind == Transfer && IsPlaced(e.Ref) ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
                         : e.Kind == Transfer ? [(Rank: Array.IndexOf(ranks, Netting.NewOrder), Millionths: Netting.Millionths(e.Quantity))]
                         : classes[(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref)].Select(n => (Rank: Array.IndexOf(ranks, n.DemandClass), Millionths: Netting.Millionths(n.Quantity)))
-                    let beyond = e.Kind != Allocated && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
+                    let beyond = e.Kind != Allocated && !(e.Kind == Transfer && IsPlaced(e.Ref)) && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
                     // Beyond the lead time by date, as Of has it.
                     orderby beyond, beyond ? 0 : part.Rank, e.Date, e.Rank, e.Ref, part.Rank
                     select (Element: e, part.Millionths);
@@ -245,13 +258,23 @@ public static class Pegging
             group s by new { ITEMNUM = r == null ? s.ITEMNUM : r.Successor, s.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, OnHand = g.Sum(s => s.QTYOH ?? 0), Allocated = g.Sum(s => (s.QTYOH ?? 0) - (s.AVAIL ?? 0)) };
 
+        // The transfer orders placed: allocated at the warehouse that sends them, so out of its allocated block, as the known orders are.
+        IQueryable<PlacedLine> placed = net.Placed.Select(p => new PlacedLine(p.ITEMNUM, p.FromWarehouse, PlacedRef(p.ToWarehouse, p.PONUM, p.POLINE), p.Quantity)).AsPolarsQueryable();
+        var sent =
+            from p in placed
+            group p.Quantity by new { p.ITEMNUM, p.Warehouse } into g
+            select new { g.Key.ITEMNUM, g.Key.Warehouse, Quantity = g.Sum() };
+
         IQueryable<Element> demand =
             orders.Select(o => new Element(o.ITEMNUM, o.Warehouse, Order, o.LORD + "|" + o.LLINE, o.Requested, 0, 1, o.Quantity, ""))
             .Concat(
                 from h in held
                 join k in known on new { h.ITEMNUM, h.Warehouse } equals new { k.ITEMNUM, k.Warehouse } into ordered
                 from k in ordered.DefaultIfEmpty()
-                select new Element(h.ITEMNUM, h.Warehouse, Allocated, "", asOf, 0, 0, h.Allocated - (k == null ? 0 : k.Quantity), ""))
+                join p in sent on new { h.ITEMNUM, h.Warehouse } equals new { p.ITEMNUM, p.Warehouse } into going
+                from p in going.DefaultIfEmpty()
+                select new Element(h.ITEMNUM, h.Warehouse, Allocated, "", asOf, 0, 0, h.Allocated - (k == null ? 0 : k.Quantity) - (p == null ? 0 : p.Quantity), ""))
+            .Concat(placed.Select(p => new Element(p.ITEMNUM, p.Warehouse, Transfer, p.Ref, asOf, 0, 0, p.Quantity, "")))
             .Concat(
                 from w in net.Weeks
                 where w.Quantity > 0

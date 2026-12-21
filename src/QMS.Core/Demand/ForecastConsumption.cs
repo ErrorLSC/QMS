@@ -30,6 +30,9 @@ public sealed record NetForecast(
     /// <summary>What is to be sent to other warehouses (<see cref="Network.Transfers"/>), which <see cref="Planned"/> holds too.</summary>
     public IReadOnlyList<Network.PlannedTransfer> Transfers { get; init; } = [];
 
+    /// <summary>The transfer orders placed and not sent (<see cref="Network.OpenTransfer"/>): stock allocated at the warehouse that sends them, each a demand of its own there.</summary>
+    public IReadOnlyList<Network.OpenTransfer> Placed { get; init; } = [];
+
     /// <summary>With the <paramref name="first"/> stock of new products as demand of the week it is to be there by (<see cref="NewProducts"/>).</summary>
     public NetForecast Stocked(IReadOnlyList<GivenSafety> first)
     {

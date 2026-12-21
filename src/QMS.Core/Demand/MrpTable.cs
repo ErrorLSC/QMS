@@ -13,7 +13,7 @@ namespace QMS.Core.Demand;
 /// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast, the orders proposed, the flights its rule stops, the items' volumes and the transfers between the warehouses.</summary>
 public sealed record MrpRun(
     TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
-    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight, TableReplacement OpenTransfers);
+    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight, TableReplacement OpenTransfers, TableReplacement Chains);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -62,7 +62,7 @@ public static class MrpTable
             {
                 Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned = Transfers.Laned(source.Network, source.WarehouseItems());
                 sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, holding, freight, Transfers.Placed(source.Network, source.OpenLines().ToList()), agreed);
-                net = net.With(sent.Lines);
+                net = net.With(sent.Lines) with { Placed = sent.Open ?? [] };
                 data = data with { Classes = kinds.ToList().Where(k => !laned.ContainsKey((k.ITEMNUM, k.Warehouse))).AsPolarsQueryable(), Forecast = net.Planned };
             }
             using DataFrame bought = SmartMrp.Of(data, asOf, settings, horizon).ToDataFrame(), moved = DataFrame.From<SmartOrder>(sent.Orders);
@@ -98,6 +98,8 @@ public static class MrpTable
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));
             TableReplacement classed = store.Replace(Netting.Name, nettedRows, new(Netting.Key));
             TableReplacement pegged = store.Replace(Pegging.Name, pegRows, new(Pegging.Key));
+            using DataFrame chainRows = DataFrame.From<PegLink>(PegChain.Of(pegs, net.Placed, net.Transfers, source.Network));
+            TableReplacement chained = store.Replace(PegChain.Name, chainRows, new(PegChain.Key));
             TableReplacement returned = store.Replace(ReturnToForecast.Name, rtfRows, new(ReturnToForecast.Key));
             // As they are, until the consolidation, where it runs, puts its own in place of those by sea.
             using DataFrame proposals = ProposedOrders.FromMrp(
@@ -113,7 +115,7 @@ public static class MrpTable
             TableReplacement tariffs = store.Replace(Freight.FreightUse.Name, tariffRows, new(Freight.FreightUse.Key));
             using DataFrame openRows = DataFrame.From<OpenTransfer>(sent.Open ?? []);
             TableReplacement opened = store.Replace(Transfers.OpenName, openRows, new(Transfers.OpenKey));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs, opened);
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs, opened, chained);
         });
         return replaced!;
     }
