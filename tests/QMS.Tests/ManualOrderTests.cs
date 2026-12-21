@@ -99,6 +99,10 @@ public sealed class ManualOrderTests : IDisposable
         return page;
     }
 
+    /// <summary>Finds a field and types into it in one go, so that a render between does not leave the handler gone.</summary>
+    private static void Type<T>(IRenderedComponent<T> page, string selector, string text) where T : Microsoft.AspNetCore.Components.IComponent =>
+        page.InvokeAsync(() => page.Find(selector).Input(text)).GetAwaiter().GetResult();
+
     [Fact]
     public void An_item_is_ordered_by_a_route_there_is_and_the_buyers_have_it()
     {
@@ -112,7 +116,7 @@ public sealed class ManualOrderTests : IDisposable
         Assert.Contains("2025-08-08", page.Markup); // 14 to prepare, 7 to fly
 
         page.Find("[aria-label='v by Air']").Change(true);
-        page.Find("[aria-label='Pieces']").Input("2");
+        Type(page, "[aria-label='Pieces']", "2");
         page.WaitForAssertion(() => Assert.Contains("below the minimum order quantity of 3", page.Markup));
         // 2 kg a piece and the packing, light goods; 1,000 yen a shipment and 900 a kilogram by air, nothing known of the sea's.
         Assert.Contains("approx. 2.3 kg", page.Markup);
@@ -122,9 +126,9 @@ public sealed class ManualOrderTests : IDisposable
         Assert.Equal("Total: approx. 4.6 kg, 18.4 l. Freight ¥5,140 if shipped separately, 3% of goods value; ¥4,140 incremental if combined.", page.Find("[aria-label='Shipment totals']").TextContent);
         Assert.Contains("¥4,140 incremental", page.Markup);
         Assert.DoesNotContain("Confirm that air freight is justified", page.Markup);
-        page.Find("[aria-label='Pieces']").Input("5"); // 11.5 kg, above the 10 the plan flies
+        Type(page, "[aria-label='Pieces']", "5"); // 11.5 kg, above the 10 the plan flies
         page.WaitForAssertion(() => Assert.Contains("Confirm that air freight is justified", page.Markup));
-        page.Find("[aria-label='Pieces']").Input("2");
+        Type(page, "[aria-label='Pieces']", "2");
         Assert.True(Button(page, "Order 2").HasAttribute("disabled")); // no reason yet
         Assert.DoesNotContain("Forecast higher", page.Find("[aria-label=Reason]").TextContent); // no reason to order more
         page.Find("[aria-label=Reason]").Change(ReasonCodes.KnownDemand);
@@ -163,10 +167,10 @@ public sealed class ManualOrderTests : IDisposable
         Assert.Contains("No weight is available", page.Markup);
         Assert.Contains("3.66 m long", page.Markup);
         Assert.False(page.Find("[aria-label='v by Vessel']").HasAttribute("disabled"));
-        page.Find("[aria-label='Item to order']").Input("lost");
+        Type(page, "[aria-label='Item to order']", "lost");
         Click(page, "Find");
         page.WaitForAssertion(() => Assert.Contains("No supply route is defined", page.Markup));
-        page.Find("[aria-label='Item to order']").Input("nothing");
+        Type(page, "[aria-label='Item to order']", "nothing");
         Click(page, "Find");
         page.WaitForAssertion(() => Assert.Contains("Item nothing does not exist", page.Markup));
 
@@ -185,9 +189,9 @@ public sealed class ManualOrderTests : IDisposable
         new Approvers(Planners).Save("test", "boss@example.com", "Bo", "Supply Director", 0, flights: false, ordersLimit: 5_000_000);
         IRenderedComponent<Orders> page = Adding("pump");
         page.WaitForElement("[aria-label='v by Air']").Change(true);
-        page.Find("[aria-label='Pieces']").Input("10"); // a million: not above it
+        Type(page, "[aria-label='Pieces']", "10"); // a million: not above it
         page.WaitForAssertion(() => Assert.Contains("Order 10", page.Markup));
-        page.Find("[aria-label='Pieces']").Input("11");
+        Type(page, "[aria-label='Pieces']", "11");
         page.Find("[aria-label=Reason]").Change(ReasonCodes.KnownDemand);
         Click(page, "Request approval for 11");
         page.WaitForElement("aside[aria-label='Approval of large orders']");
