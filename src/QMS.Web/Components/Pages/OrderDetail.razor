@@ -103,11 +103,12 @@
                     <tbody>
                         @foreach (Peg p in _story.Pegs.OrderBy(p => p.DemandKind == Pegging.Safety).ThenBy(p => p.NeedDate).ThenBy(p => p.AvailableDate ?? DateOnly.MaxValue).Take(_whole ? int.MaxValue : First))
                         {
-                            <tr class="@(p.SupplyKind == "" ? "short" : p.DaysLate > 0 && p.DemandKind != Pegging.Safety ? "behind" : "")">
+                            List<PegLink> via = Via(p);
+                            <tr class="@(p.SupplyKind == "" ? "short" : (p.DaysLate > 0 || via.Any(l => l.DaysLate > 0 || l.Arrives == null)) && p.DemandKind != Pegging.Safety ? "behind" : "")">
                                 <td>@(p.DemandKind is Pegging.Safety or Pegging.Allocated ? "now" : p.NeedDate?.ToString("MM-dd"))</td>
-                                <td>@Demand(p)</td>
+                                <td>@Demand(p)@foreach (var (what, quantity) in Onward(p)) { <span class="sub">@($"for {what}: {quantity:0.#}")</span> }</td>
                                 <td class="num">@p.Quantity.ToString("N1")</td>
-                                <td>@Supply(p)</td>
+                                <td>@Supply(p)@foreach (PegLink l in via) { <span class="sub">@Through(l)</span> }</td>
                                 <td>@(p.SupplyKind == "" ? "" : p.SupplyKind == Pegging.OnHandSupply ? "now" : p.AvailableDate?.ToString("MM-dd"))@(p.DaysLate > 0 && p.DemandKind != Pegging.Safety ? $", {p.DaysLate} days late" : "")</td>
                             </tr>
                         }
@@ -168,8 +169,31 @@
 
     private static string Demand(Peg p) => p.DemandKind switch
     {
-        Pegging.Order => $"order {p.DemandRef.Replace('|', '-')}", Pegging.Forecast => $"forecast {p.DemandRef}", Pegging.Allocated => "past-due orders", _ => "safety stock",
+        Pegging.Order => $"order {p.DemandRef.Replace('|', '-')}", Pegging.Forecast => $"forecast {p.DemandRef}", Pegging.Allocated => "past-due orders",
+        Pegging.Transfer => p.DemandRef.Split('|') is [string to, string po, string line] ? $"transfer order {po}-{line} to warehouse {to}" : $"transfer to warehouse {p.DemandRef.Split('|')[0]}, due {p.DemandRef.Split('|')[^1]}",
+        _ => "safety stock",
     };
+
+    /// <summary>What a transfer sent from here meets where it goes, as much of it as this peg's supply meets.</summary>
+    private IEnumerable<(string What, double Quantity)> Onward(Peg p) =>
+        p.DemandKind != Pegging.Transfer ? [] :
+        (_story?.Chain ?? []).Where(l => l.FromWarehouse == p.Warehouse && l.Transfer == p.DemandRef && l.SupplyKind == p.SupplyKind && l.SupplyRef == p.SupplyRef)
+            .GroupBy(l => l.DemandKind switch
+            {
+                Pegging.Order => $"order {l.DemandRef.Replace('|', '-')} at warehouse {l.Warehouse}", Pegging.Forecast => $"forecast {l.DemandRef} at warehouse {l.Warehouse}",
+                Pegging.Allocated => $"past-due orders at warehouse {l.Warehouse}", Pegging.Safety => $"safety stock at warehouse {l.Warehouse}", _ => $"stock at warehouse {l.Warehouse}",
+            })
+            .Select(g => (g.Key, g.Sum(l => l.Quantity)));
+
+    /// <summary>What meets the transfer that meets a peg here, at the warehouse that sends it.</summary>
+    private List<PegLink> Via(Peg p) =>
+        p.SupplyKind is not (Pegging.PoLine or Pegging.Planned) ? [] :
+        [.. (_story?.Chain ?? []).Where(l => l.Warehouse == p.Warehouse && l.DemandKind == p.DemandKind && l.DemandRef == p.DemandRef
+            && (p.SupplyKind == Pegging.PoLine ? Pegging.IsPlaced(l.Transfer) && l.Transfer.EndsWith("|" + p.SupplyRef, StringComparison.Ordinal) : !Pegging.IsPlaced(l.Transfer)))];
+
+    private static string Through(PegLink l) =>
+        $"from warehouse {l.FromWarehouse}: {(l.SupplyKind == "" ? "no supply there" : l.SupplyKind == Pegging.OnHandSupply ? "stock" : l.SupplyKind == Pegging.PoLine ? $"PO {l.SupplyRef.Replace('|', '-')} {l.AvailableDate:MM-dd}" : $"planned order {l.AvailableDate:MM-dd}")}, "
+        + (l.Arrives is DateOnly a ? $"here {a:MM-dd}{(l.DaysLate > 0 ? $", {l.DaysLate} days late" : "")}" : "not coming: held or without supply");
 
     private static string Supply(Peg p) => p.SupplyKind switch
     {

@@ -152,6 +152,39 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void An_orders_pegs_show_what_meets_its_transfer_at_the_warehouse_that_sends_it()
+    {
+        using BunitContext page = new();
+        page.JSInterop.Mode = JSRuntimeMode.Loose;
+        AddDesk(page.Services);
+        PlannerDesk desk = page.Services.GetRequiredService<PlannerDesk>();
+        // An item the branch is sent by a transfer order, and one it orders now.
+        List<OrderRow> rows = desk.Open(Day)!.Rows.ToList();
+        PegLink link = Rows<PegLink>(PegChain.Name).First(l => Pegging.IsPlaced(l.Transfer) && l.SupplyKind != "" && rows.Any(r => r.Warehouse == l.Warehouse && r.ITEMNUM == l.ITEMNUM));
+        Assert.NotEmpty(desk.Story(Day, link.ITEMNUM, link.Warehouse).Chain!);
+        OrderRow row = rows.First(r => r.Warehouse == link.Warehouse && r.ITEMNUM == link.ITEMNUM);
+        IRenderedComponent<OrderDetail> shown = page.Render<OrderDetail>(p => p.Add(d => d.Day, Day).Add(d => d.Row, row).Add(d => d.Reasons, []));
+        string Pegs(IRenderedComponent<OrderDetail> c) => string.Join(" ", c.FindAll(".pegs").Select(e => e.TextContent));
+        void All(IRenderedComponent<OrderDetail> c)
+        {
+            c.WaitForElement(".pegs", TimeSpan.FromSeconds(20));
+            if (c.FindAll("button.plain").FirstOrDefault(b => b.TextContent.StartsWith("Show all")) is not null)
+                c.InvokeAsync(() => c.FindAll("button.plain").First(b => b.TextContent.StartsWith("Show all")).Click());
+        }
+        All(shown);
+        shown.WaitForAssertion(() => Assert.Contains($"from warehouse {link.FromWarehouse}: ", Pegs(shown)));
+
+        // At the warehouse that sends it: the transfer order, and what it is for at the branch.
+        OrderRow? sender = rows.FirstOrDefault(r => r.Warehouse == link.FromWarehouse && r.ITEMNUM == link.ITEMNUM);
+        if (sender != null)
+        {
+            IRenderedComponent<OrderDetail> there = page.Render<OrderDetail>(p => p.Add(d => d.Day, Day).Add(d => d.Row, sender).Add(d => d.Reasons, []));
+            All(there);
+            there.WaitForAssertion(() => Assert.Contains($"transfer order {link.Transfer.Split('|')[1]}-{link.Transfer.Split('|')[2]} to warehouse {link.Warehouse}", Pegs(there)));
+        }
+    }
+
+    [Fact]
     public void The_demand_page_shows_what_surges_and_is_one_of_the_BI_pages()
     {
         using BunitContext page = new();

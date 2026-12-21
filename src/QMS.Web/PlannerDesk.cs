@@ -55,7 +55,8 @@ public sealed record ItemIssue(string Symptom, DateOnly NeedDate, double ShortQt
 public sealed record IssueCause(string Label, string Action, string? Detail);
 
 /// <summary>An item behind a line: which supply meets which of its demand, and its exceptions.</summary>
-public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue> Issues);
+/// <param name="Chain">The pegs across the warehouses of the item here: what a transfer it is sent meets at the warehouse that sends it, and what a transfer it sends meets where it goes.</param>
+public sealed record ItemStory(IReadOnlyList<Peg> Pegs, IReadOnlyList<ItemIssue> Issues, IReadOnlyList<PegLink>? Chain = null);
 
 /// <summary>
 /// What the planners' pages read and do: a published day's orders with their decisions, an item's story, decisions made
@@ -213,10 +214,12 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>
     public ItemStory Story(DateOnly day, string item, string warehouse)
     {
-        using DataFrame? pegs = lake.Published(Pegging.Name, day), symptoms = lake.Published(PlanExceptions.Name, day), causes = lake.Published(PlanExceptions.Causes, day);
+        using DataFrame? pegs = lake.Published(Pegging.Name, day), symptoms = lake.Published(PlanExceptions.Name, day), causes = lake.Published(PlanExceptions.Causes, day),
+            links = lake.Published(PegChain.Name, day);
         List<Peg> story = pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => p.ITEMNUM == item && p.Warehouse == warehouse && p.DemandKind != "").ToList();
+        List<PegLink> chain = links == null ? [] : links.AsQueryable<PegLink>().Where(l => l.ITEMNUM == item && (l.Warehouse == warehouse || l.FromWarehouse == warehouse)).ToList();
         List<PlanException> found = symptoms == null ? [] : symptoms.AsQueryable<PlanException>().Where(e => e.ITEMNUM == item && e.Warehouse == warehouse).ToList();
-        if (found.Count == 0) return new(story, []);
+        if (found.Count == 0) return new(story, [], chain);
         string[] ids = [.. found.Select(e => e.ExceptionId)];
         ILookup<string, ExceptionCause> why = (causes == null ? [] : causes.AsQueryable<ExceptionCause>().Where(c => ids.Contains(c.ExceptionId)).ToList()).ToLookup(c => c.ExceptionId);
         Dictionary<string, CauseLabel> words = labels.All().ToDictionary(l => l.Code);
@@ -224,7 +227,7 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         [
             .. found.OrderBy(e => e.NeedDate).Select(e => new ItemIssue(e.Symptom, e.NeedDate, e.ShortQty,
                 [.. why[e.ExceptionId].Select(c => words.TryGetValue(c.CauseCode, out CauseLabel? word) ? new IssueCause(word.Label, word.Action, c.Detail) : new(c.CauseCode, "", c.Detail))])),
-        ]);
+        ], chain);
     }
 
     /// <summary>Records the decisions, all or none, on the plan version the planner saw; every open page hears of it.</summary>
