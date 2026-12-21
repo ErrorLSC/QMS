@@ -10,8 +10,8 @@ namespace QMS.Core.Demand;
 /// (<paramref name="MinLot"/>) and the cycle's demand at the quantile (<see cref="MrpParams.OverstockQuantile"/>), the
 /// weekly forecast <paramref name="WeeklyForecast"/> and the deviation of the weeks <paramref name="WeeklyDeviation"/>.
 /// The cycle is QMS's own, a week (MRP plans every week), and, beside it, the one measured: 52 weeks over the PO orders
-/// of the past year (<paramref name="OrdersPastYear"/>), 1 to <see cref="StockHealthParams.MaxCycleWeeks"/> weeks;
-/// null where the item had none. Over stock is what the stock has beyond the most it needs.
+/// of the past year (<paramref name="OrdersPastYear"/>), 1 to <see cref="StockHealthParams.MaxCycleWeeks"/> weeks: the
+/// longest where the item had none, as it was not bought for a year. Over stock is what the stock has beyond the most it needs.
 /// </summary>
 public sealed record StockLevel(
     string ITEMNUM, string Warehouse, double OnHand, double OnOrder, double SafetyStock, double WeeklyForecast, double WeeklyDeviation, double MinLot,
@@ -106,7 +106,7 @@ public static class StockHealth
             let cycle = Math.Max(least, weekly + z * deviation)
             let most = safety + cycle
             let orders = c == null ? 0 : c.Orders
-            let weeks = orders == 0 ? (double?)null : Math.Min(Math.Max(52.0 / orders, 1), longest)
+            let weeks = orders == 0 ? (double?)longest : Math.Min(Math.Max(52.0 / orders, 1), longest)
             let measured = weeks == null ? (double?)null : safety + Math.Max(least, weekly * weeks.Value + z * deviation * Math.Sqrt(weeks.Value))
             orderby h.ITEMNUM, h.Warehouse
             select new StockLevel(

@@ -21,7 +21,7 @@ public sealed class StockHealthTests
     public void The_most_an_item_needs_is_its_safety_stock_and_a_cycle_at_the_ninetieth_percentile_by_policy_and_as_measured()
     {
         // a: 30 on hand and 10 on order, safety 5, 2 a week forecast, weeks of 0 and 4 (deviation 2.83), MOQ 3; four orders a year.
-        // b: 4 on hand, MOQ 10, no forecast, never ordered. c: nothing on hand or on order, left out.
+        // b: 4 on hand, MOQ 10, no forecast, not ordered for a year: the longest cycle. c: nothing on hand or on order, left out.
         Peg[] pegs =
         [
             Supply("a", Pegging.OnHandSupply, 30), Supply("a", Pegging.PoLine, 6, "P1|1"), Supply("a", Pegging.PoLine, 4, "P1|1"),
@@ -61,6 +61,6 @@ public sealed class StockHealthTests
         Assert.Equal(0, a.MeasuredOverStock); // 40 is less than that: no over stock by the cycle measured
 
         StockLevel b = levels[1];
-        Assert.Equal((10.0, 10.0, 0.0, 0L, (double?)null, (double?)null), (b.CycleQty, b.MaxStock, b.OverStock, b.OrdersPastYear, b.MeasuredCycleWeeks, b.MeasuredOverStock));
+        Assert.Equal((10.0, 10.0, 0.0, 0L, (double?)13, (double?)0), (b.CycleQty, b.MaxStock, b.OverStock, b.OrdersPastYear, b.MeasuredCycleWeeks, b.MeasuredOverStock));
     }
 }
