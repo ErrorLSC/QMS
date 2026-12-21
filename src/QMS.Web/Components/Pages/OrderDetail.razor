@@ -164,7 +164,7 @@
     {
         PlanExceptions.Unsourced => "No available source", PlanExceptions.Late => "Late supply", PlanExceptions.OverConsumed => "Orders exceed forecast",
         PlanExceptions.OrderLate => "Customer order late", PlanExceptions.TransferLate => "Transfer late", PlanExceptions.Unallocated => "Orders without allocation",
-        PlanExceptions.ForecastNotReturned => "Forecast not covered on time", _ => symptom,
+        PlanExceptions.ForecastNotReturned => "Forecast not covered on time", PlanExceptions.SafetyShort => "Safety stock short within the lead time", _ => symptom,
     };
 
     private static string Demand(Peg p) => p.DemandKind switch

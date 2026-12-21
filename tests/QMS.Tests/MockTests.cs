@@ -195,6 +195,19 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void Safety_stock_short_by_the_end_of_the_lead_time_has_its_causes()
+    {
+        List<PlanException> shortfalls = [.. Rows<PlanException>(PlanExceptions.Name).Where(e => e.Symptom == PlanExceptions.SafetyShort)];
+        Assert.NotEmpty(shortfalls);
+        ILookup<string, ExceptionCause> causes = Rows<ExceptionCause>(PlanExceptions.Causes).ToLookup(c => c.ExceptionId);
+        Assert.All(shortfalls, e => Assert.True(e.NeedDate > Day && e.ShortQty > 0 && causes[e.ExceptionId].Any()));
+        // Each is the safety stock pegged to nothing, or to what comes after the lead time.
+        List<Peg> safety = [.. Rows<Peg>(Pegging.Name).Where(p => p.DemandKind == Pegging.Safety)];
+        Assert.All(shortfalls, e => Assert.Equal(e.ShortQty,
+            safety.Where(p => p.ITEMNUM == e.ITEMNUM && p.Warehouse == e.Warehouse && (p.SupplyKind == "" || p.AvailableDate > e.NeedDate)).Sum(p => p.Quantity), 0.01));
+    }
+
+    [Fact]
     public void Each_item_with_stock_has_its_most_and_some_are_over_it_by_the_week_and_by_the_cycle_measured()
     {
         List<StockLevel> levels = Rows<StockLevel>(StockHealth.Name);

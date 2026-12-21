@@ -52,16 +52,20 @@ public static class PlanExceptions
     /// <summary>The symptom of the return to forecast: forecast within the lead time met late or not at all (<see cref="ReturnToForecast"/>).</summary>
     public const string ForecastNotReturned = "ForecastNotReturned";
 
+    /// <summary>The symptom of pegging: the safety stock is covered, by the end of the item's lead time, only in part (<see cref="Pegging"/>).</summary>
+    public const string SafetyShort = "SafetyShort";
+
     /// <summary>The symptom of a data gap: known orders the stock's allocation does not hold (<see cref="ForecastConsumption"/>).</summary>
     public const string Unallocated = "Unallocated";
 
     /// <summary>The causes, the engine's codes (their labels are the planners' to word, in their file).</summary>
     public const string NoActiveSource = "NO_ACTIVE_SOURCE", RouteNotAllowed = "ROUTE_NOT_ALLOWED", NoRoute = "NO_ROUTE", NoLeadTime = "NO_LEAD_TIME",
         LateByLeadTime = "LATE_BY_LEADTIME", OrderAboveForecast = "ORDER_ABOVE_FORECAST",
-        SupplyLate = "SUPPLY_LATE", NoSupply = "NO_SUPPLY", OrderNotAllocated = "ORDER_NOT_ALLOCATED";
+        SupplyLate = "SUPPLY_LATE", NoSupply = "NO_SUPPLY", OrderNotAllocated = "ORDER_NOT_ALLOCATED",
+        SafetyPoAfterLead = "SAFETY_PO_AFTER_LEAD", FlightNotApproved = "FLIGHT_NOT_APPROVED";
 
     /// <summary>Every cause the engine gives.</summary>
-    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply, OrderNotAllocated];
+    public static readonly IReadOnlyList<string> AllCauses = [NoActiveSource, RouteNotAllowed, NoRoute, NoLeadTime, LateByLeadTime, OrderAboveForecast, SupplyLate, NoSupply, OrderNotAllocated, SafetyPoAfterLead, FlightNotApproved];
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route

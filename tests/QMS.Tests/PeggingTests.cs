@@ -81,6 +81,38 @@ public sealed class PeggingTests
     }
 
     [Fact]
+    public void Safety_stock_not_there_by_the_end_of_the_lead_time_is_an_exception_with_its_root_causes()
+    {
+        static Peg Safety(string item, string kind, string reference, DateOnly? available, double quantity, string vendor = "") =>
+            new(item, "1", Pegging.Safety, "", AsOf, kind, reference, vendor, available, quantity, available == null ? null : available.Value.DayNumber - AsOf.DayNumber);
+        DateOnly end = AsOf.AddDays(30); // a lead time of 30 days
+        Peg[] pegs =
+        [
+            // a: 2 on hand, 3 by a PO line after the lead time, 1 by a planned order after it, 1 without supply; its orders exceed the forecast, and a flight waits.
+            Safety("a", Pegging.OnHandSupply, "", AsOf, 2), Safety("a", Pegging.PoLine, "P1|2", end.AddDays(40), 3, "v1"),
+            Safety("a", Pegging.Planned, "v1|Vessel", end.AddDays(5), 1, "v1"), Safety("a", "", "", null, 1),
+            // b: all there in time, a PO line on the last day of the lead time. c: no lead time, nothing to measure by.
+            Safety("b", Pegging.PoLine, "P2|1", end, 4, "v1"), Safety("c", "", "", null, 5),
+        ];
+        Dictionary<(string, string), long?> leads = new() { [("a", "1")] = 30, [("b", "1")] = 30, [("c", "1")] = null };
+        HashSet<string> known = ["a|1|OverConsumed", "a|1|Late"];
+
+        var (symptoms, causes) = Pegging.SafetyExceptions(pegs, known, leads, AsOf, [new("a", "1", "v2", "Air", 6, AsOf.AddDays(9))]);
+
+        PlanException shortfall = Assert.Single(symptoms);
+        Assert.Equal(("a|1|SafetyShort", end, 5.0, PlanExceptions.SafetyShort), (shortfall.ExceptionId, shortfall.NeedDate, shortfall.ShortQty, shortfall.Symptom));
+        Assert.Equal(
+        [
+            "LATE_BY_LEADTIME planned_order v1|Vessel a|1|Late 1 by the planned order, available on 2025-08-22", // by the day it comes
+            "SAFETY_PO_AFTER_LEAD po_line P1|2 - 3 available on 2025-09-26, 40 days after the lead time ends",
+            "NO_SUPPLY   - 1 of the safety stock without planned supply",
+            "ORDER_ABOVE_FORECAST exception a|1|OverConsumed a|1|OverConsumed Open orders exceed the forecast",
+            "FLIGHT_NOT_APPROVED route v2|Air - 6 by air would be available on 2025-07-27",
+        ], causes.Select(c => $"{c.CauseCode} {c.ObjectKind} {c.ObjectRef} {c.ParentExceptionId ?? "-"} {c.Detail}"));
+        Assert.Equal(causes.Count, causes.Select(c => (c.ExceptionId, c.CauseCode, c.ObjectKind, c.ObjectRef)).Distinct().Count()); // the causes' key
+    }
+
+    [Fact]
     public void Each_excess_has_its_reason_no_demand_lot_size_a_new_items_po_line_or_supply_beyond_the_horizons_demand()
     {
         static Peg Excess(string item, string kind, string reference = "") => new(item, "1", "", "", null, kind, reference, "", AsOf, 5, null);

@@ -435,6 +435,56 @@ public static class Pegging
         IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads = null, DateOnly? asOf = null) =>
         Late(pegs, exceptionIds, leads, asOf, Transfer, PlanExceptions.TransferLate, p => p.DemandRef.Split('|')[0]);
 
+    /// <summary>A flight SmartMRP would plan were the goods allowed to fly (<see cref="Fcl.BlockedFlight"/>), as the safety stock's causes take it.</summary>
+    public sealed record Stopped(string ITEMNUM, string Warehouse, string VendorCode, string TransportMode, long OrderQty, DateOnly ArrivalDate);
+
+    /// <summary>
+    /// The items whose safety stock is not all there by the end of their lead time (<see cref="PlanExceptions.SafetyShort"/>,
+    /// needed then, short what of it no supply meets or only supply that comes after), the root causes of each: a PO line
+    /// that comes after (<see cref="PlanExceptions.SafetyPoAfterLead"/>: expedite it, an order now comes no sooner), a planned
+    /// order that cannot come sooner (<see cref="PlanExceptions.LateByLeadTime"/>, chained to the item's Late exception), no
+    /// supply (<see cref="PlanExceptions.NoSupply"/>, chained to its Unsourced exception); and, of the item, its orders above
+    /// the forecast (<see cref="PlanExceptions.OrderAboveForecast"/>, chained to its OverConsumed exception) and a flight
+    /// that waits for an approval (<see cref="PlanExceptions.FlightNotApproved"/>). Only items with a lead time: the
+    /// safety stock is measured where an order placed now arrives. Pegging puts it before the forecast beyond the lead time,
+    /// so what it lacks is not what later demand took.
+    /// </summary>
+    public static (List<PlanException> Symptoms, List<ExceptionCause> Causes) SafetyExceptions(
+        IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?> leads, DateOnly asOf, IReadOnlyList<Stopped>? stopped = null)
+    {
+        ILookup<(string, string), Stopped> flights = (stopped ?? []).ToLookup(f => (f.ITEMNUM, f.Warehouse));
+        List<PlanException> symptoms = [];
+        List<ExceptionCause> causes = [];
+        foreach (var item in pegs.Where(p => p.DemandKind == Safety).GroupBy(p => (p.ITEMNUM, p.Warehouse)).OrderBy(g => g.Key))
+        {
+            if (leads.GetValueOrDefault(item.Key) is not long days) continue;
+            DateOnly end = asOf.AddDays((int)days);
+            List<Peg> wanting = [.. item.Where(p => p.SupplyKind == "" || p.AvailableDate > end)];
+            double short_ = Math.Round(wanting.Sum(p => p.Quantity), 6);
+            if (short_ <= 1e-6) continue;
+            var (itemNum, warehouse) = item.Key;
+            string id = itemNum + "|" + warehouse + "|" + PlanExceptions.SafetyShort;
+            string? Parent(string symptom) => exceptionIds.Contains(itemNum + "|" + warehouse + "|" + symptom) ? itemNum + "|" + warehouse + "|" + symptom : null;
+            symptoms.Add(new(id, itemNum, warehouse, end, short_, PlanExceptions.SafetyShort));
+            foreach (Peg p in wanting.OrderBy(p => p.AvailableDate ?? DateOnly.MaxValue).ThenBy(p => p.SupplyRef, StringComparer.Ordinal))
+                causes.Add(p.SupplyKind switch
+                {
+                    "" => new(id, PlanExceptions.NoSupply, end, itemNum, warehouse, "", "", Parent(PlanExceptions.Unsourced),
+                        FormattableString.Invariant($"{p.Quantity:0.##} of the safety stock without planned supply")),
+                    PoLine => new(id, PlanExceptions.SafetyPoAfterLead, p.AvailableDate!.Value, itemNum, p.VendorCode, PlanExceptions.PoLine, p.SupplyRef, null,
+                        FormattableString.Invariant($"{p.Quantity:0.##} available on {p.AvailableDate:yyyy-MM-dd}, {p.AvailableDate!.Value.DayNumber - end.DayNumber} days after the lead time ends")),
+                    _ => new(id, PlanExceptions.LateByLeadTime, p.AvailableDate!.Value, itemNum, p.VendorCode, PlanExceptions.PlannedOrder, p.SupplyRef, Parent(PlanExceptions.Late),
+                        FormattableString.Invariant($"{p.Quantity:0.##} by the planned order, available on {p.AvailableDate:yyyy-MM-dd}")),
+                });
+            if (Parent(PlanExceptions.OverConsumed) is string over)
+                causes.Add(new(id, PlanExceptions.OrderAboveForecast, asOf, itemNum, warehouse, PlanExceptions.Exception, over, over, "Open orders exceed the forecast"));
+            foreach (Stopped f in flights[item.Key])
+                causes.Add(new(id, PlanExceptions.FlightNotApproved, f.ArrivalDate, itemNum, f.VendorCode, PlanExceptions.RouteObject, f.VendorCode + "|" + f.TransportMode, null,
+                    FormattableString.Invariant($"{f.OrderQty} by air would be available on {f.ArrivalDate:yyyy-MM-dd}")));
+        }
+        return (symptoms, causes);
+    }
+
     private static (List<PlanException> Symptoms, List<ExceptionCause> Causes) Late(
         IReadOnlyList<Peg> pegs, IReadOnlySet<string> exceptionIds, IReadOnlyDictionary<(string, string), long?>? leads, DateOnly? asOf, string kind, string name, Func<Peg, string> waits)
     {

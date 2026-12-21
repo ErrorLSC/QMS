@@ -91,13 +91,17 @@ public static class MrpTable
             List<PegLink> links = PegChain.Of(pegs, net.Placed, net.Transfers, source.Network, leads, asOf);
             var (chainSymptoms, chainCauses) = PegChain.Exceptions(links, lateSymptoms.Select(s => s.ExceptionId).ToHashSet());
             var (unreturnedSymptoms, unreturnedCauses) = ReturnToForecast.Exceptions(pegs, mrpIds, leads, asOf);
+            // The safety stock not there by the end of the lead time, and why; a flight the rule stops is one of the reasons.
+            using DataFrame stopped = Flights.Of(data, orders.AsQueryable<SmartOrder>(), asOf, settings, horizon);
+            List<Pegging.Stopped> held = stopped.AsQueryable<BlockedFlight>().Select(f => new Pegging.Stopped(f.ITEMNUM, f.Warehouse, f.VendorCode, f.TransportMode, f.OrderQty, f.ArrivalDate)).ToList();
+            var (safetySymptoms, safetyCauses) = Pegging.SafetyExceptions(pegs, new HashSet<string>([.. mrpIds, .. overSymptoms.Select(s => s.ExceptionId)]), leads, asOf, held);
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
                 : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads, netting);
             using DataFrame nettedRows = DataFrame.From<NettedWeek>(netted.Weeks);
-            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. waitingSymptoms, .. chainSymptoms, .. unreturnedSymptoms]);
-            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. waitingCauses, .. chainCauses, .. unreturnedCauses]);
+            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. waitingSymptoms, .. chainSymptoms, .. unreturnedSymptoms, .. safetySymptoms]);
+            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. waitingCauses, .. chainCauses, .. unreturnedCauses, .. safetyCauses]);
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
             TableReplacement exceptions = store.Replace(PlanExceptions.Name, symptomRows, new(PlanExceptions.Key));
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));
@@ -110,7 +114,6 @@ public static class MrpTable
             using DataFrame proposals = ProposedOrders.FromMrp(
                 orders.AsQueryable<SmartOrder>(), Array.Empty<ConsolidatedItem>().AsPolarsQueryable()).ToDataFrame();
             TableReplacement proposed = store.Replace(ProposedOrders.Name, proposals, new(ProposedOrders.Key));
-            using DataFrame stopped = Flights.Of(data, orders.AsQueryable<SmartOrder>(), asOf, settings, horizon);
             TableReplacement flights = store.Replace(Flights.Name, stopped, new(Flights.Key));
             using DataFrame volumes = Cargo.Volumes(source.Goods(), cargo ?? CargoRules.None, asOf).ToDataFrame();
             TableReplacement volume = store.Replace(Cargo.Name, volumes, new(Cargo.Key));

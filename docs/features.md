@@ -32,7 +32,7 @@ Once a month of a planner's forecast is over: was it nearer to what came than th
 
 ## Pegging, netting and return to forecast
 
-Which supply meets which demand; the demand told apart by what the plan before committed, and served by that priority where supply is short; what supply commits to each forecast week. Supply that no demand within the horizon uses is excess, each with its reason: no demand at all, a planned order's lot size (minimum order quantity or rounding), a new item's PO line, or a PO line or stock beyond what the horizon needs.
+Which supply meets which demand; the demand told apart by what the plan before committed, and served by that priority where supply is short; what supply commits to each forecast week. Safety stock not there by the end of an item's lead time is an exception with its root causes (a PO line scheduled after the lead time to expedite, a planned order too late, no supply, orders above the forecast, a flight not approved). Supply that no demand within the horizon uses is excess, each with its reason: no demand at all, a planned order's lot size (minimum order quantity or rounding), a new item's PO line, or a PO line or stock beyond what the horizon needs.
 
 ## Supply network
 

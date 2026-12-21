@@ -43,6 +43,10 @@ public sealed class CauseLabels
             "Expedite the supply, transfer stock, or agree a later date with the customer."),
         [PlanExceptions.NoSupply] = ("No supply: no stock, open PO line or planned order is available for the demand",
             "Place an order, or agree a later date with the customer."),
+        [PlanExceptions.SafetyPoAfterLead] = ("PO line scheduled after the lead time: the safety stock is covered only by a delivery that arrives later than an order placed now",
+            "Expedite the PO line or bring its delivery forward; a new order would not arrive sooner."),
+        [PlanExceptions.FlightNotApproved] = ("Air freight not approved: the item may not fly without an approval, so the shortage waits for the sea shipment",
+            "Request approval of the flight on the Air freight page, or accept the shortage until the sea shipment arrives."),
         [PlanExceptions.OrderNotAllocated] = ("Order not allocated: the stock allocation does not include this customer order",
             "The order is planned as demand. Check it in the ERP and allocate it, or cancel it if it was only placed to reserve stock."),
     };
