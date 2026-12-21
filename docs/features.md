@@ -14,6 +14,8 @@ A method per demand type: weighted mean, Croston's method, a trend line, a seaso
 
 By demand type and a service level set by the variability of demand, the lead time and the item's cost.
 
+A planner may set a floor under an item's safety stock, with a reason: a scenario's cell IWI.WSAFE that, published, holds for 180 days and asks the ERP to hold the same as WSAFE; when it ends, or runs out, the ERP is asked to clear it. The safety stock is the computed one or the floor, whichever is higher, and ITEM_SAFETY says which (SafetySource) and where the floor comes from (FloorSource): a planner's, or a WSAFE in the ERP that no planner has taken over, a value to review. A floor raises the safety stock only: a lower one for statistical reasons is not its job.
+
 ## Lead times and ETAs
 
 Transport and prepare times measured from the deliveries, the mode a shipment really came by, freight per route; when each open purchase order line will arrive.

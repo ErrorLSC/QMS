@@ -72,10 +72,19 @@ public static class Overlays
     /// <summary>
     /// The cells that come before what the chain measures, not only before what the master data say: a vendor's transport
     /// days by a mode win over the days its shipments took (<see cref="Storage.ITableStore.Overrides"/>), and so do its prepare
-    /// days. The other cells
-    /// have no measured tier and are laid over the master data.
+    /// days; and a planner's safety stock floor (<see cref="SafetyFloor"/>) wins over the safety stock computed when it is
+    /// higher. The other cells have no measured tier and are laid over the master data.
     /// </summary>
-    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays"), (VendorPrepare, PrepareDays)];
+    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays"), (VendorPrepare, PrepareDays), (ItemWarehouse, SafetyFloor)];
+
+    /// <summary>
+    /// IWI's safety stock set by hand, which a planner's cell makes a floor with a reason and an end (a production
+    /// override), and asks the ERP to hold as well: WSAFE is the ERP's side of it.
+    /// </summary>
+    public const string SafetyFloor = "WSAFE";
+
+    /// <summary>Whether the overlay is a planner's safety stock floor.</summary>
+    public static bool IsFloor(ScenarioOverlay o) => o.Table == ItemWarehouse && o.Column == SafetyFloor;
 
     /// <summary>Whether the overlay is one of <see cref="Overriding"/>.</summary>
     public static bool Overrides(ScenarioOverlay o) => Overriding.Contains((o.Table, o.Column));

@@ -63,7 +63,7 @@ public static class PlanTables
     public static readonly IReadOnlyDictionary<string, string[]> Quantities = new Dictionary<string, string[]>
     {
         [ForecastTable.Name] = ["Forecast_monthly", "Statistic_monthly"],
-        [SafetyTable.Name] = ["DynamicSafetyStock", "FinalSafetyStock"],
+        [SafetyTable.Name] = ["DynamicSafetyStock", "FinalSafetyStock", "FloorSafetyStock"],
         [LeadTimeTables.Behaviors] = ["TypicalSingleBatchQty", "MaxSingleBatchQty"],
         [LeadTimeTables.Profiles] = ["BatchTriggerQty", "PredictedBatchQty"],
         [EtaTable.Name] = ["InTransitQty"],

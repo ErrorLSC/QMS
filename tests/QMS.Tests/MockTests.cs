@@ -213,6 +213,15 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void Each_safety_stock_says_whether_it_is_computed_or_a_floor_and_where_a_floor_comes_from()
+    {
+        List<ItemSafety> safeties = Rows<ItemSafety>(SafetyTable.Name);
+        Assert.All(safeties, s => Assert.Contains(s.SafetySource, new[] { ItemSafety.Computed, ItemSafety.Floored }));
+        Assert.All(safeties.Where(s => s.SafetySource == ItemSafety.Floored), s => Assert.Equal(s.FloorSafetyStock!.Value, s.FinalSafetyStock, 3));
+        Assert.All(safeties.Where(s => s.FloorSafetyStock != null), s => Assert.True(s.FloorSafetyStock > 0 && s.FinalSafetyStock >= s.FloorSafetyStock - 1e-3 && s.FloorSource == SafetyFloor.Erp));
+    }
+
+    [Fact]
     public void Safety_stock_short_by_the_end_of_the_lead_time_has_its_causes()
     {
         List<PlanException> shortfalls = [.. Rows<PlanException>(PlanExceptions.Name).Where(e => e.Symptom == PlanExceptions.SafetyShort)];

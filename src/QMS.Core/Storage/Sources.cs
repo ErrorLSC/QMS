@@ -215,9 +215,43 @@ public sealed class Sources(ITableStore store) : IDisposable
 
     public IQueryable<ItemGoods> Goods() => Table("IIM", "ITEMNUM", "CXPPLC", "PGC", "IDESC", "NETWEIGHT_KG", "ISCST").AsQueryable<ItemGoods>();
 
-    public IQueryable<WarehouseItem> WarehouseItems() => Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE").AsQueryable<WarehouseItem>();
+    public IQueryable<WarehouseItem> WarehouseItems() =>
+        from w in Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE").AsQueryable<WarehouseItem>()
+        join f in FloorCells() on new { w.ITEMNUM, w.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into floored
+        from f in floored.DefaultIfEmpty()
+        select new WarehouseItem(w.ITEMNUM, w.Warehouse, w.WLEAD, f == null ? w.WSAFE : f.Floor);
 
-    public IQueryable<WarehouseOrdering> Orderings() => Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE", "MOQ", "WLOTS").AsQueryable<WarehouseOrdering>();
+    /// <summary>A planner's safety stock floor of an item at a warehouse, valid as of the run; 0 where the last one has ended.</summary>
+    private sealed record FloorCell(string ITEMNUM, string Warehouse, long Floor);
+
+    /// <summary>
+    /// The planners' safety stock floors (<see cref="QMS.Core.Scenarios.Overlays.IsFloor"/>, the store's overrides):
+    /// where one is kept, IWI's WSAFE is the ERP's copy of it, or what is left there after it ended, and gives way to it.
+    /// </summary>
+    private IQueryable<FloorCell> FloorCells() =>
+        Keep(DataFrame.From<FloorCell>([.. store.Overrides
+            .Where(QMS.Core.Scenarios.Overlays.IsFloor)
+            .GroupBy(o => (o.ITEMNUM!, o.Warehouse!)).Select(g => g.First())
+            .Select(o => new FloorCell(o.ITEMNUM!, o.Warehouse!, (long)Math.Ceiling(double.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture))))]))
+        .AsQueryable<FloorCell>();
+
+    /// <summary>
+    /// Each item's safety stock floor and where it comes from: a planner's (<see cref="SafetyFloor.Planner"/>, with a
+    /// reason and an end), or the ERP's WSAFE that no planner has taken over (<see cref="SafetyFloor.Erp"/>, to review);
+    /// none (an empty source) where there is no floor.
+    /// </summary>
+    public IQueryable<SafetyFloor> Floors() =>
+        from w in Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE").AsQueryable<WarehouseItem>()
+        join f in FloorCells() on new { w.ITEMNUM, w.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into floored
+        from f in floored.DefaultIfEmpty()
+        let floor = f == null ? w.WSAFE ?? 0 : f.Floor
+        select new SafetyFloor(w.ITEMNUM, w.Warehouse, floor, floor <= 0 ? "" : f == null ? SafetyFloor.Erp : SafetyFloor.Planner);
+
+    public IQueryable<WarehouseOrdering> Orderings() =>
+        from o in Table("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE", "MOQ", "WLOTS").AsQueryable<WarehouseOrdering>()
+        join f in FloorCells() on new { o.ITEMNUM, o.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into floored
+        from f in floored.DefaultIfEmpty()
+        select new WarehouseOrdering(o.ITEMNUM, o.Warehouse, o.WLEAD, f == null ? o.WSAFE : f.Floor, o.MOQ, o.WLOTS);
 
     public IQueryable<Stock> Stock() => Table("STKOH_IWI_AVAIL", "ITEMNUM", "Warehouse", "AVAIL", "IONOD").AsQueryable<Stock>();
 

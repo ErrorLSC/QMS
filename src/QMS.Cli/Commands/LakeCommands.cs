@@ -169,15 +169,17 @@ internal static class LakeCommands
     private static Command Publish()
     {
         Argument<DateOnly> asOf = Cli.Date("as-of", "the day planned as of: the tag the published plan gets");
-        return On("publish", "Publishes the draft: what is published moves forward to it, and the day is tagged. Not one whose order history is in doubt, unless it was approved (qms release).", [asOf], [], (parsed, lake, tables) =>
-        {
-            DateOnly day = parsed.GetValue(asOf);
-            foreach (var (table, _) in tables)
-                AnsiConsole.MarkupLine(lake.Publish(table, day)
-                    ? $"[green]✔[/] {table.ToLowerInvariant()} published, tagged {PlanLake.Tag(day)}"
-                    : $"[grey]· {table.ToLowerInvariant()}: nothing in the draft to publish[/]");
-            return 0;
-        }, writes: LakeJobs.Publish, subject: parsed => $"{parsed.GetValue(asOf):yyyy-MM-dd}", stopped: (parsed, file) => ReleaseCommands.Held(Stores.Open(file, parsed.GetValue(asOf)), file));
+        return With("publish", "Publishes the draft: what is published moves forward to it, and the day is tagged. Not one whose order history is in doubt, unless it was approved (qms release).", [asOf], [], (parsed, file, lake, tables) =>
+            LakeTurn.Take(file, LakeJobs.Publish, $"{parsed.GetValue(asOf):yyyy-MM-dd}", _ =>
+            {
+                DateOnly day = parsed.GetValue(asOf);
+                foreach (var (table, _) in tables)
+                    AnsiConsole.MarkupLine(lake.Publish(table, day)
+                        ? $"[green]✔[/] {table.ToLowerInvariant()} published, tagged {PlanLake.Tag(day)}"
+                        : $"[grey]· {table.ToLowerInvariant()}: nothing in the draft to publish[/]");
+                Floors(file, day);
+                return 0;
+            }), stopped: (parsed, file) => ReleaseCommands.Held(Stores.Open(file, parsed.GetValue(asOf)), file));
     }
 
     private static Command Discard() => On("discard", "Discards the draft: it goes back to what is published.", [], [], (_, lake, tables) =>
@@ -204,5 +206,13 @@ internal static class LakeCommands
             AnsiConsole.Write(shown);
             return 0;
         }, writes: LakeJobs.Upkeep);
+    }
+
+    /// <summary>After a plan is published: the safety stock floors over by its day, which the ERP is asked to clear.</summary>
+    internal static void Floors(QmsConfig? file, DateOnly day)
+    {
+        if (file?.OverridesPath is not string path || !File.Exists(path)) return;
+        int cleared = new QMS.Core.Scenarios.ChangeRequests(path).ClearEndedFloors(day, Environment.UserName);
+        if (cleared > 0) Cli.Note($"{cleared} safety stock floors ended: the ERP is asked to clear them (qms request list).");
     }
 }

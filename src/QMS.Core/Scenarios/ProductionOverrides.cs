@@ -45,6 +45,53 @@ public sealed class ProductionOverrides(string path)
     /// <summary>The days an override is valid by default, from the day its scenario was planned as of.</summary>
     public const int DefaultDays = 30;
 
+    /// <summary>The days a safety stock floor is valid by default: its reasons (a project, a key part) last about half a year (the user, 2026-12-21).</summary>
+    public const int FloorDays = 180;
+
+    /// <summary>
+    /// A planner's safety stock floor among the production overrides, the file's fortieth migration: an item at a
+    /// warehouse, with a reason; and a change request may follow another of the same scenario and cell with another value
+    /// (a floor's end asks the ERP to clear what its start asked it to hold). SQLite changes no CHECK in place, so the
+    /// table and the index are made again. Never edit it: add the next.
+    /// </summary>
+    public const string FloorSchema = """
+        CREATE TABLE production_override_40 (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario_publish (scenario_id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            valid_from TEXT NOT NULL CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            valid_until TEXT NOT NULL CHECK (valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND valid_until >= valid_from),
+            created_by TEXT NOT NULL CHECK (created_by <> ''),
+            created_at TEXT NOT NULL,
+            ended_on TEXT CHECK (ended_on IS NULL OR ended_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            ended_by TEXT,
+            end_note TEXT,
+            reason_code TEXT,
+            end_reason_code TEXT,
+            CHECK ((ended_on IS NULL) = (ended_by IS NULL) AND (ended_on IS NULL) = (end_note IS NULL)),
+            CHECK ((Warehouse IS NULL AND VendorCode IS NOT NULL AND (
+                    (table_name = 'VENDOR_MASTER' AND column_name = 'TransportLeadTimeDays' AND ITEMNUM IS NULL AND TransportMode IS NOT NULL)
+                    OR (table_name = 'VENDOR_PREPARE' AND (ITEMNUM IS NULL OR trim(ITEMNUM) <> '') AND column_name = 'PrepareDays' AND TransportMode IS NULL AND note IS NOT NULL AND trim(note) <> '')))
+                OR (table_name = 'IWI' AND column_name = 'WSAFE' AND ITEMNUM IS NOT NULL AND trim(ITEMNUM) <> '' AND Warehouse IS NOT NULL AND trim(Warehouse) <> ''
+                    AND VendorCode IS NULL AND TransportMode IS NULL AND note IS NOT NULL AND trim(note) <> ''))
+        ) STRICT;
+        INSERT INTO production_override_40 SELECT id, scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until,
+            created_by, created_at, ended_on, ended_by, end_note, reason_code, end_reason_code FROM production_override;
+        DROP TABLE production_override;
+        ALTER TABLE production_override_40 RENAME TO production_override;
+        CREATE TRIGGER production_override_ended_once BEFORE UPDATE ON production_override WHEN OLD.ended_on IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'an override ended is kept as it was'); END;
+        CREATE TRIGGER production_override_kept BEFORE DELETE ON production_override
+            BEGIN SELECT RAISE(ABORT, 'an override is a record: it is never deleted'); END;
+        DROP INDEX change_request_cell;
+        CREATE UNIQUE INDEX change_request_cell ON change_request (
+            scenario_id, table_name, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''), column_name, value_requested);
+        """;
+
     /// <summary>The days before its end a run warns of an override ending.</summary>
     public const int WarnDays = 7;
 
@@ -201,8 +248,10 @@ public sealed class ProductionOverrides(string path)
     /// that competes with the statistics, valid from <paramref name="from"/> (its run's day) for <paramref name="days"/>.
     /// A newer override of the same cell comes before an older one.
     /// </summary>
-    public List<ProductionOverride> Make(long scenario, IReadOnlyList<ScenarioOverlay> cells, DateOnly from, int days, string by)
+    /// <param name="floorDays">The days a safety stock floor is valid (<see cref="FloorDays"/> by default).</param>
+    public List<ProductionOverride> Make(long scenario, IReadOnlyList<ScenarioOverlay> cells, DateOnly from, int days, string by, int floorDays = FloorDays)
     {
+        if (floorDays < 1) throw new ArgumentException($"The validity must be at least one day, not {floorDays}.", nameof(floorDays));
         if (days < 1) throw new ArgumentException($"The validity must be at least one day, not {days}.", nameof(days));
         if (string.IsNullOrWhiteSpace(by)) throw new ArgumentException("An override is made by someone.", nameof(by));
         using SqliteConnection connection = _file.Open();
@@ -210,12 +259,12 @@ public sealed class ProductionOverrides(string path)
         foreach (ScenarioOverlay cell in cells.Where(Overlays.Overrides))
         {
             connection.Run("""
-                INSERT INTO production_override (scenario_id, table_name, ITEMNUM, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at, reason_code)
-                VALUES ($scenario, $table, $item, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at, $reason)
+                INSERT INTO production_override (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until, created_by, created_at, reason_code)
+                VALUES ($scenario, $table, $item, $warehouse, $vendor, $mode, $column, $value, $note, $from, $until, $by, $at, $reason)
                 """,
-                ("$scenario", scenario), ("$table", cell.Table), ("$item", cell.ITEMNUM), ("$reason", cell.ReasonCode), ("$vendor", cell.VendorCode),
+                ("$scenario", scenario), ("$table", cell.Table), ("$item", cell.ITEMNUM), ("$warehouse", cell.Warehouse), ("$reason", cell.ReasonCode), ("$vendor", cell.VendorCode),
                 ("$mode", cell.TransportMode), ("$column", cell.Column), ("$value", cell.Value.Trim()), ("$note", PlannersSql.Trimmed(cell.Note)), ("$from", PlannersSql.Text(from)),
-                ("$until", PlannersSql.Text(from.AddDays(days - 1))), ("$by", by), ("$at", PlannersSql.Now()));
+                ("$until", PlannersSql.Text(from.AddDays((Overlays.IsFloor(cell) ? floorDays : days) - 1))), ("$by", by), ("$at", PlannersSql.Now()));
         }
         transaction.Commit();
         return [.. List().Where(o => o.ScenarioId == scenario)];
@@ -227,11 +276,11 @@ public sealed class ProductionOverrides(string path)
         using SqliteConnection connection = _file.Open();
         using SqliteCommand command = connection.Command("""
             SELECT o.id, o.scenario_id, s.name, o.table_name, o.VendorCode, o.TransportMode, o.column_name, o.value, o.note, o.valid_from, o.valid_until,
-                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM, o.reason_code, o.end_reason_code
+                o.created_by, o.created_at, o.ended_on, o.ended_by, o.end_note, o.ITEMNUM, o.reason_code, o.end_reason_code, o.Warehouse
             FROM production_override o JOIN scenario s ON s.id = o.scenario_id ORDER BY o.id DESC
             """);
         return command.Rows(r => new ProductionOverride(
-                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), r.TextOrNull(16), null, r.TextOrNull(4), r.TextOrNull(5), r.GetString(6), r.GetString(7), r.TextOrNull(8), r.TextOrNull(17)),
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), new(r.GetString(3), r.TextOrNull(16), r.TextOrNull(19), r.TextOrNull(4), r.TextOrNull(5), r.GetString(6), r.GetString(7), r.TextOrNull(8), r.TextOrNull(17)),
                 PlannersSql.Date(r.GetString(9)), PlannersSql.Date(r.GetString(10)), r.GetString(11),
                 PlannersSql.Time(r.GetString(12)),
                 r.TextOrNull(13) is string ended ? PlannersSql.Date(ended) : null, r.TextOrNull(14), r.TextOrNull(15), r.TextOrNull(18)));
@@ -241,8 +290,22 @@ public sealed class ProductionOverrides(string path)
     /// The overrides a run as of <paramref name="asOf"/> takes, as cells that come before what is measured, each saying
     /// why: of each cell the newest valid one.
     /// </summary>
-    public List<ScenarioOverlay> ValidOn(DateOnly asOf) =>
-        [.. List().Where(o => o.ValidOn(asOf)).GroupBy(o => o.Cell.Cell).Select(g => g.First()).Select(o => o.Cell with { Note = o.Why })];
+    /// <remarks>
+    /// A safety stock floor that has ended, or is over, is a floor of 0 where no other is valid: the planners' file knows
+    /// it, so what the ERP still holds of it (WSAFE) is not taken for a floor of its own.
+    /// </remarks>
+    public List<ScenarioOverlay> ValidOn(DateOnly asOf)
+    {
+        List<ProductionOverride> all = List();
+        List<ScenarioOverlay> valid = [.. all.Where(o => o.ValidOn(asOf)).GroupBy(o => o.Cell.Cell).Select(g => g.First()).Select(o => o.Cell with { Note = o.Why })];
+        HashSet<string> held = [.. valid.Select(c => c.Cell)];
+        return
+        [
+            .. valid,
+            .. all.Where(o => Overlays.IsFloor(o.Cell) && o.From <= asOf && !held.Contains(o.Cell.Cell)).GroupBy(o => o.Cell.Cell).Select(g => g.First())
+                .Select(o => o.Cell with { Value = "0", Note = $"floor of scenario '{o.Scenario}' ended" }),
+        ];
+    }
 
     /// <summary>The overrides valid on <paramref name="asOf"/> that end within <see cref="WarnDays"/> after it.</summary>
     public List<ProductionOverride> Ending(DateOnly asOf) =>
@@ -369,5 +432,7 @@ public sealed class ProductionOverrides(string path)
         using SqliteCommand command = connection.Command("UPDATE production_override SET ended_on = $on, ended_by = $by, end_note = $note, end_reason_code = $reason WHERE id = $id AND ended_on IS NULL",
             ("$on", PlannersSql.Text(on)), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"Active override {id} does not exist.");
+        // A safety stock floor ended: the ERP is asked at once to clear what it was asked to hold.
+        new ChangeRequests(_file.Path).ClearEndedFloors(on, by);
     }
 }

@@ -26,7 +26,7 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake), .. ContainerMixes(lake), .. ChainDates(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake), .. ContainerMixes(lake), .. ChainDates(lake), .. SafetyFloors(lake)];
 
     /// <summary>
     /// Columns that have another name since, by table. A rename writes no snapshot, so what was decided on a plan stays
@@ -139,6 +139,15 @@ public static class LakeMigration
             Iceberg.AddColumns(lake.Location(table), [new(column, DataType.String)]);
             yield return new(table, $"added {column}, the containers by type (empty for the days kept before)");
         }
+    }
+
+    /// <summary>ITEM_SAFETY with the safety stock floor, where it comes from, and which of the two the final safety stock is, last; the days kept before have none.</summary>
+    private static IEnumerable<LakeMigrated> SafetyFloors(PlanLake lake)
+    {
+        if (!lake.Has(SafetyTable.Name) || Columns(lake, SafetyTable.Name).Contains(nameof(ItemSafety.SafetySource))) yield break;
+        Iceberg.AddColumns(lake.Location(SafetyTable.Name),
+            [new(nameof(ItemSafety.FloorSafetyStock), DataType.Float64), new(nameof(ItemSafety.FloorSource), DataType.String), new(nameof(ItemSafety.SafetySource), DataType.String)]);
+        yield return new(SafetyTable.Name, "added the safety stock floor, where it comes from, and the final safety stock's source (empty for the days kept before)");
     }
 
     /// <summary>PEGGING_CHAIN with when what a transfer brings arrives and how late, last; the days kept before have none.</summary>

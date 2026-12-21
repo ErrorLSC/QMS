@@ -59,7 +59,8 @@ public sealed class ScenarioTests : IDisposable
 
         using (DataFrame iwi = laid.Read("IWI", "ITEMNUM", "Warehouse", "WLEAD", "WSAFE"))
         {
-            Assert.Equal(["a 1 30 9", "b 1 14 ", "a 2 40 0"], iwi.AsQueryable<WarehouseItem>().ToList().Select(r => $"{r.ITEMNUM} {r.Warehouse} {r.WLEAD} {r.WSAFE}"));
+            // A safety stock floor is not laid over IWI: the run takes it as a floor (Sources.Floors), WSAFE stays the ERP's.
+            Assert.Equal(["a 1 30 2", "b 1 14 ", "a 2 40 0"], iwi.AsQueryable<WarehouseItem>().ToList().Select(r => $"{r.ITEMNUM} {r.Warehouse} {r.WLEAD} {r.WSAFE}"));
             using PolarsSchema schema = iwi.Schema;
             Assert.Equal(DataType.Int64.ToString(), schema["WSAFE"].ToString());
         }
@@ -96,7 +97,7 @@ public sealed class ScenarioTests : IDisposable
             Iwi("b", "1", "WLEAD", "-3"),                                 // below 0
             new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "yes"),
             Iwi("a", "2", "WLOTS", "4"), Iwi("a", "2", "WLOTS", "6"),    // one cell twice
-            Iwi("b", "1", "WSAFE", "3"),                                  // right, but not set with the rest
+            Iwi("b", "1", "WSAFE", "3") with { Note = "project" },        // right, but not set with the rest
         ], master, "planner"));
 
         Assert.Equal(9, refused.Problems.Count);
@@ -113,7 +114,7 @@ public sealed class ScenarioTests : IDisposable
         ScenarioStore store = new(File);
         Scenario s = store.Create("safety up", "what if", "planner");
 
-        Assert.Equal(1, store.Set(s.Id, [Iwi("a", "1", "WSAFE", "5")], master, "planner"));
+        Assert.Equal(1, store.Set(s.Id, [Iwi("a", "1", "WSAFE", "5") with { Note = "project" }], master, "planner"));
         Assert.Equal(0, store.Set(s.Id, [Iwi("a", "1", "WSAFE", " 7 ") with { Note = "more" }], master, "planner"));
         KeptOverlay kept = Assert.Single(store.Overlays(s.Id));
         Assert.Equal(("7", "more"), (kept.Overlay.Value, kept.Overlay.Note));
@@ -217,7 +218,7 @@ public sealed class ScenarioTests : IDisposable
         scenarios.Create("after the upgrade", null, "planner");
         using DataFrame decided = new DecisionStore(File).Decisions(July18);
         Assert.Equal(1, decided.Height);
-        Assert.Equal(39, DecisionStore.Version);
+        Assert.Equal(40, DecisionStore.Version);
     }
 
     // ---------------------------------------------------------------- a scenario's branch of the lake
@@ -374,7 +375,7 @@ public sealed class ScenarioTests : IDisposable
     public void A_published_scenarios_master_data_cells_become_change_requests_with_the_erps_value_and_its_transport_days_do_not()
     {
         long id = PublishedWith(
-            Iwi("a", "1", "MOQ", "6"), Iwi("b", "1", "WSAFE", "20"), new("IIM", "a", null, null, null, "NETWEIGHT_KG", "1.5"),
+            Iwi("a", "1", "MOQ", "6"), Iwi("b", "1", "WSAFE", "20") with { Note = "project" }, new("IIM", "a", null, null, null, "NETWEIGHT_KG", "1.5"),
             new("VENDOR_MASTER", null, null, "v", "Vessel", "TransportLeadTimeDays", "40", "port strike"), new("VENDOR_MASTER", null, null, "v", "Air", "IS_ACTIVE", "N"));
         ChangeRequests requests = new(File);
         using RawTables master = Master();

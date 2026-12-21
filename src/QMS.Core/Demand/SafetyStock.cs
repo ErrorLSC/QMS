@@ -6,12 +6,26 @@ namespace QMS.Core.Demand;
 /// <summary>An item's standard cost, from IIM.</summary>
 public sealed record ItemCost(string ITEMNUM, double? ISCST);
 
+/// <summary>An item's safety stock floor (<see cref="Storage.Sources.Floors"/>) and where it comes from: a planner's, the ERP's, or none ("").</summary>
+public sealed record SafetyFloor(string ITEMNUM, string Warehouse, double Floor, string Source)
+{
+    public const string Planner = "planner", Erp = "erp";
+}
+
 /// <summary>An item's lead time in days and its safety stock set by hand, from IWI.</summary>
 public sealed record WarehouseItem(string ITEMNUM, string Warehouse, long? WLEAD, long? WSAFE);
 
-/// <summary>A row of ITEM_SAFETY. The service level is null where no safety stock is computed.</summary>
+/// <summary>
+/// A row of ITEM_SAFETY. The service level is null where no safety stock is computed. <paramref name="FloorSafetyStock"/>
+/// is the floor (<see cref="SafetyFloor"/>), from <paramref name="FloorSource"/>; <paramref name="SafetySource"/> says
+/// whether the final safety stock is the one computed or the floor (<see cref="Computed"/>, <see cref="Floored"/>).
+/// </summary>
 public sealed record ItemSafety(
-    string ITEMNUM, string Warehouse, double? RecommendedServiceLevel, double DynamicSafetyStock, double FinalSafetyStock, DateOnly SafetyCalcDate);
+    string ITEMNUM, string Warehouse, double? RecommendedServiceLevel, double DynamicSafetyStock, double FinalSafetyStock, DateOnly SafetyCalcDate,
+    double? FloorSafetyStock = null, string? FloorSource = null, string? SafetySource = null)
+{
+    public const string Computed = "computed", Floored = "floor";
+}
 
 /// <summary>The settings of the safety stock, by default those of forecast_params.yaml.</summary>
 public sealed record SafetyParams

@@ -172,6 +172,7 @@ internal static class ChainCommands
         if (held) return 1;
         List<string> published = lake.Publish();
         Cli.Note($"Published {published.Count} tables of the lake, tagged {PlanLake.Tag(lake.AsOf)}.");
+        LakeCommands.Floors(file, lake.AsOf);
         return 0;
     }
 

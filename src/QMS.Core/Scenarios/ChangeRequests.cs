@@ -67,8 +67,11 @@ public sealed class ChangeRequests(string path)
             BEGIN SELECT RAISE(ABORT, 'a change request is a record: it is never deleted'); END;
         """;
 
-    /// <summary>Whether a cell becomes a change request when its scenario is published: one without a measured tier.</summary>
-    public static bool Requested(ScenarioOverlay cell) => !Overlays.Overrides(cell);
+    /// <summary>
+    /// Whether a cell becomes a change request when its scenario is published: one without a measured tier, and a safety
+    /// stock floor, which the ERP is to hold as WSAFE while the planners' file keeps its reason and end.
+    /// </summary>
+    public static bool Requested(ScenarioOverlay cell) => !Overlays.Overrides(cell) || Overlays.IsFloor(cell);
 
     /// <summary>
     /// Raises the change requests of a scenario just published (<see cref="ScenarioStore.Published"/>): one a cell that has no
@@ -157,6 +160,45 @@ public sealed class ChangeRequests(string path)
             UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note, withdraw_reason_code = $reason WHERE id = $id AND state = 'pending'
             """, ("$at", PlannersSql.Now()), ("$by", by), ("$note", note.Trim()), ("$reason", reason), ("$id", id));
         if (command.ExecuteNonQuery() == 0) throw new InvalidOperationException($"Pending change request {id} does not exist.");
+    }
+
+    /// <summary>What a request to clear a safety stock floor, and the withdrawal of one to hold it, say.</summary>
+    public const string FloorEnded = "The safety stock floor ended.";
+
+    /// <summary>
+    /// Asks the ERP to clear the safety stock floors (<see cref="Overlays.IsFloor"/>) whose validity is over as of
+    /// <paramref name="day"/> (a plan's as-of: a floor's days are the runs') or that were ended by then, once each: WSAFE
+    /// to 0, the request to hold it withdrawn where the ERP never took it. Not a floor a newer one of the same cell took over.
+    /// </summary>
+    /// <returns>The requests to clear raised.</returns>
+    public int ClearEndedFloors(DateOnly day, string by)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        List<(long Scenario, string Item, string Warehouse, string Value)> ended;
+        using (SqliteCommand command = connection.Command("""
+            SELECT o.scenario_id, o.ITEMNUM, o.Warehouse, o.value FROM production_override o
+            WHERE o.table_name = 'IWI' AND o.column_name = 'WSAFE' AND (o.valid_until < $day OR (o.ended_on IS NOT NULL AND o.ended_on <= $day))
+              AND NOT EXISTS (SELECT 1 FROM production_override n WHERE n.table_name = 'IWI' AND n.column_name = 'WSAFE' AND n.ITEMNUM = o.ITEMNUM AND n.Warehouse = o.Warehouse AND n.id > o.id)
+              AND NOT EXISTS (SELECT 1 FROM change_request r WHERE r.scenario_id = o.scenario_id AND r.table_name = 'IWI' AND r.column_name = 'WSAFE'
+                  AND r.ITEMNUM = o.ITEMNUM AND r.Warehouse = o.Warehouse AND r.value_requested = '0')
+            ORDER BY o.id
+            """, ("$day", PlannersSql.Text(day))))
+            ended = command.Rows(r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3)));
+        string at = PlannersSql.Now();
+        foreach (var (scenario, item, warehouse, value) in ended)
+        {
+            connection.Run("""
+                UPDATE change_request SET state = 'withdrawn', resolved_at = $at, resolved_by = $by, note = $note
+                WHERE scenario_id = $scenario AND table_name = 'IWI' AND column_name = 'WSAFE' AND ITEMNUM = $item AND Warehouse = $warehouse AND state = 'pending'
+                """, ("$at", at), ("$by", by), ("$note", FloorEnded), ("$scenario", scenario), ("$item", item), ("$warehouse", warehouse));
+            connection.Run("""
+                INSERT INTO change_request (scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value_before, value_requested, state, raised_at, note)
+                VALUES ($scenario, 'IWI', $item, $warehouse, NULL, NULL, 'WSAFE', $before, '0', 'pending', $at, $note)
+                """, ("$scenario", scenario), ("$item", item), ("$warehouse", warehouse), ("$before", value), ("$at", at), ("$note", FloorEnded));
+        }
+        transaction.Commit();
+        return ended.Count;
     }
 
     /// <summary>The pending requests by scenario, for the warning every run gives: (scenario, how many).</summary>

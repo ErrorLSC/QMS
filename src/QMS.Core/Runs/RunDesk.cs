@@ -231,6 +231,8 @@ public sealed class RunDesk(PlanLake lake, LakeJobs jobs, ScenarioStore scenario
                     job.Step(i, waiting.Length, table);
                     lake.Publish(table, now.Day);
                 }
+                // The safety stock floors over by the day planned: the ERP is asked to clear them.
+                new ChangeRequests(settings.Overrides).ClearEndedFloors(now.Day, by.Login);
                 job.End(null, $"{waiting.Length} tables published.");
                 return now.Day;
             }, draft.Day);

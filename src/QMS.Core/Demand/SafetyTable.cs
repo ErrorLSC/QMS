@@ -46,7 +46,8 @@ public static class SafetyTable
         store.Step(() =>
         {
             using Sources source = new(store);
-            using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate");
+            using DataFrame stored = store.Read(Name, "ITEMNUM", "Warehouse", "RecommendedServiceLevel", "DynamicSafetyStock", "FinalSafetyStock", "SafetyCalcDate",
+                nameof(ItemSafety.FloorSafetyStock), nameof(ItemSafety.FloorSource), nameof(ItemSafety.SafetySource));
             IQueryable<DemandClass> classes = source.Table(DemandTypeTable.Name).AsQueryable<DemandClass>();
             using DataFrame? echelons = source.Network.Count == 0 ? null
                 : DemandClassification.Of(source.EchelonLines(), source.Replacements(), source.ItemMasters(), asOf).ToDataFrame();
@@ -55,12 +56,22 @@ public static class SafetyTable
                 : NetworkSafety.Of(
                     source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, echelons.AsQueryable<DemandClass>(), source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings);
 
-            using DataFrame computed = NewProducts.Safeties(source, formula, asOf, (forecastSettings ?? new()).HorizonWeeks);
+            using DataFrame bare = NewProducts.Safeties(source, formula, asOf, (forecastSettings ?? new()).HorizonWeeks);
+            // Each with its floor, and which of the two it is: the floor where it is above what was computed.
+            using DataFrame computed = (
+                from s in bare.AsQueryable<ItemSafety>()
+                join f in source.Floors() on new { s.ITEMNUM, s.Warehouse } equals new { f.ITEMNUM, f.Warehouse } into floored
+                from f in floored.DefaultIfEmpty()
+                let floor = f == null || f.Source == "" ? (double?)null : f.Floor
+                select new ItemSafety(
+                    s.ITEMNUM, s.Warehouse, s.RecommendedServiceLevel, s.DynamicSafetyStock, s.FinalSafetyStock, s.SafetyCalcDate, floor, floor == null ? null : f!.Source,
+                    floor != null && floor >= s.FinalSafetyStock && floor > s.DynamicSafetyStock ? ItemSafety.Floored : ItemSafety.Computed)).ToDataFrame();
             IQueryable<ItemSafety> table = stored.AsQueryable<ItemSafety>(), safeties = computed.AsQueryable<ItemSafety>();
 
             using DataFrame merged = table.Merge(safeties, t => new { t.ITEMNUM, t.Warehouse }, s => new { s.ITEMNUM, s.Warehouse })
                 .WhenMatched(
-                    (t, s) => t.RecommendedServiceLevel != s.RecommendedServiceLevel || t.DynamicSafetyStock != s.DynamicSafetyStock || t.FinalSafetyStock != s.FinalSafetyStock,
+                    (t, s) => t.RecommendedServiceLevel != s.RecommendedServiceLevel || t.DynamicSafetyStock != s.DynamicSafetyStock || t.FinalSafetyStock != s.FinalSafetyStock
+                        || t.FloorSafetyStock != s.FloorSafetyStock || t.FloorSource != s.FloorSource || t.SafetySource != s.SafetySource,
                     then => then.Update())
                 .WhenNotMatchedByTarget(then => then.Insert())
                 .IncludeNulls() // a whole row's null is written too, not passed over
