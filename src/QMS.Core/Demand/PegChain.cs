@@ -134,9 +134,15 @@ public static class PegChain
         [
             .. behind.GroupBy(Id).Select(g => new PlanException(g.Key, g.First().ITEMNUM, g.First().Warehouse, g.First().NeedDate!.Value, Math.Round(g.Sum(l => l.Quantity), 6), PlanExceptions.OrderLate)),
         ];
+        // One cause of a symptom for each thing that holds it: links of one order through the same supply are summed.
+        List<PegLink> summed =
+        [
+            .. behind.GroupBy(l => (Id(l), l.SupplyKind, l.SupplyKind == Pegging.OnHandSupply || l.SupplyKind == "" ? l.Transfer : l.SupplyRef))
+                .Select(g => g.OrderByDescending(l => l.DaysLate ?? long.MaxValue).First() with { Quantity = Math.Round(g.Sum(l => l.Quantity), 6) }),
+        ];
         List<ExceptionCause> causes =
         [
-            .. behind.Select(l => l.SupplyKind == ""
+            .. summed.Select(l => l.SupplyKind == ""
                 ? new ExceptionCause(Id(l), PlanExceptions.NoSupply, l.NeedDate!.Value, l.ITEMNUM, l.FromWarehouse, PlanExceptions.Transfer, l.Transfer, null,
                     FormattableString.Invariant($"{l.Quantity:0.##} without supply at warehouse {l.FromWarehouse}, which sends it"))
                 : new ExceptionCause(Id(l), PlanExceptions.SupplyLate, l.AvailableDate ?? l.NeedDate!.Value, l.ITEMNUM, l.SupplyKind == Pegging.OnHandSupply ? l.FromWarehouse : l.VendorCode,

@@ -123,6 +123,11 @@ public sealed class PeggingTests
         Assert.Equal("3 available at warehouse 1 on 2025-08-01, so here on 2025-08-04, 3 days after the required date", cause.Detail);
         Assert.Empty(PegChain.Exceptions(dated, new HashSet<string> { late.ExceptionId }).Symptoms); // found at the branch already: not again
 
+        // An order late by two links through the same PO line: one cause, of both, the later of them.
+        List<PegLink> twice = [dated[2] with { Quantity = 1, DaysLate = 2 }, dated[2] with { Quantity = 2, DemandRef = "S|1" }];
+        ExceptionCause both = Assert.Single(PegChain.Exceptions(twice, new HashSet<string>()).Causes);
+        Assert.StartsWith("3 available at warehouse 1", both.Detail);
+
         // A transfer to leave now: one planned order at 3 for the weeks due 0 and 1, and their demand at 1 in that order; 1 of it short there.
         PlannedTransfer Due(long week, long quantity) => new("y", "1", "3", week, 0, now, quantity, 1, 1, 1, 2, 2, 1_500, now, "Parcel");
         Peg[] planned =
