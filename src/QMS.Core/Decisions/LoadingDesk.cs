@@ -28,7 +28,15 @@ public sealed record PoLine(string PONUM, string POLINE);
 /// </summary>
 public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore decisions, LoadingAgreements loadings)
 {
+    /// <summary>The ERP's open PO lines, as last imported.</summary>
+    private const string OpenTable = "PO_INTRANSIT_RAW";
+
     private sealed record Name(string ITEMNUM, string? IDESC);
+
+    private sealed record Waiting(string PONUM, string POLINE, string VendorCode, double RemainingQty, double InTransitQty, string TransportMode);
+
+    /// <summary>The weeks after the plan's own a PO line may be settled to sail in, a year: the run keeps to any.</summary>
+    public const int MostWeeks = 52;
 
     /// <summary>The day's sailings to load; null where its plan kept none, or was kept before it kept their charges.</summary>
     public LoadingBook? Open(DateOnly day)
@@ -58,8 +66,8 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
         (LoadingBook? book, DecisionRefusal? refusal, string? message) = Loaded(by, day, [.. lines.Select(l => new PoLine(l.PONUM, l.POLINE))], seen);
         if (book == null) return (refusal, message);
         foreach (SettledLine l in lines)
-            if (l.Week is int week && book.Weeks(book.Lines.First(b => b.PONUM == l.PONUM && b.POLINE == l.POLINE).VendorCode) is int weeks && (week < 0 || week >= weeks))
-                return (DecisionRefusal.Invalid, $"PO line {l.PONUM}-{l.POLINE}: the week must be between 0 and {weeks - 1}, not {week}.");
+            if (l.Week is int week && (week < 0 || week > MostWeeks))
+                return (DecisionRefusal.Invalid, $"PO line {l.PONUM}-{l.POLINE}: the week must be between 0 and {MostWeeks}, counted from the week of the plan, not {week}.");
         loadings.Settle(lines.Select(l => (l.PONUM, l.POLINE, l.Week is int w ? Loading.Monday(day, w) : (DateOnly?)null)), by.Login);
         return (null, null);
     }
@@ -74,7 +82,11 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return (null, null);
     }
 
-    /// <summary>The day's loading, where these are PO lines of it, each once, and the asker may settle them; else why not.</summary>
+    /// <summary>
+    /// The day's loading, where these are PO lines that may be settled, each once, and the asker may settle them; else why not.
+    /// A line may be settled that is in the day's loading, or that the latest import has open by sea, not shipped, from a vendor
+    /// with sailings: the plan's data may be older than the vendor's word, and the next run keeps to it.
+    /// </summary>
     private (LoadingBook? Book, DecisionRefusal? Refusal, string? Message) Loaded(Person by, DateOnly day, IReadOnlyList<PoLine> lines, long? seen)
     {
         if (by.Lacks(Right.Orders) is string no) return (null, DecisionRefusal.Invalid, no);
@@ -83,6 +95,21 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
         if (worklist.Version(day) is not long version || Open(day) is not LoadingBook book) return (null, DecisionRefusal.NotPublished, $"No published loading plan exists for {day:yyyy-MM-dd}.");
         if (seen is long s && s != version) return (null, DecisionRefusal.Republished, $"The plan of {day:yyyy-MM-dd} has been republished. Reload it and try again.");
         HashSet<PoLine> there = [.. book.Lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))];
-        return lines.FirstOrDefault(l => !there.Contains(l)) is PoLine other ? (null, DecisionRefusal.NoSuchLine, $"The loading plan of {day:yyyy-MM-dd} contains no PO line {other.PONUM}-{other.POLINE}.") : (book, null, null);
+        PoLine[] others = [.. lines.Where(l => !there.Contains(l))];
+        if (others.Length > 0)
+        {
+            HashSet<PoLine> open = [];
+            if (lake.Has(OpenTable))
+            {
+                using DataFrame rows = new LakeWarehouse(lake).Read(OpenTable, "PONUM", "POLINE", "VendorCode", "RemainingQty", "InTransitQty", "TransportMode");
+                string[] wanted = [.. others.Select(l => l.PONUM).Distinct()];
+                open = [.. rows.AsQueryable<Waiting>().Where(w => wanted.Contains(w.PONUM) && w.TransportMode == LeadTime.TransportModes.Vessel && w.InTransitQty == 0 && w.RemainingQty > 0).ToList()
+                    .Where(w => book.Lanes.ContainsKey(w.VendorCode)).Select(w => new PoLine(w.PONUM, w.POLINE))];
+            }
+            if (others.FirstOrDefault(l => !open.Contains(l)) is PoLine other)
+                return (null, DecisionRefusal.NoSuchLine,
+                    $"PO line {other.PONUM}-{other.POLINE} is neither in the loading plan of {day:yyyy-MM-dd} nor open by sea, not shipped, from a vendor with sailings in the latest data import.");
+        }
+        return (book, null, null);
     }
 }

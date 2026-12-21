@@ -1,3 +1,5 @@
+using Polars.CSharp;
+using Polars.CSharp.Linq;
 using QMS.Core.Accounts;
 
 namespace QMS.Core.Freight;
@@ -72,6 +74,7 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
         if (by.Lacks(Right.Freight) is string no) return no;
         rates = [.. rates.Select(r => r with { Mode = r.Mode?.Trim() ?? "", From = Node(r.From), To = Node(r.To) })];
         units = [.. units.Select(u => u with { Mode = u.Mode?.Trim() ?? "", From = Node(u.From), To = Node(u.To), Unit = u.Unit?.Trim() ?? "" })];
+        if (Unknown([.. rates.SelectMany(r => new[] { r.From, r.To }), .. units.SelectMany(u => new[] { u.From, u.To })]) is string unknown) return unknown;
         FreightBook kept = tariffs.Now();
         for (int i = 0; i < rates.Count; i++)
             if ((Wrong(rates[i]) ?? Overlap(rates[i], [.. kept.Rates, .. rates.Take(i)], r => (r.Mode, r.From, r.To), r => (r.ValidFrom, r.ValidTo), $"{rates[i].Mode} rate"))
@@ -82,6 +85,26 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
                 return Named(rates.Count + units.Count, $"{units[i].Mode} unit {units[i].Unit} from {units[i].From} to {units[i].To}", wrong);
         tariffs.SetAll(rates, units, by.Login);
         return null;
+    }
+
+    private sealed record Coded(string VendorCode, string? GlobalCode);
+
+    /// <summary>
+    /// The first vendor named that the vendor master of the latest import does not know, and why; null where all are known,
+    /// or nothing was imported to look them up in. A sea lane is named by the vendor code, not the group's global code.
+    /// </summary>
+    private string? Unknown(IEnumerable<FreightNode> nodes)
+    {
+        string[] named = [.. nodes.Where(n => n.Kind == FreightNode.Vendor && !n.IsAny).Select(n => n.Code).Distinct()];
+        if (named.Length == 0 || lake == null || !lake.Has("VENDOR_MASTER")) return null;
+        using DataFrame rows = new Storage.LakeWarehouse(lake).Read("VENDOR_MASTER", "VendorCode", "GlobalCode");
+        List<Coded> vendors = rows.AsQueryable<Coded>().ToList();
+        HashSet<string> codes = [.. vendors.Select(v => v.VendorCode)];
+        if (named.FirstOrDefault(c => !codes.Contains(c)) is not string code) return null;
+        string[] by = [.. vendors.Where(v => v.GlobalCode == code).Select(v => v.VendorCode).Distinct().Order(StringComparer.Ordinal)];
+        return by.Length > 0
+            ? $"Vendor {code} is a global code. Enter the vendor code instead: {string.Join(" or ", by)}."
+            : $"Vendor {code} is not in the vendor master of the latest data import.";
     }
 
     private static string Named(int count, string what, string wrong) => count == 1 ? wrong : $"{what}: {wrong}";

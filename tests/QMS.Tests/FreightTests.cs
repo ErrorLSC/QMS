@@ -8,6 +8,8 @@ using QMS.Core.Accounts;
 using QMS.Core.Fcl;
 using QMS.Core.Freight;
 using QMS.Core.Network;
+using QMS.Core.Storage;
+using Polars.CSharp;
 
 namespace QMS.Tests;
 
@@ -83,6 +85,24 @@ public sealed class FreightTests : IDisposable
         // Any odd way of travel is kept, though planning does not take it yet.
         Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Train, new(FreightNode.Centre, "c"), Warehouse("2"), "12 ft", 60_000, 5_000, 19_000)));
         Assert.Null(FreightDesk.Used(FreightModes.Train, new(FreightNode.Centre, "c"), Warehouse("2"), unit: true));
+    }
+
+    private sealed record Coded(string VendorCode, string? GlobalCode);
+
+    [Fact]
+    public void A_vendor_is_named_by_a_code_the_vendor_master_knows()
+    {
+        PlanLake lake = new(Path.Combine(_root, "lake"));
+        using (DataFrame vendors = DataFrame.From<Coded>([new("H01", "HUB"), new("H02", "HUB"), new("a", null)])) lake.Seed("VENDOR_MASTER", vendors, byDay: false);
+        FreightDesk desk = new(new FreightTariffs(Planners), lake);
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("H01"), Port, 5_000, 20_000)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, AnyVendor, Port, 5_000, 20_000)));
+        Assert.Equal("Vendor HUB is a global code. Enter the vendor code instead: H01 or H02.",
+            desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("HUB"), Port, "20GP", 150_000, 18_000, 28_000)));
+        Assert.Equal("Vendor zz is not in the vendor master of the latest data import.", desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("zz"), Port, 5_000, 20_000)));
+        // An import is refused whole for one.
+        string file = "Charged,Mode,FromType,From,ToType,To,Unit,Base,PerTon,Price,Kg,Litres,LengthM,ValidFrom,ValidTo\nquantity,Vessel,Vendor,a,Port,port,,1,1,,,,,,\nquantity,Vessel,Vendor,HUB,Port,port,,1,1,,,,,,\n";
+        Assert.StartsWith("Vendor HUB is a global code", desk.Import(Someone.Manager, System.Text.Encoding.UTF8.GetBytes(file), "t.csv").Refusal);
     }
 
     [Fact]

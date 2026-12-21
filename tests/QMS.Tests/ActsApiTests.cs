@@ -44,7 +44,10 @@ public sealed class ActsApiTests : IDisposable
             stock = DataFrame.From<Stock>([new("pump", "1", -10, 0), new("rod", "1", -5, 0)]),
             prepare = DataFrame.From<PrepareStats>([new("pump", "v", "1", 14, 2, 13, 14, 20, 14, 5, Friday), new("rod", "v", "1", 14, 2, 13, 14, 20, 14, 5, Friday)]),
             shipped = DataFrame.From<TransportStats>([new("v", "Truck", "1", 2, 1, 2, 2, 3, 2, 9, null, null, Friday), new("v", "Air", "1", 7, 1, 7, 7, 8, 7, 9, 900, 1_000, Friday)]),
-            ordered = DataFrame.From<OpenLine>([new("PO", "1", "pump", "1", "v", 10, 10, 0, Friday.AddDays(-20), null, "Air", null)]),
+            ordered = DataFrame.From<OpenLine>([
+                new("PO", "1", "pump", "1", "v", 10, 10, 0, Friday.AddDays(-20), null, "Air", null),
+                // Entered after the plan was made: open by sea, and by air.
+                new("PO", "9", "valve", "1", "v", 5, 5, 0, Friday, null, "Vessel", null), new("PO", "10", "valve", "1", "v", 5, 5, 0, Friday, null, "Air", null)]),
             forecast = DataFrame.From<ItemForecast>([new("pump", "1", 28, Friday, "Steady Demand", "[" + string.Join(", ", Enumerable.Repeat("7.0", 26)) + "]")]);
         Lake.Seed("IIM", items, byDay: false);
         Lake.Seed("IWI", kept, byDay: false);
@@ -215,8 +218,9 @@ public sealed class ActsApiTests : IDisposable
         Assert.StartsWith("409", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 1 }, "1-20250718")));
         Assert.Contains("specify either", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7" })));
         Assert.Contains("specify either", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 1, Hold = true })));
-        Assert.StartsWith("404 The loading plan of 2025-07-18 contains no PO line PO-8", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "8", Week = 1 })));
-        Assert.Contains($"between 0 and {weeks - 1}", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = weeks })));
+        Assert.StartsWith("404 PO line PO-8 is neither in the loading plan of 2025-07-18 nor open by sea", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "8", Week = 1 })));
+        Assert.StartsWith("404 PO line PO-10 is neither", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "10", Week = 1 })));
+        Assert.Contains("between 0 and 52", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 53 })));
         Assert.Contains("between 0", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = -1 })));
         Assert.Equal("400 Required fields missing: poLine.", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", Week = 1 })));
         Assert.Empty(new LoadingAgreements(Planners).Now());
@@ -228,6 +232,11 @@ public sealed class ActsApiTests : IDisposable
         Assert.Null(new LoadingAgreements(Planners).Now()[0].ShipWeekStart);
         Assert.Equal("204", await Post(_planner, "/api/loading/release", Settled(new { PoNum = "PO", PoLine = "7" })));
         Assert.Empty(new LoadingAgreements(Planners).Now());
+
+        // A line the plan does not know yet, open by sea in the latest import, and a week beyond the plan's sailings: the next run keeps to them.
+        Assert.Equal("204", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "9", Week = weeks + 10 })));
+        Assert.Equal(Monday.AddDays(7 * (weeks + 10)), Assert.Single(new LoadingAgreements(Planners).Now()).ShipWeekStart);
+        Assert.Equal("204", await Post(_planner, "/api/loading/release", Settled(new { PoNum = "PO", PoLine = "9" })));
 
         Publish(31); // the plan is another: nothing is settled on the one seen
         Assert.StartsWith("409", await Post(_planner, "/api/loading/release", Settled(new { PoNum = "PO", PoLine = "7" })));
