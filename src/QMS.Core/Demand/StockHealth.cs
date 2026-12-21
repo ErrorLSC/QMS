@@ -108,9 +108,13 @@ public static class StockHealth
             let orders = c == null ? 0 : c.Orders
             let weeks = orders == 0 ? (double?)longest : Math.Min(Math.Max(52.0 / orders, 1), longest)
             let measured = weeks == null ? (double?)null : safety + Math.Max(least, weekly * weeks.Value + z * deviation * Math.Sqrt(weeks.Value))
+            // To the millionth, as the pegs: the stock is summed in parallel, and where it is just the most an item needs, its last bits
+            // would make over stock of nothing in one run and not in the next.
+            let stock = Math.Round((h.OnHand + h.OnOrder) * 1e6) / 1e6
             orderby h.ITEMNUM, h.Warehouse
             select new StockLevel(
-                h.ITEMNUM, h.Warehouse, h.OnHand, h.OnOrder, safety, weekly, deviation, least, cycle, most, Math.Max(h.OnHand + h.OnOrder - most, 0), orders, weeks,
-                measured, measured == null ? null : Math.Max(h.OnHand + h.OnOrder - measured.Value, 0), asOf);
+                h.ITEMNUM, h.Warehouse, Math.Round(h.OnHand * 1e6) / 1e6, Math.Round(h.OnOrder * 1e6) / 1e6, safety, weekly, deviation, least, cycle, most,
+                Math.Max(Math.Round((stock - most) * 1e6) / 1e6, 0), orders, weeks, measured,
+                measured == null ? null : Math.Max(Math.Round((stock - measured.Value) * 1e6) / 1e6, 0), asOf);
     }
 }
