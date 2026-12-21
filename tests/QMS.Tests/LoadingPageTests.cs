@@ -13,7 +13,7 @@ namespace QMS.Tests;
 /// <summary>The loading page: the plan's sailings, a line moved, and the instruction that follows.</summary>
 public sealed class LoadingPageTests : IDisposable
 {
-    private sealed record Master(string ITEMNUM, string IDESC);
+    private sealed record Master(string ITEMNUM, string IDESC, double ISCST = 1_000);
 
     private static readonly DateOnly Friday = new(2025, 7, 18), Monday = new(2025, 7, 14);
 
@@ -29,7 +29,7 @@ public sealed class LoadingPageTests : IDisposable
         Directory.CreateDirectory(_root);
         Someone.AtDesk(_page.Services, Path.Combine(_root, "lake"), Path.Combine(_root, "overrides.db"));
         _page.JSInterop.Mode = JSRuntimeMode.Loose;
-        using DataFrame masters = DataFrame.From<Master>([new("rod", "LONG ROD"), new("bit", "BUTTON BIT")]);
+        using DataFrame masters = DataFrame.From<Master>([new("rod", "LONG ROD"), new("bit", "BUTTON BIT"), new("nut", "NUT")]);
         Lake.Seed("IIM", masters, byDay: false);
         using DataFrame mrp = DataFrame.From<Master>([new("rod", "x")]); // gives the days there are
         Lake.Write(MrpTable.Name, mrp, Friday);
@@ -126,39 +126,63 @@ public sealed class LoadingPageTests : IDisposable
     }
 
     [Fact]
-    public void The_trucks_to_a_warehouse_are_a_lane_of_their_own()
+    public void The_trucks_to_a_warehouse_are_a_lane_of_their_own_tried_and_confirmed()
     {
         Publish();
-        // Week 0: rods by a 4 t truck, a bit along on it, a bit by parcel; week 1: parcels; due beyond the trucks' weeks: when due.
-        static PlannedTransfer Sent(string item, string from, long due, long ship, double kg, string? carrier, long? trucks, string? names, double? weekKg) => new(
-            item, from, "3", due, ship, Monday.AddDays(7 * (int)ship), 10, kg, kg / 2, trucks, weekKg, weekKg / 2, trucks > 0 ? 50_000 : 1_500, Friday,
-            carrier, null, names, trucks > 0 ? 4_000 : null, trucks > 0 ? 30_000 : null);
+        // Warehouse 3 is supplied from 1 and 2; parcels 1,500 a week and 20,000 a revenue ton, the common trucks.
+        using (DataFrame network = DataFrame.From<SupplyLane>([new("1", "3", "W1", "Truck"), new("2", "3", "W2", "Truck")])) Lake.Seed(SupplyLanes.Table, network, byDay: false);
+        QMS.Core.Freight.FreightNode any = new(QMS.Core.Freight.FreightNode.Warehouse, QMS.Core.Freight.FreightNode.Any);
+        QMS.Core.Freight.FreightBook book = new(
+            [new(QMS.Core.Freight.FreightModes.Courier, any, new(QMS.Core.Freight.FreightNode.Warehouse, "3"), 1_500, 20_000)],
+            [.. TruckType.Common.Select(k => new QMS.Core.Freight.FreightUnit(QMS.Core.Freight.FreightModes.Truck, any, any, k.Name, k.Price, k.Kg, k.Litres, k.LengthM))]);
+        using (DataFrame tariffs = DataFrame.From<QMS.Core.Freight.FreightTariffRow>(QMS.Core.Freight.FreightUse.Rows(book, Friday))) Lake.Write(QMS.Core.Freight.FreightUse.Name, tariffs, Friday);
+        // Week 0: rods of 3 m by truck, a bit along; week 1: nuts by parcel; due beyond the trucks' weeks: when due.
+        static PlannedTransfer Sent(string item, string from, long due, long ship, double kg, string? carrier, double? length = null) => new(
+            item, from, "3", due, ship, Monday.AddDays(7 * (int)ship), 10, kg, kg / 2, null, null, null, null, Friday, carrier, length);
         using DataFrame sent = DataFrame.From<PlannedTransfer>([
-            Sent("rod", "1", 0, 0, 2_000, QMS.Core.Network.Transfers.TruckOnly, 1, "4 t", 2_200), Sent("bit", "2", 1, 0, 100, QMS.Core.Network.Transfers.OnTruck, 1, "4 t", 2_200),
-            Sent("bit", "1", 0, 0, 100, QMS.Core.Network.Transfers.Parcel, 1, "4 t", 2_200), Sent("rod", "1", 1, 1, 50, QMS.Core.Network.Transfers.Parcel, 0, "", 50),
-            Sent("bit", "1", 9, 9, 10, null, null, null, null)]);
-        Lake.Write(QMS.Core.Network.Transfers.Name, sent, Friday);
+            Sent("rod", "2", 0, 0, 1_500, Transfers.TruckOnly, 3.0), Sent("bit", "1", 1, 0, 100, Transfers.OnTruck), Sent("nut", "1", 1, 1, 50, Transfers.Parcel),
+            Sent("bit", "1", 9, 9, 10, null)]);
+        Lake.Write(Transfers.Name, sent, Friday);
         using DataFrame placed = DataFrame.From<OpenTransfer>([
-            new("T1", "1", "bit", "1", "3", 5, 50, 25, Friday.AddDays(-30), QMS.Core.Network.Transfers.SendNow, 0, Monday, QMS.Core.Network.Transfers.OnTruck, 1, "4 t", 2_200, 50_000, Friday),
-            new("T1", "2", "rod", "2", "3", 5, 500, 250, Friday.AddDays(-30), QMS.Core.Network.Transfers.Held, null, null, null, null, null, null, null, Friday)]);
-        Lake.Write(QMS.Core.Network.Transfers.OpenName, placed, Friday);
+            new("T1", "1", "bit", "1", "3", 5, 50, 25, Friday.AddDays(-30), Transfers.SendNow, 0, Monday, Transfers.OnTruck, 1, "2 t", null, null, Friday),
+            new("T1", "2", "rod", "2", "3", 5, 500, 250, Friday.AddDays(-30), Transfers.Held, null, null, null, null, null, null, null, Friday)]);
+        Lake.Write(Transfers.OpenName, placed, Friday);
 
         IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
         page.WaitForElement("select[aria-label='Week rod PO-1 sails']");
         Assert.Equal(["Sea from v", "Trucks to warehouse 3"], page.FindAll("label select")[1].Children.Select(o => o.TextContent));
         page.FindAll("label select")[1].Change("truck:3");
 
-        page.WaitForAssertion(() => Assert.Equal(["Week of 07-14 4 t ¥50,000", "Week of 07-21 Parcels ¥1,500"],
-            page.FindAll(".sailing").Select(s => string.Join(" ", s.QuerySelectorAll("b, span:not(.quiet):not(.fill)").Select(x => x.TextContent)))));
-        Assert.Equal("54% of the trucks", page.Find(".sailing .fill").GetAttribute("aria-label")); // 2.15 t of 4 t on it, the order placed too: the parcel is not
-        Assert.Equal([("bit", "Truck"), ("rod", "Truck"), ("bit", "Truck"), ("bit", "Parcel")],
-            page.FindAll("[aria-label='Transfers'] tbody tr").Select(r => (r.QuerySelector("b")!.TextContent, r.Children[^1].TextContent)));
-        Assert.Contains("07-21 (early)", page.Find("[aria-label='Transfers'] tbody").TextContent);
+        // As the plan has them: a 2 t truck takes the rods and what rides along; the nuts go by parcel, 50 kg are 0.05 revenue tons.
+        string[] Weeks() => [.. page.FindAll(".sailing").Select(s => string.Join(" ", s.QuerySelectorAll("b, span:not(.quiet):not(.fill)").Select(x => x.TextContent)))];
+        page.WaitForAssertion(() => Assert.Equal(["Week of 07-14 2 t ¥35,000", "Week of 07-21 Parcels ¥2,500"], Weeks()));
+        Assert.Equal("82% of the trucks", page.Find(".sailing .fill").GetAttribute("aria-label")); // 1.65 t of 2 t, 82.5 % rounded to even
+        Assert.Contains("¥37,500 over 8 weeks", page.Markup);
+        Assert.DoesNotContain("compared with the plan", page.Markup);
+        Assert.Equal(["bit", "rod", "bit", "rod"], page.FindAll("[aria-label='Transfers'] tbody tr b").Select(b => b.TextContent)); // the order placed first; the one held, in no week
         Assert.Contains("1 further lines are due after the 8 weeks", page.Markup);
-        Assert.Contains("T1-1", page.Find("[aria-label='Transfers'] tbody tr").TextContent); // the order placed, first
-        Assert.Contains("1 transfer orders are held", page.Markup);
-        page.FindAll(".sailing")[1].Click();
-        page.WaitForAssertion(() => Assert.Equal(["rod"], page.FindAll("[aria-label='Transfers'] tbody tr b").Select(b => b.TextContent)));
+
+        // The bit due in week 1 waits for it: it goes by parcel with the nuts.
+        page.Find("select[aria-label='Week bit due 1 leaves']").Change("1");
+        page.WaitForAssertion(() => Assert.Contains("+¥2,000 compared with the plan", page.Markup));
+        Assert.Equal(["Week of 07-14 2 t ¥35,000", "Week of 07-21 Parcels ¥4,500"], Weeks());
+
+        // The transfer order placed goes in week 1, agreed with the warehouse: every run keeps to it.
+        page.Find("select[aria-label='Week bit T1-1 leaves']").Change("1");
+        page.WaitForAssertion(() => Assert.False(page.FindAll("button").Single(b => b.TextContent == "Confirm transfer orders").HasAttribute("disabled")));
+        page.InvokeAsync(() => page.FindAll("button").Single(b => b.TextContent == "Confirm transfer orders").Click());
+        LoadingAgreements settled = new(Path.Combine(_root, "overrides.db"));
+        page.WaitForAssertion(() => Assert.Equal(("T1", "1", Monday.AddDays(7)), Assert.Single(settled.Now()) is var a ? (a.PONUM, a.POLINE, a.ShipWeekStart!.Value) : default));
+
+        // The page hears of it: the order is week 1's now, not moved but agreed.
+        page.WaitForAssertion(() => Assert.DoesNotContain("T1-1", page.Find("[aria-label='Transfers'] tbody").TextContent));
+        page.InvokeAsync(() => page.FindAll(".sailing")[1].Click());
+        page.WaitForAssertion(() => Assert.Contains("confirmed", page.FindAll("[aria-label='Transfers'] tbody tr").Single(r => r.TextContent.Contains("T1-1")).TextContent));
+
+        // Optimizing keeps what was moved and agreed: the nuts ride the truck a week early, 1,000 of parcels less 17 of holding.
+        page.InvokeAsync(() => page.FindAll("button").Single(b => b.TextContent.StartsWith("Optimize trucks")).Click());
+        page.WaitForAssertion(() => Assert.Equal("1 line moved; freight and holding ¥983 lower.", page.Find("[role=status]").TextContent), TimeSpan.FromSeconds(30));
+        Assert.Equal(("1", "0"), (page.Find("select[aria-label='Week bit due 1 leaves']").GetAttribute("value"), page.Find("select[aria-label='Week nut due 1 leaves']").GetAttribute("value")));
     }
 
     [Fact]

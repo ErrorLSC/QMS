@@ -43,16 +43,32 @@ else
             </label>
         }
     </section>
-    @if (_to != null && _transfers != null)
+    @if (_to != null && _transfers != null && _trucks != null)
     {
-        List<TruckLoad> weeks = _transfers.Weeks(_to);
-        <p class="quiet">Transfers to warehouse @_to from all of its source warehouses share the same trucks. Transfer orders already placed leave now, or in the week agreed. Goods still to be ordered leave in the week they are due, or up to @Transfers.MostEarly weeks earlier to share a truck. This view is read-only.</p>
+        <section class="bulk">
+            <span>Trucks to warehouse @_to: ¥@_trucks.Tried.Freight.ToString("N0") over @Transfers.TruckWeeks weeks</span>
+            @if (_trucks.Lines.Any(l => _trucks.Week(l) != l.Planned))
+            {
+                double more = _trucks.Tried.Freight - _trucks.Planned.Freight;
+                <b class="@(more > 0 ? "late" : null)">@(more > 0 ? "+" : more < 0 ? "−" : "")¥@Math.Abs(more).ToString("N0") compared with the plan</b>
+            }
+            @if (_trucks.Moves > 0)
+            {
+                <button type="button" class="small" @onclick="ResetTrucks">Reset changes</button>
+            }
+            <button type="button" class="small" disabled="@_busy" @onclick="ReplanTrucks">@(_busy ? "Optimizing…" : "Optimize trucks")</button>
+            @if (_said != null)
+            {
+                <span role="status">@_said</span>
+            }
+        </section>
+        <p class="quiet">Transfers to warehouse @_to from all of its source warehouses share the same trucks. Transfer orders already placed leave now, or in the week agreed. Goods still to be ordered leave in the week they are due, or up to @Transfers.MostEarly weeks earlier to share a truck. Move lines between weeks to compare costs; optimization keeps moved and confirmed lines.</p>
         <div class="sailings">
-            @foreach (TruckLoad w in weeks)
+            @foreach (TriedWeek w in _trucks.Tried.Weeks)
             {
                 <button type="button" class="sailing" aria-pressed="@(w.Week == _truckWeek ? "true" : "false")" @onclick="() => _truckWeek = w.Week">
-                    <b>Week of @w.Start.ToString("MM-dd")</b>
-                    <span>@(w.Count == 0 ? "Parcels" : w.Trucks)</span>
+                    <b>Week of @_trucks.Monday(w.Week).ToString("MM-dd")</b>
+                    <span>@(w.Trucks.Count == 0 ? "Parcels" : w.Named)</span>
                     @if (w.Fill is double fill)
                     {
                         <span class="fill" role="img" aria-label="@($"{fill:P0} of the trucks")"><i style="width: @(Math.Min(fill * 100, 100).ToString("0.#", CultureInfo.InvariantCulture))%"></i></span>
@@ -64,45 +80,55 @@ else
         </div>
         <div class="grid">
             <table aria-label="Transfers">
-                <thead><tr><th>Item</th><th>From</th><th>Order</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Due</th><th>By</th></tr></thead>
+                <thead><tr><th>Item</th><th>From</th><th>Order</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Due</th><th>By</th><th>Week</th></tr></thead>
                 <tbody>
-                    @foreach (OpenTransfer o in (_transfers.Open ?? []).Where(o => o.ToWarehouse == _to && o.ShipWeek == _truckWeek && o.Carrier != null).OrderByDescending(o => o.Kg))
+                    @foreach (TruckLine l in _trucks.Cargo(_truckWeek))
                     {
-                        <tr @key="(o.PONUM, o.POLINE)">
-                            <td><b>@o.ITEMNUM</b><span class="sub">@_transfers.Names.GetValueOrDefault(o.ITEMNUM)</span></td>
-                            <td>@o.FromWarehouse</td>
-                            <td>@o.PONUM-@o.POLINE @if (o.State == Transfers.Settled) { <span class="tag">settled</span> }</td>
-                            <td class="num">@o.Quantity.ToString("N0")</td>
-                            <td class="num">@o.Kg.ToString("N0")</td>
-                            <td class="num">@((o.Litres / 1000).ToString("0.00"))</td>
-                            <td>@(o.State == Transfers.SendNow ? "ordered " + o.POEntryDate.ToString("MM-dd") : "")</td>
-                            <td>@By(o.Carrier)</td>
-                        </tr>
-                    }
-                    @foreach (PlannedTransfer l in _transfers.Lines.Where(l => l.ToWarehouse == _to && l.ShipWeek == _truckWeek && l.Carrier != null).OrderBy(l => l.Carrier == Transfers.Parcel).ThenByDescending(l => l.Kg))
-                    {
-                        <tr @key="(l.ITEMNUM, l.DueWeek)">
+                        int? week = _trucks.Week(l);
+                        <tr @key="l.Id" class="@(_trucks.IsMoved(l) ? "current" : null)">
                             <td><b>@l.ITEMNUM</b><span class="sub">@_transfers.Names.GetValueOrDefault(l.ITEMNUM)</span></td>
                             <td>@l.FromWarehouse</td>
-                            <td><span class="tag">@(l.ShipWeek == 0 ? "new order" : "planned order")</span></td>
+                            <td>@if (l.PONUM != null) { <span>@l.PONUM-@l.POLINE</span> } else { <span class="tag">@l.State.ToLowerInvariant()</span> }</td>
                             <td class="num">@l.Quantity.ToString("N0")</td>
                             <td class="num">@l.Kg.ToString("N0")</td>
                             <td class="num">@((l.Litres / 1000).ToString("0.00"))</td>
-                            <td>@Loading.Monday(_day, (int)l.DueWeek).ToString("MM-dd")@(l.ShipWeek < l.DueWeek ? " (early)" : "")</td>
-                            <td>@By(l.Carrier)</td>
+                            <td>@(l.PONUM == null ? _trucks.Monday(l.Due).ToString("MM-dd") : "ordered")</td>
+                            <td>@(week == null ? "" : l.Long ? "Truck" : _trucks.Tried.OnTruck.TryGetValue(l.Id, out bool on) ? on ? "Truck" : "Parcel" : "")</td>
+                            <td>
+                                <select aria-label="@($"Week {l.ITEMNUM} {(l.PONUM == null ? $"due {l.Due}" : $"{l.PONUM}-{l.POLINE}")} leaves")" value="@(week?.ToString() ?? "")" @onchange="e => MoveTruck(l, (string?)e.Value)">
+                                    @if (l.PONUM != null) { <option value="">Held</option> }
+                                    @foreach (int w in Enumerable.Range(0, _trucks.Lane.Weeks))
+                                    {
+                                        <option value="@w">@_trucks.Monday(w).ToString("MM-dd")</option>
+                                    }
+                                </select>
+                                @if (_trucks.Settled(l)) { <span class="tag">confirmed</span> }
+                                @if (_trucks.Mind(l, week) is string mind) { <span class="early">@mind</span> }
+                            </td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        @if ((_transfers.Open ?? []).Count(o => o.ToWarehouse == _to && o.State == Transfers.Held) is int held && held > 0)
+        @if (Me.May(Right.Orders))
         {
-            <p class="quiet">@held transfer orders are held and are on no truck.</p>
+            <section class="decide">
+                <button type="button" class="primary" disabled="@(_busy || !_trucks.Unsettled(_truckWeek).Any())" @onclick="SettleTrucks">Confirm transfer orders</button>
+                @if (_trucks.Of(_truckWeek).Any(_trucks.Settled) || _trucks.Lines.Any(l => _trucks.Settled(l) && _trucks.Week(l) == null))
+                {
+                    <button type="button" disabled="@_busy" @onclick="ReleaseTrucks">Remove confirmation</button>
+                }
+                <p class="quiet wide">Confirming fixes the transfer orders of this week, and those moved out of it or held, for all subsequent runs. Transfers still to be ordered remain flexible until a transfer order is placed.</p>
+            </section>
         }
         @if (_transfers.Lines.Any(l => l.ToWarehouse == _to && l.Carrier == null))
         {
             <p class="quiet">@_transfers.Lines.Count(l => l.ToWarehouse == _to && l.Carrier == null) further lines are due after the @Transfers.TruckWeeks weeks for which trucks are planned. They are planned to leave when due.</p>
         }
+    }
+    else if (_to != null)
+    {
+        <p class="quiet">The supply lanes to warehouse @_to are missing from the latest data import, so its trucks cannot be tried.</p>
     }
     else if (_book == null || _trial == null)
     {
@@ -224,6 +250,7 @@ else
     /// <summary>The warehouse whose trucks are shown, else null: a vendor's sailings.</summary>
     private string? _to;
     private int _truckWeek;
+    private TransferTrial? _trucks;
 
     /// <summary>The lanes to choose: each vendor's sailings, then the trucks to each warehouse.</summary>
     private List<(string Key, string Name)> Lanes =>
@@ -267,8 +294,9 @@ else
         if (lane.StartsWith("truck:", StringComparison.Ordinal))
         {
             _to = lane["truck:".Length..];
-            _truckWeek = _transfers!.Weeks(_to).FirstOrDefault()?.Week ?? 0;
-            _trial = null;
+            _trucks = _transfers!.Lanes?.ContainsKey(_to) == true ? new(_transfers, _to) : null;
+            _truckWeek = _trucks?.Tried.Weeks.FirstOrDefault()?.Week ?? 0;
+            (_trial, _said) = (null, null);
             return;
         }
         _to = null;
@@ -283,7 +311,17 @@ else
     /// <summary>An order decided or a sailing settled, here or on another page: the cargo anew, the planner's moves kept.</summary>
     private void OnChanged(DateOnly day) => _ = InvokeAsync(async () =>
     {
-        if (_gone || _book == null || _trial == null || day != _day) return;
+        if (_gone || day != _day) return;
+        if (_trucks != null)
+        {
+            TransferBook? sent = await Task.Run(() => Desk.Transfers(day));
+            if (_gone || sent?.Lanes?.ContainsKey(_trucks.To) != true || day != _day) return;
+            (_transfers, _said) = (sent, null);
+            _trucks.Take(sent);
+            StateHasChanged();
+            return;
+        }
+        if (_book == null || _trial == null) return;
         LoadingBook? book = await Task.Run(() => Desk.Loading(day));
         if (_gone || book == null || day != _day || !book.Lanes.ContainsKey(_vendor)) return;
         _book = book;
@@ -364,7 +402,47 @@ else
         if (letter != _written) _body = _written = letter;
     }
 
-    private static string By(string? carrier) => carrier == Transfers.TooLong ? "Truck (longer than any bed)" : carrier == Transfers.Parcel ? "Parcel" : "Truck";
+    private void MoveTruck(TruckLine line, string? week)
+    {
+        _trucks!.Move(line, int.TryParse(week, CultureInfo.InvariantCulture, out int w) ? w : null);
+        _said = null;
+    }
+
+    private void ResetTrucks()
+    {
+        _trucks!.Reset();
+        _said = null;
+    }
+
+    private async Task ReplanTrucks()
+    {
+        _busy = true;
+        try
+        {
+            TransferTrial trial = _trucks!;
+            List<TruckLine> lines = trial.Lines;
+            double before = trial.Tried.Cost;
+            Dictionary<string, int> found = await Task.Run(trial.Replan());
+            if (_gone || trial != _trucks || !ReferenceEquals(lines, trial.Lines)) { _said = "The cargo has changed. Run the optimization again."; return; }
+            int changed = trial.Follow(found);
+            double saved = before - trial.Tried.Cost;
+            _said = changed == 0 ? "No cheaper schedule was found. The trucks are unchanged." : $"{changed} line{(changed == 1 ? "" : "s")} moved; freight and holding ¥{saved:N0} lower.";
+        }
+        finally { _busy = false; }
+    }
+
+    private Task SettleTrucks()
+    {
+        List<TruckLine> lines = _trucks!.Unsettled(_truckWeek);
+        Dictionary<string, int?> weeks = lines.ToDictionary(l => l.Id, _trucks.Week);
+        return Do(() => Desk.SettleTransfers(Me.Now, _day, lines, l => weeks[l.Id]));
+    }
+
+    private Task ReleaseTrucks()
+    {
+        List<TruckLine> lines = [.. _trucks!.Lines.Where(l => _trucks.Settled(l) && (_trucks.Week(l) == _truckWeek || _trucks.Week(l) == null))];
+        return Do(() => Desk.ReleaseTransfers(Me.Now, _day, lines));
+    }
 
     private static string How(Sailing s) => s.Containers == 0 ? "LCL" : $"{s.Mix}{(s.LclKg > 0 ? " + LCL" : "")}";
 

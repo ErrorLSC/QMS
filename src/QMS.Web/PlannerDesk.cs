@@ -182,6 +182,14 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
     public string? Release(Person by, DateOnly day, IEnumerable<LoadLine> lines) =>
         Told(day, loadings.Release(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))]).Message);
 
+    /// <summary>Records the transfer orders' weeks as agreed, null to hold one: every run keeps to them.</summary>
+    public string? SettleTransfers(Person by, DateOnly day, IEnumerable<Core.Network.TruckLine> lines, Func<Core.Network.TruckLine, int?> week) =>
+        Told(day, loadings.Settle(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new SettledLine(l.PONUM!, l.POLINE!, week(l)))]).Message);
+
+    /// <summary>Leaves the transfer orders to the plan again.</summary>
+    public string? ReleaseTransfers(Person by, DateOnly day, IEnumerable<Core.Network.TruckLine> lines) =>
+        Told(day, loadings.Release(by, day, [.. lines.Where(l => l.PONUM != null).Select(l => new PoLine(l.PONUM!, l.POLINE!))]).Message);
+
     /// <summary>The supply network of the newest plan: who sends what to whom, and the transfers planned; null where nothing is published.</summary>
     public NetworkMap? Network()
     {

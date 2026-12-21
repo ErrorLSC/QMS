@@ -24,7 +24,9 @@ public sealed record LoadingBook(DateOnly Day, IReadOnlyList<LoadLine> Lines, IR
 public sealed record TruckLoad(int Week, DateOnly Start, string Trucks, int Count, double Kg, double Litres, double Freight, double? Fill);
 
 /// <summary>A day's transfers between the warehouses (PLANNED_TRANSFERS), the transfer orders placed and not sent (TRANSFER_OPEN_ORDERS), and the items' descriptions.</summary>
-public sealed record TransferBook(DateOnly Day, IReadOnlyList<PlannedTransfer> Lines, IReadOnlyDictionary<string, string?> Names, IReadOnlyList<OpenTransfer>? Open = null)
+/// <param name="Lanes">What each warehouse's trucks are loaded by, as the plan took it; <paramref name="Cargo"/> the lines to try them with, by warehouse.</param>
+public sealed record TransferBook(DateOnly Day, IReadOnlyList<PlannedTransfer> Lines, IReadOnlyDictionary<string, string?> Names, IReadOnlyList<OpenTransfer>? Open = null,
+    IReadOnlyDictionary<string, TransferLane>? Lanes = null, IReadOnlyDictionary<string, List<TruckLine>>? Cargo = null, IReadOnlyDictionary<string, LoadingAgreement>? Agreed = null)
 {
     /// <summary>The warehouses sent to: each one's trucks are loaded from all its sources together.</summary>
     public IReadOnlyList<string> Destinations => [.. Lines.Select(l => l.ToWarehouse).Concat((Open ?? []).Select(o => o.ToWarehouse)).Distinct().Order(StringComparer.Ordinal)];
@@ -76,6 +78,8 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
 
     private sealed record Name(string ITEMNUM, string? IDESC);
 
+    private sealed record Costed(string ITEMNUM, string? IDESC, double? ISCST);
+
     private sealed record Waiting(string PONUM, string POLINE, string VendorCode, double RemainingQty, double InTransitQty, string TransportMode);
 
     /// <summary>The weeks after the plan's own a PO line may be settled to sail in, a year: the run keeps to any.</summary>
@@ -110,8 +114,46 @@ public sealed class LoadingDesk(PlanLake lake, Worklist worklist, DecisionStore 
         List<PlannedTransfer> lines = rows?.AsQueryable<PlannedTransfer>().ToList() ?? [];
         List<OpenTransfer> open = placed?.AsQueryable<OpenTransfer>().ToList() ?? [];
         string[] items = [.. lines.Select(l => l.ITEMNUM).Concat(open.Select(o => o.ITEMNUM)).Distinct()];
-        using DataFrame masters = new LakeWarehouse(lake).Read("IIM", "ITEMNUM", "IDESC");
-        return new(day, lines, masters.AsQueryable<Name>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToDictionary(n => n.ITEMNUM, n => n.IDESC), open);
+        LakeWarehouse warehouse = new(lake);
+        List<Costed> masters;
+        using (DataFrame rows2 = warehouse.Read("IIM", "ITEMNUM", "IDESC", "ISCST")) masters = rows2.AsQueryable<Costed>().Where(n => items.Contains(n.ITEMNUM)).ToList().DistinctBy(n => n.ITEMNUM).ToList();
+        Dictionary<string, double> cost = masters.ToDictionary(m => m.ITEMNUM, m => m.ISCST ?? 0);
+
+        // What the trucks were loaded by: the plan's tariffs and holding, the lanes as imported.
+        List<SupplyLane> network = [];
+        if (lake.Has(SupplyLanes.Table))
+            using (DataFrame n = warehouse.Read(SupplyLanes.Table, SupplyLane.Columns)) network = n.AsQueryable<SupplyLane>().Where(l => l.IS_ACTIVE == "Y").ToList();
+        Freight.FreightBook book = Freight.FreightBook.Empty;
+        using (DataFrame? tariffs = lake.Published(Freight.FreightUse.Name, day))
+            if (tariffs != null) book = Freight.FreightUse.Book(tariffs.AsQueryable<Freight.FreightTariffRow>().ToList());
+        Holding holding = new();
+        using (DataFrame? kept = lake.Published(Runs.PlanParameters.Name, day))
+            if (kept != null)
+            {
+                List<Runs.PlanParameter> said = Runs.PlanParameters.Kept(kept);
+                double? Of(string name) => said.FirstOrDefault(p => p.Name == name && p.Value != "") is { } p ? double.Parse(p.Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+                holding = new(Of("holding.storage_per_m3_week") ?? holding.StoragePerM3Week, Of("holding.capital_per_year") ?? holding.CapitalPerYear, Network.Transfers.MostEarly);
+            }
+        Dictionary<string, TransferLane> lanes = [];
+        Dictionary<string, List<TruckLine>> cargo = [];
+        foreach (string to in lines.Select(l => l.ToWarehouse).Concat(open.Select(o => o.ToWarehouse)).Distinct().Order(StringComparer.Ordinal))
+        {
+            SupplyLane[] sources = [.. network.Where(l => l.ToWarehouse == to)];
+            if (sources.Length == 0) continue;
+            lanes[to] = new(to, sources, Network.Transfers.TrucksTo(to, book), [.. sources.Select(l => Network.Transfers.Parcels(l, book))], holding with { MaxEarlyWeeks = Network.Transfers.MostEarly },
+                Network.Transfers.TruckWeeks);
+            List<TruckLine> here = cargo[to] = [];
+            int Source(string from) => Array.FindIndex(sources, s => s.FromWarehouse == from);
+            static bool IsLong(string? carrier) => carrier is Network.Transfers.TruckOnly or Network.Transfers.TooLong;
+            here.AddRange(lines.Where(l => l.ToWarehouse == to && l.Carrier != null && Source(l.FromWarehouse) >= 0).Select(l => new TruckLine(
+                $"new|{l.ITEMNUM}|{l.DueWeek}", l.ITEMNUM, l.FromWarehouse, null, null, l.Quantity, l.Kg, l.Litres, l.Quantity * cost.GetValueOrDefault(l.ITEMNUM), (int)l.DueWeek, (int)l.ShipWeek,
+                IsLong(l.Carrier), l.LengthM, Source(l.FromWarehouse), l.ShipWeek == 0 ? "New order" : "Planned order")));
+            here.AddRange(open.Where(o => o.ToWarehouse == to && Source(o.FromWarehouse) >= 0).Select(o => new TruckLine(
+                $"{o.PONUM}|{o.POLINE}", o.ITEMNUM, o.FromWarehouse, o.PONUM, o.POLINE, o.Quantity, o.Kg, o.Litres, o.Quantity * cost.GetValueOrDefault(o.ITEMNUM), (int)(o.ShipWeek ?? 0),
+                o.Carrier == null ? null : (int?)o.ShipWeek, IsLong(o.Carrier), IsLong(o.Carrier) ? Fcl.Cargo.LengthOf(masters.FirstOrDefault(m => m.ITEMNUM == o.ITEMNUM)?.IDESC) : null,
+                Source(o.FromWarehouse), o.State)));
+        }
+        return new(day, lines, masters.ToDictionary(n => n.ITEMNUM, n => n.IDESC), open, lanes, cargo, loadings.Now().ToDictionary(a => $"{a.PONUM}|{a.POLINE}"));
     }
 
     /// <summary>Records the PO lines' weeks as settled with the vendor, null to hold one: every run keeps to them.</summary>
