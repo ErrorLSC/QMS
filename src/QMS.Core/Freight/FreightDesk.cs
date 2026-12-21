@@ -60,7 +60,7 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
     public static string? Used(string mode, FreightNode from, FreightNode to, bool unit) => (mode, from.Kind, to.Kind, unit) switch
     {
         (FreightModes.Vessel, FreightNode.Vendor, FreightNode.Port, false) when to == FreightNode.SharedPort => "LCL charges of the vendor's sailings",
-        (FreightModes.Vessel, FreightNode.Vendor, FreightNode.Port, true) when to == FreightNode.SharedPort => "The container of the vendor's sailings",
+        (FreightModes.Vessel, FreightNode.Vendor, FreightNode.Port, true) when to == FreightNode.SharedPort => "A container type of the vendor's sailings",
         (FreightModes.Truck, FreightNode.Warehouse, FreightNode.Warehouse, true) => "Trucks between warehouses",
         (FreightModes.Courier, FreightNode.Warehouse, FreightNode.Warehouse, false) => "Parcels between warehouses",
         _ => null,

@@ -212,7 +212,7 @@ public sealed class FreightTests : IDisposable
 
         using JsonDocument read = JsonDocument.Parse(await planner.GetStringAsync("/api/freight"));
         JsonElement unit = Assert.Single(read.RootElement.GetProperty("units").EnumerateArray());
-        Assert.Equal(("20GP", "The container of the vendor's sailings", "a"),
+        Assert.Equal(("20GP", "A container type of the vendor's sailings", "a"),
             (unit.GetProperty("unit").GetString(), unit.GetProperty("usedFor").GetString(), unit.GetProperty("from").GetProperty("code").GetString()));
 
         Assert.Equal(HttpStatusCode.NoContent, (await manager.PostAsJsonAsync("/api/freight/units/remove",
