@@ -1,6 +1,9 @@
 @page "/stock"
 @implements IDisposable
 @inject PlannerDesk Desk
+@inject SafetySuggestions Suggestions
+@inject ScenarioStore Scenarios
+@inject Session Me
 @inject NavigationManager Navigation
 
 <PageTitle>Stock health · QMS</PageTitle>
@@ -40,7 +43,8 @@ else
         <section class="filters">
             <div class="states" role="group" aria-label="Items">
                 <button type="button" class="@(_over ? "on" : "")" aria-pressed="@(_over ? "true" : "false")" @onclick="() => Show(true)">Over stock</button>
-                <button type="button" class="@(_over ? "" : "on")" aria-pressed="@(_over ? "false" : "true")" @onclick="() => Show(false)">All items</button>
+                <button type="button" class="@(!_over && !_suggesting ? "on" : "")" aria-pressed="@(!_over && !_suggesting ? "true" : "false")" @onclick="() => Show(false)">All items</button>
+                <button type="button" class="@(_suggesting ? "on" : "")" aria-pressed="@(_suggesting ? "true" : "false")" @onclick="Suggest">Safety stock suggestions</button>
             </div>
             <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
             <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
@@ -51,6 +55,76 @@ else
                 }
             </select>
         </section>
+        @if (_suggesting)
+        {
+            <section class="sheet" aria-label="Safety stock suggestions">
+                <p class="quiet">
+                    From the latest forecast and safety stock backtest with the current settings and this plan. Raise: of at least @SafetySuggestions.LeastCuts cutoff dates, demand not covered more often than the item's target would allow by chance once in a hundred (at 90%, 4 of 6 to 9, 5 of 10);
+                    the floor is the stock that would have met the target. Lower: the safety stock was not needed at any of at least @SafetySuggestions.LeastCuts cutoff dates and the item is over stock by the measured cycle;
+                    the target is lowered to the lowest in the settings. Items with a planner's floor or target in force, or in an unpublished scenario, are not listed.
+                    An accepted suggestion goes into a scenario, with the evidence as its note; publishing the scenario applies it.
+                </p>
+                @if (_refusedSuggestion != null)
+                {
+                    <p class="notice bad" role="alert">@_refusedSuggestion</p>
+                }
+                @if (_suggestions == null)
+                {
+                    <p class="quiet">Loading suggestions…</p>
+                }
+                else if (_suggestions.NoEvidence != null)
+                {
+                    <p class="quiet">@_suggestions.NoEvidence</p>
+                }
+                else if (_suggestions.Items.Count == 0)
+                {
+                    <p class="quiet">No item has a suggestion: the backtest (@_suggestions.Backtest) gives no clear evidence for a change.</p>
+                }
+                else
+                {
+                    @if (Me.May(Right.Scenarios))
+                    {
+                        <label>Scenario
+                            <select aria-label="Scenario" @bind="_scenario">
+                                <option value="">Select a scenario</option>
+                                @foreach (Scenario open in _open)
+                                {
+                                    <option value="@open.Id">@open.Name</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                    <div class="grid">
+                        <table aria-label="Suggestions">
+                            <thead>
+                                <tr>
+                                    <th>Item</th><th>Wh</th><th>Suggestion</th><th class="num">Safety stock</th><th class="num">Target</th><th class="num">Cutoff dates</th><th class="num">Not covered</th>
+                                    <th class="num">Stock needed</th><th class="num">Over stock, measured</th><th class="num">Change, yen</th><th>Evidence</th><th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (SafetySuggestion g in _suggestions.Items)
+                                {
+                                    <tr @key="(g.ITEMNUM, g.Warehouse)">
+                                        <td><b>@g.ITEMNUM</b></td><td>@g.Warehouse</td>
+                                        <td>@(g.Kind == SafetySuggestion.Raise ? $"Floor {g.Floor:N0}" : $"Target {g.Level}%")</td>
+                                        <td class="num">@g.SafetyStock.ToString("N1")</td><td class="num">@(g.ServiceLevel is double l ? l.ToString("0.0%") : "")</td>
+                                        <td class="num">@g.Cuts</td><td class="num">@g.Missed</td><td class="num">@g.Needed.ToString("N1")</td><td class="num">@Some(g.OverStock)</td>
+                                        <td class="num">@g.Value.ToString("N0")</td><td class="wrap">@g.Evidence</td>
+                                        <td>
+                                            @if (Me.May(Right.Scenarios))
+                                            {
+                                                <button type="button" class="small" disabled="@(_scenario == null || _busy)" @onclick="() => Accept(g)">Add to scenario</button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+        }
         <section class="tiles">
             <div><span>Over stock, weekly cycle</span><b>@Yen(_total.OverValue)</b><small>@_total.Over.ToString("N0") items, @Share(_total.OverValue) of the stock value</small></div>
             <div><span>Over stock, measured cycle</span><b>@Yen(_total.MeasuredOverValue)</b><small>@_total.MeasuredOver.ToString("N0") items, @Share(_total.MeasuredOverValue) of the stock value</small></div>
@@ -95,7 +169,11 @@ else
     private StockHealthTotal _total = new(0, 0, 0, 0, 0, 0);
     private int _count;
     private string? _text, _warehouse, _failure;
-    private bool _over = true, _read, _gone;
+    private bool _over = true, _read, _gone, _suggesting, _busy;
+    private SuggestionBook? _suggestions;
+    private List<Scenario> _open = [];
+    private long? _scenario;
+    private string? _refusedSuggestion;
     private readonly PaginationState _pages = new() { ItemsPerPage = 50 };
 
     private readonly GridSort<StockItem>
@@ -132,7 +210,29 @@ else
         _count = _shown.Count();
     }
 
-    private void Show(bool over) { _over = over; Apply(); }
+    private void Show(bool over) { (_over, _suggesting) = (over, false); Apply(); }
+
+    private async Task Suggest()
+    {
+        (_suggesting, _over, _suggestions, _refusedSuggestion) = (true, false, null, null);
+        DateOnly day = _day;
+        var read = await Task.Run(() => (Book: Suggestions.Of(day), Open: Scenarios.List().Where(s => s.State != ScenarioStore.PublishedState).ToList()));
+        (_suggestions, _open) = (read.Book ?? new(day, null, "This plan has no safety stock.", []), read.Open);
+        if (_scenario != null && !_open.Any(o => o.Id == _scenario)) _scenario = null;
+    }
+
+    private async Task Accept(SafetySuggestion g)
+    {
+        if (_busy || _scenario is not long scenario) return;
+        (_busy, _refusedSuggestion) = (true, null);
+        DateOnly day = _day;
+        try
+        {
+            _refusedSuggestion = await Task.Run(() => Suggestions.Accept(Me.Now, scenario, day, g.ITEMNUM, g.Warehouse));
+            if (_refusedSuggestion == null) _suggestions = await Task.Run(() => Suggestions.Of(day));
+        }
+        finally { _busy = false; }
+    }
 
     private string Share(double value) => _total.StockValue > 0 ? $"{value / _total.StockValue * 100:0.0}%" : "–";
 

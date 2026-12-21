@@ -52,9 +52,9 @@ public static class SafetyTable
             using DataFrame? echelons = source.Network.Count == 0 ? null
                 : DemandClassification.Of(source.EchelonLines(), source.Replacements(), source.ItemMasters(), asOf).ToDataFrame();
             using DataFrame formula = echelons == null
-                ? SafetyStock.Of(source.Lines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings).ToDataFrame()
+                ? SafetyStock.Of(source.Lines(), source.Replacements(), classes, source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings, source.ServiceOverrides()).ToDataFrame()
                 : NetworkSafety.Of(
-                    source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, echelons.AsQueryable<DemandClass>(), source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings);
+                    source.Network, source.Lines(), source.EchelonLines(), source.Replacements(), classes, echelons.AsQueryable<DemandClass>(), source.Costs(), PlannedItems(source, cargo), asOf, settings, forecastSettings, source.ServiceOverrides());
 
             using DataFrame bare = NewProducts.Safeties(source, formula, asOf, (forecastSettings ?? new()).HorizonWeeks);
             // Each with its floor, and which of the two it is: the floor where it is above what was computed.

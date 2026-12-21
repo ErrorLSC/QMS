@@ -102,6 +102,7 @@ public sealed class Web
         services.AddSingleton<DataSummaryDesk>();
         services.AddSingleton<ItemDesk>();
         services.AddSingleton<InputDesk>();
+        services.AddSingleton<SafetySuggestions>();
         services.AddSingleton<ScenarioDesk>();
         services.AddSingleton(_ => new AccountStore(overrides));
         services.AddSingleton<AccountDesk>();

@@ -11,6 +11,8 @@ public sealed record RunPost(DateOnly? AsOf);
 /// <summary>The analysis (<see cref="QMS.Core.Demand.BacktestStudy.Kinds"/>), how many cutoff dates, and the last of them, a Sunday; left out, as many and as late as usual.</summary>
 public sealed record BacktestPost(string? Analysis, int? Cutoffs = null, DateOnly? LastCutoff = null);
 
+public sealed record SuggestionPost(long? Scenario, string? Item, string? Warehouse, DateOnly? Day = null);
+
 /// <summary>The limits to change (<see cref="DataLimits"/>); those left out stay.</summary>
 public sealed record LimitsPost(double? HistoryLoss = null, double? OtherLoss = null, int? StaleDays = null);
 
@@ -50,6 +52,14 @@ internal static class RunRoutes
         });
         app.MapPost("/api/backtests/{id:long}/adopt", (long id, BacktestDesk desk, ClaimsPrincipal user) =>
             desk.Adopt(TokenSignIn.Of(user), id) is string why ? Results.Problem(why, statusCode: 409) : Results.Ok(desk.Calibration().Set)).Takes(Right.Calibration);
+        // The safety stock suggestions of a published plan, and one put into a scenario (a floor or a target service level).
+        app.MapGet("/api/safety-suggestions", (DateOnly? day, SafetySuggestions desk, RunDesk runs) =>
+            (day ?? runs.PublishedDay()) is DateOnly d && desk.Of(d) is SuggestionBook book ? Results.Ok(book) : Results.Problem("No published plan with a safety stock exists for that day.", statusCode: 404));
+        app.MapPost("/api/safety-suggestions/accept", (SuggestionPost post, SafetySuggestions desk, RunDesk runs, ClaimsPrincipal user) =>
+            post.Scenario is not long scenario || post.Item is not string item || post.Warehouse is not string warehouse
+                ? Results.Problem("The fields 'scenario', 'item' and 'warehouse' are required.", statusCode: 400)
+                : (post.Day ?? runs.PublishedDay()) is not DateOnly d ? Results.Problem("No plan has been published yet.", statusCode: 404)
+                : desk.Accept(TokenSignIn.Of(user), scenario, d, item, warehouse) is string why ? Results.Problem(why, statusCode: 409) : Results.Ok()).Takes(Right.Scenarios);
         app.MapPost("/api/calibration/end", (BacktestDesk desk, ClaimsPrincipal user) =>
             desk.EndCalibration(TokenSignIn.Of(user)) is string why ? Results.Problem(why, statusCode: 409) : Results.Ok()).Takes(Right.Calibration);
         // What was imported, held against its source, the import before and the business's own totals.

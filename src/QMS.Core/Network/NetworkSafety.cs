@@ -50,17 +50,18 @@ public static class NetworkSafety
     /// <param name="classes">The classification of each warehouse's own demand (ITEM_DEMAND_TYPE).</param>
     /// <param name="echelonClasses">That of <paramref name="echelon"/>.</param>
     /// <param name="items">The items with the lead times they are planned by.</param>
+    /// <param name="services">The planners' target service levels by item, at each warehouse's own and its echelon's alike.</param>
     public static DataFrame Of(
         IReadOnlyList<SupplyLane> network, IQueryable<DemandLine> own, IQueryable<DemandLine> echelon, IQueryable<Replacement> replacements,
         IQueryable<DemandClass> classes, IQueryable<DemandClass> echelonClasses, IQueryable<ItemCost> costs, IQueryable<WarehouseItem> items, DateOnly asOf,
-        SafetyParams? settings = null, ForecastParams? forecastSettings = null)
+        SafetyParams? settings = null, ForecastParams? forecastSettings = null, IQueryable<ServiceOverride>? services = null)
     {
         double wait = (settings ?? new()).SourceWait;
         using DataFrame planned = items.ToDataFrame(), supplied = Supplies(planned.AsQueryable<WarehouseItem>(), network.AsPolarsQueryable()).ToDataFrame();
         IQueryable<WarehouseItem> kept = planned.AsQueryable<WarehouseItem>();
         IQueryable<Supply> supplies = supplied.AsQueryable<Supply>();
-        DataFrame Echelon(IQueryable<WarehouseItem> leads) => SafetyStock.Of(echelon, replacements, echelonClasses, costs, leads, asOf, settings, forecastSettings).ToDataFrame();
-        DataFrame Alone(IQueryable<WarehouseItem> leads) => SafetyStock.Of(own, replacements, classes, costs, leads, asOf, settings, forecastSettings).ToDataFrame();
+        DataFrame Echelon(IQueryable<WarehouseItem> leads) => SafetyStock.Of(echelon, replacements, echelonClasses, costs, leads, asOf, settings, forecastSettings, services).ToDataFrame();
+        DataFrame Alone(IQueryable<WarehouseItem> leads) => SafetyStock.Of(own, replacements, classes, costs, leads, asOf, settings, forecastSettings, services).ToDataFrame();
 
         using DataFrame chosen = Choose();
         IQueryable<Supply> through = chosen.AsQueryable<Supply>();

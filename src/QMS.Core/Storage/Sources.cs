@@ -236,6 +236,17 @@ public sealed class Sources(ITableStore store) : IDisposable
         .AsQueryable<FloorCell>();
 
     /// <summary>
+    /// The planners' target service levels by item (<see cref="QMS.Core.Scenarios.Overlays.IsService"/>, the store's
+    /// overrides, the newest of a cell first), as shares: they come before the matrix and the score.
+    /// </summary>
+    public IQueryable<ServiceOverride> ServiceOverrides() =>
+        Keep(DataFrame.From<ServiceOverride>([.. store.Overrides
+            .Where(QMS.Core.Scenarios.Overlays.IsService)
+            .GroupBy(o => (o.ITEMNUM!, o.Warehouse!)).Select(g => g.First())
+            .Select(o => new ServiceOverride(o.ITEMNUM!, o.Warehouse!, int.Parse(o.Value.Trim(), System.Globalization.CultureInfo.InvariantCulture) / 100.0))]))
+        .AsQueryable<ServiceOverride>();
+
+    /// <summary>
     /// Each item's safety stock floor and where it comes from: a planner's (<see cref="SafetyFloor.Planner"/>, with a
     /// reason and an end), or the ERP's WSAFE that no planner has taken over (<see cref="SafetyFloor.Erp"/>, to review);
     /// none (an empty source) where there is no floor.

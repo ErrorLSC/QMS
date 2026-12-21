@@ -92,6 +92,85 @@ public sealed class ProductionOverrides(string path)
             scenario_id, table_name, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''), column_name, value_requested);
         """;
 
+    /// <summary>
+    /// An item's target service level set by hand (<see cref="Overlays.ItemService"/>) among the cells of scenarios and the
+    /// production overrides, the file's forty-second migration: both tables made again with their rows, indexes and
+    /// triggers, as SQLite changes no CHECK in place. It always says why. Never edit it: add the next.
+    /// </summary>
+    public const string ServiceSchema = """
+        CREATE TABLE scenario_overlay_42 (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario (id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            reason_code TEXT,
+            CHECK (
+                (table_name = 'IWI' AND ITEMNUM IS NOT NULL AND Warehouse IS NOT NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name IN ('WSAFE', 'MOQ', 'WLOTS', 'WLEAD'))
+                OR (table_name = 'IIM' AND ITEMNUM IS NOT NULL AND Warehouse IS NULL AND VendorCode IS NULL AND TransportMode IS NULL
+                    AND column_name = 'NETWEIGHT_KG')
+                OR (table_name = 'VENDOR_MASTER' AND ITEMNUM IS NULL AND Warehouse IS NULL AND VendorCode IS NOT NULL AND TransportMode IS NOT NULL
+                    AND column_name IN ('TransportLeadTimeDays', 'IS_ACTIVE'))
+                OR (table_name = 'VENDOR_PREPARE' AND (ITEMNUM IS NULL OR trim(ITEMNUM) <> '') AND Warehouse IS NULL AND VendorCode IS NOT NULL AND TransportMode IS NULL
+                    AND column_name = 'PrepareDays' AND note IS NOT NULL AND trim(note) <> '')
+                OR (table_name = 'ITEM_SERVICE' AND ITEMNUM IS NOT NULL AND trim(ITEMNUM) <> '' AND Warehouse IS NOT NULL AND trim(Warehouse) <> '' AND VendorCode IS NULL
+                    AND TransportMode IS NULL AND column_name = 'ServiceLevel' AND note IS NOT NULL AND trim(note) <> ''))
+        ) STRICT;
+        INSERT INTO scenario_overlay_42 SELECT id, scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, set_by, set_at, reason_code
+            FROM scenario_overlay;
+        DROP TABLE scenario_overlay;
+        ALTER TABLE scenario_overlay_42 RENAME TO scenario_overlay;
+        CREATE UNIQUE INDEX scenario_overlay_cell ON scenario_overlay (
+            scenario_id, table_name, coalesce(ITEMNUM, ''), coalesce(Warehouse, ''), coalesce(VendorCode, ''), coalesce(TransportMode, ''), column_name);
+        CREATE TRIGGER scenario_overlay_frozen_insert BEFORE INSERT ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = NEW.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_update BEFORE UPDATE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TRIGGER scenario_overlay_frozen_delete BEFORE DELETE ON scenario_overlay
+            WHEN EXISTS (SELECT 1 FROM scenario_publish WHERE scenario_id = OLD.scenario_id)
+            BEGIN SELECT RAISE(ABORT, 'the scenario is published: its cells are kept as they were'); END;
+        CREATE TABLE production_override_42 (
+            id INTEGER PRIMARY KEY,
+            scenario_id INTEGER NOT NULL REFERENCES scenario_publish (scenario_id),
+            table_name TEXT NOT NULL,
+            ITEMNUM TEXT, Warehouse TEXT, VendorCode TEXT, TransportMode TEXT,
+            column_name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            note TEXT,
+            valid_from TEXT NOT NULL CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            valid_until TEXT NOT NULL CHECK (valid_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND valid_until >= valid_from),
+            created_by TEXT NOT NULL CHECK (created_by <> ''),
+            created_at TEXT NOT NULL,
+            ended_on TEXT CHECK (ended_on IS NULL OR ended_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            ended_by TEXT,
+            end_note TEXT,
+            reason_code TEXT,
+            end_reason_code TEXT,
+            CHECK ((ended_on IS NULL) = (ended_by IS NULL) AND (ended_on IS NULL) = (end_note IS NULL)),
+            CHECK ((Warehouse IS NULL AND VendorCode IS NOT NULL AND (
+                    (table_name = 'VENDOR_MASTER' AND column_name = 'TransportLeadTimeDays' AND ITEMNUM IS NULL AND TransportMode IS NOT NULL)
+                    OR (table_name = 'VENDOR_PREPARE' AND (ITEMNUM IS NULL OR trim(ITEMNUM) <> '') AND column_name = 'PrepareDays' AND TransportMode IS NULL AND note IS NOT NULL AND trim(note) <> '')))
+                OR (table_name IN ('IWI', 'ITEM_SERVICE') AND column_name = (CASE table_name WHEN 'IWI' THEN 'WSAFE' ELSE 'ServiceLevel' END)
+                    AND ITEMNUM IS NOT NULL AND trim(ITEMNUM) <> '' AND Warehouse IS NOT NULL AND trim(Warehouse) <> ''
+                    AND VendorCode IS NULL AND TransportMode IS NULL AND note IS NOT NULL AND trim(note) <> ''))
+        ) STRICT;
+        INSERT INTO production_override_42 SELECT id, scenario_id, table_name, ITEMNUM, Warehouse, VendorCode, TransportMode, column_name, value, note, valid_from, valid_until,
+            created_by, created_at, ended_on, ended_by, end_note, reason_code, end_reason_code FROM production_override;
+        DROP TABLE production_override;
+        ALTER TABLE production_override_42 RENAME TO production_override;
+        CREATE TRIGGER production_override_ended_once BEFORE UPDATE ON production_override WHEN OLD.ended_on IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'an override ended is kept as it was'); END;
+        CREATE TRIGGER production_override_kept BEFORE DELETE ON production_override
+            BEGIN SELECT RAISE(ABORT, 'an override is a record: it is never deleted'); END;
+        """;
+
     /// <summary>The days before its end a run warns of an override ending.</summary>
     public const int WarnDays = 7;
 
@@ -248,7 +327,7 @@ public sealed class ProductionOverrides(string path)
     /// that competes with the statistics, valid from <paramref name="from"/> (its run's day) for <paramref name="days"/>.
     /// A newer override of the same cell comes before an older one.
     /// </summary>
-    /// <param name="floorDays">The days a safety stock floor is valid (<see cref="FloorDays"/> by default).</param>
+    /// <param name="floorDays">The days a safety stock floor, or an item's target service level, is valid (<see cref="FloorDays"/> by default).</param>
     public List<ProductionOverride> Make(long scenario, IReadOnlyList<ScenarioOverlay> cells, DateOnly from, int days, string by, int floorDays = FloorDays)
     {
         if (floorDays < 1) throw new ArgumentException($"The validity must be at least one day, not {floorDays}.", nameof(floorDays));
@@ -264,7 +343,7 @@ public sealed class ProductionOverrides(string path)
                 """,
                 ("$scenario", scenario), ("$table", cell.Table), ("$item", cell.ITEMNUM), ("$warehouse", cell.Warehouse), ("$reason", cell.ReasonCode), ("$vendor", cell.VendorCode),
                 ("$mode", cell.TransportMode), ("$column", cell.Column), ("$value", cell.Value.Trim()), ("$note", PlannersSql.Trimmed(cell.Note)), ("$from", PlannersSql.Text(from)),
-                ("$until", PlannersSql.Text(from.AddDays((Overlays.IsFloor(cell) ? floorDays : days) - 1))), ("$by", by), ("$at", PlannersSql.Now()));
+                ("$until", PlannersSql.Text(from.AddDays((Overlays.IsFloor(cell) || Overlays.IsService(cell) ? floorDays : days) - 1))), ("$by", by), ("$at", PlannersSql.Now()));
         }
         transaction.Commit();
         return [.. List().Where(o => o.ScenarioId == scenario)];

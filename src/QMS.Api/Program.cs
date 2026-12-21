@@ -62,6 +62,7 @@ builder.Services.AddSingleton<OrdersDesk>();
 builder.Services.AddSingleton<ApprovalDesk>();
 builder.Services.AddSingleton<LoadingDesk>();
 builder.Services.AddSingleton<InputDesk>();
+builder.Services.AddSingleton<SafetySuggestions>();
 // Who may ask: the planners' accounts, each with a token of its own (qms user token).
 builder.Services.AddSingleton(services => new AccountStore(Overrides()));
 builder.Services.AddAuthentication(TokenSignIn.Scheme).AddScheme<AuthenticationSchemeOptions, TokenSignIn>(TokenSignIn.Scheme, null);

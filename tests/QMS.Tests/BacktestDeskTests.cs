@@ -4,6 +4,7 @@ using Bunit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Polars.CSharp;
 using Polars.CSharp.Linq;
 using QMS.Core.Accounts;
 using QMS.Core.Demand;
@@ -194,10 +195,10 @@ public sealed class BacktestDeskTests(MockEnvironment mock) : IClassFixture<Mock
         Assert.Contains("No calibration factors are in force", desk.EndCalibration(Someone.Manager));
         IRenderedComponent<BacktestPage> adopting = _page.Render<BacktestPage>(); // stored apart from a job of its own: read anew
         adopting.WaitForAssertion(() => Assert.Equal(6, adopting.FindAll("[aria-label=History] tbody tr").Count));
-        adopting.FindAll("[aria-label=History] tbody tr")[2].QuerySelector("button")!.Click(); // the newest but two: the one offering
+        await adopting.InvokeAsync(() => adopting.FindAll("[aria-label=History] tbody tr")[2].QuerySelector("button")!.Click()); // the newest but two: the one offering
         adopting.WaitForAssertion(() => Assert.Contains("Calibration by group", adopting.Markup));
         Assert.Contains("No calibration factors are in force", adopting.Markup);
-        adopting.Find("button.primary:not([type=submit])").Click();
+        await adopting.InvokeAsync(() => adopting.Find("button.primary:not([type=submit])").Click());
         adopting.WaitForAssertion(() => Assert.Contains("Intermittent Demand 5-8 weeks ×1.25", adopting.Find("[aria-label='Calibration in force']").TextContent));
         (CalibrationSet? set, bool stale) = desk.Calibration();
         Assert.Equal([new GroupFactor("Intermittent Demand", "5-8", 1.25)], set!.Factors);
@@ -210,6 +211,38 @@ public sealed class BacktestDeskTests(MockEnvironment mock) : IClassFixture<Mock
         Assert.Equal(HttpStatusCode.OK, (await manager.PostAsync("/api/calibration/end", null)).StatusCode);
         Assert.Empty(settings.Config().SafetyParams.Calibration);
         Assert.Equal(HttpStatusCode.Conflict, (await manager.PostAsync("/api/calibration/end", null)).StatusCode);
+
+        // The suggestions of the published plan rest on the latest plan backtest by the settings now: the real one measured each item at
+        // two cuts, too few; one made to have measured an item at eight, short at four, suggests a floor, which a planner puts into a scenario.
+        SafetySuggestions suggestions = The<SafetySuggestions>();
+        DateOnly published = The<RunDesk>().PublishedDay()!.Value;
+        SuggestionBook book = suggestions.Of(published)!;
+        Assert.Equal((run.Id, (string?)null, 0), (book.Backtest, book.NoEvidence, book.Items.Count));
+        Assert.All(found.Report.Parts[0].Items!, i => Assert.True(i.Cuts <= 2));
+        using DataFrame kept = lake.Published(SafetyTable.Name, published)!;
+        ItemSafety stocked = kept.AsQueryable<ItemSafety>().Where(i => i.RecommendedServiceLevel != null && i.FloorSafetyStock == null).OrderBy(i => i.ITEMNUM).ToList().First();
+        BacktestPart measured = found.Report.Parts[0] with { Items = [new(stocked.ITEMNUM, stocked.Warehouse, 8, 4, 0.9, stocked.FinalSafetyStock + 10.2, stocked.FinalSafetyStock)] };
+        using (LakeWork work = elsewhere.Begin(LakeJobs.Upkeep, "evidence", "bo"))
+            The<BacktestStore>().Add(work.Job, BacktestStudy.Plan, [last.AddDays(-28), last], range.DataDay, BacktestBasis.Of(settings.Config()), found.Report with { Parts = [measured] });
+        SafetySuggestion raise = Assert.Single(suggestions.Of(published)!.Items);
+        Assert.Equal((stocked.ITEMNUM, SafetySuggestion.Raise, (long)Math.Ceiling(stocked.FinalSafetyStock + 10.2)), (raise.ITEMNUM, raise.Kind, raise.Floor!.Value));
+        Scenario target = The<ScenarioStore>().Create("suggested floors", null, Someone.Planner.Login);
+        _who = Someone.Planner;
+        IRenderedComponent<PlanStock> stock = _page.Render<PlanStock>();
+        stock.WaitForAssertion(() => Assert.Contains("Safety stock suggestions", stock.Markup));
+        await stock.InvokeAsync(() => stock.FindAll("button").First(b => b.TextContent == "Safety stock suggestions").Click());
+        stock.WaitForAssertion(() => Assert.Single(stock.FindAll("[aria-label=Suggestions] tbody tr")));
+        await stock.InvokeAsync(() => stock.Find("[aria-label=Scenario]").Change(target.Id.ToString()));
+        stock.WaitForAssertion(() => Assert.False(stock.Find("[aria-label=Suggestions] button").HasAttribute("disabled")));
+        await stock.InvokeAsync(() => stock.Find("[aria-label=Suggestions] button").Click());
+        stock.WaitForAssertion(() => Assert.Contains("No item has a suggestion", stock.Markup));
+        ScenarioOverlay accepted = Assert.Single(The<ScenarioStore>().Overlays(target.Id)).Overlay;
+        Assert.Equal(("WSAFE", raise.Floor.Value.ToString(), SafetySuggestions.Reason), (accepted.Column, accepted.Value, accepted.ReasonCode));
+        Assert.Contains("not covered at 4 of 8", accepted.Note);
+        Assert.Contains("\"items\":[]", await viewer.GetStringAsync($"/api/safety-suggestions?day={published:yyyy-MM-dd}"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/safety-suggestions/accept", new { Scenario = target.Id, Item = raise.ITEMNUM, Warehouse = raise.Warehouse })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await manager.PostAsJsonAsync("/api/safety-suggestions/accept", new { Scenario = target.Id, Item = raise.ITEMNUM, Warehouse = raise.Warehouse })).StatusCode);
+        _who = Someone.Manager;
 
         // Data half imported are not judged.
         elsewhere.Begin(LakeJobs.Import, "warehouse.db", "bo").Dispose();

@@ -27,6 +27,9 @@ public sealed record ItemSafety(
     public const string Computed = "computed", Floored = "floor";
 }
 
+/// <summary>An item's target service level set by a planner (<see cref="Scenarios.Overlays.ItemService"/>), a share.</summary>
+public sealed record ServiceOverride(string ITEMNUM, string Warehouse, double Level);
+
 /// <summary>The settings of the safety stock, by default those of forecast_params.yaml.</summary>
 public sealed record SafetyParams
 {
@@ -110,7 +113,8 @@ public static class SafetyStock
     /// <para>
     /// The stock of the formula is times <see cref="SafetyParams.Scale"/> and the factor of its demand type and lead-time
     /// band (<see cref="SafetyParams.Calibration"/>).
-    /// By <see cref="SafetyParams.Matrix"/>, the service level is that of the item's cell (<see cref="ServiceClasses"/>).
+    /// A planner's level for the item (<paramref name="services"/>) comes first; then, by <see cref="SafetyParams.Matrix"/>,
+    /// the service level is that of the item's cell (<see cref="ServiceClasses"/>).
     /// Without it, the service level runs from the least to the most with the score CV × log(1 + lead time) / log(1 + max lead time)
     /// / log(1 + cost), as 2 × sigmoid(score) - 1: it rises with the deviation of the demand (its CV) and the lead time,
     /// falls with the cost, and is the least for a score of 0 and for an item without cost, lead time or a finite CV. Z
@@ -142,9 +146,11 @@ public static class SafetyStock
     /// </remarks>
     public static IQueryable<ItemSafety> Of(
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, IQueryable<DemandClass> classes, IQueryable<ItemCost> costs,
-        IQueryable<WarehouseItem> warehouseItems, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null)
+        IQueryable<WarehouseItem> warehouseItems, DateOnly asOf, SafetyParams? settings = null, ForecastParams? forecastSettings = null,
+        IQueryable<ServiceOverride>? services = null)
     {
         SafetyParams p = settings ?? new();
+        IQueryable<ServiceOverride> set = services ?? Array.Empty<ServiceOverride>().AsPolarsQueryable();
         // As Python: a range it cannot use is that of the defaults, with no more than 0.99.
         (double least, double most) = p.MaxServiceLevel <= p.MinServiceLevel || p.MaxServiceLevel > 0.99 ? (0.85, 0.99) : (p.MinServiceLevel, p.MaxServiceLevel);
         double alpha = p.IntermittentAlpha, maxLead = Math.Log(1 + p.MaxLeadTime), scale = p.Scale;
@@ -154,8 +160,9 @@ public static class SafetyStock
             : from c in ServiceClasses.Of(lines, replacements, classes, costs, asOf, p.Matrix)
               join l in p.Matrix.Cells().Select(c => new CellLevel(c.Cell, c.Level)).AsPolarsQueryable() on c.Cell equals l.Cell
               select new Target(c.ITEMNUM, c.Warehouse, l.Level);
-        double lowest = p.Matrix == null ? least : Math.Min(least, p.Matrix.Cells().Min(c => c.Level)),
-            highest = p.Matrix == null ? most : Math.Max(most, p.Matrix.Cells().Max(c => c.Level));
+        // Every level that may be aimed at has its Z: the score's, the matrix's, and a planner's of any item.
+        double lowest = Math.Min(least, Scenarios.Overlays.LeastService / 100.0), highest = Math.Max(most, Scenarios.Overlays.MostService / 100.0);
+        if (p.Matrix != null) (lowest, highest) = (Math.Min(lowest, p.Matrix.Cells().Min(c => c.Level)), Math.Max(highest, p.Matrix.Cells().Max(c => c.Level)));
         IQueryable<ServiceZ> zs = Enumerable.Range((int)Math.Round(lowest * ServiceSteps), (int)Math.Round((highest - lowest) * ServiceSteps) + 1)
             .Select(key => new ServiceZ(key, Normal.Quantile((double)key / ServiceSteps))).AsPolarsQueryable();
 
@@ -189,11 +196,14 @@ public static class SafetyStock
             from t in trended.DefaultIfEmpty()
             join a in targets on new { c.ITEMNUM, c.Warehouse } equals new { a.ITEMNUM, a.Warehouse } into aimed
             from a in aimed.DefaultIfEmpty()
+            join h in set on new { c.ITEMNUM, c.Warehouse } equals new { h.ITEMNUM, h.Warehouse } into overridden
+            from h in overridden.DefaultIfEmpty()
             let lead = w == null ? null : (double?)w.WLEAD
             let cost = i == null ? null : i.ISCST
             // Null without a CV, infinite or NaN without a cost.
             let score = c.CV * (Math.Log(1 + (lead ?? 0)) / maxLead) / Math.Log(1 + (cost ?? 0))
-            let service = a != null ? a.Level
+            let service = h != null ? h.Level
+                : a != null ? a.Level
                 : lead == null || cost == null || !double.IsFinite(score ?? double.NaN) ? least
                 : least + (most - least) * (2 / (1 + Math.Exp(-(score ?? 0))) - 1)
             select new

@@ -3,8 +3,19 @@ using Polars.CSharp.Linq;
 
 namespace QMS.Core.Demand;
 
-/// <summary>One way of planning, measured: by demand type (and in all), by the service level aimed at, and by cut.</summary>
-public sealed record BacktestPart(string Name, List<BacktestSummary> Types, List<BacktestSummary> Levels, List<BacktestCut> Cuts);
+/// <summary>
+/// One way of planning, measured: by demand type (and in all), by the service level aimed at, and by cut; of the plan's
+/// own, each item with a safety stock as well (<see cref="ItemCover"/>), null for the others and for backtests before.
+/// </summary>
+public sealed record BacktestPart(string Name, List<BacktestSummary> Types, List<BacktestSummary> Levels, List<BacktestCut> Cuts, List<ItemCover>? Items = null);
+
+/// <summary>
+/// An item's safety stock at the cuts that measured it: at how many its demand over the lead time went beyond the forecast
+/// and the stock (<paramref name="Missed"/>), the service level aimed at on average, and <paramref name="Needed"/>, the least
+/// stock that would have covered it as often as aimed at: of what each cut's demand went beyond the forecast (0 at least),
+/// the one at the aim's rank. Pieces.
+/// </summary>
+public sealed record ItemCover(string ITEMNUM, string Warehouse, int Cuts, int Missed, double Aim, double Needed, double SafetyStock);
 
 /// <summary>How often the demand was covered, and what that took: forecast and safety stock relative to the demand. Null where nothing was measured.</summary>
 public sealed record Cover(double? Covered, double? Supply);
@@ -73,7 +84,7 @@ public static class BacktestStudy
         {
             using DataFrame rows = Backtest.Run(data, cuts, dataEnd, new(null, forecast, safety) { ConsumeForecast = consume }, cut => beginning?.Invoke(name, cut));
             IQueryable<BacktestRow> measured = rows.AsQueryable<BacktestRow>();
-            return new(name, Backtest.Summary(measured), Backtest.ByServiceLevel(measured), Backtest.ByCut(measured).ToList());
+            return new(name, Backtest.Summary(measured), Backtest.ByServiceLevel(measured), Backtest.ByCut(measured).ToList(), kind == Plan ? Items(measured) : null);
         }
         return kind switch
         {
@@ -82,6 +93,24 @@ public static class BacktestStudy
             _ => new([], Compare(data, cuts, dataEnd, Policies(forecast, safety), beginning)),
         };
     }
+
+    /// <summary>
+    /// Each item with a safety stock, over its cuts (<see cref="ItemCover"/>). In C#: the stock needed is an order statistic at
+    /// each item's own rank, which no aggregate takes; the rows are those of the stocked items alone, some thousands.
+    /// </summary>
+    public static List<ItemCover> Items(IQueryable<BacktestRow> rows) =>
+        [.. rows.Where(r => r.ServiceLevel != null).Select(r => new { r.ITEMNUM, r.Warehouse, r.Cut, r.Covered, r.ServiceLevel, Short = r.Actual - r.Forecast, r.SafetyStock })
+            .ToList()
+            .GroupBy(r => (r.ITEMNUM, r.Warehouse))
+            .Select(g =>
+            {
+                double aim = g.Average(r => r.ServiceLevel!.Value);
+                double[] beyond = [.. g.Select(r => Math.Max(0, r.Short)).Order()];
+                int rank = Math.Clamp((int)Math.Ceiling(aim * beyond.Length - 1e-9), 1, beyond.Length);
+                return new ItemCover(g.Key.ITEMNUM, g.Key.Warehouse, g.Count(), g.Count(r => !r.Covered), Math.Round(aim, 4), Math.Round(beyond[rank - 1], 3),
+                    Math.Round(g.OrderBy(r => r.Cut).Last().SafetyStock, 3));
+            })
+            .OrderBy(c => c.ITEMNUM, StringComparer.Ordinal).ThenBy(c => c.Warehouse, StringComparer.Ordinal)];
 
     private static ArgumentException Unknown(string kind) => new($"The analysis '{kind}' does not exist. Available: {string.Join(", ", Kinds)}.", nameof(kind));
 

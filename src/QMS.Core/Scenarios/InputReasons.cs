@@ -199,7 +199,7 @@ public sealed class InputReasons(string path)
 
     /// <summary>What a cell's reason is chosen from.</summary>
     public static string UseOf(ScenarioOverlay cell) =>
-        !Overlays.Overrides(cell) || Overlays.IsFloor(cell) ? Master : cell.Table == Overlays.VendorPrepare ? Prepare : Transport;
+        !Overlays.Overrides(cell) || Overlays.IsFloor(cell) || Overlays.IsService(cell) ? Master : cell.Table == Overlays.VendorPrepare ? Prepare : Transport;
 
     /// <summary>The reasons for <paramref name="use"/>, in the order a planner sees them.</summary>
     public List<Reason> List(string use, bool retired = false)

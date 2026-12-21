@@ -60,6 +60,16 @@ public static class Overlays
     /// <summary>No table of the ERP's: a vendor's prepare days, for all its items or for one, by every mode, as a planner knows them where the measured lag behind.</summary>
     public const string VendorPrepare = "VENDOR_PREPARE", PrepareDays = "PrepareDays";
 
+    /// <summary>
+    /// No table of the ERP's either: an item's target service level in a warehouse, in whole per cent, set by a planner in
+    /// place of the one the matrix or the score gives it (<see cref="Demand.SafetyStock.Of"/>), with a reason and an end. To
+    /// aim lower or higher than the class says, where the evidence of the item asks for it; a higher safety stock as such is a floor (WSAFE).
+    /// </summary>
+    public const string ItemService = "ITEM_SERVICE", ServiceLevel = "ServiceLevel";
+
+    /// <summary>The whole per cent an item's target service level may be set to.</summary>
+    public const int LeastService = 50, MostService = 99;
+
     public static readonly IReadOnlyList<OverlayTable> Tables =
     [
         // Not WLEAD: IWI's lead time is no route's, and planning no longer reads it (a lead time is a route's).
@@ -67,6 +77,7 @@ public static class Overlays
         new(ItemMaster, ["ITEMNUM"], ["NETWEIGHT_KG"]),
         new(VendorMaster, ["VendorCode", "TransportMode"], ["TransportLeadTimeDays", "IS_ACTIVE"]),
         new(VendorPrepare, ["VendorCode"], [PrepareDays], Rows: VendorMaster, Optional: ["ITEMNUM"]),
+        new(ItemService, ["ITEMNUM", "Warehouse"], [ServiceLevel], Rows: ItemWarehouse),
     ];
 
     /// <summary>
@@ -75,7 +86,7 @@ public static class Overlays
     /// days; and a planner's safety stock floor (<see cref="SafetyFloor"/>) wins over the safety stock computed when it is
     /// higher. The other cells have no measured tier and are laid over the master data.
     /// </summary>
-    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays"), (VendorPrepare, PrepareDays), (ItemWarehouse, SafetyFloor)];
+    public static readonly IReadOnlyList<(string Table, string Column)> Overriding = [(VendorMaster, "TransportLeadTimeDays"), (VendorPrepare, PrepareDays), (ItemWarehouse, SafetyFloor), (ItemService, ServiceLevel)];
 
     /// <summary>
     /// IWI's safety stock set by hand, which a planner's cell makes a floor with a reason and an end (a production
@@ -85,6 +96,9 @@ public static class Overlays
 
     /// <summary>Whether the overlay is a planner's safety stock floor.</summary>
     public static bool IsFloor(ScenarioOverlay o) => o.Table == ItemWarehouse && o.Column == SafetyFloor;
+
+    /// <summary>Whether the overlay is an item's target service level.</summary>
+    public static bool IsService(ScenarioOverlay o) => o.Table == ItemService && o.Column == ServiceLevel;
 
     /// <summary>Whether the overlay is one of <see cref="Overriding"/>.</summary>
     public static bool Overrides(ScenarioOverlay o) => Overriding.Contains((o.Table, o.Column));
@@ -180,6 +194,9 @@ public static class Overlays
         string value = o.Value.Trim();
         if (o.Column == "IS_ACTIVE")
             return Active.Contains(value) ? null : $"'{o.Value}' is not {string.Join(" or ", Active)}.";
+        if (IsService(o))
+            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int share) && share is >= LeastService and <= MostService
+                ? null : $"A target service level is a whole per cent from {LeastService} to {MostService}, not '{o.Value}'.";
         if (type.IsInteger)
             return long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long whole)
                 ? whole < 0 ? $"{whole} is below 0." : null

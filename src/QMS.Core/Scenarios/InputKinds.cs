@@ -31,6 +31,7 @@ public static class InputKinds
         new("Transport days", Overlays.VendorMaster, "TransportLeadTimeDays", "days", [Vendor, Mode]),
         new("Route priority", RoutePriority, "Priority", "priority (1 = highest)", [Vendor, Mode, Item, Warehouse], Optional: [Vendor, Mode, Item, Warehouse]),
         new("Manual safety stock", Overlays.ItemWarehouse, "WSAFE", "pieces", [Item, Warehouse]),
+        new("Target service level", Overlays.ItemService, Overlays.ServiceLevel, "%", [Item, Warehouse]),
         new("Minimum order quantity", Overlays.ItemWarehouse, "MOQ", "pieces", [Item, Warehouse]),
         new("Lot size", Overlays.ItemWarehouse, "WLOTS", "pieces", [Item, Warehouse]),
         new("Net weight", Overlays.ItemMaster, "NETWEIGHT_KG", "kg", [Item]),
