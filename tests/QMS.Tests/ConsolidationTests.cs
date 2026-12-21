@@ -158,7 +158,7 @@ public sealed class ConsolidationTests
         Assert.Equal((Monday, 100.0, 1L, 2_200.0), (line.ShipWeekStart, line.UnitKg, line.SailingContainers, line.ContainerFromKg!.Value));
         Assert.StartsWith($"10 due now, {now - 10} advanced (due the weeks of 2025-07-21 to ", line.Why);
         Assert.Contains("not due to a shortage; sailing in the week of 2025-07-14: ", line.Why);
-        Assert.Contains("with 2.0 t already on order, 1 container, ", line.Why);
+        Assert.Contains("with 2.0 t already on order, 1 x 20GP, ", line.Why);
     }
 
     [Fact]

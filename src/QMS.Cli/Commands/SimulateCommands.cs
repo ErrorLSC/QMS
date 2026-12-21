@@ -132,7 +132,7 @@ internal static class SimulateCommands
             Table rates = Cli.Table("Lanes", "Vendor", "LCL base", "LCL a ton", "Container (x1)", "Breakeven", "Air base", "Air a kg");
             foreach (var (vendor, lane) in lanes.OrderBy(l => l.Key).Where(l => through == null || l.Key == through))
                 rates.AddRow(
-                    Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.ContainerPrice:N0}", "7.5 t",
+                    Markup.Escape(vendor), $"{lane.LclBase:N0}", $"{lane.LclPerTon:N0}", $"{lane.Container.Price:N0}", "7.5 t",
                     air?.GetValueOrDefault(vendor) is AirLane a ? $"{a.Base:N0}" : "[grey]-[/]", air?.GetValueOrDefault(vendor) is AirLane b ? $"{b.PerKg:N0}" : "[grey]-[/]");
             AnsiConsole.Write(rates);
 
@@ -158,7 +158,7 @@ internal static class SimulateCommands
                 foreach (FclOutcome o in group)
                     table.AddRow(
                     [
-                        o == group.First() ? $"[bold]x{o.ContainerFactor:0.##}[/]" + (through == null ? "" : $" [grey]{lanes[through].ContainerPrice * o.ContainerFactor:N0}[/]") : "",
+                        o == group.First() ? $"[bold]x{o.ContainerFactor:0.##}[/]" + (through == null ? "" : $" [grey]{lanes[through].Container.Price * o.ContainerFactor:N0}[/]") : "",
                         o.Policy.ToString(), $"x{o.SafetyScale:0.00}", $"{o.FillRate:P1}", $"{o.ForecastFill:P1}", $"{o.OnDemandFill:P1}", $"{o.Shipments:N0}",
                         $"{o.Containers:N0}", $"{o.Kg / 1000:N1}", $"{o.Freight:N0}", $"{o.Freight / Math.Max(o.Kg, 1):N1}", $"{o.AirKg / 1000:N1}", $"{o.AirFreight:N0}",
                         $"{o.Domestic:N0}", $"{o.HoldingCost:N0}", o.Cost == best ? $"[bold green]{o.Cost:N0}[/]" : $"{o.Cost:N0}", $"{o.EndValue:N0}",

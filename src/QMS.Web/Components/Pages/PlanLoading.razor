@@ -114,7 +114,7 @@ else
             <aside class="detail" aria-label="Sailing">
                 @if (Current is Sailing now)
                 {
-                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Containers > 1 ? $"{now.Containers} containers" : "one container")</p></div></header>
+                    <header><div><h2>Week of @now.Start.ToString("yyyy-MM-dd")</h2><p>@How(now), @now.Fill.ToString("P0") of @(now.Containers == 0 ? "one container" : now.Mix)</p></div></header>
                     <p class="@(now.Containers == 0 ? "quiet" : "notice")">@_trial.Room(now)</p>
                     <section class="decide">
                         @if (Me.May(Right.Orders))
@@ -279,7 +279,7 @@ else
         if (letter != _written) _body = _written = letter;
     }
 
-    private static string How(Sailing s) => s.Containers == 0 ? "LCL" : $"{s.Containers} container{(s.Containers > 1 ? "s" : "")}{(s.LclKg > 0 ? " + LCL" : "")}";
+    private static string How(Sailing s) => s.Containers == 0 ? "LCL" : $"{s.Mix}{(s.LclKg > 0 ? " + LCL" : "")}";
 
     private bool Long(Sailing s) => MailLink.Of("", LoadingLetter.Subject(s), _body).Length > MailLink.Limit;
 }

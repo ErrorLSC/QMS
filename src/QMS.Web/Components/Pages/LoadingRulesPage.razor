@@ -29,7 +29,8 @@ else
         <ul>
             <li>Goods leave early enough to arrive when they are required. Earlier shipment is allowed if it reduces the total cost, up to @rules.Value("holding.max_early_weeks") in advance.</li>
             <li>Goods already ordered leave once they are ready and may wait up to @rules.Value("consolidation.max_wait") for a fuller container.</li>
-            <li>A container holds up to @rules.Value("consolidation.container_kg") and @rules.Value("consolidation.container_litres"). Any remainder is shipped as LCL.</li>
+            <li>Each week, the combination of the lane's container types that costs least is used. Any remainder is shipped as LCL.</li>
+            <li>A lane without a container in the freight tariffs is planned with a 20-foot container of @rules.Value("consolidation.container_kg") and @rules.Value("consolidation.container_litres"), priced as 7.5 t by LCL.</li>
             <li>A revenue ton is one metric ton or one cubic metre, whichever is greater.</li>
             <li>Sailings confirmed with the vendor are not changed.</li>
         </ul>
@@ -37,16 +38,16 @@ else
         {
             <div class="grid">
                 <table aria-label="Sea freight">
-                    <thead><tr><th>Vendor</th><th class="num">LCL base charge</th><th class="num">LCL rate per revenue ton</th><th class="num">Container price</th><th class="num">Container cheaper from</th></tr></thead>
+                    <thead><tr><th>Vendor</th><th class="num">LCL base charge</th><th class="num">LCL rate per revenue ton</th><th>Containers</th><th class="num">Container cheaper from</th></tr></thead>
                     <tbody>
                         @foreach (SeaCharge c in rules.Sea)
                         {
-                            <tr @key="c.Lane.VendorCode"><td>@c.Lane.VendorCode</td><td class="num">@Yen(c.Lane.LclBase)</td><td class="num">@Yen(c.Lane.LclPerTon)</td><td class="num">@Yen(c.Lane.ContainerPrice)</td><td class="num">@(c.BreakEvenKg is double kg ? $"{kg / 1000:N1} revenue tons" : "Never")</td></tr>
+                            <tr @key="c.Lane.VendorCode"><td>@c.Lane.VendorCode</td><td class="num">@Yen(c.Lane.LclBase)</td><td class="num">@Yen(c.Lane.LclPerTon)</td><td>@string.Join(", ", c.Lane.ToLane().Containers.Select(t => $"{t.Name} {Yen(t.Price)}"))</td><td class="num">@(c.BreakEvenKg is double kg ? $"{kg / 1000:N1} revenue tons" : "Never")</td></tr>
                         }
                     </tbody>
                 </table>
             </div>
-            <p class="quiet">LCL charges are derived from past freight invoices. The container price is a setting.</p>
+            <p class="quiet">Charges come from the freight tariffs. Where a lane has none, LCL charges are derived from past freight invoices; see the charges by lane.</p>
         }
         else
         {
@@ -73,7 +74,14 @@ else
         }
         else
         {
-            <p class="quiet">Default trucks, used for a destination that has no trucks in the freight tariffs. The charges by lane show what each lane used.</p>
+            @if (rules.TrucksAssumed)
+            {
+                <p class="quiet">There are no trucks in the freight tariffs of this plan. Common truck sizes at estimated prices were assumed.</p>
+            }
+            else
+            {
+                <p class="quiet">The trucks of the freight tariffs of this plan. The charges by lane show which each warehouse used.</p>
+            }
             <div class="grid">
                 <table aria-label="Trucks">
                     <thead><tr><th>Truck</th><th class="num">Payload</th><th class="num">Volume</th><th class="num">Bed length</th><th class="num">Price per trip</th></tr></thead>

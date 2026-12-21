@@ -78,8 +78,7 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
                 is string wrong)
                 return Named(rates.Count + units.Count, $"{rates[i].Mode} rate from {rates[i].From} to {rates[i].To}", wrong);
         for (int i = 0; i < units.Count; i++)
-            if ((Wrong(units[i]) ?? Overlap(units[i], [.. kept.Units, .. units.Take(i)], u => (u.Mode, u.From, u.To, u.Unit), u => (u.ValidFrom, u.ValidTo), $"{units[i].Mode} unit {units[i].Unit}")
-                ?? OneContainer(units[i], [.. kept.Units, .. units.Take(i)])) is string wrong)
+            if ((Wrong(units[i]) ?? Overlap(units[i], [.. kept.Units, .. units.Take(i)], u => (u.Mode, u.From, u.To, u.Unit), u => (u.ValidFrom, u.ValidTo), $"{units[i].Mode} unit {units[i].Unit}")) is string wrong)
                 return Named(rates.Count + units.Count, $"{units[i].Mode} unit {units[i].Unit} from {units[i].From} to {units[i].To}", wrong);
         tariffs.SetAll(rates, units, by.Login);
         return null;
@@ -124,12 +123,6 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
         }
         return null;
     }
-
-    private static string? OneContainer(FreightUnit unit, IEnumerable<FreightUnit> others) =>
-        unit.Mode == FreightModes.Vessel && others.Any(u => u.Mode == unit.Mode && u.From == unit.From && u.To == unit.To && u.Unit != unit.Unit
-            && (unit.ValidFrom ?? DateOnly.MinValue) <= (u.ValidTo ?? DateOnly.MaxValue) && (u.ValidFrom ?? DateOnly.MinValue) <= (unit.ValidTo ?? DateOnly.MaxValue))
-            ? "This sea lane already has a container type for that period. Planning with several container types on one lane is not yet available."
-            : null;
 
     /// <summary>"from 2027-01-01 to 2027-03-31", "until further notice".</summary>
     public static string Said(DateOnly? from, DateOnly? to) => (from, to) switch

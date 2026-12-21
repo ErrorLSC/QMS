@@ -61,7 +61,7 @@ public sealed class LoadingPageTests : IDisposable
         page.WaitForElement(".sailing");
         string[] Sailings() => [.. page.FindAll(".sailing").Select(s => $"{s.Children[0].TextContent} {s.Children[1].TextContent} {s.Children[4].TextContent}")];
         // 1 t LCL: 12,000 + 40,000 + 35,000; 6 t in a container: 100,000 + 35,000.
-        Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 container ¥135,000"], Sailings());
+        Assert.Equal(["Week of 07-14 LCL ¥87,000", "Week of 07-28 1 x 20GP ¥135,000"], Sailings());
         string letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("Please load the following goods for the sailing in the week of 2025-07-14, by LCL:\n- PO PO line 1: rod LONG ROD, 10 pcs, 1000 kg\nTotal: 1,000 kg gross weight.", letter);
         Assert.Contains("Please hold the following goods for a later sailing:\n- PO PO line 2: bit BUTTON BIT, 10 pcs, 1000 kg, for the week of 2025-07-28", letter);
@@ -70,14 +70,14 @@ public sealed class LoadingPageTests : IDisposable
 
         // Into the container of week 2: a shipment saved, but too late for what waits for it.
         page.Find("select[aria-label='Week rod PO-1 sails']").Change("2");
-        Assert.Equal(["Week of 07-28 1 container ¥135,000"], Sailings());
+        Assert.Equal(["Week of 07-28 1 x 20GP ¥135,000"], Sailings());
         Assert.Contains("−¥87,000 compared with the plan", page.Markup);
         Assert.Contains("Too late for demand", page.Markup);
 
         // The vendor has the overdue one after all.
         page.FindAll("button").Single(b => b.TextContent == "Reset changes").Click();
         page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0");
-        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 container ¥135,000"], Sailings());
+        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 x 20GP ¥135,000"], Sailings());
         Assert.Contains("+¥40,000 compared with the plan", page.Markup);
         letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("- PO PO line 4: bit", letter);

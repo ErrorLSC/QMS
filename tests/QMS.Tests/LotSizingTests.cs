@@ -137,7 +137,54 @@ public sealed class LotSizingTests
         Assert.Equal(0, LotSizing.WeekCost(Lane, 0, 0));
         // The domestic charge once a week, however it ships.
         Assert.Equal(31_200_000 + 9_200_000 + 3_500_000, LotSizing.WeekCost(Lane with { Domestic = 35_000 }, 20_000, 10_000));
-        Assert.Equal((1, 2_000L), LotSizing.Split(Lane with { Domestic = 35_000 }, 20_000, 10_000));
+        ContainerSplit split = LotSizing.Split(Lane with { Domestic = 35_000 }, 20_000, 10_000);
+        Assert.Equal((1, 2_000L, "1 x 20GP", 18_000L), (split.Containers, split.Revenue, split.Mix, split.Kg));
+    }
+
+    /// <summary>A lane of two containers: a 20GP as <see cref="Lane"/>'s, and a 40HQ that carries more for less a tonne.</summary>
+    private static readonly Lane Two = new(12_000, 40_000, [new ContainerType("20GP", 312_000), new ContainerType("40HQ", 450_000, 26_000, 76_000)]);
+
+    [Fact]
+    public void A_week_mixes_the_container_types_that_cost_least()
+    {
+        string Mix(long kg, long litres) => LotSizing.Split(Two, kg, litres).Mix;
+        // 26 t: a 40HQ (450,000) beats two 20GP (624,000). 36 t: two 20GP beat a 40HQ and a 20GP (762,000).
+        Assert.Equal(("1 x 40HQ", 45_000_000L), (Mix(26_000, 13_000), LotSizing.WeekCost(Two, 26_000, 13_000)));
+        Assert.Equal(("2 x 20GP", 62_400_000L), (Mix(36_000, 18_000), LotSizing.WeekCost(Two, 36_000, 18_000)));
+        // 44 t: one of each (762,000) beats two 40HQ (900,000) and three 20GP (936,000).
+        Assert.Equal(("1 x 20GP, 1 x 40HQ", 76_200_000L), (Mix(44_000, 22_000), LotSizing.WeekCost(Two, 44_000, 22_000)));
+        // Bulky: 10 t in 70 m³ fit a 40HQ by volume; a 20GP holds 28 m³.
+        Assert.Equal("1 x 40HQ", Mix(10_000, 70_000));
+        ContainerSplit both = LotSizing.Split(Two, 44_000, 22_000);
+        Assert.Equal((2, 44_000L, 104_000L, 0L), (both.Containers, both.Kg, both.Litres, both.Revenue));
+        Assert.Equal([1, 1], Two.Counts(both.Mix, null));
+        Assert.Equal([3, 0], Two.Counts(null, 3));
+        Assert.Equal(Two, new LaneRow("v", 12_000, 40_000, 312_000, 18_000, 28_000, 0, default, ContainerTypes: Two.ContainerText()).ToLane());
+        Assert.Equal(new Lane(12_000, 40_000, 312_000), new LaneRow("v", 12_000, 40_000, 312_000, 18_000, 28_000, 0, default).ToLane());
+    }
+
+    [Theory]
+    [InlineData(11, 2, 52, 0)]
+    [InlineData(12, 50, 3, 35_000)]
+    [InlineData(13, 400, 52, 0)]
+    public void With_two_container_types_CP_SAT_finds_the_least_cost_the_exact_DP_finds(int seed, double valuePerKg, int maxEarly, double domestic)
+    {
+        Lane lane = Two with { Domestic = domestic };
+        Random random = new(seed);
+        int[] demand = [.. Enumerable.Range(0, 8).Select(_ => random.Next(0, 12))];
+        Holding holding = new(MaxEarlyWeeks: maxEarly);
+        List<CargoLine> lines = Units(demand, 2000, 1000, 2000 * valuePerKg);
+        long holdCents = (long)Math.Round(holding.PerWeek(1000, 2000 * valuePerKg) * 100);
+
+        LotPlan plan = LotSizing.Solve(lines, demand.Length, lane, holding, workers: 1, seed: 1);
+        LotPlan byDue = LotSizing.SolveByDue(lines, demand.Length, lane, holding, workers: 1, seed: 1);
+
+        Assert.True(plan.Optimal);
+        long exact = Exact(lane, demand, 2000, 1000, holdCents, maxEarly);
+        Assert.Equal(exact, (long)Math.Round(plan.Cost * 100));
+        // By due week, its lines dealt out of kilograms, costs within a percent of it.
+        Assert.InRange(Math.Round(byDue.Cost * 100), exact, exact * 1.01);
+        Assert.All(plan.Weeks.Where(w => w.Containers > 0), w => Assert.Equal(w.Containers, lane.Counts(w.Mix, null).Sum()));
     }
 
     [Fact]

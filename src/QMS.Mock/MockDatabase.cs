@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using QMS.Core.Fcl;
 using QMS.Core.Freight;
 using QMS.Core.Network;
 
@@ -58,15 +59,19 @@ public static class MockDatabase
     public const string Overrides = "overrides.db";
 
     /// <summary>
-    /// The freight tariffs planners would have entered: parcels to the branch from either warehouse, and the common trucks
-    /// between any warehouses; round figures, nobody's tariff. The sea lanes' charges are those fitted to the freight invoices.
+    /// The freight tariffs planners would have entered: parcels to the branch from either warehouse, the common trucks
+    /// between any warehouses, and a 20GP from any vendor to the port; round figures, nobody's tariff. The sea lanes' LCL
+    /// charges are those fitted to the freight invoices.
     /// </summary>
     private static void Tariffs(string overrides)
     {
         FreightNode warehouses = new(FreightNode.Warehouse, FreightNode.Any);
         new FreightTariffs(overrides).SetAll(
             [new FreightRate(FreightModes.Courier, warehouses, new(FreightNode.Warehouse, MockWorld.Branch), 1_500, 20_000)],
-            TruckType.Common.Select(t => new FreightUnit(FreightModes.Truck, warehouses, warehouses, t.Name, t.Price, t.Kg, t.Litres, t.LengthM)), "mock");
+            [
+                .. TruckType.Common.Select(t => new FreightUnit(FreightModes.Truck, warehouses, warehouses, t.Name, t.Price, t.Kg, t.Litres, t.LengthM)),
+                new FreightUnit(FreightModes.Vessel, new(FreightNode.Vendor, FreightNode.Any), FreightNode.SharedPort, ContainerType.Standard, 170_000, ContainerType.StandardKg, ContainerType.StandardLitres),
+            ], "mock");
     }
 
     private static int Write(SqliteConnection connection, string table, string columns, IEnumerable<object?[]> rows)

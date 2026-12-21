@@ -24,7 +24,7 @@ public sealed record LaneCharge(string Mode, FreightNode From, FreightNode To, s
 
 /// <summary>
 /// The tariffs a run took (FREIGHT_TARIFFS, a table of the plan), and what each lane the plan used was charged by: where it
-/// had no tariff, it was planned all the same, by what the actuals say or the settings, and is shown as such.
+/// had no tariff, it was planned all the same, by an estimate from what the actuals say, and is shown as such.
 /// </summary>
 public static class FreightUse
 {
@@ -34,7 +34,7 @@ public static class FreightUse
 
     public const string Quantity = "quantity", ByUnit = "unit";
 
-    public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Settings = "Settings", Unknown = "No tariff";
+    public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Unknown = "No tariff";
 
     /// <summary>The rows of a book of one day.</summary>
     public static List<FreightTariffRow> Rows(FreightBook day, DateOnly asOf) =>
@@ -74,8 +74,10 @@ public static class FreightUse
                 FreightNode from = new(FreightNode.Vendor, lane.VendorCode), port = FreightNode.SharedPort;
                 string lcl = $"¥{lane.LclBase:N0} a shipment and ¥{lane.LclPerTon:N0} a revenue ton";
                 charges.Add(new(FreightModes.Vessel, from, port, "LCL", book.Rate(FreightModes.Vessel, from, port) != null ? Tariff : Estimated, lcl));
-                string container = $"¥{lane.ContainerPrice:N0} for {lane.ContainerKg:N0} kg and {lane.ContainerLitres:N0} litres";
-                charges.Add(new(FreightModes.Vessel, from, port, "Container", book.UnitsOf(FreightModes.Vessel, from, port).Count > 0 ? Tariff : Settings, container));
+                bool tariffed = book.UnitsOf(FreightModes.Vessel, from, port).Count > 0;
+                string containers = string.Join(", ", lane.ToLane().Containers.Select(c => $"{c.Name} at ¥{c.Price:N0} for {c.Kg:N0} kg and {c.Litres:N0} litres"));
+                charges.Add(new(FreightModes.Vessel, from, port, "Containers", tariffed ? Tariff : Estimated,
+                    tariffed ? containers : $"{containers}: the price of 7.5 t by LCL."));
             }
         }
         if (lake.Has(SupplyLanes.Table))
@@ -95,7 +97,8 @@ public static class FreightUse
                 IReadOnlyList<FreightUnit> trucks = book.UnitsOf(FreightModes.Truck, any, at);
                 charges.Add(trucks.Count > 0
                     ? new(FreightModes.Truck, any, at, "Trucks", Tariff, string.Join(", ", trucks.Select(t => $"{t.Unit} at ¥{t.Price:N0}")))
-                    : new(FreightModes.Truck, any, at, "Trucks", Settings, "The trucks of the settings."));
+                    : new(FreightModes.Truck, any, at, "Trucks", Unknown,
+                        $"Common truck sizes at estimated prices: {string.Join(", ", TruckType.Common.Select(t => $"{t.Name} at ¥{t.Price:N0}"))}."));
             }
         }
         return charges;

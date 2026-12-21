@@ -78,8 +78,8 @@ public sealed class FreightTests : IDisposable
         Assert.StartsWith("Trucks between warehouses are chartered by destination",
             desk.Set(Someone.Manager, new FreightUnit(FreightModes.Truck, Warehouse("1"), Warehouse("2"), "4 t", 50_000, 4_000, 30_000, 6.2)));
         Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("a"), Port, "20GP", 150_000, 18_000, 28_000)));
-        Assert.StartsWith("This sea lane already has a container type for that period.",
-            desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("a"), Port, "40HQ", 230_000, 26_000, 68_000)));
+        // A sea lane charters several container types at once.
+        Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Vessel, Vendor("a"), Port, "40HQ", 230_000, 26_000, 68_000)));
         // Any odd way of travel is kept, though planning does not take it yet.
         Assert.Null(desk.Set(Someone.Manager, new FreightUnit(FreightModes.Train, new(FreightNode.Centre, "c"), Warehouse("2"), "12 ft", 60_000, 5_000, 19_000)));
         Assert.Null(FreightDesk.Used(FreightModes.Train, new(FreightNode.Centre, "c"), Warehouse("2"), unit: true));
@@ -94,7 +94,7 @@ public sealed class FreightTests : IDisposable
         FreightBook book = new(
             [new(FreightModes.Vessel, Vendor("a"), Port, 12_000, 20_000), new(FreightModes.Vessel, Vendor("c"), Port, 9_000, 25_000), new(FreightModes.Vessel, AnyVendor, Port, 1, 1)],
             [new(FreightModes.Vessel, AnyVendor, Port, "20GP", 160_000, 20_000, 30_000)]);
-        Dictionary<string, Lane> lanes = ConsolidationTable.Tariffed(fitted, book, 35_000, containerPrice: 170_000);
+        Dictionary<string, Lane> lanes = ConsolidationTable.Tariffed(fitted, book, 35_000);
 
         Assert.Equal(new Lane(12_000, 20_000, 160_000, 20_000, 30_000, 35_000), lanes["a"]);
         // The rate for any vendor stands for b's fit; c has no invoices, but a rate of its own.
@@ -102,26 +102,30 @@ public sealed class FreightTests : IDisposable
         Assert.Equal(new Lane(9_000, 25_000, 160_000, 20_000, 30_000, 35_000), lanes["c"]);
         Assert.Equal(["a", "b", "c"], lanes.Keys.Order());
 
-        // Without a container in the tariffs, the settings' price, else 7.5 t by LCL.
+        // Without a container in the tariffs, a 20GP at what 7.5 t cost by LCL.
         FreightBook rates = new([new(FreightModes.Vessel, Vendor("c"), Port, 9_000, 25_000)], []);
-        Assert.Equal(170_000, ConsolidationTable.Tariffed(fitted, rates, 35_000, containerPrice: 170_000)["c"].ContainerPrice);
-        Assert.Equal(9_000 + 25_000 * 7.5, ConsolidationTable.Tariffed(fitted, rates, 35_000)["c"].ContainerPrice);
-        Assert.Equal(298_000, ConsolidationTable.Tariffed(fitted, rates, 35_000)["a"].ContainerPrice);
+        Assert.Equal(new ContainerType("20GP", 9_000 + 25_000 * 7.5), Assert.Single(ConsolidationTable.Tariffed(fitted, rates, 35_000)["c"].Containers));
+        Assert.Equal(298_000, ConsolidationTable.Tariffed(fitted, rates, 35_000)["a"].Container.Price);
+
+        // Every container type of the lane, the cheapest first.
+        FreightBook types = new([], [
+            new(FreightModes.Vessel, Vendor("a"), Port, "40HQ", 260_000, 26_000, 76_000), new(FreightModes.Vessel, Vendor("a"), Port, "20GP", 160_000, 18_000, 28_000)]);
+        Assert.Equal([new ContainerType("20GP", 160_000), new ContainerType("40HQ", 260_000, 26_000, 76_000)], ConsolidationTable.Tariffed(fitted, types, 35_000)["a"].Containers);
     }
 
     [Fact]
     public void Transfers_take_the_trucks_and_parcels_of_the_tariffs()
     {
         SupplyLane lane = new("1", "2", "W1", "Truck");
-        Assert.Same(TruckType.Common, Transfers.TrucksTo("2", TruckType.Common, FreightBook.Empty));
+        Assert.Same(TruckType.Common, Transfers.TrucksTo("2", FreightBook.Empty));
         // Without a tariff, nothing is known of a parcel's cost: it is planned at none, and the lane is shown as such.
         Assert.Equal(new ParcelRate(0, 0), Transfers.Parcels(lane, FreightBook.Empty));
 
         FreightBook book = new(
             [new(FreightModes.Courier, Warehouse("1"), Warehouse("2"), 1_000, 18_000)],
             [new(FreightModes.Truck, AnyWarehouse, Warehouse("2"), "13 t", 95_000, 13_000, 60_000, 9.6)]);
-        Assert.Equal([new TruckType("13 t", 13_000, 60_000, 9.6, 95_000)], Transfers.TrucksTo("2", TruckType.Common, book));
-        Assert.Same(TruckType.Common, Transfers.TrucksTo("3", TruckType.Common, book));
+        Assert.Equal([new TruckType("13 t", 13_000, 60_000, 9.6, 95_000)], Transfers.TrucksTo("2", book));
+        Assert.Same(TruckType.Common, Transfers.TrucksTo("3", book));
         Assert.Equal(new ParcelRate(1_000, 18_000), Transfers.Parcels(lane, book));
     }
 

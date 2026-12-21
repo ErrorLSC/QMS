@@ -26,7 +26,7 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake), .. ContainerMixes(lake)];
 
     /// <summary>
     /// Columns that have another name since, by table. A rename writes no snapshot, so what was decided on a plan stays
@@ -120,6 +120,25 @@ public static class LakeMigration
             new(nameof(LaneRow.MaxWait), DataType.Int64), new(nameof(LaneRow.Sailings), DataType.Int64),
         ]);
         yield return new(Loading.Lanes, "added the holding, the weeks goods may wait and the sailings (empty for the days kept before)");
+    }
+
+    /// <summary>
+    /// The container types of a sea lane and of each sailing, last: CONSOLIDATION_LANES with all the lane's types beside its
+    /// cheapest, the orders, open PO lines and orders proposed with the sailing's containers by type. Empty for the days kept
+    /// before, when a lane had one type.
+    /// </summary>
+    private static IEnumerable<LakeMigrated> ContainerMixes(PlanLake lake)
+    {
+        foreach (var (table, column) in new[]
+        {
+            (Loading.Lanes, nameof(LaneRow.ContainerTypes)), (Consolidation.Name, nameof(ConsolidationLine.WeekContainerMix)),
+            (Consolidation.OpenName, nameof(OpenCargoLine.WeekContainerMix)), (ProposedOrders.Name, nameof(ProposedOrder.SailingContainerMix)),
+        })
+        {
+            if (!lake.Has(table) || Columns(lake, table).Contains(column)) continue;
+            Iceberg.AddColumns(lake.Location(table), [new(column, DataType.String)]);
+            yield return new(table, $"added {column}, the containers by type (empty for the days kept before)");
+        }
     }
 
     /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>

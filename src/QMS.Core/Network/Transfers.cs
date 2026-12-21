@@ -77,11 +77,14 @@ public static class Transfers
         return lanes.ToDictionary(g => g.Key, g => g.Single());
     }
 
-    /// <summary>The trucks to charter to a warehouse: the planners' tariffs' from any warehouse to it, else <paramref name="fleet"/>.</summary>
-    public static IReadOnlyList<TruckType> TrucksTo(string warehouse, IReadOnlyList<TruckType> fleet, FreightBook? freight) =>
+    /// <summary>
+    /// The trucks to charter to a warehouse: the planners' tariffs' from any warehouse to it; where they have none, the common
+    /// sizes at estimated prices, and the lane is shown as without a tariff (<see cref="Freight.FreightUse"/>).
+    /// </summary>
+    public static IReadOnlyList<TruckType> TrucksTo(string warehouse, FreightBook? freight) =>
         freight?.UnitsOf(FreightModes.Truck, new(FreightNode.Warehouse, FreightNode.Any), new(FreightNode.Warehouse, warehouse)) is { Count: > 0 } units
             ? [.. units.Select(u => new TruckType(u.Unit, u.Kg, u.Litres, u.LengthM ?? 0, u.Price))]
-            : fleet;
+            : TruckType.Common;
 
     /// <summary>
     /// What a parcel by a lane costs, as the freight tariffs say; where they say nothing, nothing is known of it: such parcels
@@ -94,14 +97,12 @@ public static class Transfers
 
     /// <param name="net">The demand of every warehouse's own customers.</param>
     /// <param name="laned">The items that come by a lane (<see cref="Laned"/>).</param>
-    /// <param name="fleet">The trucks there are to charter; null: <see cref="TruckType.Common"/>.</param>
-    /// <param name="freight">The freight tariffs of the day: a warehouse's trucks, where it has them, in the place of <paramref name="fleet"/>, and the lanes' parcels.</param>
+    /// <param name="freight">The freight tariffs of the day: the trucks to each warehouse and the lanes' parcels (<see cref="TrucksTo"/>, <see cref="Parcels"/>).</param>
     public static Result Of(
         IReadOnlyList<SupplyLane> network, Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon,
-        IReadOnlyList<TruckType>? fleet = null, Holding? holding = null, FreightBook? freight = null)
+        Holding? holding = null, FreightBook? freight = null)
     {
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
-        fleet ??= TruckType.Common;
         Dictionary<string, double?> lengths = data.Goods!.Select(g => new Described(g.ITEMNUM, g.IDESC)).ToList().DistinctBy(g => g.ITEMNUM).ToDictionary(g => g.ITEMNUM, g => Cargo.LengthOf(g.IDESC));
         Dictionary<string, ItemCargo> goods = Cargo.Of(data.Goods!, data.Cargo ?? CargoRules.None).ToList().ToDictionary(g => g.ITEMNUM);
         ILookup<(string, string), (int Week, double Quantity)> coming = (
@@ -131,7 +132,7 @@ public static class Transfers
             {
                 // What comes from each of its sources shares the trucks: their goods are loaded together.
                 SupplyLane[] sources = [.. lanes];
-                IReadOnlyList<TruckType> trucksTo = TrucksTo(lanes.Key, fleet, freight);
+                IReadOnlyList<TruckType> trucksTo = TrucksTo(lanes.Key, freight);
                 double longest = trucksTo.Max(t => t.LengthM);
                 List<MrpOrder> items = [.. needs.Where(n => n.Warehouse == lanes.Key).OrderBy(n => n.ITEMNUM, StringComparer.Ordinal)];
                 var lines = (

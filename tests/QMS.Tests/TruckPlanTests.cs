@@ -70,13 +70,10 @@ public sealed class TruckPlanTests
     public void A_length_is_read_from_the_description(string? text, double? metres) => Assert.Equal(metres, Cargo.LengthOf(text) is double m ? Math.Round(m, 4) : null);
 
     [Fact]
-    public void The_trucks_are_the_settings()
+    public void Prices_are_no_settings()
     {
-        Assert.Equal(TruckType.Common, QmsConfig.Parse("").Fleet);
-        Assert.Equal([new TruckType("van", 350, 2_000, 1.8, 9_000)], QmsConfig.Parse("[[network.trucks]]\nname = \"van\"\nkg = 350\nlitres = 2000\nlength_m = 1.8\nprice = 9000\n").Fleet);
         static string Refused(string text) => Assert.Throws<InvalidDataException>(() => QmsConfig.Parse(text)).Message;
-        Assert.Contains("price must be a number above 0", Refused("[[network.trucks]]\nname = \"van\"\nkg = 350\nlitres = 2000\nlength_m = 1.8\n"));
-        Assert.Contains("one at least", Refused("[network]\ntrucks = []\n"));
-        Assert.Contains("the same name", Refused(string.Concat(Enumerable.Repeat("[[network.trucks]]\nname = \"van\"\nkg = 1\nlitres = 1\nlength_m = 1\nprice = 1\n", 2))));
+        Assert.Contains("Truck units from any warehouse", Refused("[[network.trucks]]\nname = \"van\"\nkg = 350\nlitres = 2000\nlength_m = 1.8\nprice = 9000\n"));
+        Assert.Contains("Vessel unit from any vendor to the port", Refused("[consolidation]\ncontainer_price = 167048\n"));
     }
 }

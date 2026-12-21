@@ -21,7 +21,7 @@ public sealed class QmsConfigTests
     {
         QmsConfig config = QmsConfig.Parse(Sample);
 
-        Assert.Equal(new ConsolidationConfig("VENDOR", 167_048, 35_000, 8, 1.0, 2, 35), config.Consolidation);
+        Assert.Equal(new ConsolidationConfig("VENDOR", 35_000, 8, 1.0, 2, 35), config.Consolidation);
         Assert.Equal(new LakeConfig("data/lake", false), config.Lake);
         Assert.False(config.PlanLake!.Review);
         Assert.Equal("data/WHMaster.db", config.WarehousePath);
@@ -47,7 +47,7 @@ public sealed class QmsConfigTests
         ConsolidationSettings fromFile = config.ConsolidationSettings();
         ConsolidationSettings overridden = config.ConsolidationSettings(hub: "X", domestic: 40_000);
 
-        Assert.Equal(("H", 30_000.0, 8, (double?)null, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.ContainerPrice, fromFile.SafetyScale));
+        Assert.Equal(("H", 30_000.0, 8, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.SafetyScale));
         Assert.Equal(("X", 40_000.0), (overridden.Hub, overridden.Domestic));
         ConsolidationSettings empty = QmsConfig.Empty.ConsolidationSettings();
         Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null, Mrp = null });

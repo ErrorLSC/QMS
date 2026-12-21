@@ -216,7 +216,7 @@ public static class FclSimulation
         List<FclOutcome> outcomes = [];
         foreach (double factor in containerFactors ?? [1.0])
         {
-            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { ContainerPrice = l.Value.ContainerPrice * factor });
+            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value.PricedBy(factor));
             foreach (FclPolicy policy in Enum.GetValues<FclPolicy>())
             {
                 FclOutcome Play(double scale) =>
@@ -228,7 +228,7 @@ public static class FclSimulation
         if (fitSafety)
         {
             double factor = (containerFactors ?? [1.0])[0];
-            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value with { ContainerPrice = l.Value.ContainerPrice * factor });
+            Dictionary<string, Lane> priced = lanes.ToDictionary(l => l.Key, l => l.Value.PricedBy(factor));
             int middle = warmup + (cuts.Length - warmup) / 2;
             FclOutcome Play(FclPolicy policy, double scale, int from, int to) =>
                 Simulate(items, plans, demand, priced, holding, policy, warmup, horizon, scale, exact: exact, measureFrom: from, measureTo: to, mrp: mrp, air: air, maxAirKg: rules.MaxAirKg)

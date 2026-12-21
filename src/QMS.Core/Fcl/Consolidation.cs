@@ -38,7 +38,7 @@ public sealed record OpenCargo(
 public sealed record OpenCargoLine(
     string PONUM, string POLINE, string ITEMNUM, string Warehouse, string VendorCode, double Quantity, double Kg, double Value, DateOnly POEntryDate,
     DateOnly ReadyDate, DateOnly? NeededBy, string State, long? ShipWeek, DateOnly? ShipWeekStart, long? WeekContainers, double? WeekKg, double? WeekFreight,
-    DateOnly CalcDate, double? Litres = null, long? InTimeWeek = null);
+    DateOnly CalcDate, double? Litres = null, long? InTimeWeek = null, string? WeekContainerMix = null);
 
 /// <summary>The new lines and the open PO lines of a consolidation, and the charges its vendors' sailings were planned by.</summary>
 public sealed record ConsolidationPlan(List<ConsolidationLine> Lines, List<OpenCargoLine> Open, List<LaneRow> Lanes);
@@ -49,22 +49,24 @@ public sealed record ConsolidationPlan(List<ConsolidationLine> Lines, List<OpenC
 /// order's and the weeks the vendor takes to have it ready). <see cref="Consolidation.Due"/> where it is ordered the week
 /// it is due, <see cref="Consolidation.Pulled"/> where it comes early to fill a container. The week's containers, kilograms and freight
 /// (with the domestic charge) are all its vendor's sailing, the open PO lines loaded with it (<see cref="OpenCargoLine"/>),
-/// the same in each of that week's lines; null where the vendor has no sea charges.
+/// the same in each of that week's lines; null where the vendor has no sea charges. <paramref name="WeekContainerMix"/>: the
+/// week's containers by type ("1 x 40HQ, 1 x 20GP"), null for the days kept before.
 /// </summary>
 public sealed record ConsolidationLine(
     string ITEMNUM, string Warehouse, string VendorCode, long DueWeek, long ShipWeek, DateOnly ShipWeekStart, string Plan, long OrderQty, double Kg,
-    double Litres, double Value, long? WeekContainers, double? WeekKg, double? WeekFreight, DateOnly CalcDate, long OrderWeek = 0);
+    double Litres, double Value, long? WeekContainers, double? WeekKg, double? WeekFreight, DateOnly CalcDate, long OrderWeek = 0, string? WeekContainerMix = null);
 
 /// <summary>
-/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the container price (else what 7.5 t cost by LCL), the domestic charge,
+/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the domestic charge,
 /// the weeks looked ahead, holding, the consolidated items' safety stock as a share of ITEM_SAFETY's, the weeks ready goods
 /// may wait at the vendor for a container (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
 /// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35), and the
 /// loadings settled with the vendors (<paramref name="Agreed"/>), which the rest is planned around; and the freight tariffs the
-/// planners keep (<paramref name="Freight"/>), whose sea charges come before those fitted to the invoices and the container price.
+/// planners keep (<paramref name="Freight"/>), whose sea charges come before those fitted to the invoices, and whose containers
+/// are the lanes' (without any, a <see cref="ContainerType.Standard"/> at what 7.5 t cost by LCL).
 /// </summary>
 public sealed record ConsolidationSettings(
-    string? Hub = null, double? ContainerPrice = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
+    string? Hub = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
     CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
     IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null, Freight.FreightBook? Freight = null);
 
@@ -193,7 +195,7 @@ public static class Consolidation
                 ShipWeek? week = Sailing(ship);
                 rows.Add(new(
                     item.ITEMNUM, item.Warehouse, item.VendorCode, due, ship, monday.AddDays(7 * ship), order < due ? Pulled : Due, quantity,
-                    cargo[i].Kg, cargo[i].Litres, cargo[i].Value, week?.Containers, week?.Kg, week?.Freight, asOf, order));
+                    cargo[i].Kg, cargo[i].Litres, cargo[i].Value, week?.Containers, week?.Kg, week?.Freight, asOf, order, week?.Mix));
             }
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -212,13 +214,13 @@ public static class Consolidation
                    where lanes.ContainsKey(v)
                    let l = lanes[v]
                    select new LaneRow(
-                       v, l.LclBase, l.LclPerTon, l.ContainerPrice, l.ContainerKg, l.ContainerLitres, l.Domestic, asOf,
-                       holding.StoragePerM3Week, holding.CapitalPerYear, holding.MaxEarlyWeeks, settings.MaxWait, sailings),
+                       v, l.LclBase, l.LclPerTon, l.Container.Price, l.Container.Kg, l.Container.Litres, l.Domestic, asOf,
+                       holding.StoragePerM3Week, holding.CapitalPerYear, holding.MaxEarlyWeeks, settings.MaxWait, sailings, l.ContainerText()),
             ]);
 
         OpenCargoLine Row(OpenCargo o, string state, int? ship, ShipWeek? week) => new(
             o.PONUM, o.POLINE, o.ITEMNUM, o.Warehouse, o.VendorCode, o.Quantity, o.Kg, o.Value, o.Ordered, o.Ready, o.NeededBy, state, ship,
-            ship is int s ? monday.AddDays(7 * s) : null, week?.Containers, week?.Kg, week?.Freight, asOf, o.Litres, InTime(o));
+            ship is int s ? monday.AddDays(7 * s) : null, week?.Containers, week?.Kg, week?.Freight, asOf, o.Litres, InTime(o), week?.Mix);
     }
 }
 
@@ -261,7 +263,7 @@ public static class ConsolidationTable
 
             Dictionary<string, Lane> lanes = Tariffed(FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic, ContainerPrice = s.ContainerPrice ?? l.Value.ContainerPrice }), s.Freight?.On(asOf), s.Domestic, s.ContainerPrice);
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic }), s.Freight?.On(asOf), s.Domestic);
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(
@@ -320,10 +322,10 @@ public static class ConsolidationTable
 
     /// <summary>
     /// The sea lanes as the planners' tariffs have them: a vendor's own, else the one from anywhere, in the place of the charges
-    /// fitted to its invoices and of the container price; a vendor with a charge by quantity of its own and no invoices has a lane by it.
-    /// Without a container in the tariffs, a container costs <paramref name="containerPrice"/>, else what 7.5 t cost by LCL.
+    /// fitted to its invoices; a vendor with a charge by quantity of its own and no invoices has a lane by it. The lane charters
+    /// every container its tariffs have; without any, a <see cref="ContainerType.Standard"/> at what 7.5 t cost by its LCL.
     /// </summary>
-    public static Dictionary<string, Lane> Tariffed(Dictionary<string, Lane> fitted, Freight.FreightBook? book, double domestic, double? containerPrice = null)
+    public static Dictionary<string, Lane> Tariffed(Dictionary<string, Lane> fitted, Freight.FreightBook? book, double domestic)
     {
         if (book == null || book.IsEmpty) return fitted;
         const string Sea = Freight.FreightModes.Vessel;
@@ -340,9 +342,9 @@ public static class ConsolidationTable
             if (lane == null && rate?.From != from) continue;
             lane ??= new(0, 0, 0, Domestic: domestic);
             if (rate != null)
-                lane = lane with { LclBase = rate.Base, LclPerTon = rate.PerTon, ContainerPrice = containerPrice ?? rate.Base + rate.PerTon * 7.5 };
-            if (book.UnitsOf(Sea, from, port).FirstOrDefault() is Freight.FreightUnit container)
-                lane = lane with { ContainerPrice = container.Price, ContainerKg = (long)Math.Round(container.Kg), ContainerLitres = (long)Math.Round(container.Litres) };
+                lane = lane with { LclBase = rate.Base, LclPerTon = rate.PerTon, Containers = [new ContainerType(ContainerType.Standard, rate.Base + rate.PerTon * 7.5)] };
+            if (book.UnitsOf(Sea, from, port) is { Count: > 0 } containers)
+                lane = lane with { Containers = [.. containers.Select(c => new ContainerType(c.Unit, c.Price, (long)Math.Round(c.Kg), (long)Math.Round(c.Litres)))] };
             lanes[vendor] = lane;
         }
         return lanes;

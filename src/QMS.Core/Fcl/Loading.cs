@@ -5,13 +5,17 @@ namespace QMS.Core.Fcl;
 /// <summary>
 /// A row of CONSOLIDATION_LANES: the sea charges a vendor's sailings were planned by (<see cref="Fcl.Lane"/>), and the rules:
 /// what holding costs (<see cref="Fcl.Holding"/>), the weeks ready goods may wait, and the weeks planned. The rules are null
-/// for the days kept before they were.
+/// for the days kept before they were. The container is the cheapest of the lane's; <paramref name="ContainerTypes"/> all of them
+/// (<see cref="Lane.ContainerText"/>), null for the days kept before a lane had several.
 /// </summary>
 public sealed record LaneRow(
     string VendorCode, double LclBase, double LclPerTon, double ContainerPrice, long ContainerKg, long ContainerLitres, double Domestic, DateOnly CalcDate,
-    double? StoragePerM3Week = null, double? CapitalPerYear = null, long? MaxEarlyWeeks = null, long? MaxWait = null, long? Sailings = null)
+    double? StoragePerM3Week = null, double? CapitalPerYear = null, long? MaxEarlyWeeks = null, long? MaxWait = null, long? Sailings = null,
+    string? ContainerTypes = null)
 {
-    public Lane ToLane() => new(LclBase, LclPerTon, ContainerPrice, ContainerKg, ContainerLitres, Domestic);
+    public Lane ToLane() => string.IsNullOrEmpty(ContainerTypes)
+        ? new(LclBase, LclPerTon, ContainerPrice, ContainerKg, ContainerLitres, Domestic)
+        : new(LclBase, LclPerTon, Lane.ContainersOf(ContainerTypes), Domestic);
 }
 
 /// <summary>
@@ -28,8 +32,10 @@ public sealed record LoadLine(
 
 /// <summary>What sails in a week, and what it costs.</summary>
 /// <param name="LclKg">The revenue kilograms by LCL: all of them without a container, else what the containers do not hold.</param>
-/// <param name="Fill">The fuller of weight and volume, as a share of its containers; of one container where all goes LCL.</param>
-public sealed record Sailing(int Week, DateOnly Start, int Containers, long Kg, long Litres, long LclKg, double Freight, double Fill);
+/// <param name="Fill">The fuller of weight and volume, as a share of its containers; of the lane's cheapest container where all goes LCL.</param>
+/// <param name="Mix">The containers by type, such as "1 x 40HQ, 1 x 20GP"; empty where all goes LCL.</param>
+/// <param name="HoldsKg">What its containers hold, kilograms; <paramref name="HoldsLitres"/> litres.</param>
+public sealed record Sailing(int Week, DateOnly Start, int Containers, long Kg, long Litres, long LclKg, double Freight, double Fill, string Mix = "", long HoldsKg = 0, long HoldsLitres = 0);
 
 /// <summary>
 /// The sailings of a consolidation, loaded otherwise than planned: the vendor says what is ready and the planner what goes,
@@ -127,9 +133,10 @@ public static class Loading
            let kg = g.Sum(l => (long)Math.Round(l.Kg))
            let litres = g.Sum(l => (long)Math.Round(l.Litres))
            let split = LotSizing.Split(lane, kg, litres)
-           let containers = Math.Max(split.Containers, 1)
+           let holdsKg = split.Containers > 0 ? split.Kg : lane.Container.Kg
+           let holdsLitres = split.Containers > 0 ? split.Litres : lane.Container.Litres
            select new Sailing(
                g.Key, Monday(asOf, g.Key), split.Containers, kg, litres, split.Revenue, LotSizing.WeekCost(lane, kg, litres) / 100.0,
-               Math.Max((double)kg / (containers * lane.ContainerKg), (double)litres / (containers * lane.ContainerLitres))),
+               Math.Max((double)kg / holdsKg, (double)litres / holdsLitres), split.Mix, split.Kg, split.Litres),
     ];
 }

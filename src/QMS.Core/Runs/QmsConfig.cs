@@ -10,7 +10,7 @@ using QMS.Core.Storage;
 namespace QMS.Core.Runs;
 
 /// <summary>[consolidation]: how `qms consolidate` (and `run` after mrp) consolidates; a key left out takes the code's default.</summary>
-public sealed record ConsolidationConfig(string? Hub, double? ContainerPrice, double? Domestic, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);
+public sealed record ConsolidationConfig(string? Hub, double? Domestic, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);
 
 /// <summary>
 /// [lake]: where QMS keeps its tables as Iceberg tables, a directory (relative to the settings file); the chain's
@@ -176,9 +176,6 @@ public sealed record NettingConfig(IReadOnlyList<string>? Priority)
     }
 }
 
-/// <summary>[network]: the trucks there are to charter between the warehouses ([[network.trucks]], which replace the common ones whole).</summary>
-public sealed record NetworkConfig(IReadOnlyList<TruckType>? Trucks);
-
 /// <summary>[holding]: what stock costs to hold.</summary>
 public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerYear, int? MaxEarlyWeeks)
 {
@@ -196,10 +193,10 @@ public sealed record HoldingConfig(double? StoragePerM3Week, double? CapitalPerY
 /// </summary>
 public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig? Holding, string? Source, CargoConfig? Cargo = null, SafetyConfig? Safety = null,
     ForecastConfig? Forecast = null, MrpConfig? Mrp = null, LakeConfig? Lake = null, CalendarConfig? Calendar = null, OverridesConfig? Overrides = null,
-    RtfConfig? Rtf = null, NettingConfig? Netting = null, NetworkConfig? Network = null, WarehouseConfig? Warehouse = null)
+    RtfConfig? Rtf = null, NettingConfig? Netting = null, WarehouseConfig? Warehouse = null)
 {
-    /// <summary>The trucks to charter between the warehouses; without [[network.trucks]], the common ones.</summary>
-    public IReadOnlyList<TruckType> Fleet => Network?.Trucks ?? TruckType.Common;
+    /// <summary>What a setting that has gone says: prices are the freight tariffs', kept in the planners' file.</summary>
+    private const string Moved = "Prices are kept in the freight tariffs (Input, Freight tariffs, or /api/freight), not in the settings";
 
     /// <summary>The planners' file, its path taken from the settings file's directory; none without [overrides].</summary>
     public string? OverridesPath =>
@@ -256,13 +253,17 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     public static QmsConfig Parse(string text, string source = "")
     {
         TomlTable root = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
-        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "network", "warehouse");
+        if (root.ContainsKey("network"))
+            throw new InvalidDataException($"[[network.trucks]] is no longer a setting. {Moved}: enter the trucks as Truck units from any warehouse.");
+        Known(root, "", "consolidation", "holding", "cargo", "safety", "forecast", "mrp", "netting", "rtf", "lake", "calendar", "overrides", "warehouse");
         ConsolidationConfig? consolidation = null;
         if (Table(root, "consolidation") is TomlTable c)
         {
-            Known(c, "consolidation.", "hub", "container_price", "domestic", "horizon", "safety_scale", "max_wait", "stuck_days");
+            if (c.ContainsKey("container_price"))
+                throw new InvalidDataException($"consolidation.container_price is no longer a setting. {Moved}: enter the container as a Vessel unit from any vendor to the port.");
+            Known(c, "consolidation.", "hub", "domestic", "horizon", "safety_scale", "max_wait", "stuck_days");
             consolidation = new(
-                Text(c, "hub"), Number(c, "container_price"), Number(c, "domestic"), Whole(c, "horizon"), Number(c, "safety_scale"), Whole(c, "max_wait"), Whole(c, "stuck_days"));
+                Text(c, "hub"), Number(c, "domestic"), Whole(c, "horizon"), Number(c, "safety_scale"), Whole(c, "max_wait"), Whole(c, "stuck_days"));
             if (consolidation.MaxWait < 0) throw new InvalidDataException($"consolidation.max_wait is weeks, 0 or more, not {consolidation.MaxWait}.");
             if (consolidation.StuckDays < 0) throw new InvalidDataException($"consolidation.stuck_days is days, 0 or more, not {consolidation.StuckDays}.");
         }
@@ -320,12 +321,6 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
             Known(rt, "rtf.", "planned");
             rtf = new(Flag(rt, "planned"));
         }
-        NetworkConfig? network = null;
-        if (Table(root, "network") is TomlTable nw)
-        {
-            Known(nw, "network.", "trucks");
-            network = new(nw.TryGetValue("trucks", out object? trucks) ? Trucks(trucks) : null);
-        }
         LakeConfig? lake = null;
         if (Table(root, "lake") is TomlTable l)
         {
@@ -355,15 +350,15 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         if (consolidation?.Horizon > planning)
             throw new InvalidDataException(
                 $"consolidation.horizon is {consolidation.Horizon} weeks, past the planning horizon of {planning} (forecast.horizon_weeks): consolidation plans within it.");
-        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, network, warehouse);
+        return new(consolidation, holding, source, cargo, safety, forecast, mrp, lake, calendar, overrides, rtf, netting, warehouse);
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
-    public ConsolidationSettings ConsolidationSettings(string? hub = null, double? containerPrice = null, double? domestic = null, int? horizon = null, double? safetyScale = null)
+    public ConsolidationSettings ConsolidationSettings(string? hub = null, double? domestic = null, int? horizon = null, double? safetyScale = null)
     {
         ConsolidationSettings defaults = new();
         return new(
-            hub ?? Consolidation?.Hub, containerPrice ?? Consolidation?.ContainerPrice, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
+            hub ?? Consolidation?.Hub, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
             horizon ?? Consolidation?.Horizon ?? defaults.Horizon, Holding?.ToHolding(), safetyScale ?? Consolidation?.SafetyScale ?? defaults.SafetyScale,
             CargoRules, ForecastParams, MrpParams, Consolidation?.MaxWait ?? defaults.MaxWait, Consolidation?.StuckDays ?? defaults.StuckDays);
     }
@@ -376,20 +371,6 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         string[] unknown = [.. table.Keys.Where(k => !keys.Contains(k))];
         if (unknown.Length > 0)
             throw new InvalidDataException($"Unknown setting{(unknown.Length > 1 ? "s" : "")} {string.Join(", ", unknown.Select(k => prefix + k))}; known: {string.Join(", ", keys.Select(k => prefix + k))}.");
-    }
-
-    private static TruckType[] Trucks(object value)
-    {
-        TomlTable[] rows = value switch { TomlTableArray tables => [.. tables], TomlArray array when array.All(x => x is TomlTable) => [.. array.Cast<TomlTable>()], _ => [] };
-        if (rows.Length == 0) throw new InvalidDataException("network.trucks is a list of trucks, one at least: [[network.trucks]], each with its name, kg, litres, length_m and price.");
-        TruckType[] trucks = [.. rows.Select(t =>
-        {
-            Known(t, "network.trucks.", "name", "kg", "litres", "length_m", "price");
-            string name = Text(t, "name") ?? throw new InvalidDataException("network.trucks: a truck has no name.");
-            double Above0(string key) => Number(t, key) is double n and > 0 ? n : throw new InvalidDataException($"network.trucks \"{name}\": {key} must be a number above 0.");
-            return new TruckType(name, Above0("kg"), Above0("litres"), Above0("length_m"), Above0("price"));
-        })];
-        return trucks.Select(t => t.Name).Distinct().Count() == trucks.Length ? trucks : throw new InvalidDataException("network.trucks: two trucks have the same name.");
     }
 
     private static TomlTable? Table(TomlTable table, string key) =>

@@ -2,13 +2,70 @@ using Google.OrTools.Sat;
 
 namespace QMS.Core.Fcl;
 
+/// <summary>A type of container a sea lane charters: at <paramref name="Price"/> yen a sailing, full or not, carrying up to <paramref name="Kg"/> kilograms and <paramref name="Litres"/> litres.</summary>
+public sealed record ContainerType(string Name, double Price, long Kg = ContainerType.StandardKg, long Litres = ContainerType.StandardLitres)
+{
+    /// <summary>The 20-foot container planned where a lane has no container in the freight tariffs.</summary>
+    public const string Standard = "20GP";
+
+    public const long StandardKg = 18_000, StandardLitres = 28_000;
+}
+
 /// <summary>
 /// A sea lane from a vendor to the port: LCL charged <paramref name="LclBase"/> a shipment plus <paramref name="LclPerTon"/>
-/// a revenue ton (the greater of tonnes and cubic metres, W/M), and a 20GP container at <paramref name="ContainerPrice"/> carrying up to
-/// <paramref name="ContainerKg"/> kilograms and <paramref name="ContainerLitres"/> litres; and <paramref name="Domestic"/> a shipment for
-/// customs clearance and delivery in Japan, containers and LCL of a week cleared together. Yen.
+/// a revenue ton (the greater of tonnes and cubic metres, W/M), and the <paramref name="Containers"/> it charters, the
+/// cheapest first, any number of each in a week; and <paramref name="Domestic"/> a shipment for customs clearance and
+/// delivery in Japan, containers and LCL of a week cleared together. Yen.
 /// </summary>
-public sealed record Lane(double LclBase, double LclPerTon, double ContainerPrice, long ContainerKg = 18_000, long ContainerLitres = 28_000, double Domestic = 0);
+public sealed record Lane(double LclBase, double LclPerTon, IReadOnlyList<ContainerType> Containers, double Domestic = 0)
+{
+    /// <summary>A lane of one container type, a <see cref="ContainerType.Standard"/> unless named.</summary>
+    public Lane(double LclBase, double LclPerTon, double ContainerPrice, long ContainerKg = ContainerType.StandardKg, long ContainerLitres = ContainerType.StandardLitres, double Domestic = 0, string Container = ContainerType.Standard)
+        : this(LclBase, LclPerTon, [new ContainerType(Container, ContainerPrice, ContainerKg, ContainerLitres)], Domestic) { }
+
+    /// <summary>The cheapest container type.</summary>
+    public ContainerType Container => Containers[0];
+
+    /// <summary>The lane with each container's price times <paramref name="factor"/>.</summary>
+    public Lane PricedBy(double factor) => this with { Containers = [.. Containers.Select(c => c with { Price = c.Price * factor })] };
+
+    /// <summary>The containers as one text: name|price|kg|litres, separated by "; " (CONSOLIDATION_LANES).</summary>
+    public string ContainerText() => string.Join("; ", Containers.Select(c => FormattableString.Invariant($"{c.Name}|{c.Price}|{c.Kg}|{c.Litres}")));
+
+    /// <summary>The containers of a <see cref="ContainerText"/>.</summary>
+    public static IReadOnlyList<ContainerType> ContainersOf(string text) =>
+    [
+        .. text.Split("; ", StringSplitOptions.RemoveEmptyEntries).Select(c => c.Split('|')).Select(p => new ContainerType(
+            p[0], double.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture), long.Parse(p[2], System.Globalization.CultureInfo.InvariantCulture),
+            long.Parse(p[3], System.Globalization.CultureInfo.InvariantCulture))),
+    ];
+
+    /// <summary>The containers of a week as one text, such as "1 x 40HQ, 1 x 20GP"; empty where none.</summary>
+    public string Mix(IReadOnlyList<int> counts) =>
+        string.Join(", ", Containers.Select((c, k) => (c.Name, Count: counts[k])).Where(c => c.Count > 0).Select(c => $"{c.Count} x {c.Name}"));
+
+    /// <summary>The count of each container type of a <see cref="Mix"/>, in the lane's order; a mix not known (a plan kept before): <paramref name="containers"/> of the first.</summary>
+    public int[] Counts(string? mix, long? containers)
+    {
+        int[] counts = new int[Containers.Count];
+        if (string.IsNullOrEmpty(mix)) { counts[0] = (int)(containers ?? 0); return counts; }
+        foreach (string part in mix.Split(", "))
+        {
+            int x = part.IndexOf(" x ", StringComparison.Ordinal);
+            int k = Containers.ToList().FindIndex(c => c.Name == part[(x + 3)..]);
+            if (k >= 0) counts[k] += int.Parse(part[..x], System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return counts;
+    }
+
+    public bool Equals(Lane? other) =>
+        other is not null && LclBase == other.LclBase && LclPerTon == other.LclPerTon && Domestic == other.Domestic && Containers.SequenceEqual(other.Containers);
+
+    public override int GetHashCode() => HashCode.Combine(LclBase, LclPerTon, Domestic, Containers.Count, Containers.Count > 0 ? Containers[0] : null);
+}
+
+/// <summary>The containers of a week's best charge (<see cref="LotSizing.Split"/>): their count of each type in the lane's order, all of them, what they hold, and the LCL revenue kilograms beside them.</summary>
+public sealed record ContainerSplit(int[] Counts, int Containers, long Kg, long Litres, long Revenue, string Mix);
 
 /// <summary>
 /// What holding a line a week before it is needed costs: rented storage a cubic metre a week, capital a year on its value
@@ -28,8 +85,8 @@ public sealed record Holding(double StoragePerM3Week = 300, double CapitalPerYea
 /// </summary>
 public sealed record CargoLine(string Id, double Kg, double Litres, double Value, int LatestWeek, int EarliestWeek = 0, bool Ordered = false);
 
-/// <summary>What leaves in a week: the containers, the kilograms in them, the LCL revenue tons (in kg) and the freight.</summary>
-public sealed record ShipWeek(int Week, int Containers, long Kg, long Litres, long LclRevenueKg, double Freight);
+/// <summary>What leaves in a week: the containers, the kilograms in them, the LCL revenue tons (in kg) and the freight; <paramref name="Mix"/> the containers by type ("1 x 40HQ, 1 x 20GP").</summary>
+public sealed record ShipWeek(int Week, int Containers, long Kg, long Litres, long LclRevenueKg, double Freight, string Mix = "");
 
 /// <summary>
 /// A plan for a lane: the week each line leaves (as the lines were given), the weeks' shipments, the freight and the
@@ -64,17 +121,40 @@ public static class LotSizing
     public static long WeekCost(Lane lane, long kg, long litres)
     {
         if (kg <= 0 && litres <= 0) return 0;
-        (long containerCents, long baseCents, long tonCents) = Cents(lane);
-        long domestic = (long)Math.Round(lane.Domestic * 100);
-        long most = Math.Max(Ceiling(kg, lane.ContainerKg), Ceiling(litres, lane.ContainerLitres));
-        long best = long.MaxValue;
-        for (long n = 0; n <= most; n++)
+        return Best(lane, kg, litres).Cents + (long)Math.Round(lane.Domestic * 100);
+    }
+
+    /// <summary>
+    /// The cheapest containers for <paramref name="kg"/> and <paramref name="litres"/>, the rest LCL, in yen cents without
+    /// the domestic charge: of equal charges, the fewest of the first types. Each count runs up to what alone would hold all.
+    /// </summary>
+    private static (long Cents, int[] Counts, long Revenue) Best(Lane lane, long kg, long litres)
+    {
+        (long[] containerCents, long baseCents, long tonCents) = Cents(lane);
+        int types = lane.Containers.Count;
+        int[] counts = new int[types], best = new int[types];
+        long bestCents = long.MaxValue, bestRevenue = 0;
+        void Try(int k, long heldKg, long heldLitres, long cents)
         {
-            long revenue = Math.Max(Math.Max(kg - n * lane.ContainerKg, litres - n * lane.ContainerLitres), 0);
-            long cost = n * containerCents + (revenue > 0 ? baseCents + tonCents * revenue / 1000 : 0);
-            best = Math.Min(best, cost);
+            if (cents >= bestCents) return;
+            if (k == types)
+            {
+                long revenue = Math.Max(Math.Max(kg - heldKg, litres - heldLitres), 0);
+                long cost = cents + (revenue > 0 ? baseCents + tonCents * revenue / 1000 : 0);
+                if (cost < bestCents) { bestCents = cost; bestRevenue = revenue; counts.CopyTo(best, 0); }
+                return;
+            }
+            ContainerType c = lane.Containers[k];
+            long most = Math.Max(Ceiling(Math.Max(kg - heldKg, 0), c.Kg), Ceiling(Math.Max(litres - heldLitres, 0), c.Litres));
+            for (int n = 0; n <= most; n++)
+            {
+                counts[k] = n;
+                Try(k + 1, heldKg + n * c.Kg, heldLitres + n * c.Litres, cents + n * containerCents[k]);
+            }
+            counts[k] = 0;
         }
-        return best + domestic;
+        Try(0, 0, 0, 0);
+        return (bestCents, best, bestRevenue);
     }
 
     /// <summary>Plans <paramref name="lines"/> over weeks 0 to <paramref name="horizon"/> − 1, a choice for each line.</summary>
@@ -259,21 +339,25 @@ public static class LotSizing
     /// <summary>A week's charge: the containers, the LCL by revenue ton (W/M), its base if any, and the domestic charge if it ships.</summary>
     private static void Charge(CpModel model, LinearExprBuilder objective, Lane lane, Bounds bounds, int s, LinearExpr kg, LinearExpr litres, BoolVar ships)
     {
-        (long containerCents, long baseCents, long tonCents) = Cents(lane);
-        long most = Math.Max(Ceiling(bounds.Kg, lane.ContainerKg), Ceiling(bounds.Litres, lane.ContainerLitres * bounds.LitreScale));
-        IntVar containers = model.NewIntVar(0, most, $"n{s}");
+        (long[] containerCents, long baseCents, long tonCents) = Cents(lane);
+        IntVar[] containers =
+        [
+            .. lane.Containers.Select((c, k) => model.NewIntVar(
+                0, Math.Max(Ceiling(bounds.Kg, c.Kg), Ceiling(bounds.Litres, c.Litres * bounds.LitreScale)), k == 0 ? $"n{s}" : $"n{s}_{k}")),
+        ];
         IntVar inContainerKg = model.NewIntVar(0, bounds.Kg, $"bk{s}");
         IntVar inContainerLitres = model.NewIntVar(0, bounds.Litres, $"bl{s}");
         IntVar revenue = model.NewIntVar(0, Math.Max(bounds.Kg, bounds.Litres / bounds.LitreScale + 1), $"r{s}");
         BoolVar lcl = model.NewBoolVar($"z{s}");
         model.Add(inContainerKg <= kg);
-        model.Add(inContainerKg <= lane.ContainerKg * containers);
+        model.Add(inContainerKg <= LinearExpr.WeightedSum(containers, lane.Containers.Select(c => c.Kg)));
         model.Add(inContainerLitres <= litres);
-        model.Add(inContainerLitres <= lane.ContainerLitres * bounds.LitreScale * containers);
+        model.Add(inContainerLitres <= LinearExpr.WeightedSum(containers, lane.Containers.Select(c => c.Litres * bounds.LitreScale)));
         model.Add(revenue >= kg - inContainerKg);
         model.Add(bounds.LitreScale * revenue >= litres - inContainerLitres);
         model.Add(revenue == 0).OnlyEnforceIf(lcl.Not());
-        objective.AddTerm(containers, containerCents).AddTerm(lcl, baseCents).AddTerm(ships, (long)Math.Round(lane.Domestic * 100));
+        for (int k = 0; k < containers.Length; k++) objective.AddTerm(containers[k], containerCents[k]);
+        objective.AddTerm(lcl, baseCents).AddTerm(ships, (long)Math.Round(lane.Domestic * 100));
         // Cents a kilogram of revenue: a ton's over a thousand, the remainder spread as a ton's charge is.
         objective.AddTerm(revenue, tonCents / 1000);
     }
@@ -308,9 +392,9 @@ public static class LotSizing
             long l = Enumerable.Range(0, lines.Count).Where(i => weeks[i] == s).Sum(i => litres[i]);
             if (k == 0 && l == 0) continue;
             long cents = WeekCost(lane, k, l);
-            (int n, long rev) = Split(lane, k, l);
+            ContainerSplit split = Split(lane, k, l);
             freightCents += cents;
-            shipped.Add(new(s, n, k, l, rev, cents / 100.0));
+            shipped.Add(new(s, split.Containers, k, l, split.Revenue, cents / 100.0, split.Mix));
         }
         return new(optimal, freightCents / 100.0, holdingCents / 100.0, weeks, [.. shipped]);
     }
@@ -331,20 +415,18 @@ public static class LotSizing
     }
 
     /// <summary>The containers and the LCL revenue kilograms of a week's best charge (<see cref="WeekCost"/>).</summary>
-    public static (int Containers, long Revenue) Split(Lane lane, long kg, long litres)
+    public static ContainerSplit Split(Lane lane, long kg, long litres)
     {
-        long cents = WeekCost(lane, kg, litres) - (kg <= 0 && litres <= 0 ? 0 : (long)Math.Round(lane.Domestic * 100));
-        (long containerCents, long baseCents, long tonCents) = Cents(lane);
-        for (long n = 0; ; n++)
-        {
-            long revenue = Math.Max(Math.Max(kg - n * lane.ContainerKg, litres - n * lane.ContainerLitres), 0);
-            if (n * containerCents + (revenue > 0 ? baseCents + tonCents * revenue / 1000 : 0) == cents) return ((int)n, revenue);
-        }
+        (int[] counts, long revenue) = kg <= 0 && litres <= 0 ? (new int[lane.Containers.Count], 0L) : Best(lane, kg, litres) is var best ? (best.Counts, best.Revenue) : default;
+        return new(counts, counts.Sum(), Capacity(lane, counts, c => c.Kg), Capacity(lane, counts, c => c.Litres), revenue, lane.Mix(counts));
     }
 
+    /// <summary>What <paramref name="counts"/> of the lane's containers hold, of each by <paramref name="of"/>.</summary>
+    public static long Capacity(Lane lane, IReadOnlyList<int> counts, Func<ContainerType, long> of) => lane.Containers.Select((c, k) => counts[k] * of(c)).Sum();
+
     /// <summary>The lane's charges in yen cents; a ton's a whole number of cents a kilogram, so the model and the closed form agree.</summary>
-    private static (long Container, long Base, long Ton) Cents(Lane lane) =>
-        ((long)Math.Round(lane.ContainerPrice * 100), (long)Math.Round(lane.LclBase * 100), (long)Math.Round(lane.LclPerTon / 10) * 1000);
+    private static (long[] Containers, long Base, long Ton) Cents(Lane lane) =>
+        ([.. lane.Containers.Select(c => (long)Math.Round(c.Price * 100))], (long)Math.Round(lane.LclBase * 100), (long)Math.Round(lane.LclPerTon / 10) * 1000);
 
     private static long Ceiling(long a, long b) => b <= 0 ? 0 : (a + b - 1) / b;
 }

@@ -128,9 +128,9 @@ public sealed class LoadingTrial
     public string Room(Sailing s)
     {
         if (s.Containers > 0 && s.LclKg == 0)
-            return $"Remaining capacity: {(s.Containers * Charges.ContainerKg - s.Kg) / 1000.0:0.0} t and {(s.Containers * Charges.ContainerLitres - s.Litres) / 1000.0:0.0} m³ at no additional freight cost.";
+            return $"Remaining capacity: {(s.HoldsKg - s.Kg) / 1000.0:0.0} t and {(s.HoldsLitres - s.Litres) / 1000.0:0.0} m³ at no additional freight cost.";
         if (s.Containers > 0) return $"{s.LclKg / 1000.0:0.0} t are shipped by LCL in addition to the {(s.Containers > 1 ? "containers" : "container")}.";
-        return ProposedOrders.ContainerFrom(Charges, 1) is double from ? $"A container is cheaper from {from / 1000:0.0} t (or m³, whichever is greater)." : "Shipped by LCL.";
+        return ProposedOrders.ContainerFrom(Charges) is double from ? $"A container is cheaper from {from / 1000:0.0} t (or m³, whichever is greater)." : "Shipped by LCL.";
     }
 
     public static double Freight(IEnumerable<Sailing> sailings) => sailings.Sum(s => s.Freight);

@@ -33,8 +33,6 @@ week_start = "monday"
 # by its vendor code or its group's global code (VENDOR_MASTER.GlobalCode).
 # Without it, each item ships on its own best sea vendor's lane. With it, `qms run` consolidates after mrp.
 hub = "VENDOR"
-# Yen a 20GP container, from the hub to a Japanese port with its local charges. Without it: what 7.5 t cost by the lane's LCL.
-container_price = 167048
 # Yen a shipment for customs clearance and delivery in Japan.
 domestic = 35000
 # Weeks looked ahead.
@@ -149,27 +147,6 @@ priority = ["COM_ORDER", "COM_FCST", "NEW_ORDER", "UNF_ORDER", "NEW_FCST"]
 # there or bought: stock on hand and the open PO lines. The exceptions (ForecastNotReturned) follow the plan either way.
 planned = true
 
-# The trucks there are to charter between the warehouses of the network (SUPPLY_LANE): what each carries, how long its bed
-# is, and what a trip costs, full or not. These replace the common ones whole. Goods that never fly ([cargo]) are too long
-# for parcels too: they go by a truck whose bed is as long as their description says (the longest where it does not), and
-# other goods ride along for nothing. Round figures: the beds and prices are to be checked with who charters them.
-[[network.trucks]]
-name = "2 t"
-kg = 2000
-litres = 10000
-length_m = 3.1
-price = 35000
-
-[[network.trucks]]
-name = "4 t"
-kg = 4000
-litres = 30000
-length_m = 6.2
-price = 50000
-
-[[network.trucks]]
-name = "10 t"
-kg = 10000
-litres = 55000
-length_m = 9.6
-price = 80000
+# Prices are not settings: containers, trucks, LCL and parcels are the freight tariffs (Input, Freight tariffs, or
+# /api/freight). A sea lane without a container there plans a 20GP at what 7.5 t cost by its LCL; a warehouse without
+# trucks there, the common sizes at estimated prices. Both are shown as without a tariff.
