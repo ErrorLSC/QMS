@@ -69,6 +69,25 @@
                 </table>
             </div>
         }
+        <h4>Containers</h4>
+        @if (v.Containers.Count == 0)
+        {
+            <p class="quiet">@(s.Mode == QMS.Core.Freight.FreightModes.Vessel ? "No containers are recorded: shipped LCL, or the bill of lading's containers were not received." : "Not shipped in containers.")</p>
+        }
+        else
+        {
+            <div class="grid">
+                <table aria-label="Containers">
+                    <thead><tr><th>Container</th><th>Type</th><th>Seal</th></tr></thead>
+                    <tbody>
+                        @foreach (ShipmentContainer c in v.Containers)
+                        {
+                            <tr @key="c.ContainerNo"><td>@c.ContainerNo</td><td>@c.Type</td><td>@(c.SealNo ?? "–")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
         <h4>Packing list</h4>
         @if (v.Packages.Count == 0)
         {
@@ -172,14 +191,14 @@
 <p class="quiet">@Shown.Count.ToString("N0") of @_all.Count.ToString("N0") shipments@(Missing > 0 ? $"; {Missing:N0} without charges at the port" : "").</p>
 <div class="grid">
     <table aria-label="Shipments">
-        <thead><tr><th>Shipment</th><th>Source</th><th>Mode</th><th>From</th><th>To</th><th>Shipped</th><th>Delivered</th><th class="num">Gross, kg</th><th class="num">Volume, litres</th><th class="num">Chargeable, kg</th><th class="num">Lines</th><th class="num">Packages</th><th class="num">Freight, yen</th><th class="num">Charges, yen</th><th>Missing</th><th></th></tr></thead>
+        <thead><tr><th>Shipment</th><th>Source</th><th>Mode</th><th>From</th><th>To</th><th>Shipped</th><th>Delivered</th><th class="num">Gross, kg</th><th class="num">Volume, litres</th><th class="num">Chargeable, kg</th><th class="num">Lines</th><th class="num">Packages</th><th>Containers</th><th class="num">Freight, yen</th><th class="num">Charges, yen</th><th>Missing</th><th></th></tr></thead>
         <tbody>
             @foreach (ShipmentSummary s in Shown.Take(Most))
             {
                 <tr @key="s.Shipment.ShipmentNo" class="@(s.Shipment.ShipmentNo == _open?.Summary.Shipment.ShipmentNo ? "current" : null)">
                     <td>@s.Shipment.ShipmentNo</td><td>@ShipmentSources.Said(s.Shipment.Source)</td><td>@s.Shipment.Mode</td><td>@Node(s.Shipment.From)</td><td>@Node(s.Shipment.To)</td>
                     <td>@s.Shipment.Shipped.ToString("yyyy-MM-dd")</td><td>@Day(s.Shipment.Delivered)</td><td class="num">@Number(s.Shipment.GrossKg, "N1")</td><td class="num">@Number(s.Shipment.Litres, "N0")</td><td class="num">@Number(s.Shipment.ChargeableKg, "N1")</td>
-                    <td class="num">@(s.Shipment.Source == ShipmentSources.Erp ? "–" : s.Shipment.Lines.Count.ToString("N0"))</td><td class="num">@s.Packages.ToString("N0")</td>
+                    <td class="num">@(s.Shipment.Source == ShipmentSources.Erp ? "–" : s.Shipment.Lines.Count.ToString("N0"))</td><td class="num">@s.Packages.ToString("N0")</td><td>@(s.Containers ?? "–")</td>
                     <td class="num">@Yen(s.FreightYen)</td><td class="num">@(s.Charges == 0 ? "–" : Yen(s.ChargesYen))</td><td>@s.Missing</td>
                     <td><button type="button" class="small" aria-label="@($"Open {s.Shipment.ShipmentNo}")" @onclick="() => Open(s.Shipment.ShipmentNo)">Open</button></td>
                 </tr>
@@ -228,8 +247,9 @@
         <div class="entry">
             <label class="grow">Shipments, CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="UploadShipments" aria-label="Shipments CSV file" /></label>
             <label class="grow">Packing lists, CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="UploadPackages" aria-label="Packing lists CSV file" /></label>
+            <label class="grow">Containers, CSV file (UTF-8) <InputFile accept=".csv,text/csv" OnChange="UploadContainers" aria-label="Containers CSV file" /></label>
         </div>
-        <p class="quiet">Shipments, one invoice line a row: @string.Join(", ", ShipmentFile.Columns). What belongs to the shipment or the invoice is repeated on each of its rows or written once. Packing lists, one package a row: @string.Join(", ", PackingListFile.Columns). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
+        <p class="quiet">Shipments, one invoice line a row: @string.Join(", ", ShipmentFile.Columns). What belongs to the shipment or the invoice is repeated on each of its rows or written once. Packing lists, one package a row: @string.Join(", ", PackingListFile.Columns). Containers, one a row as the bill of lading lists them: @string.Join(", ", ContainerListFile.Columns). Dates are written yyyy-MM-dd. Either all rows are imported or none.</p>
     </section>
 }
 
@@ -321,6 +341,13 @@
         if (await Bytes(e) is not byte[] file) return;
         var (shipments, packages, refusal) = Desk.ImportPackages(Me.Now, file, e.File.Name);
         Done(refusal, $"{packages:N0} {(packages == 1 ? "package" : "packages")} of {shipments:N0} {(shipments == 1 ? "shipment" : "shipments")} were imported from {e.File.Name}.");
+    }
+
+    private async Task UploadContainers(InputFileChangeEventArgs e)
+    {
+        if (await Bytes(e) is not byte[] file) return;
+        var (shipments, containers, refusal) = Desk.ImportContainers(Me.Now, file, e.File.Name);
+        Done(refusal, $"{containers:N0} {(containers == 1 ? "container" : "containers")} of {shipments:N0} {(shipments == 1 ? "shipment" : "shipments")} were imported from {e.File.Name}.");
     }
 
     private async Task<byte[]?> Bytes(InputFileChangeEventArgs e)

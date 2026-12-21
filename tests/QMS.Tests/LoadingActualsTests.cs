@@ -17,7 +17,7 @@ public sealed class LoadingActualsTests
             [new("i-" + no, shipped, "JPY", null, 50_000)], [.. lines.Select(l => new ShipmentLine("i-" + no, l.Po, l.Line, "item", l.Qty))]);
 
     private static OpenCargoLine Planned(string po, string line, DateOnly day, double kg) =>
-        new(po, line, "item", "1", "V", 10, kg, 1_000, day.AddDays(-30), day, null, "Load", 1, Week, 4, 4_000, 120_000, day);
+        new(po, line, "item", "1", "V", 10, kg, 1_000, day.AddDays(-30), day, null, "Load", 1, Week, 4, 4_000, 120_000, day, WeekContainerMix: "1 x 40HQ, 3 x 20GP");
 
     [Fact]
     public void Lines_agreed_for_a_week_are_held_against_the_shipments_that_took_them()
@@ -40,6 +40,7 @@ public sealed class LoadingActualsTests
         List<ActualShipment> actuals = ShipmentActuals.Of(shipments, KeptShipments.None, SpotRates.None);
         OpenCargoLine[] plans = [Planned("P1", "1", EarlierPlan, 999), Planned("P1", "1", PlanDay, 100), Planned("P1", "2", PlanDay, 50), Planned("P2", "1", PlanDay, 30)];
 
+        actuals = [.. actuals.Select(a => a.ShipmentNo == "A" ? a with { ContainerTypes = ["20GP", "20GP"] } : a)];
         LoadingComparison c = LoadingActuals.Of(history, shipments, actuals, plans, new Dictionary<string, string>(), Week.AddDays(10));
 
         SailingActual s = c.Sailings.Single(x => x.Week == Week);
@@ -47,6 +48,7 @@ public sealed class LoadingActualsTests
         Assert.Equal((3, 2, 0, 0, 1, 0), (s.Lines, s.ShippedInWeek, s.ShippedLate, s.ShippedEarly, s.NotShipped, s.Pending));
         Assert.Equal((PlanDay, 180.0, 4L, 4_000.0, 120_000.0), (s.PlanDay!.Value, s.PlannedLinesKg!.Value, s.PlannedContainers!.Value, s.PlannedSailingKg!.Value, s.PlannedFreight!.Value));
         Assert.Equal(["A", "B"], s.Shipments);
+        Assert.Equal(("1 x 40HQ, 3 x 20GP", 2, "2 x 20GP"), (s.PlannedMix!, s.ActualContainers!.Value, s.ActualMix!)); // B went LCL
         Assert.Equal((2_000.0, 100_000.0), (s.ActualKg!.Value, s.ActualFreightYen!.Value));
         Assert.Equal(1, c.Sailings.Single(x => x.Week == Week.AddDays(14)).Pending);
 

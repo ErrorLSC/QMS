@@ -36,7 +36,7 @@ internal static class ShipmentRoutes
     {
         app.MapGet("/api/shipments", (ShipmentDesk desk) => Results.Ok(desk.List().Select(Said)));
         app.MapGet("/api/shipments/{no}", (string no, ShipmentDesk desk) => desk.Get(no) is ShipmentView v
-            ? Results.Ok(new { Shipment = Said(v.Summary), v.Summary.Shipment.Invoices, v.Summary.Shipment.Lines, v.Charges, v.Packages, v.Documents })
+            ? Results.Ok(new { Shipment = Said(v.Summary), v.Summary.Shipment.Invoices, v.Summary.Shipment.Lines, v.Charges, v.Packages, v.Documents, v.Containers })
             : None($"Shipment {no} does not exist."));
         app.MapPost("/api/shipments", (ShipmentPut put, ShipmentDesk desk, ClaimsPrincipal user) =>
             Missing(("shipmentNo", put.ShipmentNo), ("mode", put.Mode), ("from", put.From), ("to", put.To), ("shipped", put.Shipped), ("invoices", put.Invoices))
@@ -58,6 +58,13 @@ internal static class ShipmentRoutes
             if (await Body(request) is not byte[] file) return TooLarge();
             var (shipments, packages, refusal) = desk.ImportPackages(TokenSignIn.Of(user), file, Blank(name) ?? "The file");
             return refusal == null ? Results.Ok(new { Shipments = shipments, Packages = packages }) : Wrong(refusal);
+        }).Takes(Right.Shipments);
+        // Containers, as ContainerListFile reads them (text/csv): POST /api/shipments/containers/import[?name=..].
+        app.MapPost("/api/shipments/containers/import", async (string? name, HttpRequest request, ShipmentDesk desk, ClaimsPrincipal user) =>
+        {
+            if (await Body(request) is not byte[] file) return TooLarge();
+            var (shipments, containers, refusal) = desk.ImportContainers(TokenSignIn.Of(user), file, Blank(name) ?? "The file");
+            return refusal == null ? Results.Ok(new { Shipments = shipments, Containers = containers }) : Wrong(refusal);
         }).Takes(Right.Shipments);
         app.MapPost("/api/shipments/{no}/charges", (string no, ChargePut put, ShipmentDesk desk, ClaimsPrincipal user) =>
         {
@@ -99,7 +106,7 @@ internal static class ShipmentRoutes
     private static object Said(ShipmentSummary s) => new
     {
         s.Shipment.ShipmentNo, s.Shipment.Source, s.Shipment.Mode, s.Shipment.From, s.Shipment.To, s.Shipment.Port, s.Shipment.Shipped, s.Shipment.Arrived, s.Shipment.Delivered,
-        s.Shipment.NetKg, s.Shipment.GrossKg, s.Shipment.Litres, s.Shipment.ChargeableKg, Invoices = s.Shipment.Invoices.Count, Lines = s.Shipment.Lines.Count, s.Packages, s.Charges,
+        s.Shipment.NetKg, s.Shipment.GrossKg, s.Shipment.Litres, s.Shipment.ChargeableKg, Invoices = s.Shipment.Invoices.Count, Lines = s.Shipment.Lines.Count, s.Packages, s.Containers, s.Charges,
         s.FreightYen, s.ChargesYen, s.DutiesYen, s.Missing,
     };
 

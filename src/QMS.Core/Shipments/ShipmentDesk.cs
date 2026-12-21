@@ -17,7 +17,8 @@ namespace QMS.Core.Shipments;
 /// shipment's header and its freight only: no lines, no port, no dates but the invoice's.
 /// </remarks>
 /// <summary>A shipment with what is kept of it: its charges, its packing list and the links to its documents.</summary>
-public sealed record ShipmentView(ShipmentSummary Summary, List<ShipmentCharge> Charges, List<ShipmentPackage> Packages, List<ShipmentDocument> Documents);
+public sealed record ShipmentView(ShipmentSummary Summary, List<ShipmentCharge> Charges, List<ShipmentPackage> Packages, List<ShipmentDocument> Documents,
+    List<ShipmentContainer> Containers);
 
 public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
 {
@@ -27,7 +28,8 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         SpotRates rates = Spot();
         ILookup<string, ShipmentCharge> charges = store.Charges().ToLookup(c => c.ShipmentNo);
         Dictionary<string, int> packages = store.PackageCounts();
-        return [.. All().Select(s => Summary(s, [.. charges[s.ShipmentNo]], packages.GetValueOrDefault(s.ShipmentNo), rates))
+        ILookup<string, ShipmentContainer> containers = store.Containers().ToLookup(c => c.ShipmentNo);
+        return [.. All().Select(s => Summary(s, [.. charges[s.ShipmentNo]], packages.GetValueOrDefault(s.ShipmentNo), rates) with { Containers = ContainerMix.Of(containers[s.ShipmentNo].Select(c => c.Type)) })
             .OrderByDescending(s => s.Shipment.Shipped).ThenBy(s => s.Shipment.ShipmentNo, StringComparer.Ordinal)];
     }
 
@@ -37,7 +39,9 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         if (All().FirstOrDefault(s => s.ShipmentNo == shipmentNo?.Trim()) is not Shipment found) return null;
         List<ShipmentCharge> charges = [.. store.Charges().Where(c => c.ShipmentNo == found.ShipmentNo)];
         List<ShipmentPackage> packages = store.Packages(found.ShipmentNo);
-        return new(Summary(found, charges, packages.Count, Spot()), charges, packages, [.. store.Documents().Where(d => d.ShipmentNo == found.ShipmentNo)]);
+        List<ShipmentContainer> containers = store.Containers(found.ShipmentNo);
+        return new(Summary(found, charges, packages.Count, Spot()) with { Containers = ContainerMix.Of(containers.Select(c => c.Type)) }, charges, packages,
+            [.. store.Documents().Where(d => d.ShipmentNo == found.ShipmentNo)], containers);
     }
 
     /// <summary>What was imported, entered and removed, the newest first.</summary>
@@ -80,6 +84,21 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         if (read.FirstOrDefault(p => !known.Contains(p.ShipmentNo)) is ShipmentPackage unknown) return (0, 0, $"Shipment {unknown.ShipmentNo} does not exist.");
         int shipments = read.Select(p => p.ShipmentNo).Distinct().Count();
         store.SetPackages(read, by.Login, $"Packing lists of {shipments} {(shipments == 1 ? "shipment" : "shipments")} imported from {name}.");
+        return (shipments, read.Count, null);
+    }
+
+    /// <summary>Keeps the containers of a file, or none, each shipment's in the place of what it had; every shipment must be on the list.</summary>
+    /// <returns>How many shipments and containers were kept, or why none was.</returns>
+    public (int Shipments, int Containers, string? Refusal) ImportContainers(Person by, byte[] file, string name)
+    {
+        if (by.Lacks(Right.Shipments) is string no) return (0, 0, no);
+        List<ShipmentContainer> read;
+        try { read = ContainerListFile.Read(file, name); }
+        catch (ArgumentException e) { return (0, 0, e.Message); }
+        HashSet<string> known = [.. All().Select(s => s.ShipmentNo)];
+        if (read.FirstOrDefault(c => !known.Contains(c.ShipmentNo)) is ShipmentContainer unknown) return (0, 0, $"Shipment {unknown.ShipmentNo} does not exist.");
+        int shipments = read.Select(c => c.ShipmentNo).Distinct().Count();
+        store.SetContainers(read, by.Login, $"Containers of {shipments} {(shipments == 1 ? "shipment" : "shipments")} imported from {name}.");
         return (shipments, read.Count, null);
     }
 

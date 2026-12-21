@@ -40,6 +40,8 @@ internal static class MockShipments
         List<ShipmentPackage> packages = [];
         List<(string No, string Kind, decimal Amount)> charges = [];
         List<(string No, string Kind, string Link)> documents = [];
+        List<ShipmentContainer> containers = [];
+        Random numbering = new(s.Seed + 9);
         foreach (var (no, g) in groups)
         {
             if (g.Key.Mode is not ("Vessel" or "Air") || !freight.TryGetValue(no, out double charged)) continue;
@@ -65,6 +67,10 @@ internal static class MockShipments
                 double each = litres * 1.33 / count, height = palleted ? Math.Clamp(each / (110 * 110 / 1000.0), 15, 180) : Math.Round(Math.Cbrt(each * 1000), 0);
                 packages.Add(new(no, $"{p + 1}", palleted ? 110 : height, palleted ? 110 : height, Math.Round(height, 0), Math.Round(net / count, 1), Math.Round(gross / count + (palleted ? 22 : 0.8), 1)));
             }
+            // A heavy or bulky sea shipment fills 20GP containers of its own (18 t, 28 m³ each); the rest goes LCL.
+            if (sea && (gross >= 9_000 || litres * 1.33 >= 20_000))
+                for (int k = 0, n = (int)Math.Ceiling(Math.Max(gross / 18_000, litres * 1.33 / 28_000)); k < n; k++)
+                    containers.Add(new(no, $"MOCU{numbering.Next(1_000_000, 9_999_999)}", "20GP", $"S{numbering.Next(100_000, 999_999)}"));
             documents.Add((no, DocumentKinds.Invoice, $"https://documents.example.com/shipments/{no}/invoice.pdf"));
             documents.Add((no, sea ? DocumentKinds.BillOfLading : DocumentKinds.AirWaybill, $"https://documents.example.com/shipments/{no}/{(sea ? "bill-of-lading" : "air-waybill")}.pdf"));
             if (g.Key.Day > today.AddDays(-14)) continue;
@@ -77,6 +83,7 @@ internal static class MockShipments
         ShipmentStore store = new(overrides);
         store.SetAll(shipments, By, $"{shipments.Count} shipments received by EDI (mock).");
         store.SetPackages(packages, By, "Packing lists received by EDI (mock).");
+        if (containers.Count > 0) store.SetContainers(containers, By, "Containers from the bills of lading (mock).");
         store.AddAll(charges.Select(c => (c.No, c.Kind, "JPY", c.Amount)), documents, By);
         Loadings(overrides, shipments, new Random(s.Seed + 8));
     }

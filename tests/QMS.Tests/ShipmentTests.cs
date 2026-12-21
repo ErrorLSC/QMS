@@ -140,6 +140,25 @@ public sealed class ShipmentTests : IDisposable
         Assert.Equal((0, 0, "p.csv, row 3: package 1 of shipment C5 is listed twice."), desk.ImportPackages(Someone.Planner, Csv("ShipmentNo,PackageNo", "C5,1", "C5,1"), "p.csv"));
     }
 
+    [Fact]
+    public void Containers_come_from_the_bill_of_lading_and_take_the_place_of_their_shipments()
+    {
+        ShipmentDesk desk = new(new ShipmentStore(Planners));
+        desk.Import(Someone.Planner, Two, "edi.csv");
+        byte[] list = Csv("ShipmentNo,ContainerNo,Type,SealNo", "BL9, mocu 123456 7 ,20gp,S1", "BL9,MOCU7654321,40HQ,");
+        Assert.Equal((1, 2, (string?)null), desk.ImportContainers(Someone.Planner, list, "containers.csv"));
+        ShipmentView bl9 = desk.Get("BL9")!;
+        Assert.Equal([("MOCU1234567", "20GP", (string?)"S1"), ("MOCU7654321", "40HQ", null)], bl9.Containers.Select(c => (c.ContainerNo, c.Type, c.SealNo)));
+        Assert.Equal("1 x 20GP, 1 x 40HQ", bl9.Summary.Containers);
+        Assert.Equal("1 x 20GP, 1 x 40HQ", desk.List().Single(s => s.Shipment.ShipmentNo == "BL9").Containers);
+
+        Assert.Equal((1, 1, (string?)null), desk.ImportContainers(Someone.Planner, Csv("ShipmentNo,ContainerNo,Type", "BL9,MOCU1,40HQ"), "again.csv"));
+        Assert.Equal("1 x 40HQ", desk.Get("BL9")!.Summary.Containers);
+        Assert.Equal((0, 0, "Shipment X does not exist."), desk.ImportContainers(Someone.Planner, Csv("ShipmentNo,ContainerNo,Type", "X,C1,20GP"), "x.csv"));
+        Assert.Equal((0, 0, "c.csv, row 3: container C1 of shipment BL9 is listed twice."), desk.ImportContainers(Someone.Planner, Csv("ShipmentNo,ContainerNo,Type", "BL9,C1,20GP", "BL9,c 1,20GP"), "c.csv"));
+        Assert.Contains("Required role: Planner", desk.ImportContainers(Someone.Viewer, list, "containers.csv").Refusal);
+    }
+
     [Theory]
     [InlineData("https://dms.example.com/a.pdf", "https://dms.example.com/a.pdf")]
     [InlineData("http://fileserver/shipping/a.pdf", "http://fileserver/shipping/a.pdf")]

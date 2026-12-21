@@ -28,7 +28,8 @@ public sealed class OverridesFile
         Runs.DataLimitStore.Schema, Freight.FreightTariffs.Schema, Freight.FreightTariffs.ValiditySchema,
         CauseLabels.LeadTooLongSchema, Scenarios.ProductionOverrides.FloorSchema, Runs.SafetyCalibrations.Schema, Scenarios.ProductionOverrides.ServiceSchema, CustomerTypeRanks.Schema,
         Shipments.ShipmentStore.Schema, Freight.FreightTariffs.NodeSchema,
-        Shipments.ShipmentStore.ChargeableSchema];
+        Shipments.ShipmentStore.ChargeableSchema,
+        Shipments.ShipmentStore.ContainerSchema];
 
     /// <summary>The schema version this code writes.</summary>
     public static int Version => Migrations.Count;

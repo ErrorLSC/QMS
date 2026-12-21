@@ -6,7 +6,7 @@
 
 <section class="head">
     <h1>Loading against actuals</h1>
-    <p class="quiet">The loadings settled with the vendors (Loading) against the sea shipments that took their purchase order lines, matched by order and line; a line split on shipping counts as the line settled. Each sailing is compared with what the published plan before its week had it at. Shipments do not record their containers, so containers are not compared.</p>
+    <p class="quiet">The loadings settled with the vendors (Loading) against the sea shipments that took their purchase order lines, matched by order and line; a line split on shipping counts as the line settled. Each sailing is compared with what the published plan before its week had it at. Containers are those the bills of lading list; a sailing whose shipments list none went LCL, or its containers were not received.</p>
 </section>
 @if (_c is not LoadingComparison c)
 {
@@ -38,15 +38,15 @@ else
     <div class="grid">
         <table aria-label="Sailings">
             <thead><tr><th>Vendor</th><th>Week agreed</th><th class="num">Lines</th><th class="num">In week</th><th class="num">Late</th><th class="num">Early</th><th class="num">Not shipped</th><th class="num">Pending</th>
-                <th>Plan of</th><th class="num">Planned kg (these lines)</th><th class="num">Planned containers</th><th class="num">Planned freight, yen</th><th class="num">Shipments</th><th class="num">Actual kg</th><th class="num">Actual freight, yen</th><th class="num">Port charges, yen</th></tr></thead>
+                <th>Plan of</th><th class="num">Planned kg (these lines)</th><th>Planned containers</th><th class="num">Planned freight, yen</th><th class="num">Shipments</th><th>Actual containers</th><th class="num">Actual kg</th><th class="num">Actual freight, yen</th><th class="num">Port charges, yen</th></tr></thead>
             <tbody>
                 @foreach (SailingActual s in Shown(c))
                 {
                     <tr @key="(s.VendorCode, s.Week)" class="@(Off(s) ? "late" : null)">
                         <td>@s.VendorCode</td><td>@s.Week.ToString("yyyy-MM-dd")</td><td class="num">@s.Lines</td><td class="num">@s.ShippedInWeek</td><td class="num">@s.ShippedLate</td><td class="num">@s.ShippedEarly</td>
                         <td class="num">@s.NotShipped</td><td class="num">@s.Pending</td><td>@(s.PlanDay?.ToString("yyyy-MM-dd") ?? "–")</td>
-                        <td class="num">@Number(s.PlannedLinesKg, "N0")</td><td class="num">@(s.PlannedContainers?.ToString("N0") ?? "–")</td><td class="num">@Number(s.PlannedFreight, "N0")</td>
-                        <td class="num" title="@string.Join(", ", s.Shipments)">@(s.Shipments.Count == 0 ? "–" : s.Shipments.Count.ToString("N0"))</td><td class="num">@Number(s.ActualKg, "N0")</td><td class="num">@Number(s.ActualFreightYen, "N0")</td><td class="num">@Number(s.ActualPortYen, "N0")</td>
+                        <td class="num">@Number(s.PlannedLinesKg, "N0")</td><td>@(s.PlannedMix is { Length: > 0 } mix ? mix : s.PlannedContainers?.ToString("N0") ?? "–")</td><td class="num">@Number(s.PlannedFreight, "N0")</td>
+                        <td class="num" title="@string.Join(", ", s.Shipments)">@(s.Shipments.Count == 0 ? "–" : s.Shipments.Count.ToString("N0"))</td><td>@(s.ActualMix ?? (s.Shipments.Count > 0 ? "LCL" : "–"))</td><td class="num">@Number(s.ActualKg, "N0")</td><td class="num">@Number(s.ActualFreightYen, "N0")</td><td class="num">@Number(s.ActualPortYen, "N0")</td>
                     </tr>
                 }
             </tbody>

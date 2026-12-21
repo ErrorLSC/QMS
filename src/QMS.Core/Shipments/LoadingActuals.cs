@@ -18,12 +18,14 @@ public sealed record LoadingLineActual(
 /// <summary>
 /// A sailing settled with a vendor (its lines agreed for a week) against the shipments that took them: what the plan of
 /// <paramref name="PlanDay"/> (the latest published before the week) had the sailing at, and what the shipments came to,
-/// freight and charges at the port in yen. Shipments carry no container count, so containers are compared by none.
+/// freight and charges at the port in yen; and the containers planned against those the bills of lading list (none
+/// where the shipments went LCL or their containers are not recorded).
 /// <paramref name="NotShipped"/>: lines not shipped though the week is over; <paramref name="Pending"/>: its week is not.
 /// </summary>
 public sealed record SailingActual(
     string VendorCode, DateOnly Week, int Lines, int ShippedInWeek, int ShippedLate, int ShippedEarly, int NotShipped, int Pending, DateOnly? PlanDay, double? PlannedLinesKg,
-    long? PlannedContainers, double? PlannedSailingKg, double? PlannedFreight, IReadOnlyList<string> Shipments, double? ActualKg, double? ActualFreightYen, double? ActualPortYen);
+    long? PlannedContainers, double? PlannedSailingKg, double? PlannedFreight, IReadOnlyList<string> Shipments, double? ActualKg, double? ActualFreightYen, double? ActualPortYen,
+    string? PlannedMix = null, int? ActualContainers = null, string? ActualMix = null);
 
 /// <summary>A sea shipment's lines no loading was settled for.</summary>
 public sealed record UnplannedShipment(string ShipmentNo, string VendorCode, DateOnly Shipped, int Lines, int Unplanned);
@@ -91,7 +93,8 @@ public static class LoadingActuals
                 day, planned.Length > 0 ? planned.Sum(p => p.Kg) : null, week?.WeekContainers, week?.WeekKg, week?.WeekFreight, nos,
                 went.Length > 0 ? ShipmentActuals.Sum(went.Select(a => a.GrossKg)) : null,
                 went.Length > 0 ? ShipmentActuals.Sum(went.Select(a => a.FreightYen)) : null,
-                went.Length > 0 ? ShipmentActuals.Sum(went.Select(a => a.Billed ? a.ChargesYen.Where(c => ChargeKinds.IsLogistics(c.Key)).Sum(c => c.Value) : null)) : null));
+                went.Length > 0 ? ShipmentActuals.Sum(went.Select(a => a.Billed ? a.ChargesYen.Where(c => ChargeKinds.IsLogistics(c.Key)).Sum(c => c.Value) : null)) : null,
+                week?.WeekContainerMix, went.Length > 0 ? went.Sum(a => a.Containers.Count) : null, ContainerMix.Of(went.SelectMany(a => a.Containers))));
         }
 
         HashSet<(string, string)> agreed = [.. lines.Select(l => (l.PONUM, Base(l.POLINE)))];

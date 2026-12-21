@@ -82,6 +82,19 @@ public sealed class ShipmentStore(string path)
         ALTER TABLE shipment ADD COLUMN chargeable_kg REAL CHECK (chargeable_kg >= 0);
         """;
 
+    /// <summary>The forty-seventh migration: the containers a shipment went in, from its bill of lading.</summary>
+    public const string ContainerSchema = """
+        CREATE TABLE shipment_container (
+            shipment_no TEXT NOT NULL CHECK (shipment_no <> ''),
+            container_no TEXT NOT NULL CHECK (container_no <> ''),
+            type TEXT NOT NULL CHECK (type <> ''),
+            seal_no TEXT CHECK (seal_no <> ''),
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            PRIMARY KEY (shipment_no, container_no)
+        ) STRICT;
+        """;
+
     /// <summary>What the change log keeps of the shipments: what was imported, entered and removed.</summary>
     public const string Area = "shipment";
 
@@ -161,6 +174,31 @@ public sealed class ShipmentStore(string path)
             WHERE $no IS NULL OR shipment_no = $no ORDER BY shipment_no, length(package_no), package_no
             """, ("$no", shipmentNo));
         return command.Rows(r => new ShipmentPackage(r.GetString(0), r.GetString(1), r.NumberOrNull(2), r.NumberOrNull(3), r.NumberOrNull(4), r.NumberOrNull(5), r.NumberOrNull(6)));
+    }
+
+    /// <summary>The containers of the shipments (of one only, where it is named).</summary>
+    public List<ShipmentContainer> Containers(string? shipmentNo = null)
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command("""
+            SELECT shipment_no, container_no, type, seal_no FROM shipment_container WHERE $no IS NULL OR shipment_no = $no ORDER BY shipment_no, container_no
+            """, ("$no", shipmentNo));
+        return command.Rows(r => new ShipmentContainer(r.GetString(0), r.GetString(1), r.GetString(2), r.TextOrNull(3)));
+    }
+
+    /// <summary>Keeps the containers of the shipments named, all or none, each in the place of what that shipment had.</summary>
+    public void SetContainers(IReadOnlyCollection<ShipmentContainer> containers, string by, string said)
+    {
+        string at = PlannersSql.Now();
+        using SqliteConnection connection = _file.Open();
+        using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
+        foreach (string no in containers.Select(c => c.ShipmentNo).Distinct())
+            connection.Run("DELETE FROM shipment_container WHERE shipment_no = $no", ("$no", no));
+        foreach (ShipmentContainer c in containers)
+            connection.Run("INSERT INTO shipment_container (shipment_no, container_no, type, seal_no, set_by, set_at) VALUES ($no, $container, $type, $seal, $by, $at)",
+                ("$no", c.ShipmentNo), ("$container", c.ContainerNo), ("$type", c.Type), ("$seal", c.SealNo), ("$by", by), ("$at", at));
+        ChangeLog.Note(connection, Area, said, by);
+        transaction.Commit();
     }
 
     /// <summary>How many packages each shipment's packing list has.</summary>

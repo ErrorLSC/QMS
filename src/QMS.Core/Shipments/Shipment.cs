@@ -77,6 +77,9 @@ public sealed record ShipmentPackage(string ShipmentNo, string PackageNo, double
     public double? Litres => LengthCm * WidthCm * HeightCm / 1000;
 }
 
+/// <summary>A container a shipment went in, as its bill of lading lists it: number, type (a unit of the freight tariffs, such as 20GP) and seal.</summary>
+public sealed record ShipmentContainer(string ShipmentNo, string ContainerNo, string Type, string? SealNo = null);
+
 /// <summary>The kinds of a shipment's documents, linked where the company keeps them.</summary>
 public static class DocumentKinds
 {
@@ -106,4 +109,11 @@ public sealed record ShipmentCharge(long Id, string ShipmentNo, string Kind, str
 /// A shipment as the list shows it: the freight of its invoices and its charges in yen (null where a currency's rate for
 /// the month is not known), how many charges it has, and what is missing, if anything.
 /// </summary>
-public sealed record ShipmentSummary(Shipment Shipment, double? FreightYen, double? ChargesYen, double? DutiesYen, int Charges, int Packages, string? Missing);
+public sealed record ShipmentSummary(Shipment Shipment, double? FreightYen, double? ChargesYen, double? DutiesYen, int Charges, int Packages, string? Missing, string? Containers = null);
+
+/// <summary>Containers by type, as the plan writes them: "2 x 20GP, 1 x 40HQ"; null of none.</summary>
+public static class ContainerMix
+{
+    public static string? Of(IEnumerable<string> types) =>
+        types.GroupBy(t => t).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} x {g.Key}").ToList() is { Count: > 0 } mix ? string.Join(", ", mix) : null;
+}

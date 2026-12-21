@@ -2,6 +2,7 @@
 @using QMS.Core.Freight
 @using QMS.Core.Fcl
 @inject FreightDesk Desk
+@inject QMS.Core.Shipments.CalibrationDesk Calibrated
 @inject Session Me
 
 <PageTitle>Freight tariffs · QMS</PageTitle>
@@ -21,13 +22,14 @@
 <h3>Charges by quantity</h3>
 <div class="grid">
     <table aria-label="Charges by quantity">
-        <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Base charge, yen</th><th class="num">Rate per revenue ton, yen</th><th>Valid</th><th>Used for</th><th>Source</th><th>Set by</th><th></th></tr></thead>
+        <thead><tr><th>Mode</th><th>From</th><th>To</th><th class="num">Base charge, yen</th><th class="num">Rate per revenue ton, yen</th><th>Valid</th><th>Used for</th><th class="num">Against actuals</th><th>Source</th><th>Set by</th><th></th></tr></thead>
         <tbody>
             @foreach (FreightRate r in _book.Rates)
             {
                 <tr @key="Key(r.Mode, r.From, r.To, null, r.ValidFrom)">
                     <td>@r.Mode</td><td>@Node(r.From)</td><td>@Node(r.To)</td><td class="num">@r.Base.ToString("N0")</td><td class="num">@r.PerTon.ToString("N0")</td>
-                    <td>@Valid(r.ValidFrom, r.ValidTo)</td><td>@(FreightDesk.Used(r.Mode, r.From, r.To, unit: false) ?? "Not yet used in planning")</td><td>@Source(r.Source)</td><td>@r.SetBy</td>
+                    <td>@Valid(r.ValidFrom, r.ValidTo)</td><td>@(FreightDesk.Used(r.Mode, r.From, r.To, unit: false) ?? "Not yet used in planning")</td>
+                    <td class="num">@Gap(r.HoldsOn(_day) ? _lanes.GetValueOrDefault((r.Mode, r.From, r.To)) : null)</td><td>@Source(r.Source)</td><td>@r.SetBy</td>
                     <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Edit {Key(r.Mode, r.From, r.To, null, r.ValidFrom)}")" @onclick="() => Open(r)">Edit</button> }</td>
                 </tr>
             }
@@ -60,14 +62,15 @@ else
 {
     <div class="grid">
         <table aria-label="Charges at nodes">
-            <thead><tr><th>Mode</th><th>Node</th><th>Charge</th><th>Basis</th><th class="num">Amount</th><th class="num">kg per m³</th><th>Valid</th><th>Used for</th><th>Source</th><th>Set by</th><th></th></tr></thead>
+            <thead><tr><th>Mode</th><th>Node</th><th>Charge</th><th>Basis</th><th class="num">Amount</th><th class="num">kg per m³</th><th>Valid</th><th>Used for</th><th class="num">Against actuals</th><th>Source</th><th>Set by</th><th></th></tr></thead>
             <tbody>
                 @foreach (FreightNodeCharge c in _book.Charges)
                 {
                     <tr @key="ChargeKey(c)">
                         <td>@c.Mode</td><td>@Node(c.Node)</td><td>@QMS.Core.Shipments.ChargeKinds.Said(c.Kind)</td><td>@ChargeBases.Said(c.Basis)</td>
                         <td class="num">@(c.Basis == ChargeBases.GoodsValue ? $"{c.Amount:0.##}%" : $"¥{c.Amount:N0}")</td><td class="num">@(c.KgPerM3?.ToString("N0") ?? "–")</td>
-                        <td>@Valid(c.ValidFrom, c.ValidTo)</td><td>@(FreightDesk.Used(c) ?? "Not yet used in planning")</td><td>@Source(c.Source)</td><td>@c.SetBy</td>
+                        <td>@Valid(c.ValidFrom, c.ValidTo)</td><td>@(FreightDesk.Used(c) ?? "Not yet used in planning")</td>
+                        <td class="num">@Gap(c.HoldsOn(_day) && c.Node.Kind == FreightNode.Port ? _ports.GetValueOrDefault((c.Mode, c.Node.Code, c.Kind)) : null)</td><td>@Source(c.Source)</td><td>@c.SetBy</td>
                         <td>@if (Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Remove {ChargeKey(c)}")" @onclick="() => RemoveCharge(c)">Remove</button> }</td>
                     </tr>
                 }
@@ -227,7 +230,26 @@ else
 
     protected override void OnInitialized() => Read();
 
-    private void Read() => (_book, _planned) = (Desk.Book(), Desk.Planned());
+    private void Read()
+    {
+        (_book, _planned) = (Desk.Book(), Desk.Planned());
+        QMS.Core.Shipments.CalibrationResult? result = Calibrated.Of();
+        _day = result?.To ?? DateOnly.MinValue;
+        _lanes = result?.Lanes.ToDictionary(l => (l.Mode, l.From, l.To), l => (l.Gap, false)) ?? [];
+        _ports = result?.Ports.ToDictionary(p => (p.Mode, p.Port, p.Kind), p => (p.Gap, p.Unbilled)) ?? [];
+    }
+
+    private DateOnly _day;
+    private Dictionary<(string, FreightNode, FreightNode), (double? Gap, bool Unbilled)> _lanes = [];
+    private Dictionary<(string, string, string), (double? Gap, bool Unbilled)> _ports = [];
+
+    /// <summary>How far a tariff is from the shipments of the calibration's year, with a link to it; flagged beyond the gap allowed.</summary>
+    private static RenderFragment Gap((double? Gap, bool Unbilled)? found) => found switch
+    {
+        null or (null, false) => @<span class="quiet">–</span>,
+        (_, true) => @<a class="late" href="freight-calibration" title="None of the shipments was charged this">Not charged</a>,
+        (double g, _) => @<a class="@(Math.Abs(g) > QMS.Core.Shipments.Calibration.Gap ? "late" : null)" href="freight-calibration" title="The tariff on the shipments of the year against what they were charged">@g.ToString("+0%;-0%;0%")</a>,
+    };
 
     private static string Node(FreightNode n) => n.IsAny ? $"Any {n.Kind.ToLowerInvariant()}" : $"{n.Kind} {n.Code}";
 

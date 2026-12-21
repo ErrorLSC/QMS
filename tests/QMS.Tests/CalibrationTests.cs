@@ -1,3 +1,4 @@
+using Bunit;
 using Microsoft.Data.Sqlite;
 using Polars.CSharp;
 using QMS.Core.Accounts;
@@ -119,6 +120,18 @@ public sealed class CalibrationTests : IDisposable
         FreightNodeCharge adopted = Assert.Single(tariffs.Now().Charges);
         Assert.Equal(("DomesticFreight", ChargeBases.Shipment, 26_000.0, FreightSources.Entered, Someone.Manager.Login), (adopted.Kind, adopted.Basis, adopted.Amount, adopted.Source, adopted.SetBy));
         Assert.Equal(0, desk.Of()!.Ports.Single().Gap!.Value, 9);
+
+        // The tariffs page shows each against the actuals.
+        Assert.Null(freight.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Handling", ChargeBases.Shipment, 1_000)));
+        using (Bunit.BunitContext context = new())
+        {
+            Someone.AtDesk(context.Services, Path.Combine(_root, "lake"), Planners);
+            context.JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
+            var page = context.Render<QMS.Web.Components.Pages.FreightPage>();
+            string[] gaps = [.. page.FindAll("table[aria-label='Charges at nodes'] tbody tr").Select(r => r.Children[8].TextContent.Trim())];
+            Assert.Equal(["0%", "Not charged"], gaps);
+        }
+        Assert.Null(freight.RemoveCharge(Someone.Manager, FreightModes.Vessel, Port, "Handling", ChargeBases.Shipment));
 
         Assert.Null(desk.AdoptLane(Someone.Manager, FreightModes.Vessel, Vendor, Port));
         FreightRate rate = Assert.Single(tariffs.Now().Rates);

@@ -24,11 +24,14 @@ public sealed class SpotRates
 }
 
 /// <summary>What the planners' file keeps of the shipments: those sent or entered, and the charges and packing lists of any.</summary>
-public sealed record KeptShipments(IReadOnlyList<Shipment> Shipments, IReadOnlyList<ShipmentCharge> Charges, IReadOnlyList<ShipmentPackage> Packages)
+public sealed record KeptShipments(IReadOnlyList<Shipment> Shipments, IReadOnlyList<ShipmentCharge> Charges, IReadOnlyList<ShipmentPackage> Packages,
+    IReadOnlyList<ShipmentContainer>? ContainerList = null)
 {
     public static readonly KeptShipments None = new([], [], []);
 
-    public static KeptShipments Of(ShipmentStore store) => new(store.All(), store.Charges(), store.Packages());
+    public IReadOnlyList<ShipmentContainer> Containers => ContainerList ?? [];
+
+    public static KeptShipments Of(ShipmentStore store) => new(store.All(), store.Charges(), store.Packages(), store.Containers());
 }
 
 /// <summary>
@@ -39,8 +42,12 @@ public sealed record KeptShipments(IReadOnlyList<Shipment> Shipments, IReadOnlyL
 /// </summary>
 public sealed record ActualShipment(
     string ShipmentNo, string Source, string Mode, FreightNode From, FreightNode To, string? Port, DateOnly Shipped, DateOnly? Arrived, DateOnly? Delivered,
-    double? GrossKg, double? Litres, double? ChargeableKg, double? FreightYen, double? GoodsYen, IReadOnlyDictionary<string, double?> ChargesYen, bool Billed)
+    double? GrossKg, double? Litres, double? ChargeableKg, double? FreightYen, double? GoodsYen, IReadOnlyDictionary<string, double?> ChargesYen, bool Billed,
+    IReadOnlyList<string>? ContainerTypes = null)
 {
+    /// <summary>The types of the containers it went in, one a container; none where it went LCL, or none are recorded.</summary>
+    public IReadOnlyList<string> Containers => ContainerTypes ?? [];
+
     /// <summary>The weight it is charged by: the carrier's, else the greater of the gross and the volume's at the mode's kilograms a cubic metre.</summary>
     public double? Charged => ChargeableKg ?? (GrossKg is double g ? Math.Max(g, (Litres ?? 0) / 1000 * ChargeBases.KgPerM3(Mode)) : null);
 
@@ -73,6 +80,7 @@ public static class ShipmentActuals
     {
         ILookup<string, ShipmentCharge> charges = kept.Charges.ToLookup(c => c.ShipmentNo);
         ILookup<string, ShipmentPackage> packages = kept.Packages.ToLookup(p => p.ShipmentNo);
+        ILookup<string, ShipmentContainer> containers = kept.Containers.ToLookup(c => c.ShipmentNo);
         return [.. shipments.Select(s =>
         {
             ShipmentCharge[] mine = [.. charges[s.ShipmentNo]];
@@ -85,7 +93,7 @@ public static class ShipmentActuals
                 Sum(s.Invoices.Where(i => i.Freight != null).Select(i => rates.Yen(i.Freight!.Value, i.Currency, i.InvoiceDate))),
                 // The goods' value is not known where no invoice gives it.
                 s.Invoices.Any(i => i.GoodsValue != null) ? Sum(s.Invoices.Where(i => i.GoodsValue != null).Select(i => rates.Yen(i.GoodsValue!.Value, i.Currency, i.InvoiceDate))) : null,
-                byKind, mine.Any(c => ChargeKinds.IsLogistics(c.Kind)));
+                byKind, mine.Any(c => ChargeKinds.IsLogistics(c.Kind)), [.. containers[s.ShipmentNo].Select(c => c.Type)]);
         })];
     }
 
