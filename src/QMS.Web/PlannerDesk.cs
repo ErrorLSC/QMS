@@ -211,6 +211,18 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return new(day, PromiseBook.Of(weeks, named).ToDataFrame());
     }
 
+    /// <summary>The day's stock against the most each item needs; null where its plan kept none.</summary>
+    public StockBook? Stock(DateOnly day)
+    {
+        using DataFrame? levels = lake.Published(StockHealth.Name, day);
+        if (levels == null) return null;
+        using DataFrame kinds = lake.Published(DemandTypeTable.Name, day) ?? DataFrame.From<DemandClass>([]);
+        LakeWarehouse warehouse = new(lake);
+        using DataFrame masters = warehouse.Read("IIM", "ITEMNUM", "IDESC"), named = masters.Unique(["ITEMNUM"]);
+        using DataFrame costs = warehouse.Read("IIM", "ITEMNUM", "ISCST"), costed = costs.Unique(["ITEMNUM"]);
+        return new(day, StockBook.Of(levels, named, costed, kinds).ToDataFrame());
+    }
+
     /// <summary>The day's supply without demand, each with its reason; null where the day is not published.</summary>
     public ExcessBook? Excess(DateOnly day)
     {

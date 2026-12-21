@@ -73,6 +73,7 @@ public static class PlanParameters
         new("mrp.round_up_to_lots", "Order quantity", "Round up to lot size", "Lot sizes are rounded up instead of to the nearest multiple.", Text, Orders, f => Flag(f.MrpParams.RoundUpToLots)),
         new("mrp.round_up_pieces", "Order quantity", "Round up to whole pieces", "Fractions of a piece are rounded up instead of to the nearest piece.", Text, Orders, f => Flag(f.MrpParams.RoundUpPieces)),
         new("mrp.bridge_to", "Order quantity", "Air bridge level", "The share of the safety stock restored by air freight until the sea shipment arrives.", Share, Orders, f => N(f.MrpParams.BridgeTo)),
+        new("mrp.overstock_quantile", "Stock health", "Over stock quantile", "Stock above the safety stock and one replenishment cycle's demand at this quantile, or the minimum order quantity where larger, is over stock.", Share, Mrp, f => N(f.MrpParams.OverstockQuantile)),
         new("netting.priority", "Supply allocation", "Allocation sequence", "The sequence in which short supply is allocated: committed orders (COM_ORDER), committed forecast (COM_FCST), new orders within the forecast (NEW_ORDER), unforeseen orders (UNF_ORDER) and new forecast (NEW_FCST).", Text, Mrp, f => string.Join(", ", f.NettingParams.Priority)),
         new("rtf.planned", "Supply allocation", "Commit planned orders", "Planned orders count as supply in the return to forecast, in addition to stock and open purchase orders.", Text, Mrp, f => Flag(f.RtfParams.Planned)),
 

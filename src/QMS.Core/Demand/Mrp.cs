@@ -43,6 +43,9 @@ public sealed record MrpParams
     /// to keep the stock from running out. The safety stock still tells when an item is needed and how much it orders.
     /// </summary>
     public double BridgeTo { get; init; } = 1;
+
+    /// <summary>The quantile of a replenishment cycle's demand the stock may cover before it is over stock (STOCK_HEALTH).</summary>
+    public double OverstockQuantile { get; init; } = 0.9;
 }
 
 /// <summary>The weeks of an item's lead time.</summary>

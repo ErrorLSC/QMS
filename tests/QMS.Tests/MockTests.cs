@@ -193,6 +193,18 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void Each_item_with_stock_has_its_most_and_some_are_over_it_by_the_week_and_by_the_cycle_measured()
+    {
+        List<StockLevel> levels = Rows<StockLevel>(StockHealth.Name);
+        Assert.Equal(levels.Count, levels.Select(l => (l.ITEMNUM, l.Warehouse)).Distinct().Count());
+        Assert.All(levels, l => Assert.True(l.MaxStock >= l.SafetyStock + l.MinLot - 1e-9 && l.OverStock >= 0 && l.OnHand + l.OnOrder > 0));
+        Assert.Contains(levels, l => l.OverStock > 0);
+        Assert.Contains(levels, l => l.MeasuredOverStock > 0);
+        // A longer cycle allows more: never more over stock by the cycle measured than by the week.
+        Assert.All(levels.Where(l => l.MeasuredOverStock != null), l => Assert.True(l.MeasuredOverStock <= l.OverStock + 1e-9));
+    }
+
+    [Fact]
     public void The_demand_page_shows_what_surges_and_is_one_of_the_BI_pages()
     {
         using BunitContext page = new();
@@ -203,7 +215,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");
         IRenderedComponent<Web.Components.Layout.MainLayout> shown = page.Render<Web.Components.Layout.MainLayout>(p => p.Add(l => l.Body, b => { b.OpenComponent<PlanDemand>(0); b.CloseComponent(); }));
         shown.WaitForElement(".item", TimeSpan.FromSeconds(20));
-        Assert.Equal(["Demand", "Forecast accuracy", "Backtest", "Return to forecast", "Excess", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Demand", "Forecast accuracy", "Backtest", "Return to forecast", "Excess", "Stock health", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
         Assert.Equal("BI", shown.Find(".top nav a.active").TextContent);
         Assert.Empty(shown.FindAll(".doubt"));
         Assert.Equal(53, shown.FindAll(".columns .col").Count);

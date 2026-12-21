@@ -48,7 +48,8 @@ public static class Chain
                 Replaced(Netting.Name, run.Netted, "item weeks"), Replaced(Pegging.Name, run.Pegs, "pegs"), Replaced(ReturnToForecast.Name, run.Rtf, "item weeks"),
                 Replaced(ProposedOrders.Name, run.Proposed, "lines for the planners"), Replaced(Flights.Name, run.Flights, "flights only an approval can order"), Replaced(Cargo.Name, run.Cargo, "items' weights and volumes"),
                 Replaced(Transfers.Name, run.Transfers, "lines from warehouse to warehouse"), Replaced(Freight.FreightUse.Name, run.Freight, "freight tariffs taken"),
-                Replaced(Transfers.OpenName, run.OpenTransfers, "transfer orders not sent"), Replaced(PegChain.Name, run.Chains, "pegs across the warehouses")];
+                Replaced(Transfers.OpenName, run.OpenTransfers, "transfer orders not sent"), Replaced(PegChain.Name, run.Chains, "pegs across the warehouses"),
+                Replaced(StockHealth.Name, run.Health, "items' stock against the most they need")];
         }),
         new("inventory", "The plan's calendar, and the ETAs coming in and the forecast going out over the planning horizon, by its buckets (PLAN_CALENDAR, INVENTORY_PLAN).", (db, asOf, config) =>
             Inventory(db, asOf, config)),

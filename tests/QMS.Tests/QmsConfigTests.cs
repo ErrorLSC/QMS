@@ -210,6 +210,8 @@ public sealed class QmsConfigTests
         Assert.Contains("min_moq", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\nmin_moq = 0\n")).Message);
         Assert.Equal(0, QmsConfig.Parse("[mrp]\nbridge_to = 0\n").MrpParams.BridgeTo);
         Assert.Contains("bridge_to", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\nbridge_to = 1.5\n")).Message);
+        Assert.Equal(0.95, QmsConfig.Parse("[mrp]\noverstock_quantile = 0.95\n").MrpParams.OverstockQuantile);
+        Assert.Contains("overstock_quantile", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\noverstock_quantile = 1\n")).Message);
         Assert.Contains("use_moq", Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[mrp]\nuse_moq = \"yes\"\n")).Message);
     }
 

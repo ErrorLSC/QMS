@@ -52,6 +52,7 @@ public sealed class LakeStore(PlanLake lake, ITableStore warehouse, DateOnly asO
         [Transfers.Name] = () => DataFrame.From<PlannedTransfer>([]),
         [Transfers.OpenName] = () => DataFrame.From<OpenTransfer>([]),
         [PegChain.Name] = () => DataFrame.From<PegLink>([]),
+        [StockHealth.Name] = () => DataFrame.From<StockLevel>([]),
         [Pegging.Name] = () => DataFrame.From<Peg>([]),
         [Netting.Name] = () => DataFrame.From<NettedWeek>([]),
         [ReturnToForecast.Name] = () => DataFrame.From<RtfWeek>([]),

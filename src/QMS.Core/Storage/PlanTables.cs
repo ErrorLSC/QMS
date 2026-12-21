@@ -29,6 +29,7 @@ public static class PlanTables
         new(Network.Transfers.Name, Network.Transfers.Key),
         new(Network.Transfers.OpenName, Network.Transfers.OpenKey),
         new(PegChain.Name, PegChain.Key),
+        new(StockHealth.Name, StockHealth.Key),
         new(Pegging.Name, Pegging.Key),
         new(ReturnToForecast.Name, ReturnToForecast.Key),
         new(Flights.Name, Flights.Key),

@@ -13,7 +13,7 @@ namespace QMS.Core.Demand;
 /// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast, the orders proposed, the flights its rule stops, the items' volumes and the transfers between the warehouses.</summary>
 public sealed record MrpRun(
     TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
-    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight, TableReplacement OpenTransfers, TableReplacement Chains);
+    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight, TableReplacement OpenTransfers, TableReplacement Chains, TableReplacement Health);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -120,7 +120,13 @@ public static class MrpTable
             TableReplacement tariffs = store.Replace(Freight.FreightUse.Name, tariffRows, new(Freight.FreightUse.Key));
             using DataFrame openRows = DataFrame.From<OpenTransfer>(sent.Open ?? []);
             TableReplacement opened = store.Replace(Transfers.OpenName, openRows, new(Transfers.OpenKey));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs, opened, chained);
+            // Each item's stock against the most it needs.
+            using DataFrame healthRows = StockHealth.Of(
+                pegRows.AsQueryable<Peg>(), data.Safeties, net.Planned,
+                WeeklyDemand.Capped(WeeklyDemand.Of(lines, replacements, asOf), new SafetyParams().CapQuantile), source.Orderings(), source.Deliveries(),
+                source.OpenLines(), asOf, horizon, settings).ToDataFrame();
+            TableReplacement health = store.Replace(StockHealth.Name, healthRows, new(StockHealth.Key));
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs, opened, chained, health);
         });
         return replaced!;
     }

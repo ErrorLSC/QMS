@@ -133,6 +133,9 @@ round_up_pieces = true
 # What falls short before the sea comes flies (the bridge) up to this share of the safety stock: 1 the whole safety stock,
 # 0 only to keep the stock from running out. The safety stock still decides when and how much is ordered.
 bridge_to = 1.0
+# Over stock (STOCK_HEALTH): stock on hand and on order above the safety stock and one replenishment cycle's demand at
+# this quantile (or the MOQ, where larger). The cycle is a week, as MRP plans, and also as measured from the PO history.
+overstock_quantile = 0.9
 
 [netting]
 # Who supply serves first where it does not meet all that is needed within the lead time (mrp: DEMAND_NETTING, PEGGING),

@@ -139,7 +139,7 @@ public sealed record CalendarConfig(string? WeekStart)
 /// nearest multiple, or the next with <c>round_up_to_lots</c>), and the share of the safety stock a bridge flies up to
 /// (<c>bridge_to</c>). mrp, consolidate and fcl take it.
 /// </summary>
-public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots, bool? RoundUpPieces = null, double? BridgeTo = null)
+public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? RoundUpToLots, bool? RoundUpPieces = null, double? BridgeTo = null, double? OverstockQuantile = null)
 {
     public MrpParams ToParams()
     {
@@ -147,10 +147,12 @@ public sealed record MrpConfig(bool? UseMoq, int? MinMoq, bool? UseLots, bool? R
         MrpParams p = d with
         {
             UseMoq = UseMoq ?? d.UseMoq, MinMoq = MinMoq ?? d.MinMoq, UseLots = UseLots ?? d.UseLots, RoundUpToLots = RoundUpToLots ?? d.RoundUpToLots,
-            RoundUpPieces = RoundUpPieces ?? d.RoundUpPieces, BridgeTo = BridgeTo ?? d.BridgeTo,
+            RoundUpPieces = RoundUpPieces ?? d.RoundUpPieces, BridgeTo = BridgeTo ?? d.BridgeTo, OverstockQuantile = OverstockQuantile ?? d.OverstockQuantile,
         };
         if (p.MinMoq < 1) throw new InvalidDataException($"mrp.min_moq must be 1 at least, not {p.MinMoq}.");
         if (p.BridgeTo is < 0 or > 1 || double.IsNaN(p.BridgeTo)) throw new InvalidDataException($"mrp.bridge_to is a share of the safety stock, 0 to 1, not {p.BridgeTo}.");
+        if (p.OverstockQuantile is <= 0.5 or >= 1 || double.IsNaN(p.OverstockQuantile))
+            throw new InvalidDataException($"mrp.overstock_quantile is a quantile above the median and below 1, not {p.OverstockQuantile}.");
         return p;
     }
 }
@@ -304,8 +306,8 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         MrpConfig? mrp = null;
         if (Table(root, "mrp") is TomlTable r)
         {
-            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots", "round_up_pieces", "bridge_to");
-            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"));
+            Known(r, "mrp.", "use_moq", "min_moq", "use_lots", "round_up_to_lots", "round_up_pieces", "bridge_to", "overstock_quantile");
+            mrp = new(Flag(r, "use_moq"), Whole(r, "min_moq"), Flag(r, "use_lots"), Flag(r, "round_up_to_lots"), Flag(r, "round_up_pieces"), Number(r, "bridge_to"), Number(r, "overstock_quantile"));
             mrp.ToParams(); // checked as the file is read
         }
         NettingConfig? netting = null;

@@ -1,0 +1,149 @@
+@page "/stock"
+@implements IDisposable
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Stock health · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_days is { Count: 0 })
+{
+    <p class="quiet">No plan has been published yet.</p>
+}
+else if (!_read)
+{
+    <p class="quiet">Loading plan…</p>
+}
+else
+{
+    <section class="head">
+        <h1>Stock health</h1>
+        <label>Plan of
+            <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"stock?plan={e.Value}"))">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">Stock on hand and on order against the maximum stock: safety stock plus one replenishment cycle's demand at the over stock quantile, or the minimum order quantity where larger.</p>
+    </section>
+    @if (_book == null)
+    {
+        <p class="quiet">This plan has no stock health. Run the plan again.</p>
+    }
+    else
+    {
+        <section class="filters">
+            <div class="states" role="group" aria-label="Items">
+                <button type="button" class="@(_over ? "on" : "")" aria-pressed="@(_over ? "true" : "false")" @onclick="() => Show(true)">Over stock</button>
+                <button type="button" class="@(_over ? "" : "on")" aria-pressed="@(_over ? "false" : "true")" @onclick="() => Show(false)">All items</button>
+            </div>
+            <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
+            <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
+                <option value="">All warehouses</option>
+                @foreach (string w in _warehouses)
+                {
+                    <option value="@w">Warehouse @w</option>
+                }
+            </select>
+        </section>
+        <section class="tiles">
+            <div><span>Over stock, weekly cycle</span><b>@Yen(_total.OverValue)</b><small>@_total.Over.ToString("N0") items, @Share(_total.OverValue) of the stock value</small></div>
+            <div><span>Over stock, measured cycle</span><b>@Yen(_total.MeasuredOverValue)</b><small>@_total.MeasuredOver.ToString("N0") items, @Share(_total.MeasuredOverValue) of the stock value</small></div>
+            <div><span>Stock value</span><b>@Yen(_total.StockValue)</b><small>on hand and on order, @_total.Items.ToString("N0") items, at standard cost</small></div>
+        </section>
+        <div class="grid">
+            @if (_count == 0)
+            {
+                <p class="quiet empty">@(_over ? "No item is over stock." : "No matching items.")</p>
+            }
+            else
+            {
+                <QuickGrid Items="_shown" ItemKey="i => (i.ITEMNUM, i.Warehouse)" Pagination="_pages">
+                    <TemplateColumn Title="Item" SortBy="_byItem"><b>@context.ITEMNUM</b> <span class="quiet">@context.ITEMDESC</span></TemplateColumn>
+                    <PropertyColumn Property="i => i.Warehouse" Title="Wh" Sortable="true" />
+                    <PropertyColumn Property="i => i.OnHand" Title="On hand" Format="N1" Align="Align.Right" Sortable="true" />
+                    <PropertyColumn Property="i => i.OnOrder" Title="On order" Format="N1" Align="Align.Right" Sortable="true" />
+                    <PropertyColumn Property="i => i.SafetyStock" Title="Safety stock" Format="N1" Align="Align.Right" Sortable="true" />
+                    <PropertyColumn Property="i => i.MaxStock" Title="Max stock" Format="N1" Align="Align.Right" Sortable="true" />
+                    <TemplateColumn Title="Over stock" SortBy="_byOver" Align="Align.Right">@Some(context.OverStock)</TemplateColumn>
+                    <TemplateColumn Title="Value, yen" SortBy="_byValue" Align="Align.Right">@(context.OverValue > 0 ? context.OverValue.ToString("N0") : "")</TemplateColumn>
+                    <TemplateColumn Title="Weeks of cover" SortBy="_byCover" Align="Align.Right">@(context.OverStock > 0 && context.CoverWeeks is double w ? w.ToString("N1") : "")</TemplateColumn>
+                    <TemplateColumn Title="Measured cycle, weeks" SortBy="_byCycle" Align="Align.Right">@(context.MeasuredCycleWeeks is double c ? c.ToString("N1") : "")</TemplateColumn>
+                    <TemplateColumn Title="Over stock, measured" SortBy="_byMeasured" Align="Align.Right">@(context.MeasuredOverStock is double m ? Some(m) : "")</TemplateColumn>
+                    <PropertyColumn Property="i => i.ActivityLevel" Title="Activity" Sortable="true" />
+                </QuickGrid>
+                <Paginator State="_pages" />
+            }
+        </div>
+        <p class="quiet">Weekly cycle: QMS plans every week. Measured cycle: 52 weeks divided by the item's purchase orders in the past year, from 1 to 13 weeks; empty where the item had none. Weeks of cover: the over stock at the plan's weekly demand.</p>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private List<DateOnly>? _days;
+    private DateOnly _day;
+    private StockBook? _book, _before;
+    private IQueryable<StockItem>? _shown;
+    private List<string> _warehouses = [];
+    private StockHealthTotal _total = new(0, 0, 0, 0, 0, 0);
+    private int _count;
+    private string? _text, _warehouse, _failure;
+    private bool _over = true, _read, _gone;
+    private readonly PaginationState _pages = new() { ItemsPerPage = 50 };
+
+    private readonly GridSort<StockItem>
+        _byItem = GridSort<StockItem>.ByAscending(i => i.ITEMNUM), _byOver = GridSort<StockItem>.ByDescending(i => i.OverStock), _byValue = GridSort<StockItem>.ByDescending(i => i.OverValue),
+        _byCover = GridSort<StockItem>.ByDescending(i => i.CoverWeeks), _byCycle = GridSort<StockItem>.ByDescending(i => i.MeasuredCycleWeeks),
+        _byMeasured = GridSort<StockItem>.ByDescending(i => i.MeasuredOverStock);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
+        {
+            _failure = $"No published plan exists for {Plan}.";
+            return;
+        }
+        if (_read && day == _day) return;
+        StockBook? book = await Task.Run(() => Desk.Stock(day));
+        if (_gone) { book?.Dispose(); return; }
+        // The grid may still be reading the frame it shows: only the one before that goes.
+        _before?.Dispose();
+        (_before, _book, _day, _failure, _read) = (_book, book, day, null, true);
+        if (book == null) return;
+        _warehouses = book.Items.Select(i => i.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal).ToList();
+        if (_warehouse != null && !_warehouses.Contains(_warehouse)) _warehouse = null;
+        Apply();
+    }
+
+    private void Apply()
+    {
+        _total = StockBook.Total(StockBook.Filter(_book!.Items, false, _warehouse, _text));
+        _shown = StockBook.Filter(_book.Items, _over, _warehouse, _text);
+        _count = _shown.Count();
+    }
+
+    private void Show(bool over) { _over = over; Apply(); }
+
+    private string Share(double value) => _total.StockValue > 0 ? $"{value / _total.StockValue * 100:0.0}%" : "–";
+
+    private static string Yen(double value) => value >= 1e6 ? $"¥{value / 1e6:N1} M" : $"¥{value:N0}";
+
+    private static string Some(double quantity) => quantity <= 1e-9 ? "" : quantity < 0.05 ? "<0.1" : quantity.ToString("N1");
+
+    public void Dispose()
+    {
+        _gone = true;
+        _before?.Dispose();
+        _book?.Dispose();
+    }
+}
