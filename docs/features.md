@@ -14,6 +14,8 @@ A method per demand type: weighted mean, Croston's method, a trend line, a seaso
 
 By demand type and a service level set by the variability of demand, the lead time and the item's cost.
 
+The service level aimed at is set either by a score of the variability of demand, the lead time and the cost, between a least and a most, or by a matrix of classes ([safety.service_levels]): annual usage value A, B, C (Pareto within the warehouse) against variability X, Y, Z (the CV of weekly demand, cut at quantiles of the stocked items' CVs in each run, as spare parts vary far more than the usual fixed limits assume). Cheap items may aim high and dear, erratic ones lower. The backtest's settings record the matrix it was measured with.
+
 A planner may set a floor under an item's safety stock, with a reason: a scenario's cell IWI.WSAFE that, published, holds for 180 days and asks the ERP to hold the same as WSAFE; when it ends, or runs out, the ERP is asked to clear it. The safety stock is the computed one or the floor, whichever is higher, and ITEM_SAFETY says which (SafetySource) and where the floor comes from (FloorSource): a planner's, or a WSAFE in the ERP that no planner has taken over, a value to review. A floor raises the safety stock only: a lower one for statistical reasons is not its job.
 
 ## Lead times and ETAs

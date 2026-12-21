@@ -195,7 +195,15 @@ else
             <details>
                 <summary>Settings used</summary>
                 <p class="quiet">
-                    Demand by @shown.Basis.DemandDate date. Target service level @Share(shown.Basis.MinServiceLevel) to @Share(shown.Basis.MaxServiceLevel), safety stock factor @shown.Basis.SafetyFactor.ToString("0.00").
+                    Demand by @shown.Basis.DemandDate date. @if (shown.Basis.ServiceLevels is string levels)
+                    {
+                        <text>Target service levels by class: @levels.</text>
+                    }
+                    else
+                    {
+                        <text>Target service level @Share(shown.Basis.MinServiceLevel) to @Share(shown.Basis.MaxServiceLevel).</text>
+                    }
+                    Safety stock factor @shown.Basis.SafetyFactor.ToString("0.00").
                     Forecast methods: @Methods(shown.Basis.ForecastMethods). Safety stock formulas: @Methods(shown.Basis.SafetyFormulas).
                 </p>
             </details>

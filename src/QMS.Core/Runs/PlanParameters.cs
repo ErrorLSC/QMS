@@ -61,8 +61,9 @@ public static class PlanParameters
         new("forecast.consumption_forward_weeks", "Forecast consumption", "Forward consumption", "The weeks after the requested date whose forecast a known order consumes.", Weeks, Consumption, f => N(f.ForecastParams.ConsumeForwardWeeks)),
         new("forecast.consumption_outlier_share", "Forecast consumption", "Limit per order", "The maximum share of a week's forecast one order can consume.", Share, Consumption, f => N(f.ForecastParams.ConsumeOutlierShare), "No limit"),
 
-        new("safety.min_service_level", "Safety stock", "Minimum service level", "The lowest target service level. The target rises with demand variability and lead time, and falls with cost.", Share, Safety, f => N(f.SafetyParams.MinServiceLevel)),
-        new("safety.max_service_level", "Safety stock", "Maximum service level", "The highest target service level.", Share, Safety, f => N(f.SafetyParams.MaxServiceLevel)),
+        new("safety.service_levels", "Safety stock", "Target service levels by class", "The target service level of each class of annual usage value (A, B, C by Pareto share within the warehouse) and demand variability (X, Y, Z by quantile of the coefficient of variation). Where set, it replaces the minimum and maximum service level.", Text, Safety, f => Matrix(f.SafetyParams.Matrix), "Minimum to maximum by variability, lead time and cost"),
+        new("safety.min_service_level", "Safety stock", "Minimum service level", "The lowest target service level. The target rises with demand variability and lead time, and falls with cost. Not used where target service levels by class are set.", Share, Safety, f => N(f.SafetyParams.MinServiceLevel)),
+        new("safety.max_service_level", "Safety stock", "Maximum service level", "The highest target service level. Not used where target service levels by class are set.", Share, Safety, f => N(f.SafetyParams.MaxServiceLevel)),
         new("safety.scale", "Safety stock", "Safety stock factor", "The calculated safety stock is multiplied by this factor.", Number, Safety, f => N(f.SafetyParams.Scale)),
         new("safety.methods_by_type", "Safety stock", "Safety stock formulas", "The formula of each demand type. Types not listed use their own formula.", Methods, Safety, f => Pairs(f.SafetyParams.MethodsByType), "Each type uses its own formula"),
         new("safety.source_wait", "Safety stock", "Delay at the supplying warehouse", "The share of the supplying warehouse's lead time that a supplied warehouse waits on average for items out of stock there.", Share, Safety, f => N(f.SafetyParams.SourceWait)),
@@ -117,6 +118,15 @@ public static class PlanParameters
     private static Holding Holding(QmsConfig file) => file.Holding?.ToHolding() ?? new();
 
     private static string N(double? value) => value?.ToString("R", CultureInfo.InvariantCulture) ?? "";
+
+    /// <summary>A matrix as kept with the run: "A 90/87/85%; B ...; C ...; X to the 33.33% quantile, Y to 66.67%; A 80%, B 95% of value".</summary>
+    public static string Matrix(ServiceMatrix? m)
+    {
+        if (m == null) return "";
+        static string P(double v) => (v * 100).ToString("0.##", CultureInfo.InvariantCulture);
+        string cells = string.Join("; ", new[] { ("A", m.A), ("B", m.B), ("C", m.C) }.Select(r => $"{r.Item1} {string.Join("/", r.Item2.Select(P))}%"));
+        return $"{cells} (X/Y/Z); X to the {P(m.XQuantile)}% quantile of CV, Y to {P(m.YQuantile)}%; A {P(m.AShare)}%, B {P(m.BShare)}% of annual usage value";
+    }
 
     private static string Flag(bool value) => value ? "yes" : "no";
 

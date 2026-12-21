@@ -82,6 +82,19 @@ max_service_level = 0.95
 # Where that takes clearly less, the one warehouse supplied covers the whole chain and the source only its own customers.
 source_wait = 0.1
 
+# Target service levels by class, in place of the least and the most above (leave the section out for those). Value: A, B, C
+# by annual usage value (cost x the last 52 weeks' demand), Pareto within the warehouse: A the items making up a_share of
+# the value, B the next to b_share, C the rest. Variability: X, Y, Z by the CV of weekly demand, cut at these quantiles of
+# the CVs of the items kept in stock, taken anew in each run. Each of a, b, c lists the levels of X, Y and Z.
+# [safety.service_levels]
+# x_quantile = 0.3333
+# y_quantile = 0.6667
+# a_share = 0.8
+# b_share = 0.95
+# a = [0.90, 0.87, 0.85]
+# b = [0.92, 0.90, 0.88]
+# c = [0.95, 0.93, 0.90]
+
 # The formula each demand type takes in place of its own; it replaces the default whole (an empty table leaves each type
 # its own). The types with a formula: "Steady Demand", "Seasonal Demand", "Trended Demand", "Intermittent Demand",
 # "Burst Demand". Steady's takes the deviation of the weeks, those without demand among them; intermittent demand's own

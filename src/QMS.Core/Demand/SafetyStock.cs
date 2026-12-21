@@ -73,6 +73,12 @@ public sealed record SafetyParams
 
     public double MinServiceLevel { get; init; } = 0.85;
     public double MaxServiceLevel { get; init; } = 0.95;
+
+    /// <summary>
+    /// The target service levels by class of variability and value ([safety.service_levels]), in place of the score
+    /// between <see cref="MinServiceLevel"/> and <see cref="MaxServiceLevel"/>; null (the default) for the score.
+    /// </summary>
+    public ServiceMatrix? Matrix { get; init; }
 }
 
 public static class SafetyStock
@@ -84,6 +90,10 @@ public static class SafetyStock
 
     private sealed record TypeMethod(string DemandType, string Method);
 
+    private sealed record Target(string ITEMNUM, string Warehouse, double Level);
+
+    private sealed record CellLevel(string Cell, double Level);
+
     private const int ServiceSteps = 10_000; // a service level is rounded to four places
 
     /// <summary>
@@ -92,7 +102,8 @@ public static class SafetyStock
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The service level runs from the least to the most with the score CV × log(1 + lead time) / log(1 + max lead time)
+    /// By <see cref="SafetyParams.Matrix"/>, the service level is that of the item's cell (<see cref="ServiceClasses"/>).
+    /// Without it, the service level runs from the least to the most with the score CV × log(1 + lead time) / log(1 + max lead time)
     /// / log(1 + cost), as 2 × sigmoid(score) - 1: it rises with the deviation of the demand (its CV) and the lead time,
     /// falls with the cost, and is the least for a score of 0 and for an item without cost, lead time or a finite CV. Z
     /// is its normal quantile. The deviations are sample deviations of the capped weekly demand, unweighted, or of the
@@ -130,7 +141,14 @@ public static class SafetyStock
         (double least, double most) = p.MaxServiceLevel <= p.MinServiceLevel || p.MaxServiceLevel > 0.99 ? (0.85, 0.99) : (p.MinServiceLevel, p.MaxServiceLevel);
         double alpha = p.IntermittentAlpha, maxLead = Math.Log(1 + p.MaxLeadTime), scale = p.Scale;
 
-        IQueryable<ServiceZ> zs = Enumerable.Range((int)Math.Round(least * ServiceSteps), (int)Math.Round((most - least) * ServiceSteps) + 1)
+        // By the matrix, each classified item's level is its cell's: an item without a target takes the score's.
+        IQueryable<Target> targets = p.Matrix == null ? Array.Empty<Target>().AsPolarsQueryable()
+            : from c in ServiceClasses.Of(lines, replacements, classes, costs, asOf, p.Matrix)
+              join l in p.Matrix.Cells().Select(c => new CellLevel(c.Cell, c.Level)).AsPolarsQueryable() on c.Cell equals l.Cell
+              select new Target(c.ITEMNUM, c.Warehouse, l.Level);
+        double lowest = p.Matrix == null ? least : Math.Min(least, p.Matrix.Cells().Min(c => c.Level)),
+            highest = p.Matrix == null ? most : Math.Max(most, p.Matrix.Cells().Max(c => c.Level));
+        IQueryable<ServiceZ> zs = Enumerable.Range((int)Math.Round(lowest * ServiceSteps), (int)Math.Round((highest - lowest) * ServiceSteps) + 1)
             .Select(key => new ServiceZ(key, Normal.Quantile((double)key / ServiceSteps))).AsPolarsQueryable();
 
         IQueryable<DemandWeek> capped = WeeklyDemand.Capped(WeeklyDemand.Of(lines, replacements, asOf), p.CapQuantile);
@@ -161,12 +179,14 @@ public static class SafetyStock
             from f in fitted.DefaultIfEmpty()
             join t in TrendLine.Of(capped) on new { c.ITEMNUM, c.Warehouse } equals new { t.ITEMNUM, t.Warehouse } into trended
             from t in trended.DefaultIfEmpty()
+            join a in targets on new { c.ITEMNUM, c.Warehouse } equals new { a.ITEMNUM, a.Warehouse } into aimed
+            from a in aimed.DefaultIfEmpty()
             let lead = w == null ? null : (double?)w.WLEAD
             let cost = i == null ? null : i.ISCST
             // Null without a CV, infinite or NaN without a cost.
             let score = c.CV * (Math.Log(1 + (lead ?? 0)) / maxLead) / Math.Log(1 + (cost ?? 0))
-            let service = lead == null || cost == null || !double.IsFinite(score ?? double.NaN)
-                ? least
+            let service = a != null ? a.Level
+                : lead == null || cost == null || !double.IsFinite(score ?? double.NaN) ? least
                 : least + (most - least) * (2 / (1 + Math.Exp(-(score ?? 0))) - 1)
             select new
             {

@@ -43,13 +43,14 @@ public sealed class PlanParametersTests
         foreach (string line in File.ReadLines(Path.Combine(PrivateNamesTests.Root, "qms.sample.toml")))
         {
             string l = line.TrimStart('#', ' ');
-            if (line.StartsWith('[')) section = line.Trim('[', ']');
+            if (line.StartsWith('[') || line.StartsWith("# [")) section = l.Trim('[', ']'); // a section may be there only as an example
             else if (System.Text.RegularExpressions.Regex.Match(l, "^([a-z_0-9]+) = ") is { Success: true } m) keys.Add($"{section}.{m.Groups[1].Value}");
-            if (section.EndsWith(".methods_by_type")) keys.Add(section);
+            if (section.EndsWith(".methods_by_type") || section.EndsWith(".service_levels")) keys.Add(section);
         }
         Assert.Contains("consolidation.domestic", keys);
         string[] places = ["warehouse.path", "lake.path", "lake.review", "overrides.path"];
-        Assert.Empty(keys.Distinct().Except(places).Except(PlanParameters.All.Where(p => !p.Fixed).Select(p => p.Name)));
+        Assert.Contains("safety.service_levels", keys);
+        Assert.Empty(keys.Distinct().Where(k => !k.StartsWith("safety.service_levels.")).Except(places).Except(PlanParameters.All.Where(p => !p.Fixed).Select(p => p.Name)));
     }
 
     [Fact]

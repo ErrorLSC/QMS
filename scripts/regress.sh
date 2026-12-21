@@ -42,7 +42,7 @@ desks="Account ActsApi BacktestStudy Freight BinSizes BuyerOrders Decisions Inac
 engine="Backtest Consolidation DemandClassification DemandForecast DemandPattern DemandTypeTable Eta FclSimulation
     ForecastAdjustment ForecastBasis ForecastConsumption ForecastTrial LakeImport LakeStore LeadTime LotSizing MergedTable
     MlForecast MlSafety Mrp Netting NetworkSafety OpenWaits Pegging PlannedForecast Planning ReturnToForecast
-    RouteSimulation Routes SafetyFloor SafetyStock SmartMrp StockHealth TableDelta TruckPlan WarehouseSource WeeklyDemand"
+    RouteSimulation Routes SafetyFloor SafetyStock ServiceMatrix SmartMrp StockHealth TableDelta TruckPlan WarehouseSource WeeklyDemand"
 # The slow ones: the test class (or one test of it) -> the file it is in.
 scenario_run=An_empty_scenario_plans_as_main_and_one_cell_moves_only_what_hangs_on_it
 declare -A slow=([NewProduct]=NewProductTests [RunDesk]=RunDeskTests [BacktestDesk]=BacktestDeskTests

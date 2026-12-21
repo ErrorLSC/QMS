@@ -45,9 +45,11 @@ public sealed record CargoConfig(
 
 /// <summary>
 /// [safety]: the safety stock's scale, its service levels, and the formula each demand type takes
-/// ([safety.methods_by_type], which replaces the default whole: an empty one leaves each type its own).
+/// ([safety.methods_by_type], which replaces the default whole: an empty one leaves each type its own), and the target
+/// service levels by class ([safety.service_levels], <see cref="ServiceMatrix"/>), in place of those between the least and the most.
 /// </summary>
-public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double? MaxServiceLevel, IReadOnlyDictionary<string, string>? MethodsByType, double? SourceWait = null)
+public sealed record SafetyConfig(
+    double? Scale, double? MinServiceLevel, double? MaxServiceLevel, IReadOnlyDictionary<string, string>? MethodsByType, double? SourceWait = null, ServiceMatrix? Matrix = null)
 {
     public SafetyParams ToParams()
     {
@@ -59,6 +61,7 @@ public sealed record SafetyConfig(double? Scale, double? MinServiceLevel, double
             MaxServiceLevel = MaxServiceLevel ?? d.MaxServiceLevel,
             SourceWait = SourceWait ?? d.SourceWait,
             MethodsByType = MethodsByType ?? d.MethodsByType,
+            Matrix = Matrix?.Checked(),
         };
         if (!(p.SourceWait is >= 0 and <= 1)) throw new InvalidDataException($"safety.source_wait is a share of the source's lead time, 0 to 1, not {p.SourceWait}.");
         if (p.Scale <= 0) throw new InvalidDataException($"safety.scale must be above 0, not {p.Scale}.");
@@ -287,10 +290,19 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         SafetyConfig? safety = null;
         if (Table(root, "safety") is TomlTable f)
         {
-            Known(f, "safety.", "scale", "min_service_level", "max_service_level", "source_wait", "methods_by_type");
+            Known(f, "safety.", "scale", "min_service_level", "max_service_level", "source_wait", "methods_by_type", "service_levels");
             IReadOnlyDictionary<string, string>? methods = null;
             if (Table(f, "methods_by_type") is TomlTable m) methods = Methods(m, "safety");
-            safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods, Number(f, "source_wait"));
+            ServiceMatrix? matrix = null;
+            if (Table(f, "service_levels") is TomlTable sl)
+            {
+                Known(sl, "safety.service_levels.", "x_quantile", "y_quantile", "a_share", "b_share", "a", "b", "c");
+                string[] missing = [.. new[] { "x_quantile", "y_quantile", "a_share", "b_share", "a", "b", "c" }.Where(k => !sl.ContainsKey(k))];
+                if (missing.Length > 0) throw new InvalidDataException($"[safety.service_levels] needs {string.Join(", ", missing)}.");
+                matrix = new(Number(sl, "x_quantile")!.Value, Number(sl, "y_quantile")!.Value, Number(sl, "a_share")!.Value, Number(sl, "b_share")!.Value,
+                    Numbers(sl, "a")!, Numbers(sl, "b")!, Numbers(sl, "c")!);
+            }
+            safety = new(Number(f, "scale"), Number(f, "min_service_level"), Number(f, "max_service_level"), methods, Number(f, "source_wait"), matrix);
             safety.ToParams(); // checked as the file is read
         }
         ForecastConfig? forecast = null;
@@ -385,6 +397,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         !table.TryGetValue(key, out object? value) ? null
         : value is TomlArray array && array.All(x => x is string) ? [.. array.Cast<string>()]
         : throw new InvalidDataException($"{key} must be a list of texts.");
+
+    private static IReadOnlyList<double>? Numbers(TomlTable table, string key) =>
+        !table.TryGetValue(key, out object? value) ? null
+        : value is TomlArray array && array.All(x => x is long or double) ? [.. array.Select(x => x is long l ? l : (double)x!)]
+        : throw new InvalidDataException($"{key} must be a list of numbers.");
 
     private static double? Number(TomlTable table, string key) =>
         !table.TryGetValue(key, out object? value) ? null
