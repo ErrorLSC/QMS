@@ -53,7 +53,14 @@
         <div><dt>Available</dt><dd>@Row.AvailableStock.ToString("N0")</dd></div>
         <div><dt>On order</dt><dd>@Row.OnOrder.ToString("N0")</dd></div>
         <div><dt>Backorders covered</dt><dd>@Math.Min(Waited, Row.OrderQty).ToString("N0")</dd></div>
-        <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")</dd></div>
+        <div><dt>Safety stock</dt><dd>@Row.SafetyStock.ToString("N1")@(_safety switch
+            {
+                { Source: ItemSafety.Floored, FloorSource: SafetyFloor.Planner } => " (planner's minimum)",
+                { Source: ItemSafety.Floored } => " (ERP minimum: review)",
+                { Source: ItemSafety.Computed, Floor: double } => " (calculated, above the minimum)",
+                { Source: ItemSafety.Computed } => " (calculated)",
+                _ => "",
+            })</dd></div>
         <div><dt>Demand in lead time</dt><dd>@Row.Forecast_within_LT.ToString("N1")</dd></div>
         <div><dt>Lead time</dt><dd>@Row.LeadDays days</dd></div>
         <div><dt>Gross weight</dt><dd>@(Row.PieceKg is double kg ? $"approx. {Freight.Kg(kg * _quantity)}" : "Unknown")</dd></div>
@@ -141,6 +148,7 @@
     private string? _reason, _note;
     private ItemStory? _story;
     private OrderDerivation? _derivation;
+    private SafetyFacts? _safety;
     private bool _whole;
 
     private bool NeedsNote => _quantity != Row.OrderQty && Reasons.Any(r => r.Code == _reason && r.NeedsNote);
@@ -152,7 +160,7 @@
         // As it was decided, unless that was on another plan.
         bool stands = Row.DecidedQty != null && Row.State != OrderState.Stale;
         (_quantity, _reason, _note) = stands ? (Row.DecidedQty!.Value, Row.ReasonCode, Row.Note) : (Row.OrderQty, null, null);
-        (_story, _derivation) = await Task.Run(() => (Desk.Story(Day, Row.ITEMNUM, Row.Warehouse), Items.Derivation(Day, Row.ITEMNUM, Row.Warehouse)));
+        (_story, _derivation, _safety) = await Task.Run(() => (Desk.Story(Day, Row.ITEMNUM, Row.Warehouse), Items.Derivation(Day, Row.ITEMNUM, Row.Warehouse), Items.Safety(Day, Row.ITEMNUM, Row.Warehouse)));
     }
 
     private void DueOnly() => (_quantity, _reason) = (Row.DueQty, Reasons.Any(r => r.Code == ReasonCodes.DueOnly) ? ReasonCodes.DueOnly : _reason);

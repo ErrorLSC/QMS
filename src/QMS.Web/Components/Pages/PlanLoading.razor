@@ -121,6 +121,22 @@ else
                 <p class="quiet wide">Confirming fixes the transfer orders of this week, and those moved out of it or held, for all subsequent runs. Transfers still to be ordered remain flexible until a transfer order is placed.</p>
             </section>
         }
+        @if (_trucks.Later() is { Count: > 0 } later)
+        {
+            <section aria-label="Confirmed after the planned weeks">
+                <h3>Confirmed after the planned weeks</h3>
+                <p class="quiet">These transfer orders are confirmed to leave after the @Transfers.TruckWeeks weeks for which trucks are planned. They are not loaded here; the plan keeps them in the week confirmed.</p>
+                <table aria-label="Transfer orders confirmed later">
+                    <thead><tr><th>Item</th><th>From</th><th>Transfer order</th><th class="num">Quantity</th><th>Week of</th></tr></thead>
+                    <tbody>
+                        @foreach (TruckLine l in later)
+                        {
+                            <tr @key="l.Id"><td>@l.ITEMNUM</td><td>@l.FromWarehouse</td><td>@l.PONUM-@l.POLINE</td><td class="num">@l.Quantity.ToString("N0")</td><td>@_trucks.Monday(_trucks.Week(l)!.Value).ToString("yyyy-MM-dd")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </section>
+        }
         @if (_transfers.Lines.Any(l => l.ToWarehouse == _to && l.Carrier == null))
         {
             <p class="quiet">@_transfers.Lines.Count(l => l.ToWarehouse == _to && l.Carrier == null) further lines are due after the @Transfers.TruckWeeks weeks for which trucks are planned. They are planned to leave when due.</p>

@@ -162,7 +162,7 @@ public sealed class InputPageTests : IDisposable
         Field(page, "Days").Input("60");
         page.WaitForAssertion(() => Assert.Contains("until 2025-09-15", page.Markup));
         Press(page, "Publish");
-        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 override remains active until 2025-09-15.", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Published as the plan of 2025-07-18. 1 override remains active until 2025-09-15.", page.Markup), TimeSpan.FromSeconds(30)); // in the background
         Assert.Contains("ERP change request", page.Find("[role=status]").TextContent);
         Assert.Equal(Friday, told);
         Assert.Equal(ScenarioStore.PublishedState, Store.Find($"{id}")!.State);
@@ -344,7 +344,7 @@ public sealed class InputPageTests : IDisposable
         IRenderedComponent<InputScenarios> page = Open(id);
         page.WaitForAssertion(() => Assert.Contains("The scenario has changed since the last run", page.Markup));
         Press(page, "Run again"); // no order history in this lake: the first step fails
-        page.WaitForAssertion(() => Assert.Contains("The last simulation failed:", page.Find("[role=alert]").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("The last simulation failed:", page.Find("[role=alert]").TextContent), TimeSpan.FromSeconds(30)); // the run fails in the background
         ScenarioDesk desk = _page.Services.GetRequiredService<ScenarioDesk>();
         Assert.NotNull(desk.Failure(id));
         Assert.Equal(ScenarioStore.Draft, Store.Find($"{id}")!.State);

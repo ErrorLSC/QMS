@@ -126,6 +126,14 @@ public sealed class ItemDesk(PlanLake lake, RunSettings settings)
         return netted == null ? found : found.SplitBy(netted.AsQueryable<NettedWeek>().Where(w => w.ITEMNUM == item && w.Warehouse == warehouse).ToList());
     }
 
+    /// <summary>The safety stock of an item at a warehouse in the day's published plan, and whether it is the minimum; null where it has none.</summary>
+    public SafetyFacts? Safety(DateOnly day, string item, string warehouse)
+    {
+        using DataFrame? safeties = lake.Published(SafetyTable.Name, day);
+        ItemSafety? s = safeties?.AsQueryable<ItemSafety>().Where(s => s.ITEMNUM == item && s.Warehouse == warehouse).ToList().FirstOrDefault();
+        return s == null ? null : new(s.RecommendedServiceLevel, s.DynamicSafetyStock, s.FinalSafetyStock, s.FloorSafetyStock, s.FloorSource, s.SafetySource);
+    }
+
     /// <summary>An item at a warehouse (null: the first that keeps it) in the newest published plan; null where there is no plan or no such item.</summary>
     public ItemBook? Open(string item, string? warehouse = null)
     {

@@ -176,6 +176,10 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         }
         All(shown);
         shown.WaitForAssertion(() => Assert.Contains($"from warehouse {link.FromWarehouse}: ", Pegs(shown)));
+        // The safety stock says where it comes from: the mock keeps no minimum, so it is the one calculated.
+        SafetyFacts safety = page.Services.GetRequiredService<QMS.Core.Decisions.ItemDesk>().Safety(Day, row.ITEMNUM, row.Warehouse)!;
+        Assert.Equal((QMS.Core.Demand.ItemSafety.Computed, (double?)null), (safety.Source, safety.Floor));
+        Assert.EndsWith(" (calculated)", shown.FindAll("dl div").First(d => d.QuerySelector("dt")!.TextContent == "Safety stock").QuerySelector("dd")!.TextContent);
 
         // At the warehouse that sends it: the transfer order, and what it is for at the branch.
         OrderRow? sender = rows.FirstOrDefault(r => r.Warehouse == link.FromWarehouse && r.ITEMNUM == link.ITEMNUM);

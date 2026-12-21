@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using Polars.CSharp;
 using QMS.Core.Decisions;
 using QMS.Core.Demand;
@@ -183,6 +184,16 @@ public sealed class LoadingPageTests : IDisposable
         page.InvokeAsync(() => page.FindAll("button").Single(b => b.TextContent.StartsWith("Optimize trucks")).Click());
         page.WaitForAssertion(() => Assert.Equal("1 line moved; freight and holding ¥983 lower.", page.Find("[role=status]").TextContent), TimeSpan.FromSeconds(30));
         Assert.Equal(("1", "0"), (page.Find("select[aria-label='Week bit due 1 leaves']").GetAttribute("value"), page.Find("select[aria-label='Week nut due 1 leaves']").GetAttribute("value")));
+
+        // A transfer order confirmed for a week after those trucks are planned for is on no truck here, but listed with its week.
+        Assert.Empty(page.FindAll("[aria-label='Transfer orders confirmed later']"));
+        Assert.Null(_page.Services.GetRequiredService<LoadingDesk>().Settle(Someone.Planner, Friday, [new SettledLine("T1", "2", 20)]).Message);
+        IRenderedComponent<PlanLoading> again = _page.Render<PlanLoading>();
+        again.WaitForElement("select[aria-label='Week rod PO-1 sails']");
+        again.FindAll("label select")[1].Change("truck:3");
+        again.WaitForAssertion(() => Assert.Equal("rod 2 T1-2 5 " + Monday.AddDays(7 * 20).ToString("yyyy-MM-dd"),
+            string.Join(" ", again.Find("[aria-label='Transfer orders confirmed later'] tbody tr").Children.Select(c => c.TextContent))));
+        Assert.DoesNotContain("T1-2", again.Find("[aria-label='Transfers'] tbody").TextContent);
     }
 
     [Fact]

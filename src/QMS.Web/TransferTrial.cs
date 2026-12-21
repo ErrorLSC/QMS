@@ -109,6 +109,10 @@ public sealed class TransferTrial
 
     public IEnumerable<TruckLine> Of(int open) => Lines.Where(l => Week(l) == open);
 
+    /// <summary>The transfer orders agreed or moved to leave after the weeks trucks are planned for: on no truck tried here, the earliest first.</summary>
+    public List<TruckLine> Later() =>
+        [.. Lines.Where(l => Week(l) is int w && w >= Lane.Weeks).OrderBy(l => Week(l)).ThenBy(l => l.Id, StringComparer.Ordinal)];
+
     /// <summary>Why a line's week is doubtful; null where it is not.</summary>
     public string? Mind(TruckLine line, int? week) =>
         week == null ? (line.PONUM == null ? null : "Held") : week > line.Due && line.PONUM == null ? "Later than due" : week < line.Due - Transfers.MostEarly && line.PONUM == null ? "Earlier than allowed" : null;
