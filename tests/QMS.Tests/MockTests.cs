@@ -81,6 +81,14 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
             if (loaded.Max(t => t.LengthM) is double longest) Assert.Contains(TruckType.Common, k => k.LengthM >= longest && week.First().Trucks!.Contains(k.Name));
         }
         Assert.Contains(soon, t => t.Carrier == Transfers.OnTruck);
+
+        // The transfer orders placed and not sent load the same trucks, now: they are due.
+        List<OpenTransfer> placed = Rows<OpenTransfer>(Transfers.OpenName);
+        Assert.NotEmpty(placed);
+        Assert.All(placed, o => Assert.Equal((Transfers.SendNow, 0L, "3"), (o.State, o.ShipWeek!.Value, o.ToWarehouse)));
+        PlannedTransfer now = transfers.First(t => t.ShipWeek == 0 && t.Carrier != null);
+        Assert.Equal(now.WeekKg!.Value, transfers.Where(t => t.ShipWeek == 0 && t.Carrier != null).Sum(t => t.Kg) + placed.Sum(o => o.Kg), 3);
+        Assert.All(placed.Where(o => o.Carrier != Transfers.Parcel), o => Assert.Equal(now.Trucks, o.Trucks));
         Assert.All(transfers, t => Assert.InRange(t.ShipWeek, Math.Max(t.DueWeek - Transfers.MostEarly, 0), t.DueWeek)); // a little earlier to share a truck, never later
 
         // Each is demand of the main warehouse, all of it and once.

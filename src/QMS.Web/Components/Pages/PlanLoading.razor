@@ -46,7 +46,7 @@ else
     @if (_to != null && _transfers != null)
     {
         List<TruckLoad> weeks = _transfers.Weeks(_to);
-        <p class="quiet">Transfers to warehouse @_to from all of its source warehouses share the same trucks. Goods leave in the week they are due, or up to @Transfers.MostEarly weeks earlier to share a truck. This view is read-only.</p>
+        <p class="quiet">Transfers to warehouse @_to from all of its source warehouses share the same trucks. Transfer orders already placed leave now, or in the week agreed. Goods still to be ordered leave in the week they are due, or up to @Transfers.MostEarly weeks earlier to share a truck. This view is read-only.</p>
         <div class="sailings">
             @foreach (TruckLoad w in weeks)
             {
@@ -64,23 +64,41 @@ else
         </div>
         <div class="grid">
             <table aria-label="Transfers">
-                <thead><tr><th>Item</th><th>From</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Due</th><th>By</th></tr></thead>
+                <thead><tr><th>Item</th><th>From</th><th>Order</th><th class="num">Qty</th><th class="num">kg</th><th class="num">m³</th><th>Due</th><th>By</th></tr></thead>
                 <tbody>
+                    @foreach (OpenTransfer o in (_transfers.Open ?? []).Where(o => o.ToWarehouse == _to && o.ShipWeek == _truckWeek && o.Carrier != null).OrderByDescending(o => o.Kg))
+                    {
+                        <tr @key="(o.PONUM, o.POLINE)">
+                            <td><b>@o.ITEMNUM</b><span class="sub">@_transfers.Names.GetValueOrDefault(o.ITEMNUM)</span></td>
+                            <td>@o.FromWarehouse</td>
+                            <td>@o.PONUM-@o.POLINE @if (o.State == Transfers.Settled) { <span class="tag">settled</span> }</td>
+                            <td class="num">@o.Quantity.ToString("N0")</td>
+                            <td class="num">@o.Kg.ToString("N0")</td>
+                            <td class="num">@((o.Litres / 1000).ToString("0.00"))</td>
+                            <td>@(o.State == Transfers.SendNow ? "ordered " + o.POEntryDate.ToString("MM-dd") : "")</td>
+                            <td>@By(o.Carrier)</td>
+                        </tr>
+                    }
                     @foreach (PlannedTransfer l in _transfers.Lines.Where(l => l.ToWarehouse == _to && l.ShipWeek == _truckWeek && l.Carrier != null).OrderBy(l => l.Carrier == Transfers.Parcel).ThenByDescending(l => l.Kg))
                     {
                         <tr @key="(l.ITEMNUM, l.DueWeek)">
                             <td><b>@l.ITEMNUM</b><span class="sub">@_transfers.Names.GetValueOrDefault(l.ITEMNUM)</span></td>
                             <td>@l.FromWarehouse</td>
+                            <td><span class="tag">@(l.ShipWeek == 0 ? "new order" : "planned order")</span></td>
                             <td class="num">@l.Quantity.ToString("N0")</td>
                             <td class="num">@l.Kg.ToString("N0")</td>
                             <td class="num">@((l.Litres / 1000).ToString("0.00"))</td>
                             <td>@Loading.Monday(_day, (int)l.DueWeek).ToString("MM-dd")@(l.ShipWeek < l.DueWeek ? " (early)" : "")</td>
-                            <td>@(l.Carrier == Transfers.TooLong ? "Truck (longer than any bed)" : l.Carrier == Transfers.Parcel ? "Parcel" : "Truck")</td>
+                            <td>@By(l.Carrier)</td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
+        @if ((_transfers.Open ?? []).Count(o => o.ToWarehouse == _to && o.State == Transfers.Held) is int held && held > 0)
+        {
+            <p class="quiet">@held transfer orders are held and are on no truck.</p>
+        }
         @if (_transfers.Lines.Any(l => l.ToWarehouse == _to && l.Carrier == null))
         {
             <p class="quiet">@_transfers.Lines.Count(l => l.ToWarehouse == _to && l.Carrier == null) further lines are due after the @Transfers.TruckWeeks weeks for which trucks are planned. They are planned to leave when due.</p>
@@ -345,6 +363,8 @@ else
         string letter = Current is Sailing s ? LoadingLetter.Body(s, _trial!.Lines, _trial.Week, _book!.Names, _trial.Monday(0), Me.Person.Name) : "";
         if (letter != _written) _body = _written = letter;
     }
+
+    private static string By(string? carrier) => carrier == Transfers.TooLong ? "Truck (longer than any bed)" : carrier == Transfers.Parcel ? "Parcel" : "Truck";
 
     private static string How(Sailing s) => s.Containers == 0 ? "LCL" : $"{s.Mix}{(s.LclKg > 0 ? " + LCL" : "")}";
 

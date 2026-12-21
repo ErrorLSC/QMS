@@ -23,6 +23,17 @@ public sealed record PlannedTransfer(
     string? Carrier = null, double? LengthM = null, string? Trucks = null, double? TrucksKg = null, double? TrucksLitres = null);
 
 /// <summary>
+/// A row of TRANSFER_OPEN_ORDERS: a transfer order placed and not sent yet, cargo of the trucks to <paramref name="ToWarehouse"/>
+/// as the lines to be sent are (<see cref="PlannedTransfer"/>). <paramref name="State"/>: <see cref="Transfers.SendNow"/>, ordered and
+/// so due now; <see cref="Transfers.Settled"/>, in the week agreed (<see cref="Decisions.LoadingAgreement"/>); <see cref="Transfers.Held"/>,
+/// on no truck as agreed. The week's trucks, kilograms and freight are as in its lines'; null, with the carrier, where it is
+/// held or the week is past those trucks are planned for.
+/// </summary>
+public sealed record OpenTransfer(
+    string PONUM, string POLINE, string ITEMNUM, string FromWarehouse, string ToWarehouse, double Quantity, double Kg, double Litres, DateOnly POEntryDate,
+    string State, long? ShipWeek, DateOnly? ShipWeekStart, string? Carrier, long? WeekTrucks, string? Trucks, double? WeekKg, double? WeekFreight, DateOnly CalcDate);
+
+/// <summary>
 /// The transfers between the warehouses of the network (<see cref="SupplyLane"/>): what each needs sent, week by week, and so
 /// what the warehouse that sends it needs itself.
 /// </summary>
@@ -35,7 +46,8 @@ public sealed record PlannedTransfer(
 /// which come in lumps. So the past transfer orders are no demand of the source's statistics (<see cref="Storage.Sources.Lines()"/>).
 /// </para>
 /// <para>
-/// A transfer order placed and not sent is on order at the one end and allocated at the other: it is planned no more.
+/// A transfer order placed and not sent is on order at the one end and allocated at the other: it is planned no more, but it
+/// is cargo of the trucks (TRANSFER_OPEN_ORDERS), now, as it is due, or in the week agreed, or on none where it is held.
 /// </para>
 /// <para>
 /// The trucks of the coming <see cref="TruckWeeks"/> weeks are <see cref="TruckPlans"/>'s. Long goods (those that never fly,
@@ -53,14 +65,29 @@ public static class Transfers
 
     public const string TruckOnly = "Truck only", OnTruck = "Truck", Parcel = "Parcel", TooLong = "Too long";
 
+    /// <summary>The transfer orders placed and not sent: TRANSFER_OPEN_ORDERS (<see cref="OpenTransfer"/>).</summary>
+    public const string OpenName = "TRANSFER_OPEN_ORDERS";
+
+    public static readonly string[] OpenKey = ["PONUM", "POLINE"];
+
+    /// <summary>The states of a transfer order placed: to send now, in the week agreed, held.</summary>
+    public const string SendNow = "Send now", Settled = "Settled", Held = "Held";
+
     /// <summary>The weeks trucks are planned for: what is due later is sent when it is due.</summary>
     public const int TruckWeeks = 8;
 
     /// <summary>The weeks a transfer may leave before it is due.</summary>
     public const int MostEarly = 2;
 
-    /// <summary>The transfers, and those to send now as orders of the warehouses they go to.</summary>
-    public sealed record Result(IReadOnlyList<PlannedTransfer> Lines, IReadOnlyList<SmartOrder> Orders);
+    /// <summary>The transfers, those to send now as orders of the warehouses they go to, and the transfer orders placed and not sent.</summary>
+    public sealed record Result(IReadOnlyList<PlannedTransfer> Lines, IReadOnlyList<SmartOrder> Orders, IReadOnlyList<OpenTransfer>? Open = null);
+
+    /// <summary>The transfer orders placed and not sent of the network: open at the warehouse sent to, from its source's internal vendor.</summary>
+    public static List<OpenLine> Placed(IReadOnlyList<SupplyLane> network, IEnumerable<OpenLine> open)
+    {
+        HashSet<(string, string)> lanes = [.. network.Select(l => (l.VendorCode, l.ToWarehouse))];
+        return [.. open.Where(o => o.RemainingQty > 0 && o.InTransitQty == 0 && lanes.Contains((o.VendorCode, o.Warehouse)))];
+    }
 
     private sealed record Described(string ITEMNUM, string? IDESC);
 
@@ -98,11 +125,16 @@ public static class Transfers
     /// <param name="net">The demand of every warehouse's own customers.</param>
     /// <param name="laned">The items that come by a lane (<see cref="Laned"/>).</param>
     /// <param name="freight">The freight tariffs of the day: the trucks to each warehouse and the lanes' parcels (<see cref="TrucksTo"/>, <see cref="Parcels"/>).</param>
+    /// <param name="placed">The transfer orders placed and not sent (<see cref="Placed"/>), which load the trucks too.</param>
+    /// <param name="agreed">The loadings agreed of PO lines: of a transfer order, the week it goes in, or that it is held.</param>
     public static Result Of(
         IReadOnlyList<SupplyLane> network, Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned, MrpData data, NetForecast net, DateOnly asOf, MrpParams? mrp, int horizon,
-        Holding? holding = null, FreightBook? freight = null)
+        Holding? holding = null, FreightBook? freight = null, IReadOnlyList<OpenLine>? placed = null, IReadOnlyList<Decisions.LoadingAgreement>? agreed = null)
     {
         DateOnly monday = WeeklyDemand.MondayOf(asOf);
+        // Agreed for a week not past, or held; one whose week has passed with the order not sent counts no more.
+        Dictionary<(string, string), DateOnly?> settled = (agreed ?? []).Where(a => a.ShipWeekStart is not DateOnly w || w >= monday).ToDictionary(a => (a.PONUM, a.POLINE), a => a.ShipWeekStart);
+        List<OpenTransfer> open = [];
         Dictionary<string, double?> lengths = data.Goods!.Select(g => new Described(g.ITEMNUM, g.IDESC)).ToList().DistinctBy(g => g.ITEMNUM).ToDictionary(g => g.ITEMNUM, g => Cargo.LengthOf(g.IDESC));
         Dictionary<string, ItemCargo> goods = Cargo.Of(data.Goods!, data.Cargo ?? CargoRules.None).ToList().ToDictionary(g => g.ITEMNUM);
         ILookup<(string, string), (int Week, double Quantity)> coming = (
@@ -146,8 +178,34 @@ public static class Transfers
                         cargo?.SeaOnly == true, length))).ToList();
                 int trucks = Math.Min(TruckWeeks, horizon);
                 var near = lines.Where(l => l.Due < trucks).ToList();
-                TruckPlan plan = TruckPlans.Solve([.. near.Select(l => l.Cargo)], trucks, [.. sources.Select(l => Parcels(l, freight))], trucksTo, (holding ?? new()) with { MaxEarlyWeeks = MostEarly });
+                // The orders placed to it: due now, or in the week agreed; held, on no truck.
+                var placedHere = (
+                    from o in placed ?? []
+                    where o.Warehouse == lanes.Key && Array.FindIndex(sources, s => s.VendorCode == o.VendorCode) >= 0
+                    let source = Array.FindIndex(sources, s => s.VendorCode == o.VendorCode)
+                    let held = settled.TryGetValue((o.PONUM, o.POLINE), out DateOnly? w) && w == null
+                    let week = settled.GetValueOrDefault((o.PONUM, o.POLINE)) is DateOnly start ? Consolidation.WeekOf(start, asOf) : 0
+                    let cargo = goods.GetValueOrDefault(o.ITEMNUM)
+                    let length = cargo?.SeaOnly == true ? lengths.GetValueOrDefault(o.ITEMNUM) : null
+                    orderby o.PONUM, o.POLINE
+                    select (Order: o, Source: source, Held: held, Week: week, State: held ? Held : settled.ContainsKey((o.PONUM, o.POLINE)) ? Settled : SendNow, Length: length,
+                        Cargo: new TruckCargo(o.RemainingQty * (cargo?.GrossKg ?? 0), o.RemainingQty * (cargo?.Litres ?? 0), o.RemainingQty * (cargo?.Cost ?? 0), week, source,
+                            cargo?.SeaOnly == true, length, week))).ToList();
+                var loaded = placedHere.Where(o => !o.Held && o.Week < trucks).ToList();
+                TruckPlan plan = TruckPlans.Solve([.. near.Select(l => l.Cargo), .. loaded.Select(o => o.Cargo)], trucks, [.. sources.Select(l => Parcels(l, freight))], trucksTo,
+                    (holding ?? new()) with { MaxEarlyWeeks = MostEarly });
                 Dictionary<int, TruckWeek> sent = plan.Weeks.ToDictionary(w => w.Week);
+                for (int i = 0; i < placedHere.Count; i++)
+                {
+                    var o = placedHere[i];
+                    int at = loaded.IndexOf(o);
+                    (int Week, bool OnTruck)? way = at < 0 ? null : plan.Lines[near.Count + at];
+                    TruckWeek? week = way is { } x ? sent[x.Week] : null;
+                    string? carrier = way is not { } y ? null : o.Cargo.Long ? o.Length > longest ? TooLong : TruckOnly : y.OnTruck ? OnTruck : Parcel;
+                    long? ship = way?.Week ?? (o.Held ? null : o.Week);
+                    open.Add(new(o.Order.PONUM, o.Order.POLINE, o.Order.ITEMNUM, sources[o.Source].FromWarehouse, lanes.Key, o.Order.RemainingQty, o.Cargo.Kg, o.Cargo.Litres, o.Order.POEntryDate,
+                        o.State, ship, ship is long s ? monday.AddDays(7 * (int)s) : null, carrier, week?.Trucks.Count, week == null ? null : Named(week.Trucks), week?.Kg, week?.Freight, asOf));
+                }
                 PlannedTransfer Row(MrpOrder n, int due, int ship, long quantity, TruckCargo cargo, double? length, string? carrier)
                 {
                     TruckWeek? week = carrier == null ? null : sent[ship];
@@ -174,7 +232,8 @@ public static class Transfers
             }
         }
         return new([.. all.OrderBy(t => t.ToWarehouse, StringComparer.Ordinal).ThenBy(t => t.ShipWeek).ThenBy(t => t.ITEMNUM, StringComparer.Ordinal).ThenBy(t => t.DueWeek)],
-            [.. orders.OrderBy(o => o.Warehouse, StringComparer.Ordinal).ThenBy(o => o.ITEMNUM, StringComparer.Ordinal)]);
+            [.. orders.OrderBy(o => o.Warehouse, StringComparer.Ordinal).ThenBy(o => o.ITEMNUM, StringComparer.Ordinal)],
+            [.. open.OrderBy(o => o.ToWarehouse, StringComparer.Ordinal).ThenBy(o => o.PONUM, StringComparer.Ordinal).ThenBy(o => o.POLINE, StringComparer.Ordinal)]);
     }
 
     /// <summary>The trucks of a week by name, the largest first: "10 t + 2 × 4 t"; none: "".</summary>

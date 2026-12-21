@@ -29,6 +29,17 @@ public sealed class TruckPlanTests
     public void A_rod_of_unknown_weight_still_needs_a_truck() => Assert.Equal("0: 4 t", Trucks(Plan(Rod(0, 0, 4.3))));
 
     [Fact]
+    public void A_line_settled_for_a_week_goes_in_it()
+    {
+        // The same as below, but the rod agreed for week 3: it goes then, the filters due by then ride along with it.
+        TruckCargo Filter(int due) => new(30, 120, 5_000, due);
+        TruckPlan plan = Plan(Rod(200, 3, 3.7) with { EarliestWeek = 3 }, Filter(2), Filter(4), Filter(5), Filter(1));
+        Assert.Equal(3, plan.Lines[0].Week);
+        Assert.Equal("1: ; 3: 4 t", Trucks(plan));
+        Assert.Equal([(3, true), (1, false), (3, true), (3, true), (1, false)], plan.Lines);
+    }
+
+    [Fact]
     public void Other_goods_ride_along_for_nothing_and_early_but_never_late()
     {
         TruckCargo Filter(int due) => new(30, 120, 5_000, due);

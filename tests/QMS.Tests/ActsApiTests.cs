@@ -219,7 +219,7 @@ public sealed class ActsApiTests : IDisposable
         Assert.StartsWith("409", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 1 }, "1-20250718")));
         Assert.Contains("specify either", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7" })));
         Assert.Contains("specify either", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 1, Hold = true })));
-        Assert.StartsWith("404 PO line PO-8 is neither in the loading plan of 2025-07-18 nor open by sea", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "8", Week = 1 })));
+        Assert.StartsWith("404 PO line PO-8 is neither in the loading plan of 2025-07-18 nor open and not shipped", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "8", Week = 1 })));
         Assert.StartsWith("404 PO line PO-10 is neither", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "10", Week = 1 })));
         Assert.Contains("between 0 and 52", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = 53 })));
         Assert.Contains("between 0", await Post(_planner, "/api/loading/settle", Settled(new { PoNum = "PO", PoLine = "7", Week = -1 })));

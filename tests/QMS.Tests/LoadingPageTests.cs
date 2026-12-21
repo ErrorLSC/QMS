@@ -138,6 +138,10 @@ public sealed class LoadingPageTests : IDisposable
             Sent("bit", "1", 0, 0, 100, QMS.Core.Network.Transfers.Parcel, 1, "4 t", 2_200), Sent("rod", "1", 1, 1, 50, QMS.Core.Network.Transfers.Parcel, 0, "", 50),
             Sent("bit", "1", 9, 9, 10, null, null, null, null)]);
         Lake.Write(QMS.Core.Network.Transfers.Name, sent, Friday);
+        using DataFrame placed = DataFrame.From<OpenTransfer>([
+            new("T1", "1", "bit", "1", "3", 5, 50, 25, Friday.AddDays(-30), QMS.Core.Network.Transfers.SendNow, 0, Monday, QMS.Core.Network.Transfers.OnTruck, 1, "4 t", 2_200, 50_000, Friday),
+            new("T1", "2", "rod", "2", "3", 5, 500, 250, Friday.AddDays(-30), QMS.Core.Network.Transfers.Held, null, null, null, null, null, null, null, Friday)]);
+        Lake.Write(QMS.Core.Network.Transfers.OpenName, placed, Friday);
 
         IRenderedComponent<PlanLoading> page = _page.Render<PlanLoading>();
         page.WaitForElement("select[aria-label='Week rod PO-1 sails']");
@@ -146,11 +150,13 @@ public sealed class LoadingPageTests : IDisposable
 
         page.WaitForAssertion(() => Assert.Equal(["Week of 07-14 4 t ¥50,000", "Week of 07-21 Parcels ¥1,500"],
             page.FindAll(".sailing").Select(s => string.Join(" ", s.QuerySelectorAll("b, span:not(.quiet):not(.fill)").Select(x => x.TextContent)))));
-        Assert.Equal("53% of the trucks", page.Find(".sailing .fill").GetAttribute("aria-label")); // 2.1 t of 4 t on it: the parcel is not
-        Assert.Equal([("rod", "Truck"), ("bit", "Truck"), ("bit", "Parcel")],
+        Assert.Equal("54% of the trucks", page.Find(".sailing .fill").GetAttribute("aria-label")); // 2.15 t of 4 t on it, the order placed too: the parcel is not
+        Assert.Equal([("bit", "Truck"), ("rod", "Truck"), ("bit", "Truck"), ("bit", "Parcel")],
             page.FindAll("[aria-label='Transfers'] tbody tr").Select(r => (r.QuerySelector("b")!.TextContent, r.Children[^1].TextContent)));
         Assert.Contains("07-21 (early)", page.Find("[aria-label='Transfers'] tbody").TextContent);
         Assert.Contains("1 further lines are due after the 8 weeks", page.Markup);
+        Assert.Contains("T1-1", page.Find("[aria-label='Transfers'] tbody tr").TextContent); // the order placed, first
+        Assert.Contains("1 transfer orders are held", page.Markup);
         page.FindAll(".sailing")[1].Click();
         page.WaitForAssertion(() => Assert.Equal(["rod"], page.FindAll("[aria-label='Transfers'] tbody tr b").Select(b => b.TextContent)));
     }

@@ -13,7 +13,7 @@ namespace QMS.Core.Demand;
 /// <summary>What an MRP run wrote: the PO lines, the plan's exceptions (symptoms) and their causes, the demand netted, the pegs, the return to forecast, the orders proposed, the flights its rule stops, the items' volumes and the transfers between the warehouses.</summary>
 public sealed record MrpRun(
     TableReplacement Orders, TableReplacement Exceptions, TableReplacement Causes, TableReplacement Netted, TableReplacement Pegs, TableReplacement Rtf,
-    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight);
+    TableReplacement Proposed, TableReplacement Flights, TableReplacement Cargo, TableReplacement Transfers, TableReplacement Freight, TableReplacement OpenTransfers);
 
 /// <summary>SMART_MRP_ORDERS, the PO lines to place now (see <see cref="SmartMrp"/>): a snapshot, replaced on each run.</summary>
 public static class MrpTable
@@ -38,7 +38,8 @@ public static class MrpTable
     /// <param name="freight">The planners' freight tariffs (those valid as of the day are taken, and kept with the plan: FREIGHT_TARIFFS).</param>
     public static MrpRun Update(
         ITableStore store, DateOnly asOf, MrpParams? settings = null, ForecastParams? forecastSettings = null, CargoRules? cargo = null,
-        RtfParams? rtfSettings = null, NettingParams? netting = null, Fcl.Holding? holding = null, Freight.FreightBook? freight = null)
+        RtfParams? rtfSettings = null, NettingParams? netting = null, Fcl.Holding? holding = null, Freight.FreightBook? freight = null,
+        IReadOnlyList<Decisions.LoadingAgreement>? agreed = null)
     {
         RtfParams rtf = rtfSettings ?? new();
         freight = freight?.On(asOf);
@@ -60,7 +61,7 @@ public static class MrpTable
             if (source.Network.Count > 0)
             {
                 Dictionary<(string ITEMNUM, string Warehouse), SupplyLane> laned = Transfers.Laned(source.Network, source.WarehouseItems());
-                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, holding, freight);
+                sent = Transfers.Of(source.Network, laned, data, net, asOf, settings, horizon, holding, freight, Transfers.Placed(source.Network, source.OpenLines().ToList()), agreed);
                 net = net.With(sent.Lines);
                 data = data with { Classes = kinds.ToList().Where(k => !laned.ContainsKey((k.ITEMNUM, k.Warehouse))).AsPolarsQueryable(), Forecast = net.Planned };
             }
@@ -110,7 +111,9 @@ public static class MrpTable
             TableReplacement transfers = store.Replace(Transfers.Name, transferRows, new(Transfers.Key));
             using DataFrame tariffRows = DataFrame.From<Freight.FreightTariffRow>(Freight.FreightUse.Rows(freight ?? Freight.FreightBook.Empty, asOf));
             TableReplacement tariffs = store.Replace(Freight.FreightUse.Name, tariffRows, new(Freight.FreightUse.Key));
-            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs);
+            using DataFrame openRows = DataFrame.From<OpenTransfer>(sent.Open ?? []);
+            TableReplacement opened = store.Replace(Transfers.OpenName, openRows, new(Transfers.OpenKey));
+            replaced = new(ordered, exceptions, why, classed, pegged, returned, proposed, flights, volume, transfers, tariffs, opened);
         });
         return replaced!;
     }

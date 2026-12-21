@@ -14,9 +14,10 @@ public sealed record TruckType(string Name, double Kg, double Litres, double Len
 /// <summary>
 /// A line to send: its kilograms, litres and value, the last week it can leave in, and which of the lanes it comes by
 /// (<paramref name="Source"/>). <paramref name="Long"/> goods go by truck only, one with a bed of <paramref name="LengthM"/>
-/// metres; where that is not known, the longest there is.
+/// metres; where that is not known, the longest there is. It leaves no sooner than <paramref name="EarliestWeek"/>: a line
+/// settled for a week has it its due week too.
 /// </summary>
-public sealed record TruckCargo(double Kg, double Litres, double Value, int DueWeek, int Source = 0, bool Long = false, double? LengthM = null);
+public sealed record TruckCargo(double Kg, double Litres, double Value, int DueWeek, int Source = 0, bool Long = false, double? LengthM = null, int EarliestWeek = 0);
 
 /// <summary>What a parcel from a lane costs: <paramref name="Base"/> a week it sends any, and <paramref name="PerTon"/> a revenue ton (tonnes or cubic metres, the greater). Yen.</summary>
 public sealed record ParcelRate(double Base, double PerTon);
@@ -73,7 +74,7 @@ public static class TruckPlans
         {
             int last = Math.Clamp(lines[i].DueWeek, 0, horizon - 1);
             leaves[i] = [];
-            for (int s = Math.Max(last - holding.MaxEarlyWeeks, 0); s <= last; s++)
+            for (int s = Math.Max(Math.Max(last - holding.MaxEarlyWeeks, 0), Math.Min(lines[i].EarliestWeek, last)); s <= last; s++)
             {
                 leaves[i][s] = (model.NewBoolVar($"t{i}w{s}"), lines[i].Long ? null : model.NewBoolVar($"p{i}w{s}"));
                 foreach (BoolVar? way in new BoolVar?[] { leaves[i][s].Truck, leaves[i][s].Parcel })
