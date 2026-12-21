@@ -37,7 +37,7 @@ public sealed class PastInputs : IDisposable
         DemandDate = demandDate ?? config.DemandDate;
         Data = new BacktestData(
             _sources.Lines(DemandDate), _sources.Replacements(), _sources.ItemMasters(), _sources.Costs(), _sources.WarehouseItems(), _sources.LeadTimeChanges(), leads,
-            _sources.Orders());
+            _sources.CustomerOrders()); // not an internal customer's: the branches' orders are planned as transfers, never forecast
     }
 
     /// <summary>The day the history counts demand on.</summary>

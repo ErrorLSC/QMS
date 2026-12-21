@@ -10,6 +10,7 @@ using QMS.Core.Eta;
 using QMS.Core.Decisions;
 using QMS.Core.Fcl;
 using QMS.Core.Network;
+using QMS.Core.Runs;
 using QMS.Core.Storage;
 using QMS.Mock;
 using QMS.Web;
@@ -192,6 +193,23 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         List<Peg> excess = [.. Rows<Peg>(Pegging.Name).Where(p => p.DemandKind == "" && p.SupplyKind != "")];
         Assert.Equal(Pegging.ExcessReasons.Order(), excess.Select(p => p.DemandRef).Distinct().Order());
         Assert.All(excess.Where(p => p.SupplyKind == Pegging.Planned), p => Assert.Contains(p.DemandRef, new[] { Pegging.LotSize, Pegging.NoDemand }));
+    }
+
+    private sealed record Placed(string LORD, string LLINE, string? HCUST);
+
+    [Fact]
+    public void The_backtest_measures_the_customers_orders_not_what_a_branch_orders_as_an_internal_customer()
+    {
+        // The forecast leaves the branch's orders out (they are planned as transfers): so must the demand it is measured against.
+        using PastInputs inputs = new(QmsConfig.Load(Path.Combine(mock.Root, "qms.toml")));
+        HashSet<string> insiders = [.. new LakeStore(Lake, new LakeWarehouse(Lake), Day).Internal.Select(c => c.CustomerCode)];
+        Assert.NotEmpty(insiders);
+        using Polars.CSharp.DataFrame raw = new LakeWarehouse(Lake).Read("DEMANDHISTORY_RAW", "LORD", "LLINE", "HCUST");
+        HashSet<(string, string)> theirs = [.. raw.AsQueryable<Placed>().ToList().Where(l => l.HCUST != null && insiders.Contains(l.HCUST)).Select(l => (l.LORD, l.LLINE))];
+        Assert.NotEmpty(theirs);
+        List<OrderLine> measured = inputs.Data.Orders!.ToList();
+        Assert.NotEmpty(measured);
+        Assert.DoesNotContain(measured, o => theirs.Contains((o.LORD, o.LLINE)));
     }
 
     [Fact]
