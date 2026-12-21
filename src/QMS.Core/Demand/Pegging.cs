@@ -79,7 +79,8 @@ public static class Pegging
 
     private sealed record KnownLine(string ITEMNUM, string Warehouse, string LORD, string LLINE, DateOnly Requested, double Quantity);
 
-    private sealed record PlacedLine(string ITEMNUM, string Warehouse, string Ref, double Quantity);
+    /// <summary>Of a transfer order placed, the part the stock allocated holds (<paramref name="Rank"/> 0) or the rest (1).</summary>
+    private sealed record PlacedLine(string ITEMNUM, string Warehouse, string Ref, double Quantity, int Rank);
 
     /// <summary>
     /// How pegging names a transfer order placed and not sent, at the warehouse that sends it: the one it goes to and the PO
@@ -159,11 +160,11 @@ public static class Pegging
                     from part in e.Kind == Allocated
                         ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
                         // Another warehouse's need is served as a customer's new order is: whoever is first, has it.
-                        // A transfer order placed has its stock allocated already, as the allocated block does.
-                        : e.Kind == Transfer && IsPlaced(e.Ref) ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
+                        // What the stock allocated holds of a transfer order placed is served as the allocated block is; the rest as an order.
+                        : e.Kind == Transfer && IsPlaced(e.Ref) && e.Rank == 0 ? [(Rank: -1, Millionths: Netting.Millionths(e.Quantity))]
                         : e.Kind == Transfer ? [(Rank: Array.IndexOf(ranks, Netting.NewOrder), Millionths: Netting.Millionths(e.Quantity))]
                         : classes[(e.ITEMNUM, e.Warehouse, e.Kind, e.Ref)].Select(n => (Rank: Array.IndexOf(ranks, n.DemandClass), Millionths: Netting.Millionths(n.Quantity)))
-                    let beyond = e.Kind != Allocated && !(e.Kind == Transfer && IsPlaced(e.Ref)) && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
+                    let beyond = e.Kind != Allocated && !(e.Kind == Transfer && IsPlaced(e.Ref) && e.Rank == 0) && !InLead(e.ITEMNUM, e.Warehouse, e.Date)
                     // Beyond the lead time by date, as Of has it.
                     orderby beyond, beyond ? 0 : part.Rank, e.Date, e.Rank, e.Ref, part.Rank
                     select (Element: e, part.Millionths);
@@ -258,10 +259,33 @@ public static class Pegging
             group s by new { ITEMNUM = r == null ? s.ITEMNUM : r.Successor, s.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, OnHand = g.Sum(s => s.QTYOH ?? 0), Allocated = g.Sum(s => (s.QTYOH ?? 0) - (s.AVAIL ?? 0)) };
 
-        // The transfer orders placed: allocated at the warehouse that sends them, so out of its allocated block, as the known orders are.
-        IQueryable<PlacedLine> placed = net.Placed.Select(p => new PlacedLine(p.ITEMNUM, p.FromWarehouse, PlacedRef(p.ToWarehouse, p.PONUM, p.POLINE), p.Quantity)).AsPolarsQueryable();
+        // The transfer orders placed, at the warehouse that sends them: what of each the stock allocated there holds, the
+        // oldest first, is out of its allocated block, as the known orders are; the rest is an order like a customer's, as
+        // the users there decide what the stock is allocated to.
+        List<PlacedLine> placedParts = [];
+        if (net.Placed.Count > 0)
+        {
+            HashSet<(string, string)> sending = [.. net.Placed.Select(p => (p.ITEMNUM, p.FromWarehouse))];
+            Dictionary<(string, string), double> free = (
+                from h in held
+                join k in known on new { h.ITEMNUM, h.Warehouse } equals new { k.ITEMNUM, k.Warehouse } into ordered
+                from k in ordered.DefaultIfEmpty()
+                select new { h.ITEMNUM, h.Warehouse, Free = h.Allocated - (k == null ? 0 : k.Quantity) })
+                .ToList().Where(h => sending.Contains((h.ITEMNUM, h.Warehouse))).ToDictionary(h => (h.ITEMNUM, h.Warehouse), h => Math.Max(h.Free, 0));
+            // A sequence: each order takes of what those before it left.
+            foreach (Network.OpenTransfer p in net.Placed.OrderBy(p => p.POEntryDate).ThenBy(p => p.PONUM, StringComparer.Ordinal).ThenBy(p => p.POLINE, StringComparer.Ordinal))
+            {
+                double held2 = Math.Min(p.Quantity, free.GetValueOrDefault((p.ITEMNUM, p.FromWarehouse)));
+                free[(p.ITEMNUM, p.FromWarehouse)] = free.GetValueOrDefault((p.ITEMNUM, p.FromWarehouse)) - held2;
+                string reference = PlacedRef(p.ToWarehouse, p.PONUM, p.POLINE);
+                placedParts.Add(new(p.ITEMNUM, p.FromWarehouse, reference, held2, 0));
+                placedParts.Add(new(p.ITEMNUM, p.FromWarehouse, reference, p.Quantity - held2, 1));
+            }
+        }
+        IQueryable<PlacedLine> placed = placedParts.AsPolarsQueryable();
         var sent =
             from p in placed
+            where p.Rank == 0
             group p.Quantity by new { p.ITEMNUM, p.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Quantity = g.Sum() };
 
@@ -274,7 +298,7 @@ public static class Pegging
                 join p in sent on new { h.ITEMNUM, h.Warehouse } equals new { p.ITEMNUM, p.Warehouse } into going
                 from p in going.DefaultIfEmpty()
                 select new Element(h.ITEMNUM, h.Warehouse, Allocated, "", asOf, 0, 0, h.Allocated - (k == null ? 0 : k.Quantity) - (p == null ? 0 : p.Quantity), ""))
-            .Concat(placed.Select(p => new Element(p.ITEMNUM, p.Warehouse, Transfer, p.Ref, asOf, 0, 0, p.Quantity, "")))
+            .Concat(placed.Select(p => new Element(p.ITEMNUM, p.Warehouse, Transfer, p.Ref, asOf, 0, p.Rank, p.Quantity, "")))
             .Concat(
                 from w in net.Weeks
                 where w.Quantity > 0

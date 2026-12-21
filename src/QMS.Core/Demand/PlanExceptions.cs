@@ -65,11 +65,11 @@ public static class PlanExceptions
 
     /// <summary>
     /// The kinds of object that hold a cause: a cell of master data (<c>VENDOR_MASTER[v, Vessel].IS_ACTIVE</c>), a route
-    /// (<c>vendor|mode</c>), a planner's decision (its id), a PO line, a resource, a constraint, another exception.
+    /// (<c>vendor|mode</c>), a planner's decision (its id), a PO line, a resource, a constraint, another exception, a transfer between warehouses (its reference at the source).
     /// </summary>
     public const string MasterCell = "master_cell", RouteObject = "route", Decision = "decision", PoLine = "po_line", Resource = "resource",
         Constraint = "constraint", Exception = "exception", OrderLineObject = "order_line",
-        PlannedOrder = "planned_order";
+        PlannedOrder = "planned_order", Transfer = "transfer";
 
     /// <summary>
     /// The symptoms and causes of SmartMRP's plan (<paramref name="orders"/>, its <see cref="SmartMrp.Unsourced"/> lines

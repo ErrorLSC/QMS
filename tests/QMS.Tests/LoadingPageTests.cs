@@ -70,15 +70,15 @@ public sealed class LoadingPageTests : IDisposable
         Assert.Contains("A container is cheaper from 2.2 t", page.Markup);
 
         // Into the container of week 2: a shipment saved, but too late for what waits for it.
-        page.Find("select[aria-label='Week rod PO-1 sails']").Change("2");
-        Assert.Equal(["Week of 07-28 1 x 20GP ¥135,000"], Sailings());
+        page.InvokeAsync(() => page.Find("select[aria-label='Week rod PO-1 sails']").Change("2"));
+        page.WaitForAssertion(() => Assert.Equal(["Week of 07-28 1 x 20GP ¥135,000"], Sailings()));
         Assert.Contains("−¥87,000 compared with the plan", page.Markup);
         Assert.Contains("Too late for demand", page.Markup);
 
         // The vendor has the overdue one after all.
-        page.FindAll("button").Single(b => b.TextContent == "Reset changes").Click();
-        page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0");
-        Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 x 20GP ¥135,000"], Sailings());
+        page.InvokeAsync(() => page.FindAll("button").Single(b => b.TextContent == "Reset changes").Click());
+        page.InvokeAsync(() => page.FindAll("tr").Single(r => r.TextContent.Contains("PO-4")).QuerySelector("select")!.Change("0"));
+        page.WaitForAssertion(() => Assert.Equal(["Week of 07-14 LCL ¥127,000", "Week of 07-28 1 x 20GP ¥135,000"], Sailings()));
         Assert.Contains("+¥40,000 compared with the plan", page.Markup);
         letter = page.Find("textarea").GetAttribute("value")!;
         Assert.Contains("- PO PO line 4: bit", letter);

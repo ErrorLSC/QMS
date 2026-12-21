@@ -26,7 +26,7 @@ public static class LakeMigration
 
     /// <summary>The migrations this QMS knows, in order, and what they did.</summary>
     public static IReadOnlyList<LakeMigrated> Run(PlanLake lake) =>
-        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake), .. ContainerMixes(lake)];
+        [.. DropEtaWeek(lake), .. InventoryPlanFromVirtualStock(lake), .. CalendarWeeksAndMonths(lake), .. LeadTimeSources(lake), .. ConsolidationOrderWeek(lake), .. OpenCargoVolume(lake), .. LaneRules(lake), .. TransferTrucks(lake), .. ForecastStatistic(lake), .. RenamedColumns(lake), .. ContainerMixes(lake), .. ChainDates(lake)];
 
     /// <summary>
     /// Columns that have another name since, by table. A rename writes no snapshot, so what was decided on a plan stays
@@ -139,6 +139,14 @@ public static class LakeMigration
             Iceberg.AddColumns(lake.Location(table), [new(column, DataType.String)]);
             yield return new(table, $"added {column}, the containers by type (empty for the days kept before)");
         }
+    }
+
+    /// <summary>PEGGING_CHAIN with when what a transfer brings arrives and how late, last; the days kept before have none.</summary>
+    private static IEnumerable<LakeMigrated> ChainDates(PlanLake lake)
+    {
+        if (!lake.Has(PegChain.Name) || Columns(lake, PegChain.Name).Contains(nameof(PegLink.DaysLate))) yield break;
+        Iceberg.AddColumns(lake.Location(PegChain.Name), [new(nameof(PegLink.Arrives), DataType.Date), new(nameof(PegLink.DaysLate), DataType.Int64)]);
+        yield return new(PegChain.Name, "added when what a transfer brings arrives, and how late (empty for the days kept before)");
     }
 
     /// <summary>The column that says where a lead time came from, added (empty for the days before) where a table lacks it.</summary>

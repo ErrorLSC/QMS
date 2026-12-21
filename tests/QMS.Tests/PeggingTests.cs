@@ -110,6 +110,19 @@ public sealed class PeggingTests
             chain.Select(l => (l.DemandKind, l.DemandRef, l.SupplyKind, l.SupplyRef, l.Quantity)));
         Assert.All(chain, l => Assert.Equal(("3", "3|T|1", "1"), (l.Warehouse, l.Transfer, l.FromWarehouse)));
 
+        // Three days to the branch: the stock is there on the 21st; the PO line at the source on 1 August, so there on the 4th.
+        // An order wanted on the 1st looked in time at the branch, where the transfer order is due now: it is late, by the PO line.
+        Peg[] ordered = [pegs[0], pegs[1] with { DemandKind = Pegging.Order, DemandRef = "S|1", NeedDate = later }, pegs[2], pegs[3]];
+        List<PegLink> dated = PegChain.Of(ordered, [order], [], [new("1", "3", "W1", "Truck")], new Dictionary<(string, string), long?> { [("x", "3")] = 3 }, now);
+        Assert.Equal([(new DateOnly(2025, 7, 21), 3L), (new DateOnly(2025, 8, 4), 17L), (new DateOnly(2025, 8, 4), 3L)], dated.Select(l => (l.Arrives!.Value, l.DaysLate!.Value)));
+        var (symptoms, causes) = PegChain.Exceptions(dated, new HashSet<string>());
+        PlanException late = Assert.Single(symptoms);
+        Assert.Equal(("x|3|OrderLate|S|1", "3", 3.0), (late.ExceptionId, late.Warehouse, late.ShortQty));
+        ExceptionCause cause = Assert.Single(causes);
+        Assert.Equal((PlanExceptions.SupplyLate, "v", PlanExceptions.PoLine, "P|9"), (cause.CauseCode, cause.CauseLocation, cause.ObjectKind, cause.ObjectRef));
+        Assert.Equal("3 available at warehouse 1 on 2025-08-01, so here on 2025-08-04, 3 days after the required date", cause.Detail);
+        Assert.Empty(PegChain.Exceptions(dated, new HashSet<string> { late.ExceptionId }).Symptoms); // found at the branch already: not again
+
         // A transfer to leave now: one planned order at 3 for the weeks due 0 and 1, and their demand at 1 in that order; 1 of it short there.
         PlannedTransfer Due(long week, long quantity) => new("y", "1", "3", week, 0, now, quantity, 1, 1, 1, 2, 2, 1_500, now, "Parcel");
         Peg[] planned =

@@ -85,20 +85,23 @@ public static class MrpTable
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);
             var (waitingSymptoms, waitingCauses) = Pegging.TransferExceptions(pegs, mrpIds, leads, asOf);
+            // Across the warehouses: what a transfer brings, and when; an order it brings late though it looked in time.
+            List<PegLink> links = PegChain.Of(pegs, net.Placed, net.Transfers, source.Network, leads, asOf);
+            var (chainSymptoms, chainCauses) = PegChain.Exceptions(links, lateSymptoms.Select(s => s.ExceptionId).ToHashSet());
             var (unreturnedSymptoms, unreturnedCauses) = ReturnToForecast.Exceptions(pegs, mrpIds, leads, asOf);
             // Supply there or bought only: pegged again without the planned orders, and nothing left to later orders.
             using DataFrame rtfRows = rtf.Planned
                 ? ReturnToForecast.Of(pegRows.AsQueryable<Peg>(), net, leadRows.AsQueryable<ItemLead>(), source.Costs(), asOf, horizon).ToDataFrame()
                 : ReturnToForecast.Firm(net, data.Safeties, source.OnHand(), data.Etas, lines, replacements, source.Costs(), asOf, horizon, netted.Demand, leads, netting);
             using DataFrame nettedRows = DataFrame.From<NettedWeek>(netted.Weeks);
-            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. waitingSymptoms, .. unreturnedSymptoms]);
-            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. waitingCauses, .. unreturnedCauses]);
+            using DataFrame symptomRows = DataFrame.From<PlanException>([.. mrpSymptoms, .. overSymptoms, .. gapSymptoms, .. lateSymptoms, .. waitingSymptoms, .. chainSymptoms, .. unreturnedSymptoms]);
+            using DataFrame causeRows = DataFrame.From<ExceptionCause>([.. causes.ToList(), .. overCauses, .. gapCauses, .. lateCauses, .. waitingCauses, .. chainCauses, .. unreturnedCauses]);
             TableReplacement ordered = store.Replace(Name, orders, new(Key));
             TableReplacement exceptions = store.Replace(PlanExceptions.Name, symptomRows, new(PlanExceptions.Key));
             TableReplacement why = store.Replace(PlanExceptions.Causes, causeRows, new(PlanExceptions.CauseKey));
             TableReplacement classed = store.Replace(Netting.Name, nettedRows, new(Netting.Key));
             TableReplacement pegged = store.Replace(Pegging.Name, pegRows, new(Pegging.Key));
-            using DataFrame chainRows = DataFrame.From<PegLink>(PegChain.Of(pegs, net.Placed, net.Transfers, source.Network));
+            using DataFrame chainRows = DataFrame.From<PegLink>(links);
             TableReplacement chained = store.Replace(PegChain.Name, chainRows, new(PegChain.Key));
             TableReplacement returned = store.Replace(ReturnToForecast.Name, rtfRows, new(ReturnToForecast.Key));
             // As they are, until the consolidation, where it runs, puts its own in place of those by sea.
