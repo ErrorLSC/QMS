@@ -79,8 +79,10 @@ public static class MrpTable
             IQueryable<ItemPlace> wanted = netted.Demand.Select(d => new ItemPlace(d.ITEMNUM, d.Warehouse)).Distinct().AsPolarsQueryable();
             using DataFrame leadRows = SmartMrp.PlannedLeads(wanted, SmartMrp.Masters(data)).ToDataFrame();
             Dictionary<(string, string), long?> leads = leadRows.AsQueryable<ItemLead>().ToList().ToDictionary(l => (l.ITEMNUM, l.Warehouse), l => l.LeadDays);
-            using DataFrame pegRows = Pegging.ByPriority(
+            using DataFrame byPriority = Pegging.ByPriority(
                 net, data.Safeties, source.OnHand(), data.Etas, orders.AsQueryable<SmartOrder>(), lines, replacements, asOf, netted.Demand, leads, netting);
+            // Each excess with its reason.
+            using DataFrame pegRows = Pegging.WithExcessReasons(byPriority.AsQueryable<Peg>(), kinds).ToDataFrame();
             List<Peg> pegs = pegRows.AsQueryable<Peg>().ToList();
             HashSet<string> mrpIds = mrpSymptoms.Select(e => e.ExceptionId).ToHashSet();
             var (lateSymptoms, lateCauses) = Pegging.Exceptions(pegs, mrpIds, leads, asOf);

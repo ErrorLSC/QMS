@@ -32,7 +32,7 @@ Once a month of a planner's forecast is over: was it nearer to what came than th
 
 ## Pegging, netting and return to forecast
 
-Which supply meets which demand; the demand told apart by what the plan before committed, and served by that priority where supply is short; what supply commits to each forecast week.
+Which supply meets which demand; the demand told apart by what the plan before committed, and served by that priority where supply is short; what supply commits to each forecast week. Supply that no demand within the horizon uses is excess, each with its reason: no demand at all, a planned order's lot size (minimum order quantity or rounding), a new item's PO line, or a PO line or stock beyond what the horizon needs.
 
 ## Supply network
 
@@ -80,6 +80,7 @@ The tabs are the work from left to right: Input (what the plan is calculated wit
   - *Large orders* (Orders). An order line with more than a million yen (`qms approver threshold`) of replenishment, the pieces beyond those customers wait for, is asked for from its approve button, and reaches the buyers once approved. Several can be asked for in one e-mail and answered at once, the limit being on what they come to together.
 - **Demand and forecast accuracy.** The demand alerts, and how the planners' forecasts did.
 - **Return to forecast.** For sales: what can be promised week by week, what cannot, and why.
+- **Excess.** Stock, PO lines and planned orders no demand within the horizon uses, by reason, at standard cost, with the weeks the item's forecast would take to use them.
 - **Warehouse.** Every bin drawn in three dimensions, each as big as its place among the others says (the Bin master data page puts right what was measured): where the stock lies and of which business line, what is picked most, and which items are ordered together (Louvain communities) yet stored apart. It says what to move: light goods down to where no forklift is needed, heavy ones up to make room, and what is picked often nearer, by the year's orders walked again. It also says where goods without a bin may go, by where goods alike lie (the Bin master data page says which of the ERP's codes are no bins).
 - **Network.** Who sends what to whom, and what leaves for the branches each week.
 

@@ -61,6 +61,32 @@ public sealed class PeggingTests
     }
 
     [Fact]
+    public void Each_excess_has_its_reason_no_demand_lot_size_a_new_items_po_line_or_supply_beyond_the_horizons_demand()
+    {
+        static Peg Excess(string item, string kind, string reference = "") => new(item, "1", "", "", null, kind, reference, "", AsOf, 5, null);
+        static Peg Met(string item) => new(item, "1", Pegging.Forecast, "W01", AsOf.AddDays(3), Pegging.OnHandSupply, "", "", AsOf, 1, 0);
+        Peg[] pegs =
+        [
+            Excess("idle", Pegging.OnHandSupply), Excess("idle", Pegging.PoLine, "P1|1"), // no demand at all, whatever the supply
+            Met("lot"), Excess("lot", Pegging.Planned, "v|Courier"),
+            Met("young"), Excess("young", Pegging.PoLine, "P2|1"),
+            Met("held"), Excess("held", Pegging.PoLine, "P3|1"), Excess("held", Pegging.OnHandSupply),
+            new("short", "1", Pegging.Order, "o|1", AsOf, "", "", "", null, 2, null), // short: no supply, nothing to explain
+        ];
+        DemandClass Kind(string item, string type) => new(item, "1", type, 1, 0, null, null, null, "Active", AsOf);
+        IQueryable<Peg> query = Pegging.WithExcessReasons(pegs.AsPolarsQueryable(), new[] { Kind("young", "New Item"), Kind("held", "Steady Demand") }.AsPolarsQueryable());
+        Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
+
+        Assert.Equal(
+        [
+            ("held", Pegging.OnHandSupply, Pegging.StockBeyondDemand), ("held", Pegging.PoLine, Pegging.PoBeyondDemand),
+            ("idle", Pegging.OnHandSupply, Pegging.NoDemand), ("idle", Pegging.PoLine, Pegging.NoDemand),
+            ("lot", Pegging.Planned, Pegging.LotSize), ("young", Pegging.PoLine, Pegging.NewItem),
+        ], query.ToList().Where(p => p.DemandKind == "").Select(p => (p.ITEMNUM, p.SupplyKind, p.DemandRef)).OrderBy(p => p));
+        Assert.Equal(pegs.Where(p => p.DemandKind != "").OrderBy(p => p.ITEMNUM), query.ToList().Where(p => p.DemandKind != "").OrderBy(p => p.ITEMNUM));
+    }
+
+    [Fact]
     public void An_order_without_supply_is_short_and_its_cause_chains_to_the_items_unsourced_exception()
     {
         List<Peg> pegs = Peg([new("a", "1", "o", "2", new(2025, 7, 30), 2, null, 5)], [], [], [new("a", "1", 2, 2)], [], []);

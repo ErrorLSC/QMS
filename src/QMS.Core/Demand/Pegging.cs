@@ -55,6 +55,41 @@ public static class Pegging
     /// <summary>The kinds of supply.</summary>
     public const string OnHandSupply = "on_hand", PoLine = "po_line", Planned = "planned";
 
+    /// <summary>
+    /// Why a supply has no demand (an excess peg's DemandRef). Excess is the supply that comes last: what no demand within
+    /// the horizon, safety stock included, is left for. Its item has no demand at all; or a planned order is bought by its
+    /// lot (the minimum order quantity, or whole units); or a PO line of a new item, whose demand is not known yet; or a PO
+    /// line, or the stock on hand, beyond what the horizon needs.
+    /// </summary>
+    public const string NoDemand = "no_demand", LotSize = "lot_size", NewItem = "new_item", PoBeyondDemand = "po_beyond_demand", StockBeyondDemand = "stock_beyond_demand";
+
+    /// <summary>The reasons for excess, in the order they are given.</summary>
+    public static readonly string[] ExcessReasons = [NoDemand, LotSize, NewItem, PoBeyondDemand, StockBeyondDemand];
+
+    /// <summary>The demand types (ITEM_DEMAND_TYPE) of an item too new for its demand to be known.</summary>
+    private const string NewItemType = "New Item", NewProductType = NewProducts.Type;
+
+    /// <summary>
+    /// The pegs with each excess (a supply without demand) given its reason (<see cref="ExcessReasons"/>) as its demand's
+    /// reference; the other pegs as they are. <paramref name="kinds"/> is the items' classification (ITEM_DEMAND_TYPE).
+    /// </summary>
+    public static IQueryable<Peg> WithExcessReasons(IQueryable<Peg> pegs, IQueryable<DemandClass> kinds)
+    {
+        IQueryable<Route.ItemPlace> demanded = pegs.Where(p => p.DemandKind != "").Select(p => new Route.ItemPlace(p.ITEMNUM, p.Warehouse)).Distinct();
+        IQueryable<Route.ItemPlace> young = kinds.Where(k => k.DemandType == NewItemType || k.DemandType == NewProductType).Select(k => new Route.ItemPlace(k.ITEMNUM, k.Warehouse)).Distinct();
+        return
+            from p in pegs
+            join d in demanded on new { p.ITEMNUM, p.Warehouse } equals new { d.ITEMNUM, d.Warehouse } into known
+            from d in known.DefaultIfEmpty()
+            join y in young on new { p.ITEMNUM, p.Warehouse } equals new { y.ITEMNUM, y.Warehouse } into fresh
+            from y in fresh.DefaultIfEmpty()
+            let reason = d == null ? NoDemand : p.SupplyKind == Planned ? LotSize : p.SupplyKind == PoLine ? (y == null ? PoBeyondDemand : NewItem) : StockBeyondDemand
+            orderby p.ITEMNUM, p.Warehouse, p.NeedDate, p.DemandKind, p.DemandRef, p.AvailableDate, p.SupplyRef
+            select new Peg(
+                p.ITEMNUM, p.Warehouse, p.DemandKind, p.DemandKind == "" && p.SupplyKind != "" ? reason : p.DemandRef, p.NeedDate, p.SupplyKind, p.SupplyRef,
+                p.VendorCode, p.AvailableDate, p.Quantity, p.DaysLate);
+    }
+
     /// <summary>A demand or a supply: <paramref name="Tier"/> 1 for safety stock, which comes after all else; then by day and rank.</summary>
     private sealed record Element(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, int Tier, int Rank, double Quantity, string Vendor);
 

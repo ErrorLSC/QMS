@@ -211,12 +211,27 @@ public sealed class PlannerDesk(PlanLake lake, Worklist worklist, DecisionStore 
         return new(day, PromiseBook.Of(weeks, named).ToDataFrame());
     }
 
+    /// <summary>The day's supply without demand, each with its reason; null where the day is not published.</summary>
+    public ExcessBook? Excess(DateOnly day)
+    {
+        using DataFrame? pegs = lake.Published(Pegging.Name, day);
+        if (pegs == null) return null;
+        using DataFrame? kept = lake.Published(Core.Runs.PlanParameters.Name, day);
+        int horizon = kept?.AsQueryable<Core.Runs.PlanParameter>().Where(p => p.Step == "mrp" && p.Name == "forecast.horizon_weeks").ToList().FirstOrDefault() is { } h
+            && int.TryParse(h.Value, System.Globalization.CultureInfo.InvariantCulture, out int weeks) && weeks > 0 ? weeks : ForecastParams.DefaultHorizonWeeks;
+        using DataFrame kinds = lake.Published(DemandTypeTable.Name, day) ?? DataFrame.From<DemandClass>([]);
+        LakeWarehouse warehouse = new(lake);
+        using DataFrame masters = warehouse.Read("IIM", "ITEMNUM", "IDESC"), named = masters.Unique(["ITEMNUM"]);
+        using DataFrame costs = warehouse.Read("IIM", "ITEMNUM", "ISCST"), costed = costs.Unique(["ITEMNUM"]);
+        return new(day, ExcessBook.Of(pegs, named, costed, kinds, horizon).ToDataFrame());
+    }
+
     /// <summary>The item's pegs and exceptions in the day's published plan.</summary>
     public ItemStory Story(DateOnly day, string item, string warehouse)
     {
         using DataFrame? pegs = lake.Published(Pegging.Name, day), symptoms = lake.Published(PlanExceptions.Name, day), causes = lake.Published(PlanExceptions.Causes, day),
             links = lake.Published(PegChain.Name, day);
-        List<Peg> story = pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => p.ITEMNUM == item && p.Warehouse == warehouse && p.DemandKind != "").ToList();
+        List<Peg> story = pegs == null ? [] : pegs.AsQueryable<Peg>().Where(p => p.ITEMNUM == item && p.Warehouse == warehouse).ToList();
         List<PegLink> chain = links == null ? [] : links.AsQueryable<PegLink>().Where(l => l.ITEMNUM == item && (l.Warehouse == warehouse || l.FromWarehouse == warehouse)).ToList();
         List<PlanException> found = symptoms == null ? [] : symptoms.AsQueryable<PlanException>().Where(e => e.ITEMNUM == item && e.Warehouse == warehouse).ToList();
         if (found.Count == 0) return new(story, [], chain);

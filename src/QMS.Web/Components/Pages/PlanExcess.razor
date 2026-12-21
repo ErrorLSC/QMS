@@ -1,0 +1,150 @@
+@page "/excess"
+@implements IDisposable
+@inject PlannerDesk Desk
+@inject NavigationManager Navigation
+
+<PageTitle>Excess · QMS</PageTitle>
+
+@if (_failure != null)
+{
+    <p class="notice bad" role="alert">@_failure</p>
+}
+else if (_days is { Count: 0 })
+{
+    <p class="quiet">No plan has been published yet.</p>
+}
+else if (!_read)
+{
+    <p class="quiet">Loading plan…</p>
+}
+else
+{
+    <section class="head">
+        <h1>Excess</h1>
+        <label>Plan of
+            <select value="@_day.ToString("yyyy-MM-dd")" @onchange="@(e => Navigation.NavigateTo($"excess?plan={e.Value}"))">
+                @foreach (DateOnly d in _days!)
+                {
+                    <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("yyyy-MM-dd")</option>
+                }
+            </select>
+        </label>
+        <p class="quiet">Stock, PO lines and planned orders that no demand within the planning horizon uses, safety stock included. Each has one reason.</p>
+    </section>
+    @if (_book == null)
+    {
+        <p class="quiet">This plan has no pegging. Run the plan again.</p>
+    }
+    else
+    {
+        <section class="filters">
+            <input type="search" placeholder="Item or description" aria-label="Item or description" value="@_text" @oninput="e => { _text = e.Value?.ToString(); Apply(); }" />
+            <select aria-label="Warehouse" value="@_warehouse" @onchange="e => { _warehouse = e.Value?.ToString(); Apply(); }">
+                <option value="">All warehouses</option>
+                @foreach (string w in _warehouses)
+                {
+                    <option value="@w">Warehouse @w</option>
+                }
+            </select>
+            @if (!string.IsNullOrEmpty(_reason))
+            {
+                <button type="button" @onclick="() => Choose(null)">@ExcessBook.Label(_reason) only ✕</button>
+            }
+        </section>
+        <section class="tiles excess-reasons">
+            @foreach (ExcessTotal t in _totals)
+            {
+                <button type="button" class="@(t.Reason == _reason ? "on" : "")" aria-pressed="@(t.Reason == _reason ? "true" : "false")" @onclick="() => Choose(t.Reason)">
+                    <span>@ExcessBook.Label(t.Reason)</span><b>@Yen(t.Value)</b><small>@t.Quantity.ToString("N0") pieces, @t.Rows.ToString("N0") lines</small>
+                </button>
+            }
+        </section>
+        <div class="grid">
+            @if (_count == 0)
+            {
+                <p class="quiet empty">No matching excess.</p>
+            }
+            else
+            {
+                <QuickGrid Items="_shown" ItemKey="r => (r.ITEMNUM, r.Warehouse, r.SupplyKind, r.SupplyRef)" Pagination="_pages">
+                    <TemplateColumn Title="Item" SortBy="_byItem"><b>@context.ITEMNUM</b> <span class="quiet">@context.ITEMDESC</span></TemplateColumn>
+                    <PropertyColumn Property="r => r.Warehouse" Title="Wh" Sortable="true" />
+                    <TemplateColumn Title="Reason" SortBy="_byReason">@ExcessBook.Label(context.Reason)</TemplateColumn>
+                    <TemplateColumn Title="Supply" SortBy="_bySupply">@Supply(context)</TemplateColumn>
+                    <PropertyColumn Property="r => r.Quantity" Title="Qty" Format="N1" Align="Align.Right" Sortable="true" />
+                    <TemplateColumn Title="Value, yen" SortBy="_byValue" Align="Align.Right">@(context.Value > 0 ? context.Value.ToString("N0") : "")</TemplateColumn>
+                    <TemplateColumn Title="Weeks of cover" SortBy="_byCover" Align="Align.Right">@(context.CoverWeeks is double w ? w.ToString("N1") : "")</TemplateColumn>
+                    <PropertyColumn Property="r => r.ActivityLevel" Title="Activity" Sortable="true" />
+                </QuickGrid>
+                <Paginator State="_pages" />
+            }
+        </div>
+        <p class="quiet">Weeks of cover: the excess at the item's average weekly forecast over the horizon; empty where the item has no forecast. Value at standard cost.</p>
+    }
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Plan { get; set; }
+
+    private List<DateOnly>? _days;
+    private DateOnly _day;
+    private ExcessBook? _book, _before;
+    private IQueryable<ExcessRow>? _shown;
+    private List<ExcessTotal> _totals = [];
+    private List<string> _warehouses = [];
+    private int _count;
+    private string? _text, _warehouse, _reason, _failure;
+    private bool _read, _gone;
+    private readonly PaginationState _pages = new() { ItemsPerPage = 50 };
+
+    private readonly GridSort<ExcessRow>
+        _byItem = GridSort<ExcessRow>.ByAscending(r => r.ITEMNUM), _byReason = GridSort<ExcessRow>.ByAscending(r => r.Reason),
+        _bySupply = GridSort<ExcessRow>.ByAscending(r => r.SupplyKind).ThenAscending(r => r.AvailableDate), _byValue = GridSort<ExcessRow>.ByDescending(r => r.Value),
+        _byCover = GridSort<ExcessRow>.ByDescending(r => r.CoverWeeks);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _days ??= await Task.Run(Desk.Days);
+        if (_days.Count == 0) return;
+        DateOnly day = _days[0];
+        if (Plan != null && (!DateOnly.TryParseExact(Plan, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day) || !_days.Contains(day)))
+        {
+            _failure = $"No published plan exists for {Plan}.";
+            return;
+        }
+        if (_read && day == _day) return;
+        ExcessBook? book = await Task.Run(() => Desk.Excess(day));
+        if (_gone) { book?.Dispose(); return; }
+        // The grid may still be reading the frame it shows: only the one before that goes.
+        _before?.Dispose();
+        (_before, _book, _day, _failure, _read) = (_book, book, day, null, true);
+        if (book == null) return;
+        _warehouses = book.Rows.Select(r => r.Warehouse).Distinct().ToList().Order(StringComparer.Ordinal).ToList();
+        if (_warehouse != null && !_warehouses.Contains(_warehouse)) _warehouse = null;
+        Apply();
+    }
+
+    private void Apply()
+    {
+        _totals = ExcessBook.Totals(ExcessBook.Filter(_book!.Rows, null, _warehouse, _text)).ToList(); // every reason: to choose another
+        _shown = ExcessBook.Filter(_book.Rows, _reason, _warehouse, _text);
+        _count = _shown.Count();
+    }
+
+    private void Choose(string? reason) { _reason = reason == _reason ? null : reason; Apply(); }
+
+    private static string Yen(double value) => value >= 1e6 ? $"¥{value / 1e6:N1} M" : $"¥{value:N0}";
+
+    private static string Supply(ExcessRow r) => r.SupplyKind switch
+    {
+        Pegging.OnHandSupply => "stock", Pegging.PoLine => $"PO {r.SupplyRef.Replace('|', '-')}, {r.AvailableDate:MM-dd}",
+        _ => $"planned order, {r.SupplyRef.Replace('|', ' ')}, {r.AvailableDate:MM-dd}",
+    };
+
+    public void Dispose()
+    {
+        _gone = true;
+        _before?.Dispose();
+        _book?.Dispose();
+    }
+}

@@ -185,6 +185,14 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
     }
 
     [Fact]
+    public void Every_excess_has_a_reason_and_the_business_has_each_reason()
+    {
+        List<Peg> excess = [.. Rows<Peg>(Pegging.Name).Where(p => p.DemandKind == "" && p.SupplyKind != "")];
+        Assert.Equal(Pegging.ExcessReasons.Order(), excess.Select(p => p.DemandRef).Distinct().Order());
+        Assert.All(excess.Where(p => p.SupplyKind == Pegging.Planned), p => Assert.Contains(p.DemandRef, new[] { Pegging.LotSize, Pegging.NoDemand }));
+    }
+
+    [Fact]
     public void The_demand_page_shows_what_surges_and_is_one_of_the_BI_pages()
     {
         using BunitContext page = new();
@@ -195,7 +203,7 @@ public sealed class MockTests(MockEnvironment mock) : IClassFixture<MockEnvironm
         page.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("demand");
         IRenderedComponent<Web.Components.Layout.MainLayout> shown = page.Render<Web.Components.Layout.MainLayout>(p => p.Add(l => l.Body, b => { b.OpenComponent<PlanDemand>(0); b.CloseComponent(); }));
         shown.WaitForElement(".item", TimeSpan.FromSeconds(20));
-        Assert.Equal(["Demand", "Forecast accuracy", "Backtest", "Return to forecast", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
+        Assert.Equal(["Demand", "Forecast accuracy", "Backtest", "Return to forecast", "Excess", "Warehouse", "Network"], shown.FindAll(".side a").Select(a => a.TextContent));
         Assert.Equal("BI", shown.Find(".top nav a.active").TextContent);
         Assert.Empty(shown.FindAll(".doubt"));
         Assert.Equal(53, shown.FindAll(".columns .col").Count);

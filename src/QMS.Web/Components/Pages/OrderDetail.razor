@@ -101,11 +101,11 @@
                 <table class="pegs">
                     <thead><tr><th>Needed</th><th>Demand</th><th class="num">Qty</th><th>Supply</th><th>Available</th></tr></thead>
                     <tbody>
-                        @foreach (Peg p in _story.Pegs.OrderBy(p => p.DemandKind == Pegging.Safety).ThenBy(p => p.NeedDate).ThenBy(p => p.AvailableDate ?? DateOnly.MaxValue).Take(_whole ? int.MaxValue : First))
+                        @foreach (Peg p in _story.Pegs.OrderBy(p => p.DemandKind == "" ? 2 : p.DemandKind == Pegging.Safety ? 1 : 0).ThenBy(p => p.NeedDate).ThenBy(p => p.AvailableDate ?? DateOnly.MaxValue).Take(_whole ? int.MaxValue : First))
                         {
                             List<PegLink> via = Via(p);
-                            <tr class="@(p.SupplyKind == "" ? "short" : (p.DaysLate > 0 || via.Any(l => l.DaysLate > 0 || l.Arrives == null)) && p.DemandKind != Pegging.Safety ? "behind" : "")">
-                                <td>@(p.DemandKind is Pegging.Safety or Pegging.Allocated ? "now" : p.NeedDate?.ToString("MM-dd"))</td>
+                            <tr class="@(p.DemandKind == "" ? "excess" : p.SupplyKind == "" ? "short" : (p.DaysLate > 0 || via.Any(l => l.DaysLate > 0 || l.Arrives == null)) && p.DemandKind != Pegging.Safety ? "behind" : "")">
+                                <td>@(p.DemandKind == "" ? "" : p.DemandKind is Pegging.Safety or Pegging.Allocated ? "now" : p.NeedDate?.ToString("MM-dd"))</td>
                                 <td>@Demand(p)@foreach (var (what, quantity) in Onward(p)) { <span class="sub">@($"for {what}: {quantity:0.#}")</span> }</td>
                                 <td class="num">@p.Quantity.ToString("N1")</td>
                                 <td>@Supply(p)@foreach (PegLink l in via) { <span class="sub">@Through(l)</span> }</td>
@@ -171,7 +171,8 @@
     {
         Pegging.Order => $"order {p.DemandRef.Replace('|', '-')}", Pegging.Forecast => $"forecast {p.DemandRef}", Pegging.Allocated => "past-due orders",
         Pegging.Transfer => p.DemandRef.Split('|') is [string to, string po, string line] ? $"transfer order {po}-{line} to warehouse {to}" : $"transfer to warehouse {p.DemandRef.Split('|')[0]}, due {p.DemandRef.Split('|')[^1]}",
-        _ => "safety stock",
+        Pegging.Safety => "safety stock",
+        _ => $"excess: {ExcessBook.Label(p.DemandRef)}",
     };
 
     /// <summary>What a transfer sent from here meets where it goes, as much of it as this peg's supply meets.</summary>
