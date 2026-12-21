@@ -61,6 +61,7 @@ builder.Services.AddSingleton<QMS.Core.Freight.FreightDesk>();
 builder.Services.AddSingleton(services => new QMS.Core.Shipments.ShipmentStore(Overrides()));
 builder.Services.AddSingleton<QMS.Core.Shipments.ShipmentDesk>();
 builder.Services.AddSingleton<QMS.Core.Shipments.CalibrationDesk>();
+builder.Services.AddSingleton<QMS.Core.Shipments.LoadingActualsDesk>();
 builder.Services.AddSingleton(services => new PlanReleases(Overrides()));
 builder.Services.AddSingleton(services => new ProductionOverrides(Overrides()));
 builder.Services.AddSingleton<OrdersDesk>();

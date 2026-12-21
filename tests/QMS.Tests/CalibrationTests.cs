@@ -29,7 +29,7 @@ public sealed class CalibrationTests : IDisposable
 
     /// <summary>A sea shipment at the shared port, of a weight, a freight and charges; billed where any is given.</summary>
     private static ActualShipment Sea(string no, DateOnly shipped, double kg, double freight, params (string Kind, double Yen)[] charges) =>
-        new(no, ShipmentSources.Edi, FreightModes.Vessel, Vendor, Main, Port.Code, shipped, shipped.AddDays(20), shipped.AddDays(23), kg, null, null, freight, 100_000, Yen(charges),
+        new(no, ShipmentSources.Edi, FreightModes.Vessel, Vendor, Main, Port.Code, shipped, shipped.AddDays(20), shipped.AddDays(23), kg, null, null, freight, 1_000_000, Yen(charges),
             charges.Any(c => ChargeKinds.IsLogistics(c.Kind)));
 
     private static readonly ActualShipment[] Four =
@@ -138,6 +138,19 @@ public sealed class CalibrationTests : IDisposable
         using RawTables store = new(("PO_FREIGHT_CHARGE", invoices), ("VENDOR_MASTER", vendors), ("MULTICURRENCY", rates));
         Assert.Equal(43_000, PortCharges.Of(Calibration.Freight(FreightBook.Empty, kept, store, Day).On(Day)));
         Assert.Same(FreightBook.Empty, Calibration.Freight(FreightBook.Empty, KeptShipments.None, store, Day));
+    }
+
+    [Fact]
+    public void A_charge_none_was_charged_shows_and_a_wrong_sea_record_is_left_out_of_the_fit()
+    {
+        FreightBook tariffs = new([], [], [new FreightNodeCharge(FreightModes.Vessel, Port, "Handling", ChargeBases.Miscellaneous, 5_000)]);
+        // Sea freight of more than a fifth of the goods value (a million yen) is a wrong record: left out, as the invoices' fit does.
+        ActualShipment[] shipments = [.. Four.Take(3), Sea("wrong", Day.AddDays(-10), 4_000, 900_000, ("Customs", 12_000))];
+        CalibrationResult result = Calibration.Of(shipments, tariffs, Day);
+        PortChargeCalibration handling = result.Ports.Single(p => p.Kind == "Handling");
+        Assert.Equal((0.0, 20_000.0, true, (double?)null), (handling.ActualYen, handling.TariffYen!.Value, handling.Unbilled, handling.Gap));
+        LaneCalibration lane = Assert.Single(result.Lanes);
+        Assert.Equal((3, 270_000.0, true), (lane.Shipments, lane.ActualYen, lane.Adoptable));
     }
 
     private sealed record VendorRow(string VendorCode, string? GlobalCode);

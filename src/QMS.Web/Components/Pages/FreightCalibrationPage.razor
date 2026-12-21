@@ -1,6 +1,7 @@
 @page "/freight-calibration"
 @using QMS.Core.Freight
 @using QMS.Core.Shipments
+@using QMS.Core.LeadTime
 @inject CalibrationDesk Desk
 @inject Session Me
 
@@ -41,10 +42,10 @@ else
                         bool first = true;
                         foreach (PortChargeCalibration p in g)
                         {
-                            <tr @key="(p.Mode, p.Port, p.Kind)" class="@(Off(p.Gap) ? "late" : null)">
+                            <tr @key="(p.Mode, p.Port, p.Kind)" class="@(Off(p.Gap) || p.Unbilled ? "late" : null)">
                                 <td>@p.Mode</td><td>@p.Port</td><td>@ChargeKinds.Said(p.Kind)</td><td class="num">@p.Shipments.ToString("N0")</td><td class="num">@p.MeanYen.ToString("N0")</td>
                                 <td class="num">@Number(p.FitBase, "N0")</td><td class="num">@Number(p.FitPerKg, "N1")</td><td class="num">@Number(p.RSquare, "0.00")</td>
-                                <td class="num">@p.ActualYen.ToString("N0")</td><td class="num">@(p.TariffYen?.ToString("N0") ?? "No tariff")</td><td class="num">@Share(p.Gap)</td>
+                                <td class="num">@p.ActualYen.ToString("N0")</td><td class="num">@(p.TariffYen?.ToString("N0") ?? "No tariff")</td><td class="num">@(p.Unbilled ? "Not charged" : Share(p.Gap))</td>
                                 <td>@if (first && Me.May(Right.Freight)) { <button type="button" class="small" aria-label="@($"Adopt {p.Mode} charges at port {p.Port}")" @onclick="() => AdoptPort(p.Mode, p.Port)">Adopt means</button> }</td>
                             </tr>
                             first = false;
@@ -71,13 +72,13 @@ else
                             <td>@l.Mode</td><td>@Node(l.From)</td><td>@Node(l.To)</td><td class="num">@l.Shipments.ToString("N0")</td>
                             <td class="num">@Number(l.FitBase, "N0")</td><td class="num">@Number(l.FitPerKg, "N1")</td><td class="num">@Number(l.RSquare, "0.00")</td>
                             <td class="num">@l.ActualYen.ToString("N0")</td><td class="num">@(l.TariffYen?.ToString("N0") ?? "No tariff")</td><td class="num">@Share(l.Gap)</td>
-                            <td>@if (Me.May(Right.Freight) && l.FitBase != null) { <button type="button" class="small" aria-label="@($"Adopt {l.Mode} {Node(l.From)} to {Node(l.To)}")" @onclick="() => AdoptLane(l)">Adopt fit</button> }</td>
+                            <td>@if (Me.May(Right.Freight) && l.Adoptable) { <button type="button" class="small" aria-label="@($"Adopt {l.Mode} {Node(l.From)} to {Node(l.To)}")" @onclick="() => AdoptLane(l)">Adopt fit</button> }</td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        <p class="quiet">Tariffs are compared by their charges by quantity (base charge plus rate per revenue ton); container units are not priced here. A fit adopted becomes the lane's charge by quantity, a revenue ton taken as a tonne of chargeable weight.</p>
+        <p class="quiet">Tariffs are compared by their charges by quantity (base charge plus rate per revenue ton); container units are not priced here. A fit adopted becomes the lane's charge by quantity, a revenue ton taken as a tonne of chargeable weight; a fit is offered for adoption where it explains at least @Calibration.AdoptRSquare.ToString("P0") of the freight (R²). Sea shipments whose freight is more than @FreightCharges.MaxSeaFreightShare.ToString("P0") of the goods value are left out, as in the freight estimates.</p>
     }
     <h3>Transit times</h3>
     @if (r.Legs.Count == 0)

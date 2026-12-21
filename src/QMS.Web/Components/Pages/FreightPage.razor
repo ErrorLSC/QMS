@@ -54,7 +54,7 @@
 <h3>Charges at nodes</h3>
 @if (_book.Charges.Count == 0)
 {
-    <p class="quiet">No charges at nodes have been entered. Sailings are planned with ¥@PortCharges.Assumed.ToString("N0") each for customs clearance and delivery at the port.</p>
+    <p class="quiet">No charges at nodes have been entered. Sailings are planned with the mean charges per shipment derived from the shipments (Shipments, Calibration), or else ¥@PortCharges.Assumed.ToString("N0") each for customs clearance and delivery at the port.</p>
 }
 else
 {

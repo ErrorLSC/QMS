@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using QMS.Core.Freight;
+using QMS.Core.Decisions;
 using QMS.Core.Shipments;
 
 namespace QMS.Mock;
@@ -77,6 +78,25 @@ internal static class MockShipments
         store.SetAll(shipments, By, $"{shipments.Count} shipments received by EDI (mock).");
         store.SetPackages(packages, By, "Packing lists received by EDI (mock).");
         store.AddAll(charges.Select(c => (c.No, c.Kind, "JPY", c.Amount)), documents, By);
+        Loadings(overrides, shipments, new Random(s.Seed + 8));
+    }
+
+    /// <summary>
+    /// The loadings planners settled with the vendors before the sea shipments went: most sailings, a tenth of the lines
+    /// left out (shipped unplanned), a fifth agreed a week before they went (shipped late); settled ten days ahead.
+    /// </summary>
+    private static void Loadings(string overrides, List<Shipment> shipments, Random random)
+    {
+        LoadingAgreements agreements = new(overrides);
+        foreach (Shipment s in shipments.Where(s => s.Mode == FreightModes.Vessel).OrderBy(s => s.Shipped).ThenBy(s => s.ShipmentNo, StringComparer.Ordinal))
+        {
+            if (random.NextDouble() < 0.15) continue;
+            DateOnly monday = s.Shipped.AddDays(-(((int)s.Shipped.DayOfWeek + 6) % 7));
+            DateOnly week = random.NextDouble() < 0.2 ? monday.AddDays(-7) : monday;
+            (string, string, DateOnly?)[] lines = [.. s.Lines.Select(l => (l.PONUM, LoadingActuals.Base(l.POLINE))).Distinct()
+                .Where(_ => random.NextDouble() >= 0.08).Select(l => (l.PONUM, l.Item2, (DateOnly?)week))];
+            if (lines.Length > 0) agreements.Settle(lines, By, week.AddDays(-10).ToDateTime(new TimeOnly(9, 0)));
+        }
     }
 
     private static double Yen(string currency, DateOnly day) => MockDatabase.Rate(currency, day) is var r && currency != "JPY" ? r : 1;

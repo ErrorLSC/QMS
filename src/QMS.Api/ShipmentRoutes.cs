@@ -72,10 +72,14 @@ internal static class ShipmentRoutes
             ? Results.Ok(new
             {
                 result.From, result.To, Gap = Calibration.Gap, Least = Calibration.Least,
-                Ports = result.Ports.Select(p => new { p.Mode, p.Port, p.Kind, p.Shipments, p.ActualYen, p.MeanYen, p.FitBase, p.FitPerKg, p.RSquare, p.TariffYen, p.Gap }),
-                Lanes = result.Lanes.Select(l => new { l.Mode, l.From, l.To, l.Shipments, l.ActualYen, l.FitBase, l.FitPerKg, l.RSquare, l.TariffYen, l.Gap }),
+                Ports = result.Ports.Select(p => new { p.Mode, p.Port, p.Kind, p.Shipments, p.ActualYen, p.MeanYen, p.FitBase, p.FitPerKg, p.RSquare, p.TariffYen, p.Gap, p.Unbilled }),
+                Lanes = result.Lanes.Select(l => new { l.Mode, l.From, l.To, l.Shipments, l.ActualYen, l.FitBase, l.FitPerKg, l.RSquare, l.TariffYen, l.Gap, l.Adoptable }),
                 result.Legs,
             })
+            : None("No shipments are recorded."));
+        // The loadings settled with the vendors against the sea shipments that took their lines, up to the latest shipment.
+        app.MapGet("/api/shipments/loadings", (LoadingActualsDesk desk) => desk.Of() is LoadingComparison c
+            ? Results.Ok(new { c.AsOf, c.Sailings, Lines = c.Lines.Select(l => new { l.PONUM, l.POLINE, l.VendorCode, l.AgreedWeek, l.AgreedBy, l.ShipmentNo, l.ShippedLine, l.Shipped, l.Quantity, l.DaysLate }), c.Unplanned })
             : None("No shipments are recorded."));
         app.MapPost("/api/shipments/calibration/adopt", (CalibrationAdopt adopt, CalibrationDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", adopt.Mode))

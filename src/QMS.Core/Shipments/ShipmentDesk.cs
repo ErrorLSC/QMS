@@ -144,13 +144,13 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
     }
 
     /// <summary>The planners' file's shipments, and the ERP's invoices of numbers it has not.</summary>
-    private List<Shipment> All() => ShipmentActuals.Merge(store.All(), Raw<FreightInvoice>("PO_FREIGHT_CHARGE"), Raw<VendorGlobalCode>("VENDOR_MASTER", "VendorCode", "GlobalCode"));
+    public List<Shipment> All() => ShipmentActuals.Merge(store.All(), Raw<FreightInvoice>("PO_FREIGHT_CHARGE"), Raw<VendorGlobalCode>("VENDOR_MASTER", "VendorCode", "GlobalCode"));
 
     /// <summary>The spot rates of the latest import.</summary>
     private SpotRates Spot() => new(Raw<CurrencyRate>("MULTICURRENCY"));
 
     /// <summary>A table of the latest import, none where it was not imported.</summary>
-    private List<T> Raw<T>(string table, params string[] columns)
+    internal List<T> Raw<T>(string table, params string[] columns)
     {
         if (lake == null || !lake.Has(table)) return [];
         using DataFrame rows = new LakeWarehouse(lake).Read(table, columns);

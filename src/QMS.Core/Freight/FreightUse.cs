@@ -90,7 +90,8 @@ public static class FreightUse
             if (sea.AsQueryable<LaneRow>().Select(l => l.Domestic).ToList() is [double domestic, ..])
             {
                 FreightNode atPort = FreightNode.SharedPort, warehouses = new(FreightNode.Warehouse, FreightNode.Any);
-                FreightNodeCharge[] entered = [.. book.Charges.Where(c => c.Mode == FreightModes.Vessel && (c.Node == atPort || c.Node == atPort.AnyOfKind()))];
+                // Those planning took: the amounts a shipment (a charge by weight or value alone leaves the sailing assumed).
+                FreightNodeCharge[] entered = [.. book.Charges.Where(c => c.Mode == FreightModes.Vessel && (c.Node == atPort || c.Node == atPort.AnyOfKind()) && ChargeBases.Planned(c.Basis))];
                 charges.Add(entered.Length > 0
                     ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", entered.All(c => c.Source == FreightSources.Derived) ? Derived : Tariff, $"¥{domestic:N0} a sailing: " + string.Join(", ", entered.Select(c => $"{c.Kind} {Said(c)}")))
                     : SettingsDay(lake, day)

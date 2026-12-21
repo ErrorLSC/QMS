@@ -8,6 +8,12 @@ namespace QMS.Core.Decisions;
 /// </summary>
 public sealed record LoadingAgreement(string PONUM, string POLINE, DateOnly? ShipWeekStart, string SetBy, DateTime SetAt);
 
+/// <summary>A word on a PO line's loading, as it was said: agreed for a week, held, or released to the plan again.</summary>
+public sealed record LoadingEvent(string PONUM, string POLINE, string State, DateOnly? ShipWeekStart, string SetBy, DateTime SetAt)
+{
+    public const string Agreed = "agreed", Held = "held", Released = "released";
+}
+
 /// <summary>
 /// The loadings settled with the vendors, in the planners' file: the consolidation plans the other cargo around them
 /// (<see cref="Fcl.ConsolidationSettings.Agreed"/>). One whose week has passed with the line not shipped counts no more.
@@ -46,16 +52,28 @@ public sealed class LoadingAgreements(string path)
                 PlannersSql.Time(r.GetString(4))));
     }
 
-    /// <summary>Records what was settled of the lines, all or none: the Monday of the week each sails in, or null to hold it.</summary>
-    public void Settle(IEnumerable<(string PONUM, string POLINE, DateOnly? Week)> lines, string by) =>
-        Insert(lines.Select(l => (l.PONUM, l.POLINE, l.Week == null ? "held" : "agreed", l.Week)), by);
+    /// <summary>Every word said on every line, in the order said.</summary>
+    public List<LoadingEvent> History()
+    {
+        using SqliteConnection connection = _file.Open();
+        using SqliteCommand command = connection.Command("SELECT PONUM, POLINE, state, ship_week_start, set_by, set_at FROM loading_agreement ORDER BY id");
+        return command.Rows(r => new LoadingEvent(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : PlannersSql.Date(r.GetString(3)), r.GetString(4),
+            PlannersSql.Time(r.GetString(5))));
+    }
+
+    /// <summary>
+    /// Records what was settled of the lines, all or none: the Monday of the week each sails in, or null to hold it; settled
+    /// now, unless <paramref name="at"/> records it as said before (a history brought from elsewhere).
+    /// </summary>
+    public void Settle(IEnumerable<(string PONUM, string POLINE, DateOnly? Week)> lines, string by, DateTime? at = null) =>
+        Insert(lines.Select(l => (l.PONUM, l.POLINE, l.Week == null ? "held" : "agreed", l.Week)), by, at);
 
     /// <summary>Leaves the lines to the plan again.</summary>
     public void Release(IEnumerable<(string PONUM, string POLINE)> lines, string by) => Insert(lines.Select(l => (l.PONUM, l.POLINE, "released", (DateOnly?)null)), by);
 
-    private void Insert(IEnumerable<(string PONUM, string POLINE, string State, DateOnly? Week)> rows, string by)
+    private void Insert(IEnumerable<(string PONUM, string POLINE, string State, DateOnly? Week)> rows, string by, DateTime? when = null)
     {
-        string at = PlannersSql.Now();
+        string at = when is DateTime w ? PlannersSql.Text(w) : PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
         using SqliteTransaction transaction = connection.BeginTransaction(deferred: false);
         foreach (var (po, line, state, week) in rows)

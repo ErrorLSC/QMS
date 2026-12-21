@@ -83,7 +83,8 @@ public static class ShipmentActuals
             return new ActualShipment(s.ShipmentNo, s.Source, s.Mode, s.From, s.To, s.Port ?? (s.Mode == FreightModes.Vessel ? FreightNode.SharedPort.Code : null),
                 s.Shipped, s.Arrived, s.Delivered, gross, litres, s.ChargeableKg,
                 Sum(s.Invoices.Where(i => i.Freight != null).Select(i => rates.Yen(i.Freight!.Value, i.Currency, i.InvoiceDate))),
-                Sum(s.Invoices.Where(i => i.GoodsValue != null).Select(i => rates.Yen(i.GoodsValue!.Value, i.Currency, i.InvoiceDate))),
+                // The goods' value is not known where no invoice gives it.
+                s.Invoices.Any(i => i.GoodsValue != null) ? Sum(s.Invoices.Where(i => i.GoodsValue != null).Select(i => rates.Yen(i.GoodsValue!.Value, i.Currency, i.InvoiceDate))) : null,
                 byKind, mine.Any(c => ChargeKinds.IsLogistics(c.Kind)));
         })];
     }

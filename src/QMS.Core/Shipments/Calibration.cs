@@ -14,6 +14,9 @@ public sealed record PortChargeCalibration(
 {
     /// <summary>How far the tariff is from the actuals, a share of them; null without one, or without actuals.</summary>
     public double? Gap => TariffYen is double t && ActualYen > 0 ? t / ActualYen - 1 : null;
+
+    /// <summary>A tariff charges what none of the shipments was charged.</summary>
+    public bool Unbilled => ActualYen == 0 && TariffYen > 0;
 }
 
 /// <summary>
@@ -24,6 +27,9 @@ public sealed record LaneCalibration(
     string Mode, FreightNode From, FreightNode To, int Shipments, double ActualYen, double? FitBase, double? FitPerKg, double? RSquare, double? TariffYen)
 {
     public double? Gap => TariffYen is double t && ActualYen > 0 ? t / ActualYen - 1 : null;
+
+    /// <summary>Whether the fit explains the shipments well enough to be adopted as the lane's tariff.</summary>
+    public bool Adoptable => FitBase != null && FitPerKg != null && RSquare >= Calibration.AdoptRSquare;
 }
 
 /// <summary>The days of a lane's legs: from leaving to reaching the port, and from the port to the delivery; medians and 90th percentiles.</summary>
@@ -46,6 +52,9 @@ public static class Calibration
 
     /// <summary>A tariff further than this from the actuals, either way, is to be looked at.</summary>
     public const double Gap = 0.2;
+
+    /// <summary>A lane's fit explaining less of its shipments' freight than this (R²) is shown, not adopted.</summary>
+    public const double AdoptRSquare = 0.5;
 
     /// <summary>
     /// The charges at the port the warehouses share a sea shipment of the window met, by kind, as planning takes them where
@@ -108,11 +117,14 @@ public static class Calibration
         return [..
             from x in amounts
             group x by (x.Mode, x.Port, x.Kind) into g
-            where g.Count() >= Least && g.Sum(x => x.Yen) > 0
+            where g.Count() >= Least
             let fit = fits.GetValueOrDefault((g.Key.Kind, g.Key.Port, g.Key.Mode))
+            let tariff = Priced(g.Select(x => x.Shipment), s => Charge(day, s, g.Key.Kind))
+            // A kind none was charged shows only where a tariff charges it.
+            where g.Sum(x => x.Yen) > 0 || tariff > 0
             orderby g.Key.Mode, g.Key.Port, g.Key.Kind
             select new PortChargeCalibration(g.Key.Mode, g.Key.Port, g.Key.Kind, g.Count(), g.Sum(x => x.Yen), g.Average(x => x.Yen), fit?.BaseCharge, fit?.CostPerKg, fit?.RSquare,
-                Priced(g.Select(x => x.Shipment), s => Charge(day, s, g.Key.Kind)))];
+                tariff)];
     }
 
     /// <summary>A shipment's charge of a kind by the tariffs at its port: its own, else those of any port; null where none.</summary>
@@ -149,6 +161,8 @@ public static class Calibration
         var freight = (
             from a in window
             where a.FreightYen > 0
+            // As the freight invoices are fitted: sea freight beyond a share of the goods' value is taken for a wrong record.
+            where a.Mode != FreightModes.Vessel || a.GoodsYen == null || a.FreightYen <= a.GoodsYen * FreightCharges.MaxSeaFreightShare
             let to = a.Mode == FreightModes.Vessel ? FreightNode.SharedPort : a.To
             select (a.Mode, a.From, To: to, Shipment: a, Yen: a.FreightYen!.Value)).ToList();
         Dictionary<(string, string, string), FreightFit> fits = Fit(freight.Select(x => (Key: $"{x.From.Kind}|{x.From.Code}", To: $"{x.To.Kind}|{x.To.Code}", x.Mode, Kg: x.Shipment.Charged, x.Yen)));
