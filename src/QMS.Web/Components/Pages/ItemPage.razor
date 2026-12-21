@@ -137,9 +137,10 @@ else if (_book is ItemBook b)
                 <dl>
                     <div><dt>Target service level</dt><dd>@(s.ServiceLevel?.ToString("0.0%") ?? "None")</dd></div>
                     <div><dt>Calculated</dt><dd>@s.Calculated.ToString("#,0.#")</dd></div>
-                    <div><dt>Used in the plan</dt><dd>@s.Taken.ToString("#,0.#")</dd></div>
+                    <div><dt>Minimum</dt><dd>@(s.Floor is double floor ? $"{floor:#,0.#} ({(s.FloorSource == SafetyFloor.Planner ? "planner, with reason and end date" : "ERP, no reason recorded: review")})" : "None")</dd></div>
+                    <div><dt>Used in the plan</dt><dd>@s.Taken.ToString("#,0.#")@(s.Source == ItemSafety.Floored ? " (minimum)" : s.Source == ItemSafety.Computed ? " (calculated)" : "")</dd></div>
                 </dl>
-                <p class="quiet">The higher of the calculated value and the safety stock in the ERP is used. The formulas are listed under <a href="parameters">Calculation parameters</a>.</p>
+                <p class="quiet">The higher of the calculated value and the minimum is used. A minimum is set in a <a href="input">scenario</a> with a reason and is valid for 180 days; the ERP is asked to hold it as its safety stock. The formulas are listed under <a href="parameters">Calculation parameters</a>.</p>
             }
             else
             {

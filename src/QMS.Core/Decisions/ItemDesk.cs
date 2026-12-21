@@ -29,7 +29,8 @@ public sealed record DemandFacts(string DemandType, string ActivityLevel, long W
 public sealed record ForecastFacts(string Model, double Monthly, IReadOnlyList<double> Weeks, string? AdjustedWhy);
 
 /// <summary>An item's safety stock: the service level aimed at, what the formula gives, and what the plan takes (the ERP's where that is more).</summary>
-public sealed record SafetyFacts(double? ServiceLevel, double Calculated, double Taken);
+/// <summary>An item's safety stock: computed, the floor under it (a planner's, or the ERP's WSAFE no planner has kept), and which is used.</summary>
+public sealed record SafetyFacts(double? ServiceLevel, double Calculated, double Taken, double? Floor = null, string? FloorSource = null, string? Source = null);
 
 /// <summary>
 /// What the demand over the lead time is made of (DEMAND_NETTING): the forecast, the part of it the known orders consumed, and
@@ -168,7 +169,7 @@ public sealed class ItemDesk(PlanLake lake, RunSettings settings)
             new(rules?.WLEAD, rules?.WSAFE, rules?.MOQ, rules?.WLOTS, held?.QTYOH, held?.AVAIL, held?.IONOD),
             kind == null ? null : new(kind.DemandType, kind.ActivityLevel, kind.WeeksWithDemand, kind.ZeroRatio, kind.CV is double cv && double.IsFinite(cv) ? cv : null, months, known.Count, known.Sum(o => o.LQORD)),
             forecast == null ? null : new(forecast.ForecastModel, forecast.Forecast_monthly, JsonSerializer.Deserialize<double[]>(forecast.ForecastSeriesJSON) ?? [], forecast.AdjustedWhy),
-            safety == null ? null : new(safety.RecommendedServiceLevel, safety.DynamicSafetyStock, safety.FinalSafetyStock),
+            safety == null ? null : new(safety.RecommendedServiceLevel, safety.DynamicSafetyStock, safety.FinalSafetyStock, safety.FloorSafetyStock, safety.FloorSource, safety.SafetySource),
             Derivation(day, item, at), quote?.Routes ?? [], quote?.FromWarehouse, refusal,
             [.. replaced.Where(r => r.ITEMNUM_CHILD == item).Select(r => r.ITEMNUM_PARENT).Distinct()], [.. replaced.Where(r => r.ITEMNUM_PARENT == item).Select(r => r.ITEMNUM_CHILD).Distinct()], excluded?.Reason);
     }
