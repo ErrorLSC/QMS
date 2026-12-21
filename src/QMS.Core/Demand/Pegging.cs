@@ -20,7 +20,9 @@ public sealed record OnHand(string ITEMNUM, string Warehouse, double? QTYOH, dou
 
 /// <summary>
 /// Pegging: which supply meets which demand, item by item. Demand takes supply earliest first: by the day it is needed,
-/// on one day the past-due allocation, then the order lines, then the forecast; safety stock last of all, a buffer.
+/// on one day the past-due allocation, then the order lines, then the forecast; then the safety stock, a buffer; last the
+/// forecast beyond the item's lead time, which a later order buys. This is the pegging of short-term (execution) planning:
+/// MRP buys the forecast within the lead time and the safety stock, no more.
 /// Supply comes in the order it is there: on hand, the open PO lines by their ETA, the planned orders by arrival.
 /// </summary>
 /// <remarks>
@@ -90,7 +92,7 @@ public static class Pegging
                 p.VendorCode, p.AvailableDate, p.Quantity, p.DaysLate);
     }
 
-    /// <summary>A demand or a supply: <paramref name="Tier"/> 1 for safety stock, which comes after all else; then by day and rank.</summary>
+    /// <summary>A demand or a supply: <paramref name="Tier"/> 1 for safety stock, which comes after the demand within the lead time, 2 for the forecast beyond it; then by day and rank.</summary>
     private sealed record Element(string ITEMNUM, string Warehouse, string Kind, string Ref, DateOnly Date, int Tier, int Rank, double Quantity, string Vendor);
 
     /// <summary>The demand and the supply of every item.</summary>
@@ -131,9 +133,9 @@ public static class Pegging
     /// <param name="planned">SmartMRP's orders that are bought (not its unsourced lines).</param>
     public static IQueryable<Peg> Of(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IQueryable<ItemLead>? leads = null)
     {
-        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf);
+        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf, leads);
         return Match(Intervals(sides.Demand), Intervals(sides.Supply));
     }
 
@@ -162,7 +164,8 @@ public static class Pegging
         IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IReadOnlyList<NettedDemand> netted,
         IReadOnlyDictionary<(string, string), long?> leads, NettingParams? netting = null)
     {
-        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf);
+        using DataFrame leadRows = DataFrame.From<ItemLead>([.. leads.Select(l => new ItemLead(l.Key.Item1, l.Key.Item2, l.Value))]);
+        Sides sides = Elements(net, safeties, stock, etas, planned, lines, replacements, asOf, leadRows.AsQueryable<ItemLead>());
         DataFrame byDate = Match(Intervals(sides.Demand), Intervals(sides.Supply)).ToDataFrame();
         bool InLead(string item, string warehouse, DateOnly need) =>
             leads.GetValueOrDefault((item, warehouse)) is not long days || need <= asOf.AddDays((int)days);
@@ -273,10 +276,11 @@ public static class Pegging
 
     private static Sides Elements(
         NetForecast net, IQueryable<ItemSafety> safeties, IQueryable<OnHand> stock, IQueryable<EtaRow> etas, IQueryable<SmartOrder> planned,
-        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf)
+        IQueryable<DemandLine> lines, IQueryable<Replacement> replacements, DateOnly asOf, IQueryable<ItemLead>? leads)
     {
         IQueryable<Succession> successors = WeeklyDemand.Successors(lines, replacements, asOf);
         DateOnly week = WeeklyDemand.MondayOf(asOf);
+        int offset = week.DayNumber - asOf.DayNumber; // a week's Monday, in days from the as-of
 
         IQueryable<KnownLine> orders =
             from c in net.Consumptions.Select(c => new KnownLine(c.ITEMNUM, c.Warehouse, c.LORD, c.LLINE, c.Requested, c.Quantity)).AsPolarsQueryable()
@@ -337,7 +341,11 @@ public static class Pegging
             .Concat(
                 from w in net.Weeks
                 where w.Quantity > 0
-                select new Element(w.ITEMNUM, w.Warehouse, Forecast, "W" + w.Step.ToString("D2"), week.AddDays(7 * w.Step), 0, 2, w.Quantity!.Value, ""))
+                join l in leads ?? Array.Empty<ItemLead>().AsPolarsQueryable() on new { w.ITEMNUM, w.Warehouse } equals new { l.ITEMNUM, l.Warehouse } into led
+                from l in led.DefaultIfEmpty()
+                // A week beyond the lead time is bought by a later order: it comes after the safety stock (Tier 2).
+                let beyond = l != null && l.LeadDays != null && offset + 7 * w.Step > l.LeadDays
+                select new Element(w.ITEMNUM, w.Warehouse, Forecast, "W" + w.Step.ToString("D2"), week.AddDays(7 * w.Step), beyond ? 2 : 0, 2, w.Quantity!.Value, ""))
             .Concat(
                 from f in safeties
                 where f.FinalSafetyStock > 0
@@ -398,7 +406,7 @@ public static class Pegging
     }
 
     /// <summary>
-    /// Each element's interval on its item's axis, in its order: safety stock last, then by day, rank and reference. Ends
+    /// Each element's interval on its item's axis, in its order: by tier (the safety stock, then the forecast beyond the lead time, after the rest), then by day, rank and reference. Ends
     /// to the millionth, so that demand and supply that end together cut no sliver between them.
     /// </summary>
     private static IQueryable<Interval> Intervals(IQueryable<Element> elements) =>

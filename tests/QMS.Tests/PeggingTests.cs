@@ -16,12 +16,12 @@ public sealed class PeggingTests
         new(item, "1", "v2", "Courier", "Main", (long)quantity, 7, arrival, null, "Y", null, null, "Steady Demand", "Active", 0, 0, 0, 0, 0, 1, null, null, AsOf);
 
     private static List<Peg> Peg(
-        Consumption[] orders, ForecastWeek[] forecast, ItemSafety[] safeties, OnHand[] stock, EtaRow[] etas, SmartOrder[] planned)
+        Consumption[] orders, ForecastWeek[] forecast, ItemSafety[] safeties, OnHand[] stock, EtaRow[] etas, SmartOrder[] planned, ItemLead[]? leads = null)
     {
         IQueryable<Peg> query = Pegging.Of(
             new NetForecast(forecast.AsPolarsQueryable(), orders, new HashSet<(string, string)>(), [], forecast.AsPolarsQueryable()), safeties.AsPolarsQueryable(), stock.AsPolarsQueryable(),
             etas.AsPolarsQueryable(), planned.AsPolarsQueryable(), new DemandLine[] { new("a", "1", AsOf.AddDays(-30), 1) }.AsPolarsQueryable(),
-            Array.Empty<Replacement>().AsPolarsQueryable(), AsOf);
+            Array.Empty<Replacement>().AsPolarsQueryable(), AsOf, leads?.AsPolarsQueryable());
         Assert.StartsWith("[Query Plan - 100% Native Pushdown]", query.Explain());
         // In the order of need, then of supply: the table's rows as written.
         return [.. query.ToList().OrderBy(p => p.NeedDate == null ? 1 : 0).ThenBy(p => p.DemandKind == Pegging.Safety ? 1 : 0).ThenBy(p => p.NeedDate)
@@ -58,6 +58,26 @@ public sealed class PeggingTests
         Assert.Equal(("a|1|OrderLate|o|1", 3.0, new DateOnly(2025, 7, 23)), (late.ExceptionId, late.ShortQty, late.NeedDate));
         ExceptionCause cause = Assert.Single(causes);
         Assert.Equal((PlanExceptions.SupplyLate, PlanExceptions.PoLine, "PO1|10", "v1"), (cause.CauseCode, cause.ObjectKind, cause.ObjectRef, cause.CauseLocation));
+    }
+
+    [Fact]
+    public void The_safety_stock_comes_before_the_forecast_beyond_the_lead_time_which_a_later_order_buys()
+    {
+        // 10 on hand; forecast 4 in week 1 (from Monday 21 July, 3 days on) and 5 in week 2 (10 days on); safety stock 3.
+        ForecastWeek[] forecast = [new("a", "1", "Steady Demand", 1, 4), new("a", "1", "Steady Demand", 2, 5)];
+        ItemSafety[] safety = [new("a", "1", 0.85, 3, 3, AsOf)];
+        OnHand[] stock = [new("a", "1", 10, 10)];
+
+        // A lead time of a week: week 2 is beyond it, and has what the safety stock leaves.
+        Assert.Equal(
+            ["forecast W01 <- on_hand 4", "safety <- on_hand 3", "forecast W02 <- - 2", "forecast W02 <- on_hand 3"],
+            Peg([], forecast, safety, stock, [], [], [new("a", "1", 7)]).Select(Show).Order(StringComparer.Ordinal).OrderBy(Rank));
+        // Without a lead time all the forecast is within it: the safety stock comes last.
+        Assert.Equal(
+            ["forecast W01 <- on_hand 4", "safety <- - 2", "safety <- on_hand 1", "forecast W02 <- on_hand 5"],
+            Peg([], forecast, safety, stock, [], [], [new("a", "1", null)]).Select(Show).Order(StringComparer.Ordinal).OrderBy(Rank));
+
+        static int Rank(string shown) => shown.StartsWith("forecast W01", StringComparison.Ordinal) ? 0 : shown.StartsWith("safety", StringComparison.Ordinal) ? 1 : 2;
     }
 
     [Fact]
