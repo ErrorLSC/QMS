@@ -194,7 +194,7 @@ public sealed class FreightTests : IDisposable
             "unit,Truck,Warehouse,*,Warehouse,2,4 t,,,50000,4000,30000,,,"), "more.csv");
         Assert.Equal((0, 0, "Truck unit 4 t from any warehouse to warehouse 2: A truck's bed length is required: long goods need a bed that takes them."), (rates, units, refusal));
         Assert.Equal(["a"], desk.Book().Rates.Select(r => r.From.Code));
-        Assert.Equal("more.csv, row 2: Charged must be quantity or unit.", desk.Import(Someone.Manager, Csv("box,Vessel,Vendor,b,Port,port,,1,1,,,,,,"), "more.csv").Refusal);
+        Assert.Equal("more.csv, row 2: Charged must be quantity, unit or node.", desk.Import(Someone.Manager, Csv("box,Vessel,Vendor,b,Port,port,,1,1,,,,,,"), "more.csv").Refusal);
         Assert.StartsWith("more.csv: Missing columns: Mode.", desk.Import(Someone.Manager, System.Text.Encoding.UTF8.GetBytes("Charged,FromType,From,ToType,To\nquantity,Vendor,a,Port,port"), "more.csv").Refusal);
         // Entered by hand, an imported tariff is entered.
         Assert.Null(desk.Set(Someone.Manager, new FreightRate(FreightModes.Vessel, Vendor("a"), Port, 5_100, 20_000, ValidFrom: new(2027, 1, 1))));
@@ -238,5 +238,44 @@ public sealed class FreightTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await manager.PostAsJsonAsync("/api/freight/units/remove",
             new { mode = "Vessel", from = new { kind = "Vendor", code = "a" }, to = new { kind = "Port", code = "port" }, unit = "20GP" })).StatusCode);
         Assert.True(new FreightTariffs(Planners).Now().IsEmpty);
+    }
+
+    [Fact]
+    public void Charges_at_the_port_are_kept_and_planning_takes_those_a_shipment()
+    {
+        FreightDesk desk = new(new FreightTariffs(Planners));
+        Assert.Null(desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Customs", ChargeBases.Shipment, 12_000)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Handling", ChargeBases.Miscellaneous, 3_000)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "DomesticFreight", ChargeBases.ChargeableKg, 6, 1_000)));
+        Assert.Null(desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Air, Port, "Customs", ChargeBases.Shipment, 9_000)));
+        Assert.Equal("The type of charge must be one of DomesticFreight, Customs, Devanning, Handling, Other.",
+            desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Duty", ChargeBases.GoodsValue, 3)));
+        Assert.Equal("Kilograms a cubic metre are given only for a charge per chargeable kg.",
+            desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Customs", ChargeBases.Shipment, 1, 1_000)));
+        Assert.Equal("A share of the goods value is a per cent, 100 at most.", desk.Set(Someone.Manager, new FreightNodeCharge(FreightModes.Vessel, Port, "Other", ChargeBases.GoodsValue, 120)));
+        Assert.Contains("Required role: Manager", desk.Set(Someone.Planner, new FreightNodeCharge(FreightModes.Vessel, Port, "Customs", ChargeBases.Shipment, 1)));
+
+        FreightBook book = new FreightTariffs(Planners).Now();
+        Assert.Equal(4, book.Charges.Count);
+        Assert.Equal(15_000, book.ShipmentCharge(FreightModes.Vessel, Port)); // the chargeable kg is not planned yet
+        Assert.Equal(15_000, PortCharges.Of(book.On(new DateOnly(2025, 7, 18))));
+        Assert.Equal(PortCharges.Assumed, PortCharges.Of(FreightBook.Empty));
+        Assert.Null(book.ShipmentCharge(FreightModes.Truck, Port));
+        // As the plan keeps them.
+        FreightBook kept = FreightUse.Book(FreightUse.Rows(book, new DateOnly(2025, 7, 18)));
+        Assert.Equal(book.Charges.Select(c => (c.Mode, c.Node, c.Kind, c.Basis, c.Amount, c.KgPerM3)), kept.Charges.Select(c => (c.Mode, c.Node, c.Kind, c.Basis, c.Amount, c.KgPerM3)));
+
+        Assert.Null(desk.RemoveCharge(Someone.Manager, FreightModes.Vessel, Port, "Handling", ChargeBases.Miscellaneous));
+        Assert.Equal(12_000, new FreightTariffs(Planners).Now().ShipmentCharge(FreightModes.Vessel, Port));
+        Assert.Equal("No Vessel miscellaneous Handling charge exists at port port.", desk.RemoveCharge(Someone.Manager, FreightModes.Vessel, Port, "Handling", ChargeBases.Miscellaneous));
+        // A charge by weight alone leaves the sailing to the charge assumed.
+        Assert.Null(desk.RemoveCharge(Someone.Manager, FreightModes.Vessel, Port, "Customs", ChargeBases.Shipment));
+        Assert.Equal(PortCharges.Assumed, PortCharges.Of(new FreightTariffs(Planners).Now()));
+
+        (int rates, int units, int charges, string? refusal) = desk.ImportAll(Someone.Manager, System.Text.Encoding.UTF8.GetBytes(
+            "Charged,Mode,FromType,From,ToType,To,Kind,Basis,Amount\nnode,Vessel,Port,port,,,Devanning,Shipment,15000\n"), "port.csv");
+        Assert.Equal((0, 0, 1, (string?)null), (rates, units, charges, refusal));
+        Assert.Equal(15_000, PortCharges.Of(new FreightTariffs(Planners).Now()));
+        Assert.Equal(FreightSources.Imported, new FreightTariffs(Planners).Now().Charges.Single(c => c.Kind == "Devanning").Source);
     }
 }

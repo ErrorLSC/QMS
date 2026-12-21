@@ -73,7 +73,7 @@ internal static class SimulateCommands
         Option<int> horizon = new("--horizon") { Description = "weeks the consolidation looks ahead", DefaultValueFactory = _ => 8 };
         Option<double?> storage = new("--storage") { Description = "yen a cubic metre a week of stock on hand (default 300)", HelpName = "yen" };
         Option<double?> capital = new("--capital") { Description = "capital cost a year, a share of the stock's value (default 0.05)", HelpName = "share" };
-        Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default 35,000)", HelpName = "yen" };
+        Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default: the freight tariffs' sea charges at the port, else 35,000)", HelpName = "yen" };
         Option<FileInfo?> config = Cli.Config();
         Option<bool> fitSafety = new("--fit-safety")
         {
@@ -115,7 +115,7 @@ internal static class SimulateCommands
             Cli.Title("qms fcl", $"from {firstCut:yyyy-MM-dd} to {dataEnd:yyyy-MM-dd}{(through == null ? "" : ", all through " + through)}");
             using PastInputs inputs = Cli.Spin("Reading the orders, routes and master data…", () => new PastInputs(file));
             var (masters, orderings) = inputs.Routes(file.CargoRules);
-            double perShipment = parsed.GetValue(domestic) ?? file.Consolidation?.Domestic ?? new ConsolidationSettings().Domestic;
+            double perShipment = parsed.GetValue(domestic) ?? PortCharges.Of(Stores.Freight(file)?.On(dataEnd));
             double? targetFill = parsed.GetValue(fill);
             using DataFrame fitted = inputs.PortFreight(dataEnd).ToDataFrame();
             Dictionary<string, Lane> lanes = FclSimulation.Lanes(fitted.AsQueryable<FreightFit>()).ToDictionary(l => l.Key, l => l.Value with { Domestic = perShipment });

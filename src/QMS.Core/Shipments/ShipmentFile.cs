@@ -8,7 +8,7 @@ namespace QMS.Core.Shipments;
 /// A file of shipments as the international invoices carry them, one invoice line a row: the shipment (<c>ShipmentNo</c>,
 /// the waybill), its invoice (<c>InvoiceNo</c>, <c>InvoiceDate</c>, <c>Currency</c>, <c>Freight</c>, <c>GoodsValue</c>),
 /// where from and to (<c>Mode</c>, <c>FromType</c>, <c>From</c>, <c>ToType</c>, <c>To</c>, <c>Port</c>), its dates
-/// (<c>Shipped</c>, <c>Arrived</c>, <c>Delivered</c>), weights and volume (<c>NetKg</c>, <c>GrossKg</c>, <c>Litres</c>) and
+/// (<c>Shipped</c>, <c>Arrived</c>, <c>Delivered</c>), weights and volume (<c>NetKg</c>, <c>GrossKg</c>, <c>Litres</c>, <c>ChargeableKg</c>) and
 /// the PO line (<c>PONUM</c>, <c>POLINE</c>, <c>ITEMNUM</c>, <c>Quantity</c>). What is the shipment's or the invoice's is
 /// repeated on each of its rows, or written once; a row without a PO line gives an invoice with no lines.
 /// </summary>
@@ -17,7 +17,7 @@ public static class ShipmentFile
     private static readonly string[] Needed = ["ShipmentNo", "InvoiceNo", "InvoiceDate", "Currency", "Mode", "FromType", "From", "ToType", "To"];
 
     public static readonly IReadOnlyList<string> Columns =
-        [.. Needed, "Port", "Shipped", "Arrived", "Delivered", "NetKg", "GrossKg", "Litres", "Freight", "GoodsValue", "PONUM", "POLINE", "ITEMNUM", "Quantity"];
+        [.. Needed, "Port", "Shipped", "Arrived", "Delivered", "NetKg", "GrossKg", "Litres", "ChargeableKg", "Freight", "GoodsValue", "PONUM", "POLINE", "ITEMNUM", "Quantity"];
 
     /// <summary>The shipments of the file, each marked as coming from <paramref name="source"/>.</summary>
     /// <exception cref="ArgumentException">It is no such file, or a row says too little or disagrees with another of its shipment: the row is named.</exception>
@@ -65,6 +65,6 @@ public static class ShipmentFile
         return new(no, One("Mode", r => r.Text("Mode"))!, new(One("FromType", r => r.Text("FromType"))!, One("From", r => r.Text("From"))!),
             new(One("ToType", r => r.Text("ToType"))!, One("To", r => r.Text("To"))!), One("Port", r => r.Text("Port")), shipped, One("Arrived", r => r.Day("Arrived")),
             One("Delivered", r => r.Day("Delivered")), One("NetKg", r => r.Number("NetKg")), One("GrossKg", r => r.Number("GrossKg")), One("Litres", r => r.Number("Litres")),
-            source, invoices, lines);
+            source, invoices, lines, ChargeableKg: One("ChargeableKg", r => r.Number("ChargeableKg")));
     }
 }

@@ -21,7 +21,7 @@ public sealed class QmsConfigTests
     {
         QmsConfig config = QmsConfig.Parse(Sample);
 
-        Assert.Equal(new ConsolidationConfig("VENDOR", 35_000, 8, 1.0, 2, 35), config.Consolidation);
+        Assert.Equal(new ConsolidationConfig("VENDOR", 8, 1.0, 2, 35), config.Consolidation);
         Assert.Equal(new LakeConfig("data/lake", false), config.Lake);
         Assert.False(config.PlanLake!.Review);
         Assert.Equal("data/WHMaster.db", config.WarehousePath);
@@ -40,15 +40,23 @@ public sealed class QmsConfigTests
     }
 
     [Fact]
+    public void The_port_charge_is_no_setting_but_a_tariff()
+    {
+        InvalidDataException refused = Assert.Throws<InvalidDataException>(() => QmsConfig.Parse("[consolidation]\ndomestic = 35000\n"));
+        Assert.Contains("consolidation.domestic is no longer a setting.", refused.Message);
+        Assert.Contains("Vessel charges at port port", refused.Message);
+    }
+
+    [Fact]
     public void An_option_wins_over_the_file_and_the_file_over_the_default()
     {
-        QmsConfig config = QmsConfig.Parse("[consolidation]\nhub = \"H\"\ndomestic = 30000\n");
+        QmsConfig config = QmsConfig.Parse("[consolidation]\nhub = \"H\"\nhorizon = 10\n");
 
         ConsolidationSettings fromFile = config.ConsolidationSettings();
-        ConsolidationSettings overridden = config.ConsolidationSettings(hub: "X", domestic: 40_000);
+        ConsolidationSettings overridden = config.ConsolidationSettings(hub: "X", horizon: 12);
 
-        Assert.Equal(("H", 30_000.0, 8, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.SafetyScale));
-        Assert.Equal(("X", 40_000.0), (overridden.Hub, overridden.Domestic));
+        Assert.Equal(("H", PortCharges.Assumed, 10, 1.0), (fromFile.Hub, fromFile.Domestic, fromFile.Horizon, fromFile.SafetyScale));
+        Assert.Equal(("X", 12), (overridden.Hub, overridden.Horizon));
         ConsolidationSettings empty = QmsConfig.Empty.ConsolidationSettings();
         Assert.Equal(new ConsolidationSettings(Cargo: CargoRules.None), empty with { Forecast = null, Mrp = null });
         Assert.Equal(new MrpParams(), empty.Mrp);

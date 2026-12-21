@@ -12,7 +12,7 @@ public sealed record InvoicePut(string? InvoiceNo, DateOnly? InvoiceDate, string
 /// <summary>A shipment entered by hand: its header and invoices; the lines come with the EDI or a file.</summary>
 public sealed record ShipmentPut(
     string? ShipmentNo, string? Mode, FreightNode? From, FreightNode? To, DateOnly? Shipped, List<InvoicePut>? Invoices, string? Port = null, DateOnly? Arrived = null,
-    DateOnly? Delivered = null, double? NetKg = null, double? GrossKg = null, double? Litres = null);
+    DateOnly? Delivered = null, double? NetKg = null, double? GrossKg = null, double? Litres = null, double? ChargeableKg = null);
 
 /// <summary>A charge added to a shipment, in its currency.</summary>
 public sealed record ChargePut(string? Kind, string? Currency, decimal? Amount, string? Note = null);
@@ -40,7 +40,8 @@ internal static class ShipmentRoutes
             ?? (put.Invoices!.Any(i => i.InvoiceDate == null) ? Wrong("Each invoice needs its invoiceDate.") : null)
             ?? Done(desk.Enter(TokenSignIn.Of(user), new Shipment(put.ShipmentNo!, put.Mode!, put.From!, put.To!, put.Port, put.Shipped!.Value, put.Arrived, put.Delivered,
                 put.NetKg, put.GrossKg, put.Litres, ShipmentSources.Entered,
-                [.. put.Invoices!.Select(i => new ShipmentInvoice(i.InvoiceNo ?? "", i.InvoiceDate!.Value, i.Currency ?? "", i.GoodsValue, i.Freight))], [])))).Takes(Right.Shipments);
+                [.. put.Invoices!.Select(i => new ShipmentInvoice(i.InvoiceNo ?? "", i.InvoiceDate!.Value, i.Currency ?? "", i.GoodsValue, i.Freight))], [],
+                ChargeableKg: put.ChargeableKg)))).Takes(Right.Shipments);
         // The international invoices of shipments, as ShipmentFile reads them, are the body (text/csv): POST /api/shipments/import[?name=..&edi=true].
         app.MapPost("/api/shipments/import", async (string? name, bool? edi, HttpRequest request, ShipmentDesk desk, ClaimsPrincipal user) =>
         {
@@ -76,7 +77,7 @@ internal static class ShipmentRoutes
     private static object Said(ShipmentSummary s) => new
     {
         s.Shipment.ShipmentNo, s.Shipment.Source, s.Shipment.Mode, s.Shipment.From, s.Shipment.To, s.Shipment.Port, s.Shipment.Shipped, s.Shipment.Arrived, s.Shipment.Delivered,
-        s.Shipment.NetKg, s.Shipment.GrossKg, s.Shipment.Litres, Invoices = s.Shipment.Invoices.Count, Lines = s.Shipment.Lines.Count, s.Packages, s.Charges,
+        s.Shipment.NetKg, s.Shipment.GrossKg, s.Shipment.Litres, s.Shipment.ChargeableKg, Invoices = s.Shipment.Invoices.Count, Lines = s.Shipment.Lines.Count, s.Packages, s.Charges,
         s.FreightYen, s.ChargesYen, s.DutiesYen, s.Missing,
     };
 

@@ -44,7 +44,6 @@ internal static class ChainCommands
     {
         Argument<DateOnly> asOf = Cli.AsOf();
         Option<string?> hub = new("--hub") { Description = "the vendor every sea-only item ships through (its lane for all); else each item's own best", HelpName = "vendor" };
-        Option<double?> domestic = new("--domestic") { Description = "yen a shipment for customs clearance and delivery in Japan (default 35,000)", HelpName = "yen" };
         Option<int?> horizon = new("--horizon") { Description = "weeks looked ahead (default 8)", HelpName = "weeks" };
         Option<double?> safety = new("--safety-scale") { Description = "the consolidated items' safety stock as a share of ITEM_SAFETY's (default 1)", HelpName = "x" };
         Option<FileInfo?> config = Cli.Config();
@@ -52,14 +51,14 @@ internal static class ChainCommands
             "consolidate",
             $"After mrp: the sea-only lines MRP orders now and would order in the coming weeks, shipped by container (the freight tariffs' types) or LCL, lines due later brought now to fill a container ({Consolidation.Name}).")
         {
-            asOf, hub, domestic, horizon, safety, config,
+            asOf, hub, horizon, safety, config,
         };
         command.SetAction(parsed =>
         {
             DateOnly day = parsed.GetValue(asOf);
             QmsConfig file = QmsConfig.Find(parsed.GetValue(config));
             ConsolidationSettings settings = file.ConsolidationSettings(
-                parsed.GetValue(hub), parsed.GetValue(domestic), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file) };
+                parsed.GetValue(hub), parsed.GetValue(horizon), parsed.GetValue(safety)) with { Agreed = Stores.Agreed(file), Freight = Stores.Freight(file) };
             Cli.Title("qms consolidate", $"as of {day:yyyy-MM-dd}{(settings.Hub == null ? "" : ", all through " + settings.Hub)}");
             if (file.Source != null) Cli.Note($"Settings from {file.Source}.");
             LakeStore store = Stores.Open(file, day);
@@ -77,7 +76,7 @@ internal static class ChainCommands
                 // The options given count as the file's: what the step took is kept, not what the file says.
                 PlanParameters.Record(store, ["consolidate"], file with
                 {
-                    Consolidation = new(settings.Hub, settings.Domestic, settings.Horizon, settings.SafetyScale, settings.MaxWait, settings.StuckDays),
+                    Consolidation = new(settings.Hub, settings.Horizon, settings.SafetyScale, settings.MaxWait, settings.StuckDays),
                 });
                 ShowShipments(plan);
                 Show([Chain.Replaced(Consolidation.Name, replaced, "PO lines over the horizon"), Chain.Replaced(Consolidation.OpenName, open, "PO lines not shipped yet"),

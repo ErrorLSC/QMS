@@ -5,7 +5,6 @@ week_start = "monday"
 
 [consolidation]
 hub = "HUB"
-domestic = 35000
 horizon = 8
 safety_scale = 1.0
 

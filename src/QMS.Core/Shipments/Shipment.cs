@@ -58,12 +58,13 @@ public sealed record ShipmentLine(string InvoiceNo, string PONUM, string POLINE,
 /// <summary>
 /// A shipment, by its waybill (an air waybill, a bill of lading or a courier's waybill, all one here): from where to where,
 /// by which mode, cleared at which port, when it left (<paramref name="Shipped"/>: where no departure is known, the
-/// first invoice's date), reached the port and was delivered; its weights and volume, its invoices and their lines.
+/// first invoice's date), reached the port and was delivered; its weights and volume, its invoices and their lines; and
+/// the weight the carrier charged it by (<paramref name="ChargeableKg"/>: the gross weight or the volume's, whichever is more).
 /// </summary>
 public sealed record Shipment(
     string ShipmentNo, string Mode, FreightNode From, FreightNode To, string? Port, DateOnly Shipped, DateOnly? Arrived, DateOnly? Delivered,
     double? NetKg, double? GrossKg, double? Litres, string Source, IReadOnlyList<ShipmentInvoice> Invoices, IReadOnlyList<ShipmentLine> Lines,
-    string SetBy = "", DateTime SetAt = default);
+    string SetBy = "", DateTime SetAt = default, double? ChargeableKg = null);
 
 /// <summary>
 /// A package of a shipment's packing list: its outer dimensions and weights. The volume and the gross weight of the packages

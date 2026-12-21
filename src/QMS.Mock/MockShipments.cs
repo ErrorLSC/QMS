@@ -53,7 +53,9 @@ internal static class MockShipments
             shipments.Add(new(no, g.Key.Mode, new(FreightNode.Vendor, g.Key.Vendor.Code), new(FreightNode.Warehouse, g.Key.Warehouse), FreightNode.SharedPort.Code, g.Key.Day,
                 arrivedSaid, deliveredSaid, net, Math.Max(gross, 0.1), litres, ShipmentSources.Edi,
                 [new(invoice, g.Key.Day, g.Key.Vendor.Currency, goods, Math.Round((decimal)charged, 2))],
-                [.. g.Select(x => new ShipmentLine(invoice, x.Line.Order, x.Line.Batches.Count == 1 ? $"{x.Line.Number}" : $"{x.Line.Number}-{x.N + 1}", x.Line.Item.Number, x.Batch.Quantity))]));
+                [.. g.Select(x => new ShipmentLine(invoice, x.Line.Order, x.Line.Batches.Count == 1 ? $"{x.Line.Number}" : $"{x.Line.Number}-{x.N + 1}", x.Line.Item.Number, x.Batch.Quantity))],
+                // As the carrier weighed it: the packed volume at the mode's kilograms a cubic metre, if more than the gross weight.
+                ChargeableKg: Math.Round(Math.Max(Math.Max(gross, 0.1), litres * 1.33 / 1000 * ChargeBases.KgPerM3(g.Key.Mode)), 1)));
             // Cartons of up to 30 kg by air (pallets of 250 kg for a heavy one), pallets of up to 600 kg by sea, packed a third larger than the goods.
             bool palleted = sea || gross > 300;
             int count = Math.Max(1, (int)Math.Ceiling(gross / (sea ? 600 : palleted ? 250 : 30)));

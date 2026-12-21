@@ -77,10 +77,15 @@ public sealed class ShipmentStore(string path)
         CREATE INDEX shipment_document_of ON shipment_document (shipment_no, id);
         """;
 
+    /// <summary>The forty-sixth migration: the weight the carrier charged a shipment by.</summary>
+    public const string ChargeableSchema = """
+        ALTER TABLE shipment ADD COLUMN chargeable_kg REAL CHECK (chargeable_kg >= 0);
+        """;
+
     /// <summary>What the change log keeps of the shipments: what was imported, entered and removed.</summary>
     public const string Area = "shipment";
 
-    private const string Columns = "shipment_no, mode, origin_kind, origin, destination_kind, destination, port, shipped, arrived, delivered, net_kg, gross_kg, litres, source, set_by, set_at";
+    private const string Columns = "shipment_no, mode, origin_kind, origin, destination_kind, destination, port, shipped, arrived, delivered, net_kg, gross_kg, litres, source, set_by, set_at, chargeable_kg";
 
     private readonly OverridesFile _file = new(path);
 
@@ -98,7 +103,7 @@ public sealed class ShipmentStore(string path)
         return shipments.Rows(r => new Shipment(
             r.GetString(0), r.GetString(1), new(r.GetString(2), r.GetString(3)), new(r.GetString(4), r.GetString(5)), r.TextOrNull(6), PlannersSql.Date(r.GetString(7)),
             Day(r, 8), Day(r, 9), r.NumberOrNull(10), r.NumberOrNull(11), r.NumberOrNull(12), r.GetString(13), [.. invoiced[r.GetString(0)]], [.. lined[r.GetString(0)]],
-            r.GetString(14), PlannersSql.Time(r.GetString(15))));
+            r.GetString(14), PlannersSql.Time(r.GetString(15)), r.NumberOrNull(16)));
     }
 
     /// <summary>The charges entered, of every shipment, the oldest first.</summary>
@@ -124,11 +129,11 @@ public sealed class ShipmentStore(string path)
             connection.Run("DELETE FROM shipment WHERE shipment_no = $no", ("$no", s.ShipmentNo));
             connection.Run($"""
                 INSERT INTO shipment ({Columns})
-                VALUES ($no, $mode, $fk, $from, $tk, $to, $port, $shipped, $arrived, $delivered, $net, $gross, $litres, $source, $by, $at)
+                VALUES ($no, $mode, $fk, $from, $tk, $to, $port, $shipped, $arrived, $delivered, $net, $gross, $litres, $source, $by, $at, $chargeable)
                 """,
                 ("$no", s.ShipmentNo), ("$mode", s.Mode), ("$fk", s.From.Kind), ("$from", s.From.Code), ("$tk", s.To.Kind), ("$to", s.To.Code), ("$port", s.Port),
                 ("$shipped", PlannersSql.Text(s.Shipped)), ("$arrived", Text(s.Arrived)), ("$delivered", Text(s.Delivered)), ("$net", s.NetKg), ("$gross", s.GrossKg),
-                ("$litres", s.Litres), ("$source", s.Source), ("$by", by), ("$at", at));
+                ("$litres", s.Litres), ("$source", s.Source), ("$by", by), ("$at", at), ("$chargeable", s.ChargeableKg));
             foreach (ShipmentInvoice i in s.Invoices)
                 connection.Run("""
                     INSERT INTO shipment_invoice (shipment_no, invoice_no, invoice_date, currency, goods_value, freight)

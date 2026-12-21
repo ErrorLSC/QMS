@@ -27,17 +27,38 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
 
     public string? Set(Person by, FreightUnit unit) => Save(by, [], [unit with { Source = FreightSources.Entered }]);
 
+    public string? Set(Person by, FreightNodeCharge charge) => Save(by, [], [], [charge with { Source = FreightSources.Entered }]);
+
+    public string? RemoveCharge(Person by, string mode, FreightNode node, string kind, string basis, DateOnly? validFrom = null)
+    {
+        if (by.Lacks(Right.Freight) is string no) return no;
+        node = Node(node);
+        if (tariffs.Now().Charges.All(c => (c.Mode, c.Node, c.Kind, c.Basis, c.ValidFrom) != (mode, node, kind, basis, validFrom)))
+            return $"No {mode} {ChargeBases.Said(basis).ToLowerInvariant()} {kind} charge exists at {node}{Since(validFrom)}.";
+        tariffs.RemoveCharge(mode, node, kind, basis, validFrom, by.Login);
+        return null;
+    }
+
     /// <summary>Sets every tariff of a file another system made, or none; each is marked imported.</summary>
     /// <returns>How many rates and units were set, or why none was.</returns>
     public (int Rates, int Units, string? Refusal) Import(Person by, byte[] file, string name)
     {
-        if (by.Lacks(Right.Freight) is string no) return (0, 0, no);
+        var (rates, units, _, refusal) = ImportAll(by, file, name);
+        return (rates, units, refusal);
+    }
+
+    /// <summary>Sets every tariff of a file, charges at nodes too, or none; each is marked imported.</summary>
+    public (int Rates, int Units, int Charges, string? Refusal) ImportAll(Person by, byte[] file, string name)
+    {
+        if (by.Lacks(Right.Freight) is string no) return (0, 0, 0, no);
         List<FreightRate> rates;
         List<FreightUnit> units;
-        try { (rates, units) = FreightFile.Read(file, name); }
-        catch (ArgumentException e) { return (0, 0, e.Message); }
-        string? refusal = Save(by, [.. rates.Select(r => r with { Source = FreightSources.Imported })], [.. units.Select(u => u with { Source = FreightSources.Imported })]);
-        return refusal == null ? (rates.Count, units.Count, null) : (0, 0, refusal);
+        List<FreightNodeCharge> charges;
+        try { (rates, units, charges) = FreightFile.ReadAll(file, name); }
+        catch (ArgumentException e) { return (0, 0, 0, e.Message); }
+        string? refusal = Save(by, [.. rates.Select(r => r with { Source = FreightSources.Imported })], [.. units.Select(u => u with { Source = FreightSources.Imported })],
+            [.. charges.Select(c => c with { Source = FreightSources.Imported })]);
+        return refusal == null ? (rates.Count, units.Count, charges.Count, null) : (0, 0, 0, refusal);
     }
 
     public string? RemoveRate(Person by, string mode, FreightNode from, FreightNode to, DateOnly? validFrom = null)
@@ -68,13 +89,20 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
         _ => null,
     };
 
+    /// <summary>What planning takes a charge at a node for so far; null where it does not yet.</summary>
+    public static string? Used(FreightNodeCharge charge) =>
+        charge.Mode == FreightModes.Vessel && charge.Node.Kind == FreightNode.Port && (charge.Node == FreightNode.SharedPort || charge.Node.IsAny) && ChargeBases.Planned(charge.Basis)
+            ? "Port charges of the vendors' sailings"
+            : null;
+
     /// <summary>Checks them, each against the others and those kept, then sets them all; else why not, naming the first wrong.</summary>
-    private string? Save(Person by, List<FreightRate> rates, List<FreightUnit> units)
+    private string? Save(Person by, List<FreightRate> rates, List<FreightUnit> units, List<FreightNodeCharge>? charges = null)
     {
         if (by.Lacks(Right.Freight) is string no) return no;
+        charges = [.. (charges ?? []).Select(c => c with { Mode = c.Mode?.Trim() ?? "", Node = Node(c.Node), Kind = c.Kind?.Trim() ?? "", Basis = c.Basis?.Trim() ?? "" })];
         rates = [.. rates.Select(r => r with { Mode = r.Mode?.Trim() ?? "", From = Node(r.From), To = Node(r.To) })];
         units = [.. units.Select(u => u with { Mode = u.Mode?.Trim() ?? "", From = Node(u.From), To = Node(u.To), Unit = u.Unit?.Trim() ?? "" })];
-        if (Unknown([.. rates.SelectMany(r => new[] { r.From, r.To }), .. units.SelectMany(u => new[] { u.From, u.To })]) is string unknown) return unknown;
+        if (Unknown([.. rates.SelectMany(r => new[] { r.From, r.To }), .. units.SelectMany(u => new[] { u.From, u.To }), .. charges.Select(c => c.Node)]) is string unknown) return unknown;
         FreightBook kept = tariffs.Now();
         for (int i = 0; i < rates.Count; i++)
             if ((Wrong(rates[i]) ?? Overlap(rates[i], [.. kept.Rates, .. rates.Take(i)], r => (r.Mode, r.From, r.To), r => (r.ValidFrom, r.ValidTo), $"{rates[i].Mode} rate"))
@@ -83,8 +111,30 @@ public sealed class FreightDesk(FreightTariffs tariffs, Storage.PlanLake? lake =
         for (int i = 0; i < units.Count; i++)
             if ((Wrong(units[i]) ?? Overlap(units[i], [.. kept.Units, .. units.Take(i)], u => (u.Mode, u.From, u.To, u.Unit), u => (u.ValidFrom, u.ValidTo), $"{units[i].Mode} unit {units[i].Unit}")) is string wrong)
                 return Named(rates.Count + units.Count, $"{units[i].Mode} unit {units[i].Unit} from {units[i].From} to {units[i].To}", wrong);
-        tariffs.SetAll(rates, units, by.Login);
+        int count = rates.Count + units.Count + charges.Count;
+        for (int i = 0; i < charges.Count; i++)
+            if ((Wrong(charges[i]) ?? Overlap(charges[i], [.. kept.Charges, .. charges.Take(i)], c => (c.Mode, c.Node, c.Kind, c.Basis), c => (c.ValidFrom, c.ValidTo),
+                    $"{charges[i].Mode} {charges[i].Kind} charge")) is string wrong)
+                return Named(count, $"{charges[i].Mode} {charges[i].Kind} charge at {charges[i].Node}", wrong);
+        tariffs.SetAll(rates, units, charges, by.Login);
         return null;
+    }
+
+    /// <summary>The kinds of charge a node may have: those of a shipment's charges but duties, which are no logistics cost.</summary>
+    public static readonly IReadOnlyList<string> NodeChargeKinds = [.. Shipments.ChargeKinds.All.Where(Shipments.ChargeKinds.IsLogistics)];
+
+    private static string? Wrong(FreightNodeCharge charge)
+    {
+        if (!FreightModes.All.Contains(charge.Mode)) return $"The mode must be one of {string.Join(", ", FreightModes.All)}.";
+        if (!FreightNode.Kinds.Contains(charge.Node.Kind)) return $"A node's type must be one of {string.Join(", ", FreightNode.Kinds)}.";
+        if (charge.Node.Code == "") return "A node code is required: a code, or * for any node of that type.";
+        if (!NodeChargeKinds.Contains(charge.Kind)) return $"The type of charge must be one of {string.Join(", ", NodeChargeKinds)}.";
+        if (!ChargeBases.All.Contains(charge.Basis)) return $"The basis must be one of {string.Join(", ", ChargeBases.All)}.";
+        if (!(double.IsFinite(charge.Amount) && charge.Amount >= 0)) return "The amount must be zero or more.";
+        if (charge.Basis == ChargeBases.GoodsValue && charge.Amount > 100) return "A share of the goods value is a per cent, 100 at most.";
+        if (charge.KgPerM3 is double f && !(double.IsFinite(f) && f > 0)) return "The kilograms a cubic metre counts for must be more than zero, or left empty.";
+        if (charge.KgPerM3 != null && charge.Basis != ChargeBases.ChargeableKg) return "Kilograms a cubic metre are given only for a charge per chargeable kg.";
+        return Period(charge.ValidFrom, charge.ValidTo);
     }
 
     private sealed record Coded(string VendorCode, string? GlobalCode);

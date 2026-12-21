@@ -11,6 +11,12 @@ public sealed record RatePut(string? Mode, FreightNode? From, FreightNode? To, d
 /// <summary>A unit a lane charters, as it is set.</summary>
 public sealed record UnitPut(string? Mode, FreightNode? From, FreightNode? To, string? Unit, double? Price, double? Kg, double? Litres, double? LengthM = null, DateOnly? ValidFrom = null, DateOnly? ValidTo = null);
 
+/// <summary>A charge at a node, as it is set: by a mode, its kind, basis and amount (yen, yen a chargeable kg, or a per cent).</summary>
+public sealed record ChargePutAt(string? Mode, FreightNode? Node, string? Kind, string? Basis, double? Amount, double? KgPerM3 = null, DateOnly? ValidFrom = null, DateOnly? ValidTo = null);
+
+/// <summary>A charge at a node removed, by its mode, node, kind, basis and the day it holds from.</summary>
+public sealed record ChargeRemoveAt(string? Mode, FreightNode? Node, string? Kind, string? Basis, DateOnly? ValidFrom = null);
+
 /// <summary>A tariff removed: its lane, of a unit its name, and the day it holds from (none: one valid since always).</summary>
 public sealed record TariffRemove(string? Mode, FreightNode? From, FreightNode? To, string? Unit = null, DateOnly? ValidFrom = null);
 
@@ -29,6 +35,7 @@ internal static class FreightRoutes
             {
                 Rates = book.Rates.Select(r => new { r.Mode, r.From, r.To, r.Base, r.PerTon, r.ValidFrom, r.ValidTo, r.Source, r.SetBy, r.SetAt, UsedFor = FreightDesk.Used(r.Mode, r.From, r.To, unit: false) }),
                 Units = book.Units.Select(u => new { u.Mode, u.From, u.To, u.Unit, u.Price, u.Kg, u.Litres, u.LengthM, u.ValidFrom, u.ValidTo, u.Source, u.SetBy, u.SetAt, UsedFor = FreightDesk.Used(u.Mode, u.From, u.To, unit: true) }),
+                Charges = book.Charges.Select(c => new { c.Mode, c.Node, c.Kind, c.Basis, c.Amount, c.KgPerM3, c.ValidFrom, c.ValidTo, c.Source, c.SetBy, c.SetAt, UsedFor = FreightDesk.Used(c) }),
             });
         });
         app.MapPost("/api/freight/rates", (RatePut put, FreightDesk desk, ClaimsPrincipal user) =>
@@ -43,14 +50,20 @@ internal static class FreightRoutes
         app.MapPost("/api/freight/units/remove", (TariffRemove remove, FreightDesk desk, ClaimsPrincipal user) =>
             Missing(("mode", remove.Mode), ("from", remove.From), ("to", remove.To), ("unit", remove.Unit))
             ?? Done(desk.RemoveUnit(TokenSignIn.Of(user), remove.Mode!, remove.From!, remove.To!, remove.Unit!, remove.ValidFrom))).Takes(Right.Freight);
+        app.MapPost("/api/freight/charges", (ChargePutAt put, FreightDesk desk, ClaimsPrincipal user) =>
+            Missing(("mode", put.Mode), ("node", put.Node), ("kind", put.Kind), ("basis", put.Basis), ("amount", put.Amount))
+            ?? Done(desk.Set(TokenSignIn.Of(user), new FreightNodeCharge(put.Mode!, put.Node!, put.Kind!, put.Basis!, put.Amount!.Value, put.KgPerM3, ValidFrom: put.ValidFrom, ValidTo: put.ValidTo)))).Takes(Right.Freight);
+        app.MapPost("/api/freight/charges/remove", (ChargeRemoveAt remove, FreightDesk desk, ClaimsPrincipal user) =>
+            Missing(("mode", remove.Mode), ("node", remove.Node), ("kind", remove.Kind), ("basis", remove.Basis))
+            ?? Done(desk.RemoveCharge(TokenSignIn.Of(user), remove.Mode!, remove.Node!, remove.Kind!, remove.Basis!, remove.ValidFrom))).Takes(Right.Freight);
         // A file another system made is the body (text/csv): POST /api/freight/import[?name=tariffs.csv]. All its rows are set, or none.
         app.MapPost("/api/freight/import", async (string? name, HttpRequest request, FreightDesk desk, ClaimsPrincipal user) =>
         {
             if (request.ContentLength > FreightFile.Most) return Results.Problem($"The file is too large. The maximum size is {FreightFile.Most / 1024 / 1024} MB.", statusCode: 413);
             using MemoryStream file = new();
             await request.Body.CopyToAsync(file, request.HttpContext.RequestAborted);
-            (int rates, int units, string? refusal) = desk.Import(TokenSignIn.Of(user), file.ToArray(), Blank(name) ?? "The file");
-            return refusal == null ? Results.Ok(new { Rates = rates, Units = units }) : Wrong(refusal);
+            (int rates, int units, int charges, string? refusal) = desk.ImportAll(TokenSignIn.Of(user), file.ToArray(), Blank(name) ?? "The file");
+            return refusal == null ? Results.Ok(new { Rates = rates, Units = units, Charges = charges }) : Wrong(refusal);
         }).Takes(Right.Freight);
         // What each lane of a published plan was charged by: GET /api/freight/lanes?day=yyyy-MM-dd (the newest plan without one).
         app.MapGet("/api/freight/lanes", (DateOnly? day, QMS.Core.Storage.PlanLake lake) =>

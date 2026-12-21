@@ -56,8 +56,19 @@ public sealed record ConsolidationLine(
     string ITEMNUM, string Warehouse, string VendorCode, long DueWeek, long ShipWeek, DateOnly ShipWeekStart, string Plan, long OrderQty, double Kg,
     double Litres, double Value, long? WeekContainers, double? WeekKg, double? WeekFreight, DateOnly CalcDate, long OrderWeek = 0, string? WeekContainerMix = null);
 
+/// <summary>What a sailing is charged at the port the warehouses share, for customs clearance and delivery on.</summary>
+public static class PortCharges
+{
+    /// <summary>A sailing's charges where none is entered: customs clearance and delivery, about 30,000-40,000 yen.</summary>
+    public const double Assumed = 35_000;
+
+    /// <summary>The sea charges a shipment at the port the tariffs of the day have, else <paramref name="otherwise"/>.</summary>
+    public static double Of(Freight.FreightBook? day, double otherwise = Assumed) =>
+        day?.ShipmentCharge(Freight.FreightModes.Vessel, Freight.FreightNode.SharedPort) ?? otherwise;
+}
+
 /// <summary>
-/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the domestic charge,
+/// How the step consolidates: through a hub's lane or not (the hub by its vendor code or its global code), the port's charge where no tariff has one,
 /// the weeks looked ahead, holding, the consolidated items' safety stock as a share of ITEM_SAFETY's, the weeks ready goods
 /// may wait at the vendor for a container (<paramref name="MaxWait"/>), and the days past ready after which a PO line not shipped
 /// is not counted on (<paramref name="StuckDays"/>; of the hub's sea lines shipped, 95 in 100 left within 35), and the
@@ -66,7 +77,7 @@ public sealed record ConsolidationLine(
 /// are the lanes' (without any, a <see cref="ContainerType.Standard"/> at what 7.5 t cost by LCL).
 /// </summary>
 public sealed record ConsolidationSettings(
-    string? Hub = null, double Domestic = 35_000, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
+    string? Hub = null, double Domestic = PortCharges.Assumed, int Horizon = 8, Holding? Holding = null, double SafetyScale = 1,
     CargoRules? Cargo = null, ForecastParams? Forecast = null, MrpParams? Mrp = null, int MaxWait = 2, int StuckDays = 35,
     IReadOnlyList<Decisions.LoadingAgreement>? Agreed = null, Freight.FreightBook? Freight = null);
 
@@ -261,9 +272,10 @@ public static class ConsolidationTable
             using DataFrame forecast = PlannedForecast.Planned(source, asOf, s.Forecast).ToDataFrame(); // as MRP planned it
             RouteMasters masters = source.Routes(s.Cargo ?? CargoRules.None);
 
+            double domestic = PortCharges.Of(s.Freight?.On(asOf), s.Domestic);
             Dictionary<string, Lane> lanes = Tariffed(FclSimulation.Lanes(
                     FreightCharges.Of(source.Invoices(port: true), source.Rates(), codes, asOf))
-                .ToDictionary(l => l.Key, l => l.Value with { Domestic = s.Domestic }), s.Freight?.On(asOf), s.Domestic);
+                .ToDictionary(l => l.Key, l => l.Value with { Domestic = domestic }), s.Freight?.On(asOf), domestic);
             string? hub = s.Hub == null ? null : FclSimulation.ResolveHub(s.Hub, codes, lanes);
 
             List<FclItem> items = FclSimulation.Items(

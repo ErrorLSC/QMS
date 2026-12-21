@@ -35,6 +35,7 @@
             <div><dt>Net weight, kg</dt><dd>@Number(s.NetKg, "N1")</dd></div>
             <div><dt>Gross weight, kg</dt><dd>@Number(s.GrossKg, "N1")</dd></div>
             <div><dt>Volume, litres</dt><dd>@Number(s.Litres, "N0")</dd></div>
+            <div><dt>Chargeable weight, kg</dt><dd>@Number(s.ChargeableKg, "N1")</dd></div>
             <div><dt>Duties, yen</dt><dd>@(v.Charges.Any(c => c.Kind == ChargeKinds.Duty) ? Yen(v.Summary.DutiesYen) : "–")</dd></div>
         </dl>
         <h4>Invoices</h4>
@@ -171,13 +172,13 @@
 <p class="quiet">@Shown.Count.ToString("N0") of @_all.Count.ToString("N0") shipments@(Missing > 0 ? $"; {Missing:N0} without charges at the port" : "").</p>
 <div class="grid">
     <table aria-label="Shipments">
-        <thead><tr><th>Shipment</th><th>Source</th><th>Mode</th><th>From</th><th>To</th><th>Shipped</th><th>Delivered</th><th class="num">Gross, kg</th><th class="num">Volume, litres</th><th class="num">Lines</th><th class="num">Packages</th><th class="num">Freight, yen</th><th class="num">Charges, yen</th><th>Missing</th><th></th></tr></thead>
+        <thead><tr><th>Shipment</th><th>Source</th><th>Mode</th><th>From</th><th>To</th><th>Shipped</th><th>Delivered</th><th class="num">Gross, kg</th><th class="num">Volume, litres</th><th class="num">Chargeable, kg</th><th class="num">Lines</th><th class="num">Packages</th><th class="num">Freight, yen</th><th class="num">Charges, yen</th><th>Missing</th><th></th></tr></thead>
         <tbody>
             @foreach (ShipmentSummary s in Shown.Take(Most))
             {
                 <tr @key="s.Shipment.ShipmentNo" class="@(s.Shipment.ShipmentNo == _open?.Summary.Shipment.ShipmentNo ? "current" : null)">
                     <td>@s.Shipment.ShipmentNo</td><td>@ShipmentSources.Said(s.Shipment.Source)</td><td>@s.Shipment.Mode</td><td>@Node(s.Shipment.From)</td><td>@Node(s.Shipment.To)</td>
-                    <td>@s.Shipment.Shipped.ToString("yyyy-MM-dd")</td><td>@Day(s.Shipment.Delivered)</td><td class="num">@Number(s.Shipment.GrossKg, "N1")</td><td class="num">@Number(s.Shipment.Litres, "N0")</td>
+                    <td>@s.Shipment.Shipped.ToString("yyyy-MM-dd")</td><td>@Day(s.Shipment.Delivered)</td><td class="num">@Number(s.Shipment.GrossKg, "N1")</td><td class="num">@Number(s.Shipment.Litres, "N0")</td><td class="num">@Number(s.Shipment.ChargeableKg, "N1")</td>
                     <td class="num">@(s.Shipment.Source == ShipmentSources.Erp ? "–" : s.Shipment.Lines.Count.ToString("N0"))</td><td class="num">@s.Packages.ToString("N0")</td>
                     <td class="num">@Yen(s.FreightYen)</td><td class="num">@(s.Charges == 0 ? "–" : Yen(s.ChargesYen))</td><td>@s.Missing</td>
                     <td><button type="button" class="small" aria-label="@($"Open {s.Shipment.ShipmentNo}")" @onclick="() => Open(s.Shipment.ShipmentNo)">Open</button></td>

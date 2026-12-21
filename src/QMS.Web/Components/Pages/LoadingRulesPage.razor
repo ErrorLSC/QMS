@@ -23,7 +23,7 @@ else
             <b>Total cost</b> = containers × container price
             <br />+ LCL base charge, for each sailing with LCL cargo
             <br />+ LCL rate × revenue tons shipped as LCL
-            <br />+ customs clearance and delivery (@rules.Value("consolidation.domestic")), for each sailing
+            <br />+ customs clearance and delivery (@PortCharge(rules)), for each sailing
             <br />+ weeks held × (@rules.Value("holding.storage_per_m3_week") × m³ + @rules.Value("holding.capital_per_year") × value ÷ 52)
         </p>
         <ul>
@@ -145,4 +145,10 @@ else
     protected override async Task OnInitializedAsync() => _rules = await Task.Run(Desk.Loading);
 
     private static string Yen(double value) => $"¥{value:N0}";
+
+    /// <summary>What the plan charged a sailing at the port: as its lanes kept it, said where it was assumed for want of a tariff.</summary>
+    private static string PortCharge(LoadingRules rules) =>
+        rules.Sea is [SeaCharge first, ..]
+            ? $"¥{first.Lane.Domestic:N0}" + (rules.Charges?.FirstOrDefault(c => c.Charge == "Port charges") is { HasTariff: false } c ? $", {c.Basis.ToLowerInvariant()}" : "")
+            : rules.Value("consolidation.port_charge");
 }

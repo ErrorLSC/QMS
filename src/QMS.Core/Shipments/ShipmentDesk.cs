@@ -112,11 +112,11 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
 
     /// <summary>
     /// The link as kept, or null where it is none: an absolute address of any scheme but those that run in the page (web,
-    /// intranet, FTP, a storage bucket), or a network path, kept as a file address.
+    /// intranet, FTP, a storage bucket), or a file or network path, kept as a file address.
     /// </summary>
     public static string? Link(string link) =>
         Uri.TryCreate(link, UriKind.Absolute, out Uri? uri) && !Unsafe.Contains(uri.Scheme) && (uri.IsUnc || uri.Scheme.Length > 1)
-            ? uri.IsUnc ? uri.AbsoluteUri : link
+            ? uri.IsFile ? uri.AbsoluteUri : link
             : null;
 
     /// <summary>Links a document to a shipment of the list: an address on the web, the intranet, an FTP server or a storage bucket, or a network path.</summary>
@@ -227,7 +227,7 @@ public sealed class ShipmentDesk(ShipmentStore store, PlanLake? lake = null)
         if (s.From == s.To) return "Origin and destination must differ.";
         if (s.Arrived is DateOnly a && a < s.Shipped) return "The arrival must not be before the shipment left.";
         if (s.Delivered is DateOnly d && d < (s.Arrived ?? s.Shipped)) return "The delivery must not be before the arrival.";
-        foreach ((string what, double? value) in new[] { ("net weight", s.NetKg), ("gross weight", s.GrossKg), ("volume", s.Litres) })
+        foreach ((string what, double? value) in new[] { ("net weight", s.NetKg), ("gross weight", s.GrossKg), ("volume", s.Litres), ("chargeable weight", s.ChargeableKg) })
             if (value is double v && !(double.IsFinite(v) && v >= 0)) return $"The {what} must be zero or more.";
         if (s.NetKg is double net && s.GrossKg is double gross && gross < net) return "The gross weight must not be less than the net weight.";
         if (s.Invoices.Count == 0) return "A shipment needs one invoice at least.";

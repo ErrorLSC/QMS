@@ -10,7 +10,7 @@ using QMS.Core.Storage;
 namespace QMS.Core.Runs;
 
 /// <summary>[consolidation]: how `qms consolidate` (and `run` after mrp) consolidates; a key left out takes the code's default.</summary>
-public sealed record ConsolidationConfig(string? Hub, double? Domestic, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);
+public sealed record ConsolidationConfig(string? Hub, int? Horizon, double? SafetyScale, int? MaxWait = null, int? StuckDays = null);
 
 /// <summary>
 /// [lake]: where QMS keeps its tables as Iceberg tables, a directory (relative to the settings file); the chain's
@@ -285,9 +285,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
         {
             if (c.ContainsKey("container_price"))
                 throw new InvalidDataException($"consolidation.container_price is no longer a setting. {Moved}: enter the container as a Vessel unit from any vendor to the port.");
-            Known(c, "consolidation.", "hub", "domestic", "horizon", "safety_scale", "max_wait", "stuck_days");
+            if (c.ContainsKey("domestic"))
+                throw new InvalidDataException($"consolidation.domestic is no longer a setting. {Moved}: enter the charges at the port as Vessel charges at port {Freight.FreightNode.SharedPort.Code}.");
+            Known(c, "consolidation.", "hub", "horizon", "safety_scale", "max_wait", "stuck_days");
             consolidation = new(
-                Text(c, "hub"), Number(c, "domestic"), Whole(c, "horizon"), Number(c, "safety_scale"), Whole(c, "max_wait"), Whole(c, "stuck_days"));
+                Text(c, "hub"), Whole(c, "horizon"), Number(c, "safety_scale"), Whole(c, "max_wait"), Whole(c, "stuck_days"));
             if (consolidation.MaxWait < 0) throw new InvalidDataException($"consolidation.max_wait is weeks, 0 or more, not {consolidation.MaxWait}.");
             if (consolidation.StuckDays < 0) throw new InvalidDataException($"consolidation.stuck_days is days, 0 or more, not {consolidation.StuckDays}.");
         }
@@ -394,11 +396,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     }
 
     /// <summary>The consolidation's settings: <paramref name="hub"/> and the rest where given, else the file's, else the defaults.</summary>
-    public ConsolidationSettings ConsolidationSettings(string? hub = null, double? domestic = null, int? horizon = null, double? safetyScale = null)
+    public ConsolidationSettings ConsolidationSettings(string? hub = null, int? horizon = null, double? safetyScale = null)
     {
         ConsolidationSettings defaults = new();
         return new(
-            hub ?? Consolidation?.Hub, domestic ?? Consolidation?.Domestic ?? defaults.Domestic,
+            hub ?? Consolidation?.Hub, defaults.Domestic,
             horizon ?? Consolidation?.Horizon ?? defaults.Horizon, Holding?.ToHolding(), safetyScale ?? Consolidation?.SafetyScale ?? defaults.SafetyScale,
             CargoRules, ForecastParams, MrpParams, Consolidation?.MaxWait ?? defaults.MaxWait, Consolidation?.StuckDays ?? defaults.StuckDays);
     }

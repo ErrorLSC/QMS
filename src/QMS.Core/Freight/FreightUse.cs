@@ -8,7 +8,9 @@ namespace QMS.Core.Freight;
 
 /// <summary>
 /// A row of FREIGHT_TARIFFS: a tariff as a run took it, valid on its day. <paramref name="Charged"/> is
-/// <see cref="FreightUse.Quantity"/> (with the base and the rate a revenue ton) or <see cref="FreightUse.ByUnit"/>; <paramref name="Unit"/> is "" of the first.
+/// <see cref="FreightUse.Quantity"/> (with the base and the rate a revenue ton), <see cref="FreightUse.ByUnit"/>, or
+/// <see cref="FreightUse.AtNode"/>: a charge at the node From, its kind in To, its basis in Unit, its amount in Price and
+/// the kilograms a cubic metre counts for in Kg; <paramref name="Unit"/> is "" of the first.
 /// </summary>
 public sealed record FreightTariffRow(
     string Charged, string Mode, string FromType, string From, string ToType, string To, string Unit, double? Base, double? PerTon, double? Price, double? Kg,
@@ -32,9 +34,10 @@ public static class FreightUse
 
     public static readonly string[] Key = ["Charged", "Mode", "FromType", "From", "ToType", "To", "Unit"];
 
-    public const string Quantity = "quantity", ByUnit = "unit";
+    public const string Quantity = "quantity", ByUnit = "unit", AtNode = "node";
 
-    public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Unknown = "No tariff";
+    public const string Tariff = "Tariff", Estimated = "Estimated from freight invoices", Unknown = "No tariff",
+        Assumed = "No charge entered: assumed", FromSettings = "Settings";
 
     /// <summary>The rows of a book of one day.</summary>
     public static List<FreightTariffRow> Rows(FreightBook day, DateOnly asOf) =>
@@ -43,6 +46,8 @@ public static class FreightUse
             r.ValidFrom, r.ValidTo, r.Source, asOf)),
         .. day.Units.Select(u => new FreightTariffRow(ByUnit, u.Mode, u.From.Kind, u.From.Code, u.To.Kind, u.To.Code, u.Unit, null, null, u.Price, u.Kg, u.Litres, u.LengthM,
             u.ValidFrom, u.ValidTo, u.Source, asOf)),
+        .. day.Charges.Select(c => new FreightTariffRow(AtNode, c.Mode, c.Node.Kind, c.Node.Code, "", c.Kind, c.Basis, null, null, c.Amount, c.KgPerM3, null, null,
+            c.ValidFrom, c.ValidTo, c.Source, asOf)),
     ];
 
     /// <summary>The book the rows were.</summary>
@@ -53,7 +58,9 @@ public static class FreightUse
             [.. all.Where(r => r.Charged == Quantity).Select(r => new FreightRate(r.Mode, new(r.FromType, r.From), new(r.ToType, r.To), r.Base ?? 0, r.PerTon ?? 0,
                 ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))],
             [.. all.Where(r => r.Charged == ByUnit).Select(r => new FreightUnit(r.Mode, new(r.FromType, r.From), new(r.ToType, r.To), r.Unit, r.Price ?? 0, r.Kg ?? 0, r.Litres ?? 0,
-                r.LengthM, ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))]);
+                r.LengthM, ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))],
+            [.. all.Where(r => r.Charged == AtNode).Select(r => new FreightNodeCharge(r.Mode, new(r.FromType, r.From), r.To, r.Unit, r.Price ?? 0, r.Kg,
+                ValidFrom: r.ValidFrom, ValidTo: r.ValidTo, Source: r.Source))]);
     }
 
     /// <summary>
@@ -79,6 +86,17 @@ public static class FreightUse
                 charges.Add(new(FreightModes.Vessel, from, port, "Containers", tariffed ? Tariff : Estimated,
                     tariffed ? containers : $"{containers}: the price of 7.5 t by LCL."));
             }
+            // The charges at the port, the same for every sailing: kept as the lanes have them.
+            if (sea.AsQueryable<LaneRow>().Select(l => l.Domestic).ToList() is [double domestic, ..])
+            {
+                FreightNode atPort = FreightNode.SharedPort, warehouses = new(FreightNode.Warehouse, FreightNode.Any);
+                FreightNodeCharge[] entered = [.. book.Charges.Where(c => c.Mode == FreightModes.Vessel && (c.Node == atPort || c.Node == atPort.AnyOfKind()))];
+                charges.Add(entered.Length > 0
+                    ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", Tariff, $"¥{domestic:N0} a sailing: " + string.Join(", ", entered.Select(c => $"{c.Kind} {Said(c)}")))
+                    : SettingsDay(lake, day)
+                        ? new(FreightModes.Vessel, atPort, warehouses, "Port charges", FromSettings, $"¥{domestic:N0} a sailing for customs clearance and delivery, as the settings had it.")
+                        : new(FreightModes.Vessel, atPort, warehouses, "Port charges", Assumed, $"¥{domestic:N0} a sailing for customs clearance and delivery."));
+            }
         }
         if (lake.Has(SupplyLanes.Table))
         {
@@ -102,6 +120,23 @@ public static class FreightUse
             }
         }
         return charges;
+    }
+
+    /// <summary>A charge at a node in words: "¥12,000 a shipment".</summary>
+    public static string Said(FreightNodeCharge c) => c.Basis switch
+    {
+        ChargeBases.ChargeableKg => $"¥{c.Amount:N0} a chargeable kg (not yet planned)",
+        ChargeBases.GoodsValue => $"{c.Amount:0.##}% of the goods value (not yet planned)",
+        ChargeBases.Miscellaneous => $"¥{c.Amount:N0} a shipment, miscellaneous",
+        _ => $"¥{c.Amount:N0} a shipment",
+    };
+
+    /// <summary>Whether the plan of the day took its port charge from the settings: planned before port charges were kept as tariffs.</summary>
+    private static bool SettingsDay(PlanLake lake, DateOnly day)
+    {
+        if (!Kept(lake, Runs.PlanParameters.Name, day)) return false;
+        using DataFrame rows = lake.ReadDay(Runs.PlanParameters.Name, day, PlanLake.Main);
+        return rows.AsQueryable<Runs.PlanParameter>().Any(p => p.Name == "consolidation.domestic");
     }
 
     private static bool Kept(PlanLake lake, string table, DateOnly day) => lake.Has(table) && lake.LatestDay(table, day, PlanLake.Main) == day;

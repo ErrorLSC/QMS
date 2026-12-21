@@ -61,8 +61,9 @@ public static class MockDatabase
 
     /// <summary>
     /// The freight tariffs planners would have entered: parcels to the branch from either warehouse, the common trucks
-    /// between any warehouses, and a 20GP from any vendor to the port; round figures, nobody's tariff. The sea lanes' LCL
-    /// charges are those fitted to the freight invoices.
+    /// between any warehouses, a 20GP from any vendor to the port, and the sea charges at the port (35,000 yen a sailing, and
+    /// a charge by chargeable weight planning does not take yet); round figures, nobody's tariff. The sea lanes' LCL charges
+    /// are those fitted to the freight invoices.
     /// </summary>
     private static void Tariffs(string overrides)
     {
@@ -72,6 +73,12 @@ public static class MockDatabase
             [
                 .. TruckType.Common.Select(t => new FreightUnit(FreightModes.Truck, warehouses, warehouses, t.Name, t.Price, t.Kg, t.Litres, t.LengthM)),
                 new FreightUnit(FreightModes.Vessel, new(FreightNode.Vendor, FreightNode.Any), FreightNode.SharedPort, ContainerType.Standard, 170_000, ContainerType.StandardKg, ContainerType.StandardLitres),
+            ],
+            [
+                new FreightNodeCharge(FreightModes.Vessel, FreightNode.SharedPort, QMS.Core.Shipments.ChargeKinds.Customs, ChargeBases.Shipment, 11_800),
+                new FreightNodeCharge(FreightModes.Vessel, FreightNode.SharedPort, QMS.Core.Shipments.ChargeKinds.DomesticFreight, ChargeBases.Shipment, 18_000),
+                new FreightNodeCharge(FreightModes.Vessel, FreightNode.SharedPort, QMS.Core.Shipments.ChargeKinds.Handling, ChargeBases.Miscellaneous, 5_200),
+                new FreightNodeCharge(FreightModes.Vessel, FreightNode.SharedPort, QMS.Core.Shipments.ChargeKinds.DomesticFreight, ChargeBases.ChargeableKg, 6, 1_000),
             ], "mock");
     }
 

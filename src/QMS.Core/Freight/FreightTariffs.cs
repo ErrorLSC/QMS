@@ -66,19 +66,74 @@ public sealed record FreightUnit(
     public bool HoldsOn(DateOnly day) => (ValidFrom ?? DateOnly.MinValue) <= day && day <= (ValidTo ?? DateOnly.MaxValue);
 }
 
+/// <summary>How a charge at a node is worked out for a shipment.</summary>
+public static class ChargeBases
+{
+    /// <summary>A fixed amount a shipment; an amount a chargeable kilogram; a per cent of the goods' value; another amount a shipment, kept apart.</summary>
+    public const string Shipment = "Shipment", ChargeableKg = "ChargeableKg", GoodsValue = "GoodsValue", Miscellaneous = "Miscellaneous";
+
+    public static readonly IReadOnlyList<string> All = [Shipment, ChargeableKg, GoodsValue, Miscellaneous];
+
+    /// <summary>Those planning charges a shipment by, so far: the amounts a shipment.</summary>
+    public static bool Planned(string basis) => basis is Shipment or Miscellaneous;
+
+    public static string Said(string basis) => basis switch
+    {
+        Shipment => "Per shipment",
+        ChargeableKg => "Per chargeable kg",
+        GoodsValue => "Share of goods value",
+        Miscellaneous => "Miscellaneous",
+        _ => basis,
+    };
+
+    /// <summary>The kilograms a cubic metre counts for, by default, where the chargeable weight is the greater of the two: air 167 (6,000 cm³ a kg), parcels 200, else 1,000 (W/M).</summary>
+    public static double KgPerM3(string mode) => mode switch { FreightModes.Air => 167, FreightModes.Courier => 200, _ => 1_000 };
+}
+
+/// <summary>
+/// A charge at a node of the network on the shipments that come through it by a mode: customs clearance, devanning,
+/// handling, the delivery on (<paramref name="Kind"/>, as a shipment's charges name them), worked out by
+/// <paramref name="Basis"/>: <paramref name="Amount"/> yen a shipment, yen a chargeable kilogram (the gross weight or the
+/// volume at <paramref name="KgPerM3"/>, whichever is more), or a per cent of the goods' value. Valid as a rate is.
+/// </summary>
+public sealed record FreightNodeCharge(
+    string Mode, FreightNode Node, string Kind, string Basis, double Amount, double? KgPerM3 = null, string SetBy = "", DateTime SetAt = default,
+    DateOnly? ValidFrom = null, DateOnly? ValidTo = null, string Source = FreightSources.Entered)
+{
+    public bool HoldsOn(DateOnly day) => (ValidFrom ?? DateOnly.MinValue) <= day && day <= (ValidTo ?? DateOnly.MaxValue);
+}
+
 /// <summary>
 /// The freight tariffs the planners keep: the charges by quantity of each lane, and the units it charters. Where a lane has
 /// no tariff of its own, the nearest lane between any nodes of the same kinds stands for it. The lookups are of a book of
 /// one day (<see cref="On"/>), in which a lane has one tariff of each kind.
 /// </summary>
-public sealed record FreightBook(IReadOnlyList<FreightRate> Rates, IReadOnlyList<FreightUnit> Units)
+public sealed record FreightBook(IReadOnlyList<FreightRate> Rates, IReadOnlyList<FreightUnit> Units, IReadOnlyList<FreightNodeCharge>? NodeCharges = null)
 {
     public static readonly FreightBook Empty = new([], []);
 
-    public bool IsEmpty => Rates.Count == 0 && Units.Count == 0;
+    /// <summary>The charges at nodes: customs clearance, devanning, handling, delivery on.</summary>
+    public IReadOnlyList<FreightNodeCharge> Charges => NodeCharges ?? [];
+
+    public bool IsEmpty => Rates.Count == 0 && Units.Count == 0 && Charges.Count == 0;
 
     /// <summary>The tariffs that hold on <paramref name="day"/>.</summary>
-    public FreightBook On(DateOnly day) => new([.. Rates.Where(r => r.HoldsOn(day))], [.. Units.Where(u => u.HoldsOn(day))]);
+    public FreightBook On(DateOnly day) => new([.. Rates.Where(r => r.HoldsOn(day))], [.. Units.Where(u => u.HoldsOn(day))], [.. Charges.Where(c => c.HoldsOn(day))]);
+
+    /// <summary>
+    /// What a shipment by <paramref name="mode"/> through <paramref name="node"/> is charged there as planning takes it: the
+    /// amounts a shipment, of the node's own charges, else of those of any node of its kind; null where it has none planning
+    /// takes (charges by weight or value alone are not yet planned).
+    /// </summary>
+    public double? ShipmentCharge(string mode, FreightNode node)
+    {
+        foreach (FreightNode at in new[] { node, node.AnyOfKind() }.Distinct())
+        {
+            FreightNodeCharge[] found = [.. Charges.Where(c => c.Mode == mode && c.Node == at && ChargeBases.Planned(c.Basis))];
+            if (found.Length > 0) return found.Sum(c => c.Amount);
+        }
+        return null;
+    }
 
     /// <summary>The charge by quantity from <paramref name="from"/> to <paramref name="to"/>: the lane's own, else the nearest that stands for it; null where none.</summary>
     public FreightRate? Rate(string mode, FreightNode from, FreightNode to) =>
@@ -150,6 +205,34 @@ public sealed class FreightTariffs(string path)
         ALTER TABLE freight_unit ADD COLUMN source TEXT NOT NULL DEFAULT 'entered' CHECK (source IN ('entered', 'imported'));
         """;
 
+    /// <summary>
+    /// The forty-fifth migration: the charges at nodes, by mode, node, kind of charge and basis, each for its period, and
+    /// where it came from.
+    /// </summary>
+    public const string NodeSchema = """
+        CREATE TABLE freight_node_charge (
+            id INTEGER PRIMARY KEY,
+            mode TEXT NOT NULL CHECK (mode IN ('Vessel', 'Truck', 'Train', 'Air', 'Courier')),
+            node_kind TEXT NOT NULL CHECK (node_kind IN ('Vendor', 'Warehouse', 'Port', 'Centre')), node TEXT NOT NULL CHECK (node <> ''),
+            kind TEXT NOT NULL CHECK (kind IN ('DomesticFreight', 'Customs', 'Devanning', 'Handling', 'Other')),
+            basis TEXT NOT NULL CHECK (basis IN ('Shipment', 'ChargeableKg', 'GoodsValue', 'Miscellaneous')),
+            valid_from TEXT CHECK (valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            valid_to TEXT CHECK (valid_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+            state TEXT NOT NULL CHECK (state IN ('set', 'removed')),
+            amount REAL CHECK (amount >= 0), kg_per_m3 REAL CHECK (kg_per_m3 > 0),
+            source TEXT NOT NULL DEFAULT 'entered' CHECK (source IN ('entered', 'imported')),
+            set_by TEXT NOT NULL CHECK (set_by <> ''),
+            set_at TEXT NOT NULL,
+            CHECK ((state = 'set') = (amount IS NOT NULL)),
+            CHECK (state = 'set' OR kg_per_m3 IS NULL)
+        ) STRICT;
+        CREATE INDEX freight_node_charge_of ON freight_node_charge (mode, node_kind, node, kind, basis, id);
+        CREATE TRIGGER freight_node_charge_no_update BEFORE UPDATE ON freight_node_charge BEGIN SELECT RAISE(ABORT, 'freight_node_charge is append-only'); END;
+        CREATE TRIGGER freight_node_charge_no_delete BEFORE DELETE ON freight_node_charge BEGIN SELECT RAISE(ABORT, 'freight_node_charge is append-only'); END;
+        """;
+
+    private const string Charge = "mode, node_kind, node, kind, basis";
+
     private const string Lane = "mode, origin_kind, origin, destination_kind, destination";
 
     private const string SameRate = "(b.mode, b.origin_kind, b.origin, b.destination_kind, b.destination) = (a.mode, a.origin_kind, a.origin, a.destination_kind, a.destination) AND b.valid_from IS a.valid_from";
@@ -170,11 +253,20 @@ public sealed class FreightTariffs(string path)
             WHERE state = 'set' AND id = (SELECT max(id) FROM freight_unit b WHERE {SameRate} AND b.unit = a.unit)
             ORDER BY {Lane}, unit, valid_from
             """);
+        using SqliteCommand charges = connection.Command($"""
+            SELECT {Charge}, amount, kg_per_m3, set_by, set_at, valid_from, valid_to, source FROM freight_node_charge a
+            WHERE state = 'set' AND id = (SELECT max(id) FROM freight_node_charge b
+                WHERE (b.mode, b.node_kind, b.node, b.kind, b.basis) = (a.mode, a.node_kind, a.node, a.kind, a.basis) AND b.valid_from IS a.valid_from)
+            ORDER BY {Charge}, valid_from
+            """);
+        List<FreightNodeCharge> atNodes = charges.Rows(r => new FreightNodeCharge(r.GetString(0), new(r.GetString(1), r.GetString(2)), r.GetString(3), r.GetString(4), r.GetDouble(5),
+            r.NumberOrNull(6), r.GetString(7), PlannersSql.Time(r.GetString(8)), Day(r, 9), Day(r, 10), r.GetString(11)));
         return new(
             rates.Rows(r => new FreightRate(r.GetString(0), new(r.GetString(1), r.GetString(2)), new(r.GetString(3), r.GetString(4)), r.GetDouble(5), r.GetDouble(6),
                 r.GetString(7), PlannersSql.Time(r.GetString(8)), Day(r, 9), Day(r, 10), r.GetString(11))),
             units.Rows(r => new FreightUnit(r.GetString(0), new(r.GetString(1), r.GetString(2)), new(r.GetString(3), r.GetString(4)), r.GetString(5), r.GetDouble(6),
-                r.GetDouble(7), r.GetDouble(8), r.NumberOrNull(9), r.GetString(10), PlannersSql.Time(r.GetString(11)), Day(r, 12), Day(r, 13), r.GetString(14))));
+                r.GetDouble(7), r.GetDouble(8), r.NumberOrNull(9), r.GetString(10), PlannersSql.Time(r.GetString(11)), Day(r, 12), Day(r, 13), r.GetString(14))),
+            atNodes);
     }
 
     /// <summary>Sets a lane's charge by quantity for its period, in the place of what it had for the same.</summary>
@@ -184,7 +276,10 @@ public sealed class FreightTariffs(string path)
     public void Set(FreightUnit unit, string by) => SetAll([], [unit], by);
 
     /// <summary>Sets them all, or none: each as its own source says.</summary>
-    public void SetAll(IEnumerable<FreightRate> rates, IEnumerable<FreightUnit> units, string by)
+    public void SetAll(IEnumerable<FreightRate> rates, IEnumerable<FreightUnit> units, string by) => SetAll(rates, units, [], by);
+
+    /// <summary>Sets them all, charges at nodes too, or none: each as its own source says.</summary>
+    public void SetAll(IEnumerable<FreightRate> rates, IEnumerable<FreightUnit> units, IEnumerable<FreightNodeCharge> charges, string by)
     {
         string at = PlannersSql.Now();
         using SqliteConnection connection = _file.Open();
@@ -203,6 +298,13 @@ public sealed class FreightTariffs(string path)
                 """,
                 [.. Values(unit.Mode, unit.From, unit.To, unit.ValidFrom), ("$unit", unit.Unit), ("$price", unit.Price), ("$kg", unit.Kg), ("$litres", unit.Litres),
                     ("$length", unit.LengthM), ("$by", by), ("$at", at), ("$until", Text(unit.ValidTo)), ("$source", unit.Source)]);
+        foreach (FreightNodeCharge charge in charges)
+            connection.Run($"""
+                INSERT INTO freight_node_charge ({Charge}, state, amount, kg_per_m3, set_by, set_at, valid_from, valid_to, source)
+                VALUES ($mode, $nk, $node, $kind, $basis, 'set', $amount, $factor, $by, $at, $valid, $until, $source)
+                """,
+                [.. Values(charge.Mode, charge.Node, charge.Kind, charge.Basis, charge.ValidFrom), ("$amount", charge.Amount), ("$factor", charge.KgPerM3), ("$by", by), ("$at", at),
+                    ("$until", Text(charge.ValidTo)), ("$source", charge.Source)]);
         transaction.Commit();
     }
 
@@ -221,6 +323,17 @@ public sealed class FreightTariffs(string path)
         connection.Run($"INSERT INTO freight_unit ({Lane}, unit, valid_from, state, set_by, set_at) VALUES ($mode, $fk, $from, $tk, $to, $unit, $valid, 'removed', $by, $at)",
             [.. Values(mode, from, to, validFrom), ("$unit", unit), ("$by", by), ("$at", PlannersSql.Now())]);
     }
+
+    /// <summary>Removes a charge at a node of the period from <paramref name="validFrom"/>.</summary>
+    public void RemoveCharge(string mode, FreightNode node, string kind, string basis, DateOnly? validFrom, string by)
+    {
+        using SqliteConnection connection = _file.Open();
+        connection.Run($"INSERT INTO freight_node_charge ({Charge}, valid_from, state, set_by, set_at) VALUES ($mode, $nk, $node, $kind, $basis, $valid, 'removed', $by, $at)",
+            [.. Values(mode, node, kind, basis, validFrom), ("$by", by), ("$at", PlannersSql.Now())]);
+    }
+
+    private static (string, object?)[] Values(string mode, FreightNode node, string kind, string basis, DateOnly? validFrom) =>
+        [("$mode", mode), ("$nk", node.Kind), ("$node", node.Code), ("$kind", kind), ("$basis", basis), ("$valid", Text(validFrom))];
 
     private static (string, object?)[] Values(string mode, FreightNode from, FreightNode to, DateOnly? validFrom) =>
         [("$mode", mode), ("$fk", from.Kind), ("$from", from.Code), ("$tk", to.Kind), ("$to", to.Code), ("$valid", Text(validFrom))];

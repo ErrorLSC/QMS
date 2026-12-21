@@ -33,14 +33,14 @@ public sealed class ShipmentTests : IDisposable
 
     private static byte[] Csv(params string[] lines) => Encoding.UTF8.GetBytes(string.Join("\n", lines));
 
-    private const string Header = "ShipmentNo,InvoiceNo,InvoiceDate,Currency,Mode,FromType,From,ToType,To,Port,Arrived,Delivered,GrossKg,Litres,Freight,GoodsValue,PONUM,POLINE,ITEMNUM,Quantity";
+    private const string Header = "ShipmentNo,InvoiceNo,InvoiceDate,Currency,Mode,FromType,From,ToType,To,Port,Arrived,Delivered,GrossKg,Litres,ChargeableKg,Freight,GoodsValue,PONUM,POLINE,ITEMNUM,Quantity";
 
     /// <summary>One shipment of two invoices (lines of two orders on the first), and one with no lines.</summary>
     private static readonly byte[] Two = Csv(Header,
-        "AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,port,2025-07-03,2025-07-04,120.5,800,350.25,1000,P1,1,a,2",
-        "AWB1,I1,,,Air,Vendor,v1,Warehouse,1,,,,,,,,P2,3,b,5",
-        "AWB1,I2,2025-07-02,USD,Air,Vendor,v1,Warehouse,1,port,,,,,10,200,P3,1,c,1",
-        "BL9,I9,2025-06-20,JPY,Vessel,Vendor,v2,Warehouse,1,port,,,1500,,40000,,,,,");
+        "AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,port,2025-07-03,2025-07-04,120.5,800,150,350.25,1000,P1,1,a,2",
+        "AWB1,I1,,,Air,Vendor,v1,Warehouse,1,,,,,,,,,P2,3,b,5",
+        "AWB1,I2,2025-07-02,USD,Air,Vendor,v1,Warehouse,1,port,,,,,,10,200,P3,1,c,1",
+        "BL9,I9,2025-06-20,JPY,Vessel,Vendor,v2,Warehouse,1,port,,,1500,,,40000,,,,,");
 
     private static (DateOnly, string, string, string, double?, string?, double?, string?, double?, double?)[] Erp =>
     [
@@ -69,26 +69,27 @@ public sealed class ShipmentTests : IDisposable
         Shipment awb = desk.Get("AWB1")!.Summary.Shipment;
         Assert.Equal((ShipmentSources.Edi, "Air", new FreightNode("Vendor", "v1"), "port", new DateOnly(2025, 7, 1), (DateOnly?)new DateOnly(2025, 7, 4), 120.5),
             (awb.Source, awb.Mode, awb.From, awb.Port, awb.Shipped, awb.Delivered, awb.GrossKg.GetValueOrDefault()));
+        Assert.Equal(150, awb.ChargeableKg);
         Assert.Equal([("I1", 350.25m), ("I2", 10m)], awb.Invoices.Select(i => (i.InvoiceNo, i.Freight.GetValueOrDefault())));
         Assert.Equal(["I1 P1-1 a 2", "I1 P2-3 b 5", "I2 P3-1 c 1"], awb.Lines.Select(l => $"{l.InvoiceNo} {l.PONUM}-{l.POLINE} {l.ITEMNUM} {l.Quantity}"));
         Assert.Empty(desk.Get("BL9")!.Summary.Shipment.Lines);
 
         // Sent again, a shipment takes the place of its number's; its charges stay.
         Assert.Null(desk.AddCharge(Someone.Planner, "BL9", ChargeKinds.Customs, "jpy", 11_800).Refusal);
-        Assert.Equal(1, desk.Import(Someone.Planner, Csv(Header, "BL9,I9,2025-06-21,JPY,Vessel,Vendor,v2,Warehouse,1,port,,,1600,,41000,,,,,"), "again.csv").Shipments);
+        Assert.Equal(1, desk.Import(Someone.Planner, Csv(Header, "BL9,I9,2025-06-21,JPY,Vessel,Vendor,v2,Warehouse,1,port,,,1600,,,41000,,,,,"), "again.csv").Shipments);
         ShipmentView again = desk.Get("BL9")!;
         Assert.Equal((1600, ShipmentSources.Imported, 11_800m), (again.Summary.Shipment.GrossKg, again.Summary.Shipment.Source, Assert.Single(again.Charges).Amount));
         Assert.Contains(desk.Changes(), c => c.What == "1 shipment imported from again.csv.");
     }
 
     [Theory]
-    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,port,,,120,,1,,,,,|AWB1,I2,2025-07-01,USD,Vessel,Vendor,v1,Warehouse,1,port,,,,,1,,,,,", "edi.csv, row 3: Mode differs from edi.csv, row 2 of the same shipment AWB1.")]
-    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,1,,P1,1,,2", "edi.csv, row 2: a PO line needs PONUM, POLINE, ITEMNUM and Quantity.")]
-    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,1,,P1,1,a,2|AWB1,I1,,,,,,,,,,,,,,,P1,1,a,3", "edi.csv, row 3: PO line P1-1 is listed twice on invoice I1.")]
-    [InlineData("AWB1,I1,2025-07-01,US,Air,Vendor,v1,Warehouse,1,,,,,,1,,,,,", "Invoice I1: The currency must be a three-letter code, such as JPY or USD.")]
-    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,1.005,,,,,", "Invoice I1: The freight may have two decimal places at most.")]
-    [InlineData("AWB1,I1,2025-07-05,USD,Air,Vendor,v1,Warehouse,1,,2025-07-04,,,,1,,,,,", "The arrival must not be before the shipment left.")]
-    [InlineData("AWB1,I1,2025-07-01,USD,Ship,Vendor,v1,Warehouse,1,,,,,,1,,,,,", "The mode must be one of Vessel, Truck, Train, Air, Courier.")]
+    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,port,,,120,,,1,,,,,|AWB1,I2,2025-07-01,USD,Vessel,Vendor,v1,Warehouse,1,port,,,,,,1,,,,,", "edi.csv, row 3: Mode differs from edi.csv, row 2 of the same shipment AWB1.")]
+    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,,1,,P1,1,,2", "edi.csv, row 2: a PO line needs PONUM, POLINE, ITEMNUM and Quantity.")]
+    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,,1,,P1,1,a,2|AWB1,I1,,,,,,,,,,,,,,,,P1,1,a,3", "edi.csv, row 3: PO line P1-1 is listed twice on invoice I1.")]
+    [InlineData("AWB1,I1,2025-07-01,US,Air,Vendor,v1,Warehouse,1,,,,,,,1,,,,,", "Invoice I1: The currency must be a three-letter code, such as JPY or USD.")]
+    [InlineData("AWB1,I1,2025-07-01,USD,Air,Vendor,v1,Warehouse,1,,,,,,,1.005,,,,,", "Invoice I1: The freight may have two decimal places at most.")]
+    [InlineData("AWB1,I1,2025-07-05,USD,Air,Vendor,v1,Warehouse,1,,2025-07-04,,,,,1,,,,,", "The arrival must not be before the shipment left.")]
+    [InlineData("AWB1,I1,2025-07-01,USD,Ship,Vendor,v1,Warehouse,1,,,,,,,1,,,,,", "The mode must be one of Vessel, Truck, Train, Air, Courier.")]
     public void A_file_that_says_too_little_or_disagrees_is_refused_whole(string rows, string refusal)
     {
         ShipmentDesk desk = new(new ShipmentStore(Planners));
@@ -145,6 +146,7 @@ public sealed class ShipmentTests : IDisposable
     [InlineData("s3://bucket/invoices/a.pdf", "s3://bucket/invoices/a.pdf")]
     [InlineData("ftp://ftp.example.com/a.pdf", "ftp://ftp.example.com/a.pdf")]
     [InlineData(@"\\server\share\a.pdf", "file://server/share/a.pdf")]
+    [InlineData("/mnt/shipping/a.pdf", "file:///mnt/shipping/a.pdf")]
     [InlineData("javascript:alert(1)", null)]
     [InlineData("JavaScript:alert(1)", null)]
     [InlineData("data:text/html,x", null)]

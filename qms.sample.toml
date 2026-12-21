@@ -33,8 +33,6 @@ week_start = "monday"
 # by its vendor code or its group's global code (VENDOR_MASTER.GlobalCode).
 # Without it, each item ships on its own best sea vendor's lane. With it, `qms run` consolidates after mrp.
 hub = "VENDOR"
-# Yen a shipment for customs clearance and delivery in Japan.
-domestic = 35000
 # Weeks looked ahead.
 horizon = 8
 # The consolidated items' safety stock as a share of ITEM_SAFETY's (1: as stored).
