@@ -98,7 +98,7 @@ internal static class OrderRoutes
                 : None($"No published loading plan exists for {day:yyyy-MM-dd}."));
         app.MapGet("/api/loading/transfers", (DateOnly day, LoadingDesk desk) =>
             desk.Transfers(day) is TransferBook book
-                ? Results.Ok(new { book.Day, book.Lines, book.Names, Weeks = book.Destinations.ToDictionary(to => to, book.Weeks) })
+                ? Results.Ok(new { book.Day, book.Lines, book.Open, book.Agreed, book.Names, Weeks = book.Destinations.ToDictionary(to => to, book.Weeks) })
                 : None($"No published transfers exist for {day:yyyy-MM-dd}."));
         app.MapPost("/api/loading/settle", (LoadingPost post, LoadingDesk desk, Worklist worklist, ClaimsPrincipal user) =>
         {
