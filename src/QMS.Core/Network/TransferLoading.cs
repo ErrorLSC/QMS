@@ -38,8 +38,8 @@ public sealed record TriedTrucks(IReadOnlyList<TriedWeek> Weeks, double Freight,
 /// </summary>
 public static class TransferLoading
 {
-    /// <summary>A trial is solved again on each change: a few seconds at most.</summary>
-    public const double Seconds = 5;
+    /// <summary>A trial is costed again on each change, and planned again at a click: the solver's work for either (<see cref="TruckPlans.Work"/>), a few seconds.</summary>
+    public const double LoadWork = 5, ReplanWork = 10;
 
     /// <summary>The lines in the weeks <paramref name="week"/> says (null: in none), each week loaded at least cost; holding counted from each line's due week.</summary>
     public static TriedTrucks Load(TransferLane lane, IReadOnlyList<TruckLine> lines, Func<TruckLine, int?> week)
@@ -49,7 +49,7 @@ public static class TransferLoading
         // Each line held to its week: the solver only chooses trucks and parcels.
         TruckPlan plan = TruckPlans.Solve(
             [.. going.Select(g => new TruckCargo(g.Line.Kg, g.Line.Litres, g.Line.Value, g.Week, g.Line.Source, g.Line.Long, g.Line.LengthM, g.Week))],
-            lane.Weeks, lane.Parcels, lane.Trucks, lane.Holding, Seconds, workers: 1, seed: 0);
+            lane.Weeks, lane.Parcels, lane.Trucks, lane.Holding, LoadWork);
         Dictionary<string, bool> onTruck = going.Select((g, i) => (g.Line.Id, plan.Lines[i].OnTruck)).ToDictionary(x => x.Id, x => x.OnTruck);
         List<TriedWeek> weeks =
         [
@@ -81,7 +81,7 @@ public static class TransferLoading
             return new(l.Kg, l.Litres, l.Value, due, l.Source, l.Long, l.LengthM, l.PONUM == null ? 0 : due);
         }
         List<TruckCargo> cargo = [.. going.Select(Cargo)];
-        TruckPlan found = TruckPlans.Solve(cargo, lane.Weeks, lane.Parcels, lane.Trucks, lane.Holding with { MaxEarlyWeeks = Transfers.MostEarly }, Seconds, workers: 1, seed: 0);
+        TruckPlan found = TruckPlans.Solve(cargo, lane.Weeks, lane.Parcels, lane.Trucks, lane.Holding with { MaxEarlyWeeks = Transfers.MostEarly }, ReplanWork);
         Dictionary<string, int> weeks = going.Select((l, i) => (l.Id, found.Lines[i].Week)).ToDictionary(x => x.Id, x => x.Week);
         TriedTrucks now = Load(lane, lines, week), then = Load(lane, lines, l => weeks.TryGetValue(l.Id, out int w) ? w : week(l));
         return then.Cost < now.Cost - 0.5 ? weeks : going.ToDictionary(l => l.Id, l => week(l)!.Value);

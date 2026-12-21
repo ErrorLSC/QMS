@@ -26,7 +26,8 @@ public sealed record ParcelRate(double Base, double PerTon);
 public sealed record TruckWeek(int Week, IReadOnlyList<TruckType> Trucks, double Kg, double Litres, double Freight);
 
 /// <summary>The week each line leaves in and whether a truck takes it, as the lines were given, and the weeks.</summary>
-public sealed record TruckPlan(bool Optimal, double Freight, double Holding, IReadOnlyList<(int Week, bool OnTruck)> Lines, IReadOnlyList<TruckWeek> Weeks);
+/// <remarks><paramref name="Work"/>: the solver's deterministic time, in its own seconds, the same on any machine however busy.</remarks>
+public sealed record TruckPlan(bool Optimal, double Freight, double Holding, IReadOnlyList<(int Week, bool OnTruck)> Lines, IReadOnlyList<TruckWeek> Weeks, double Work = 0);
 
 /// <summary>
 /// Which week each line to a warehouse leaves in, by which trucks or by parcel: the least freight and holding, every line
@@ -51,9 +52,19 @@ public static class TruckPlans
     private const int Small = 1_000;
     private const double Yen = 100_000;
 
+    /// <summary>
+    /// The work a plan may take: on the mock's branch, some 400 lines, it finds the least cost (proved or not) in some 17 s of
+    /// a machine at rest; 30 come within 0.05 %.
+    /// </summary>
+    public const double Work = 60;
+
+    public const double SafetySeconds = 300;
+
+    /// <param name="work">The most the solver works, in its deterministic seconds (<see cref="TruckPlan.Work"/>).</param>
+    /// <param name="seconds">A stop for a machine far slower than meant: where it is reached, the plan depends on the machine after all.</param>
     /// <param name="lanes">What parcels cost from each lane to the warehouse (<see cref="TruckCargo.Source"/>): each sends parcels of its own, and all load the same trucks.</param>
     public static TruckPlan Solve(
-        IReadOnlyList<TruckCargo> lines, int horizon, IReadOnlyList<ParcelRate> lanes, IReadOnlyList<TruckType> fleet, Holding holding, double seconds = 30, int workers = 8, int seed = 0)
+        IReadOnlyList<TruckCargo> lines, int horizon, IReadOnlyList<ParcelRate> lanes, IReadOnlyList<TruckType> fleet, Holding holding, double work = Work, int workers = 8, int seed = 0, double seconds = SafetySeconds)
     {
         if (horizon < 1) throw new ArgumentOutOfRangeException(nameof(horizon), "A plan needs a week at least.");
         if (fleet.Count == 0) throw new ArgumentException("No trucks to charter.", nameof(fleet));
@@ -116,7 +127,11 @@ public static class TruckPlans
         }
         model.Minimize(cost);
 
-        CpSolver solver = new() { StringParameters = FormattableString.Invariant($"num_workers:{workers},random_seed:{seed},max_time_in_seconds:{seconds}") };
+        // A limit of work, not of time, and the workers' search interleaved: the same lines give the same plan on any machine, however busy.
+        CpSolver solver = new()
+        {
+            StringParameters = FormattableString.Invariant($"num_workers:{workers},random_seed:{seed},interleave_search:true,max_deterministic_time:{work},max_time_in_seconds:{seconds}"),
+        };
         CpSolverStatus status = solver.Solve(model);
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) throw new InvalidOperationException($"CP-SAT found no plan for the trucks: {status}.");
 
@@ -132,6 +147,6 @@ public static class TruckPlans
             weeks.Add(new(s, going, here.Sum(i => lines[i].Kg), here.Sum(i => lines[i].Litres), going.Sum(t => t.Price) + parcels));
         }
         double held = lines.Select((l, i) => holding.PerWeek(l.Litres, l.Value) * (Math.Clamp(l.DueWeek, 0, horizon - 1) - sent[i].Week)).Sum();
-        return new(status == CpSolverStatus.Optimal, weeks.Sum(w => w.Freight), held, sent, weeks);
+        return new(status == CpSolverStatus.Optimal, weeks.Sum(w => w.Freight), held, sent, weeks, solver.Response?.DeterministicTime ?? 0);
     }
 }
