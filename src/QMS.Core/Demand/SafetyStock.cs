@@ -79,6 +79,12 @@ public sealed record SafetyParams
     /// between <see cref="MinServiceLevel"/> and <see cref="MaxServiceLevel"/>; null (the default) for the score.
     /// </summary>
     public ServiceMatrix? Matrix { get; init; }
+
+    /// <summary>
+    /// The factors a manager adopted from the backtest (<see cref="SafetyCalibration"/>), by demand type and lead-time band,
+    /// on top of <see cref="Scale"/>: a group not listed has 1. Kept in the planners' file, not the settings.
+    /// </summary>
+    public IReadOnlyList<GroupFactor> Calibration { get; init; } = [];
 }
 
 public static class SafetyStock
@@ -102,6 +108,8 @@ public static class SafetyStock
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The stock of the formula is times <see cref="SafetyParams.Scale"/> and the factor of its demand type and lead-time
+    /// band (<see cref="SafetyParams.Calibration"/>).
     /// By <see cref="SafetyParams.Matrix"/>, the service level is that of the item's cell (<see cref="ServiceClasses"/>).
     /// Without it, the service level runs from the least to the most with the score CV × log(1 + lead time) / log(1 + max lead time)
     /// / log(1 + cost), as 2 × sigmoid(score) - 1: it rises with the deviation of the demand (its CV) and the lead time,
@@ -192,6 +200,7 @@ public static class SafetyStock
             {
                 c.ITEMNUM,
                 c.Warehouse,
+                c.DemandType,
                 Method = c.DemandType == "Single Demand" || c.DemandType == "New Item" || c.ActivityLevel == "Dormant" || c.ActivityLevel == "Inactive" ? null
                     : own == "Steady Demand" || own == "Seasonal Demand" || own == "Trended Demand"
                         || own == "Intermittent Demand" || own == "Burst Demand" ? own
@@ -217,11 +226,14 @@ public static class SafetyStock
             group w.Quantity ?? 0 by new { w.ITEMNUM, w.Warehouse } into g
             select new { g.Key.ITEMNUM, g.Key.Warehouse, Highest = g.Max() };
 
+        IQueryable<GroupFactor> factors = p.Calibration.AsPolarsQueryable();
         return
             from r in scored
             join z in zs on r.ServiceKey equals z.Key
             join v in windows on new { r.ITEMNUM, r.Warehouse } equals new { v.ITEMNUM, v.Warehouse } into windowed
             from v in windowed.DefaultIfEmpty()
+            join g in factors on new { r.DemandType, Band = r.LeadWeeks <= 4 ? "1-4" : r.LeadWeeks <= 8 ? "5-8" : "9+" } equals new { g.DemandType, Band = g.LeadBand } into calibrated
+            from g in calibrated.DefaultIfEmpty()
             let byDemands = r.Demands > 1 ? z.Z * r.SizeDeviation * Math.Sqrt(r.LeadWeeks / r.Interval) : 0
             let intermittent = r.Weeks == 0 ? 0
                 : byDemands != 0 ? byDemands
@@ -232,7 +244,7 @@ public static class SafetyStock
                 : r.Method == "Intermittent Demand" ? intermittent
                 : r.Method == "Burst Demand" ? Math.Round((v == null ? 0 : v.Highest) * 0.8 * 100) / 100
                 : 0
-            let scaled = dynamic * scale
+            let scaled = dynamic * scale * (g == null ? 1 : g.Factor)
             let rounded = Math.Round(scaled * 100) / 100
             orderby r.ITEMNUM, r.Warehouse
             select new ItemSafety(

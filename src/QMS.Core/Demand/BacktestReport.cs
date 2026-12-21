@@ -25,8 +25,11 @@ public sealed record CoverPrice(string Group, double Coverage, double? Supply);
 public sealed record SafetyPolicy(
     string Name, string Note, double Factor, double? AllCutsFactor, Dictionary<string, double> TypeFactors, List<PolicyCover> Late, List<CoverPrice> Prices);
 
-/// <summary>The policies, fitted on the cuts before <paramref name="Split"/> and judged on those from it.</summary>
-public sealed record SafetyComparison(DateOnly Split, List<SafetyPolicy> Policies);
+/// <summary>
+/// The policies, fitted on the cuts before <paramref name="Split"/> and judged on those from it; and the calibration by group
+/// of the policy in force (<see cref="SafetyCalibration"/>), null for backtests made before it.
+/// </summary>
+public sealed record SafetyComparison(DateOnly Split, List<SafetyPolicy> Policies, List<CalibrationGroup>? Calibration = null);
 
 /// <summary>What a backtest found: the parts measured, or the safety-stock policies compared.</summary>
 public sealed record BacktestReport(List<BacktestPart> Parts, SafetyComparison? Safety = null);
@@ -82,12 +85,12 @@ public static class BacktestStudy
 
     private static ArgumentException Unknown(string kind) => new($"The analysis '{kind}' does not exist. Available: {string.Join(", ", Kinds)}.", nameof(kind));
 
-    /// <summary>The forecast mixes compared, each with its safety stock by the formula unscaled, whatever factor the settings have.</summary>
+    /// <summary>The forecast mixes compared, each with its safety stock by the formula unscaled, whatever factor the settings have and whatever the groups' factors adopted.</summary>
     private static (string Name, string Note, BacktestSettings Settings)[] Policies(ForecastParams forecast, SafetyParams safety)
     {
         const string steady = "Steady Demand", intermittent = "Intermittent Demand", trended = "Trended Demand", mean = DemandForecast.WeightedMean;
         Dictionary<string, string> none = [];
-        SafetyParams formula = safety with { Scale = 1 }, own = formula with { MethodsByType = none };
+        SafetyParams formula = safety with { Scale = 1, Calibration = [] }, own = formula with { MethodsByType = none };
         Dictionary<string, string> tsb = new() { [intermittent] = DemandForecast.Tsb };
         return
         [
@@ -111,10 +114,12 @@ public static class BacktestStudy
     {
         DateOnly split = cuts[cuts.Count / 2];
         List<SafetyPolicy> found = [];
+        List<CalibrationGroup>? calibration = null;
         foreach (var (name, note, settings) in policies)
         {
             using DataFrame run = Backtest.Run(data, cuts, dataEnd, settings, cut => beginning?.Invoke(name, cut));
             IQueryable<BacktestRow> rows = run.AsQueryable<BacktestRow>(), early = rows.Where(r => r.Cut < split), late = rows.Where(r => r.Cut >= split);
+            if (name == InForce) calibration = SafetyCalibration.Of(rows, split);
             double factor = Backtest.ScaleFor(early) ?? 1;
             Dictionary<string, double> byType = Backtest.ScalesByType(early);
             using DataFrame asIs = late.ToDataFrame(), one = Backtest.Scaled(late, factor).ToDataFrame(), each = Backtest.ScaledByType(late, byType).ToDataFrame();
@@ -138,7 +143,7 @@ public static class BacktestStudy
                 }
             found.Add(new(name, note, factor, Backtest.ScaleFor(rows), byType, covers, prices));
         }
-        return new(split, found);
+        return new(split, found, calibration);
     }
 
     private static IQueryable<BacktestRow> Of(IQueryable<BacktestRow> rows, string? type) => type == null ? rows : rows.Where(r => r.DemandType == type);

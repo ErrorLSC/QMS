@@ -174,6 +174,43 @@ public sealed class BacktestDeskTests(MockEnvironment mock) : IClassFixture<Mock
         page.FindAll("[aria-label=History] tbody tr")[2].QuerySelector("button")!.Click();
         page.WaitForAssertion(() => Assert.Contains("By target service level", page.Markup));
 
+        // The calibration: the real study offers groups or not; one made to offer a factor is adopted by a manager alone, by the
+        // settings it was made with, and ended again (the mock's own plans are made without one).
+        Assert.NotNull(safety.Report.Safety.Calibration);
+        Assert.Contains("offers no calibration.", desk.Adopt(Someone.Manager, run.Id));
+        RunSettings settings = The<RunSettings>();
+        BacktestBasis basis = BacktestBasis.Of(settings.Config());
+        CalibrationGroup offer = new("Intermittent Demand", "5-8", 40, 40, 40, 0.9, 0.85, 1.2, 1.3, 1.25, 0.9, null);
+        BacktestReport made = safety.Report with { Safety = safety.Report.Safety with { Calibration = [offer, offer with { LeadBand = "9+", Withheld = "Fewer than 30 items." }] } };
+        long Stored(BacktestBasis with)
+        {
+            using LakeWork work = elsewhere.Begin(LakeJobs.Upkeep, "made", "bo");
+            return The<BacktestStore>().Add(work.Job, BacktestStudy.Safety, [last.AddDays(-28), last], range.DataDay, with, made);
+        }
+        long offering = Stored(basis), changed = Stored(basis with { DemandDate = "ordered" }), again = Stored(basis);
+        Assert.Contains("Required role: Manager", desk.Adopt(Someone.Planner, offering));
+        Assert.Contains("settings have changed", desk.Adopt(Someone.Manager, changed));
+        Assert.Contains("does not exist", desk.Adopt(Someone.Manager, 999));
+        Assert.Contains("No calibration factors are in force", desk.EndCalibration(Someone.Manager));
+        IRenderedComponent<BacktestPage> adopting = _page.Render<BacktestPage>(); // stored apart from a job of its own: read anew
+        adopting.WaitForAssertion(() => Assert.Equal(6, adopting.FindAll("[aria-label=History] tbody tr").Count));
+        adopting.FindAll("[aria-label=History] tbody tr")[2].QuerySelector("button")!.Click(); // the newest but two: the one offering
+        adopting.WaitForAssertion(() => Assert.Contains("Calibration by group", adopting.Markup));
+        Assert.Contains("No calibration factors are in force", adopting.Markup);
+        adopting.Find("button.primary:not([type=submit])").Click();
+        adopting.WaitForAssertion(() => Assert.Contains("Intermittent Demand 5-8 weeks ×1.25", adopting.Find("[aria-label='Calibration in force']").TextContent));
+        (CalibrationSet? set, bool stale) = desk.Calibration();
+        Assert.Equal([new GroupFactor("Intermittent Demand", "5-8", 1.25)], set!.Factors);
+        Assert.Equal((offering, false, Someone.Manager.Login), (set.Backtest, stale, set.By));
+        Assert.Equal([new GroupFactor("Intermittent Demand", "5-8", 1.25)], settings.Config().SafetyParams.Calibration);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync($"/api/backtests/{offering}/adopt", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await manager.PostAsync($"/api/backtests/{changed}/adopt", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await manager.PostAsync($"/api/backtests/{again}/adopt", null)).StatusCode);
+        Assert.Contains("\"backtest\":" + again, await viewer.GetStringAsync("/api/calibration"));
+        Assert.Equal(HttpStatusCode.OK, (await manager.PostAsync("/api/calibration/end", null)).StatusCode);
+        Assert.Empty(settings.Config().SafetyParams.Calibration);
+        Assert.Equal(HttpStatusCode.Conflict, (await manager.PostAsync("/api/calibration/end", null)).StatusCode);
+
         // Data half imported are not judged.
         elsewhere.Begin(LakeJobs.Import, "warehouse.db", "bo").Dispose();
         Assert.Contains("Repeat the import", Refused(BacktestStudy.Plan, 1, null));

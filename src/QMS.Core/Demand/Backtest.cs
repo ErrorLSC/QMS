@@ -322,6 +322,15 @@ public static class Backtest
         return null;
     }
 
+    /// <summary>How often the items with a safety stock were covered, and the service level they aimed at on average (0 where there are none).</summary>
+    public sealed record Coverage(double Covered, double Aim);
+
+    public static Coverage CoverOf(IQueryable<BacktestRow> rows)
+    {
+        IQueryable<BacktestRow> stocked = rows.Where(r => r.ServiceLevel != null);
+        return new(stocked.Average(r => (double?)(r.Covered ? 1 : 0)) ?? 0, stocked.Average(r => r.ServiceLevel) ?? 0);
+    }
+
     /// <summary>
     /// <paramref name="rows"/> with their safety stock (or with <paramref name="forecast"/>, their forecast) times
     /// <paramref name="scale"/>, and covered or not.

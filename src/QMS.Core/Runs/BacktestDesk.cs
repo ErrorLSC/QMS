@@ -37,8 +37,44 @@ public sealed record BacktestRange(DateOnly DataDay, DateOnly Earliest, DateOnly
 /// lake, yet take its turn (<see cref="LakeJobs"/>): a planning run beside one would have less of the machine, and the
 /// loading of its trucks is given a time, not a number of steps.
 /// </summary>
-public sealed class BacktestDesk(PlanLake lake, RunDesk runs, BacktestStore store)
+public sealed class BacktestDesk(PlanLake lake, RunDesk runs, BacktestStore store, RunSettings settings)
 {
+    private SafetyCalibrations Calibrations => new(settings.Overrides);
+
+    /// <summary>The calibration factors in force, and whether the settings have changed since the backtest they came from: then they were fitted to another formula.</summary>
+    public (CalibrationSet? Set, bool Stale) Calibration()
+    {
+        CalibrationSet? set = Calibrations.Now();
+        if (set?.Backtest is not long id || store.Find(id) is not BacktestResult from) return (set, false);
+        return (set, !Same(from.Basis, BacktestBasis.Of(settings.Config())));
+    }
+
+    /// <summary>
+    /// Puts in force the factors backtest <paramref name="id"/> offers (<see cref="SafetyCalibration.Offered"/>) in place of
+    /// any before; the groups it offers none are 1 again. Refused where the settings have changed since it was made.
+    /// </summary>
+    public string? Adopt(Person by, long id) => by.Lacks(Right.Calibration) ?? RunDesk.Try(() =>
+    {
+        BacktestResult found = store.Find(id) ?? throw new InvalidOperationException($"Backtest {id} does not exist.");
+        if (found.Report.Safety?.Calibration is not List<CalibrationGroup> groups) throw new InvalidOperationException($"Backtest {id} offers no calibration. Run the safety stock policies analysis.");
+        if (!Same(found.Basis, BacktestBasis.Of(settings.Config())))
+            throw new InvalidOperationException($"The settings have changed since backtest {id} was run. Run the safety stock policies analysis again.");
+        List<GroupFactor> offered = SafetyCalibration.Offered(groups);
+        if (offered.Count == 0) throw new InvalidOperationException($"Backtest {id} offers no calibration factor.");
+        Calibrations.Set(id, offered, by.Login);
+    });
+
+    /// <summary>Ends the calibration: every group's factor is 1 again.</summary>
+    public string? EndCalibration(Person by) => by.Lacks(Right.Calibration) ?? RunDesk.Try(() =>
+    {
+        if (Calibrations.Factors().Count == 0) throw new InvalidOperationException("No calibration factors are in force.");
+        Calibrations.Set(null, [], by.Login);
+    });
+
+    /// <summary>Whether two backtests were made by the same formula: the safety stock factor and the calibration apart, which the fit leaves out.</summary>
+    private static bool Same(BacktestBasis a, BacktestBasis b) =>
+        System.Text.Json.JsonSerializer.Serialize(a with { SafetyFactor = 0, Calibration = null }) == System.Text.Json.JsonSerializer.Serialize(b with { SafetyFactor = 0, Calibration = null });
+
     /// <summary>A year of cuts, four weeks apart: one to three minutes by the analysis.</summary>
     public const int UsualCuts = 13;
 

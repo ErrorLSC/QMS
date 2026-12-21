@@ -65,6 +65,7 @@ public static class PlanParameters
         new("safety.min_service_level", "Safety stock", "Minimum service level", "The lowest target service level. The target rises with demand variability and lead time, and falls with cost. Not used where target service levels by class are set.", Share, Safety, f => N(f.SafetyParams.MinServiceLevel)),
         new("safety.max_service_level", "Safety stock", "Maximum service level", "The highest target service level. Not used where target service levels by class are set.", Share, Safety, f => N(f.SafetyParams.MaxServiceLevel)),
         new("safety.scale", "Safety stock", "Safety stock factor", "The calculated safety stock is multiplied by this factor.", Number, Safety, f => N(f.SafetyParams.Scale)),
+        new("safety.calibration", "Safety stock", "Calibration by group", "Factors by demand type and lead time in weeks, adopted by a manager from a backtest of the safety stock policies, by which the calculated safety stock is multiplied as well. Other groups use 1.", Text, Safety, f => Calibration(f.SafetyParams.Calibration), "None"),
         new("safety.methods_by_type", "Safety stock", "Safety stock formulas", "The formula of each demand type. Types not listed use their own formula.", Methods, Safety, f => Pairs(f.SafetyParams.MethodsByType), "Each type uses its own formula"),
         new("safety.source_wait", "Safety stock", "Delay at the supplying warehouse", "The share of the supplying warehouse's lead time that a supplied warehouse waits on average for items out of stock there.", Share, Safety, f => N(f.SafetyParams.SourceWait)),
 
@@ -127,6 +128,10 @@ public static class PlanParameters
         string cells = string.Join("; ", new[] { ("A", m.A), ("B", m.B), ("C", m.C) }.Select(r => $"{r.Item1} {string.Join("/", r.Item2.Select(P))}%"));
         return $"{cells} (X/Y/Z); X to the {P(m.XQuantile)}% quantile of CV, Y to {P(m.YQuantile)}%; A {P(m.AShare)}%, B {P(m.BShare)}% of annual usage value";
     }
+
+    /// <summary>Factors as kept with the run: "Intermittent Demand 1-4 weeks ×0.75; ...".</summary>
+    public static string Calibration(IReadOnlyList<GroupFactor> factors) =>
+        string.Join("; ", factors.Select(f => $"{f.DemandType} {f.LeadBand} weeks ×{f.Factor.ToString("0.##", CultureInfo.InvariantCulture)}"));
 
     private static string Flag(bool value) => value ? "yes" : "no";
 

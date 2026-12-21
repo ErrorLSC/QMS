@@ -42,6 +42,16 @@ internal static class RunRoutes
             post.Analysis is string analysis && QMS.Core.Demand.BacktestStudy.Kinds.Contains(analysis)
                 ? Begun(desk.Run(TokenSignIn.Of(user), analysis, post.Cutoffs, post.LastCutoff))
                 : Results.Problem($"The field 'analysis' is required: {string.Join(", ", QMS.Core.Demand.BacktestStudy.Kinds)}.", statusCode: 400)).Takes(Right.Backtest);
+        // The safety stock's calibration: the factors in force, those a backtest of the policies offers put in force, or ended.
+        app.MapGet("/api/calibration", (BacktestDesk desk) =>
+        {
+            var (set, stale) = desk.Calibration();
+            return Results.Ok(new { set, stale });
+        });
+        app.MapPost("/api/backtests/{id:long}/adopt", (long id, BacktestDesk desk, ClaimsPrincipal user) =>
+            desk.Adopt(TokenSignIn.Of(user), id) is string why ? Results.Problem(why, statusCode: 409) : Results.Ok(desk.Calibration().Set)).Takes(Right.Calibration);
+        app.MapPost("/api/calibration/end", (BacktestDesk desk, ClaimsPrincipal user) =>
+            desk.EndCalibration(TokenSignIn.Of(user)) is string why ? Results.Problem(why, statusCode: 409) : Results.Ok()).Takes(Right.Calibration);
         // What was imported, held against its source, the import before and the business's own totals.
         app.MapGet("/api/data-summary", (DataSummaryDesk desk) => Results.Ok(desk.Open()));
         // From where it marks what it finds: in per cent of the records of the import before, and in days. One left out stays.

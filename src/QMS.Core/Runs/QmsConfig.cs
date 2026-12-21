@@ -235,8 +235,11 @@ public sealed record QmsConfig(ConsolidationConfig? Consolidation, HoldingConfig
     /// <summary>The day an order line's demand counts on ([forecast] demand_date); the day wanted by default.</summary>
     public DemandDate DemandDate => Forecast?.ToDemandDate() ?? QMS.Core.Demand.DemandDate.Requested;
 
-    /// <summary>The safety stock's settings of the file; without [safety], the code's defaults.</summary>
-    public SafetyParams SafetyParams => Safety?.ToParams() ?? new();
+    /// <summary>
+    /// The safety stock's settings of the file (without [safety], the code's defaults), with the calibration factors a
+    /// manager adopted, kept in the planners' file (<see cref="SafetyCalibrations"/>): none where the settings name none.
+    /// </summary>
+    public SafetyParams SafetyParams => (Safety?.ToParams() ?? new()) with { Calibration = OverridesPath is string path && File.Exists(path) ? new SafetyCalibrations(path).Factors() : [] };
 
     /// <summary>The cargo rules of the file; without [cargo], nothing is consolidated and nothing barred from flying.</summary>
     public CargoRules CargoRules => Cargo?.ToRules() ?? QMS.Core.Fcl.CargoRules.None;

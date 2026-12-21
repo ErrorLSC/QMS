@@ -24,6 +24,26 @@
 }
 else
 {
+    <section class="sheet" aria-label="Calibration in force">
+        <h3>Safety stock calibration</h3>
+        @if (_calibration is not { Factors.Count: > 0 } set)
+        {
+            <p class="quiet">No calibration factors are in force: the calculated safety stock is used as it is.</p>
+        }
+        else
+        {
+            <p>@PlanParameters.Calibration(set.Factors).</p>
+            <p class="quiet">Adopted by @set.By at @At(set.At)@(set.Backtest is long from ? $" from backtest {from}" : "").</p>
+            @if (_stale)
+            {
+                <p class="notice bad">The settings have changed since that backtest: the factors were fitted to another formula. Run the safety stock policies analysis again.</p>
+            }
+            @if (Me.May(Right.Calibration))
+            {
+                <p><button type="button" disabled="@_busy" @onclick="End">End calibration</button></p>
+            }
+        }
+    </section>
     <section class="sheet">
         <h3>New backtest</h3>
         @if (!Me.May(Right.Backtest))
@@ -126,6 +146,51 @@ else
                     </table>
                 </div>
                 <p class="quiet">Supply is forecast plus safety stock, relative to actual demand. For the same coverage, less supply is better.</p>
+                @if (safety.Calibration is List<CalibrationGroup> groups)
+                {
+                    List<GroupFactor> offered = SafetyCalibration.Offered(groups);
+                    <h3>Calibration by group</h3>
+                    <p class="quiet">
+                        The factor by which the unadjusted safety stock of the current settings reaches the target, by demand type and lead time, fitted on all cutoff dates and separately on the earlier and the later ones.
+                        A factor is offered only for groups of at least @SafetyCalibration.LeastItems items (@SafetyCalibration.LeastHalfItems in each half) whose earlier and later factors differ by no more than @SafetyCalibration.Agreement.ToString("0.00"), from @SafetyCalibration.Least.ToString("0.0") to @SafetyCalibration.Most.ToString("0.0").
+                    </p>
+                    <div class="grid">
+                        <table aria-label="Calibration by group">
+                            <thead>
+                                <tr>
+                                    <th>Demand type</th><th>Lead time</th><th class="num">Items</th><th class="num">Earlier / later</th><th class="num">Target</th><th class="num">Coverage</th>
+                                    <th class="num">Factor, earlier</th><th class="num">Factor, later</th><th class="num">Coverage, later at earlier factor</th><th class="num">Factor offered</th><th>Remark</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (CalibrationGroup g in groups)
+                                {
+                                    <tr @key="(g.DemandType, g.LeadBand)" class="@(g.Withheld != null ? "quiet" : null)">
+                                        <td>@g.DemandType</td><td>@g.LeadBand weeks</td><td class="num">@g.Items.ToString("N0")</td><td class="num">@g.EarlyItems.ToString("N0") / @g.LateItems.ToString("N0")</td>
+                                        <td class="num">@Share(g.Aim, 1)</td><td class="num">@Share(g.Covered, 1)</td>
+                                        <td class="num">@Factor(g.EarlyFactor)</td><td class="num">@Factor(g.LateFactor)</td><td class="num">@Share(g.LateCovered, 1)</td>
+                                        <td class="num">@(g.Withheld == null ? Factor(g.Factor) : "–")</td><td class="wrap">@g.Withheld</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (offered.Count == 0)
+                    {
+                        <p class="quiet">No factor is offered.</p>
+                    }
+                    else if (Me.May(Right.Calibration))
+                    {
+                        <p>
+                            <button type="button" class="primary" disabled="@_busy" @onclick="() => Adopt(shown.Run.Id)">Adopt factors</button>
+                            <span class="quiet">Replaces the factors in force; groups without an offered factor use 1. The next planning run applies them.</span>
+                        </p>
+                    }
+                    else
+                    {
+                        <p class="quiet">Adopting the factors requires the Manager role.</p>
+                    }
+                }
             }
             else if (shown.Report.Parts is [BacktestPart before, BacktestPart after])
             {
@@ -249,8 +314,9 @@ else
     private string _analysis = BacktestStudy.Plan, _group = "All";
     private DateOnly? _last;
     private int? _cutoffs;
-    private bool _busy;
+    private bool _busy, _stale;
     private int _turn;
+    private CalibrationSet? _calibration;
 
     protected override Task OnInitializedAsync() => Read();
 
@@ -269,10 +335,11 @@ else
         {
             List<BacktestRun> runs = Desk.List();
             long? show = runs.FirstOrDefault()?.Id is long latest && latest != newest ? latest : open;
-            return (Runs: runs, Range: Desk.Range(), Last: Runs.Last(LakeJobs.Backtest), Shown: show is long id ? Desk.Find(id) : null);
+            return (Runs: runs, Range: Desk.Range(), Last: Runs.Last(LakeJobs.Backtest), Shown: show is long id ? Desk.Find(id) : null, Calibration: Desk.Calibration());
         });
         if (turn != _turn) return; // another reading began since
         (_runs, _range, _shown, _failed) = (read.Runs, read.Range, read.Shown, read.Last?.Failure);
+        (_calibration, _stale) = read.Calibration;
         _last ??= _range?.Latest;
         _cutoffs ??= _range is BacktestRange r ? Math.Min(BacktestDesk.UsualCuts, r.CutsTo(r.Latest)) : null;
     }
@@ -291,6 +358,25 @@ else
         try { _refused = await Task.Run(() => Desk.Run(Me.Now, _analysis, _cutoffs, _last).Refusal); }
         finally { _busy = false; }
     }
+
+    private async Task Adopt(long id) => await Act(() => Desk.Adopt(Me.Now, id));
+
+    private async Task End() => await Act(() => Desk.EndCalibration(Me.Now));
+
+    private async Task Act(Func<string?> act)
+    {
+        if (_busy) return;
+        (_busy, _refused) = (true, null);
+        try
+        {
+            _refused = await Task.Run(act);
+            var read = await Task.Run(Desk.Calibration);
+            (_calibration, _stale) = read;
+        }
+        finally { _busy = false; }
+    }
+
+    private static string Factor(double? value) => value is double k ? $"× {k:0.00}" : "–";
 
     private static string Purpose(string analysis) => analysis switch
     {

@@ -7,10 +7,11 @@ namespace QMS.Core.Runs;
 
 /// <summary>The settings a backtest was made with, as far as they decide what it finds.</summary>
 /// <param name="DemandDate">The day the history counts demand on, as the settings file says it: requested or ordered.</param>
+/// <param name="Calibration">The calibration factors in force (<see cref="SafetyCalibrations"/>), which the plan's analyses measure with and the policies' do not; null for none.</param>
 /// <param name="ServiceLevels">The target service levels by class (<see cref="PlanParameters.Matrix"/>); null where the minimum and maximum were taken, and for runs before them.</param>
 public sealed record BacktestBasis(
     string DemandDate, double SafetyFactor, double MinServiceLevel, double MaxServiceLevel, Dictionary<string, string> ForecastMethods, Dictionary<string, string> SafetyFormulas,
-    int ConsumeBackwardWeeks, int ConsumeForwardWeeks, string? ServiceLevels = null)
+    int ConsumeBackwardWeeks, int ConsumeForwardWeeks, string? ServiceLevels = null, List<GroupFactor>? Calibration = null)
 {
     public static BacktestBasis Of(QmsConfig file)
     {
@@ -18,7 +19,7 @@ public sealed record BacktestBasis(
         SafetyParams safety = file.SafetyParams;
         return new(file.DemandDate == Demand.DemandDate.Ordered ? "ordered" : "requested", safety.Scale, safety.MinServiceLevel, safety.MaxServiceLevel,
             new(forecast.MethodsByType), new(safety.MethodsByType), forecast.ConsumeBackwardWeeks, forecast.ConsumeForwardWeeks,
-            safety.Matrix == null ? null : PlanParameters.Matrix(safety.Matrix));
+            safety.Matrix == null ? null : PlanParameters.Matrix(safety.Matrix), safety.Calibration.Count == 0 ? null : [.. safety.Calibration]);
     }
 }
 
