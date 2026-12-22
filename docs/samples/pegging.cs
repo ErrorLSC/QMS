@@ -1,7 +1,7 @@
-#:package Polars.NET@1.2.0
-#:package Polars.NET.Native.linux-x64@1.2.0
-#:package Polars.NET.Native.win-x64@1.2.0
-#:package Polars.NET.Native.osx-arm64@1.2.0
+#:package Polars.NET@1.2.1
+#:package Polars.NET.Native.linux-x64@1.2.1
+#:package Polars.NET.Native.win-x64@1.2.1
+#:package Polars.NET.Native.osx-arm64@1.2.1
 #:property PublishAot=false
 
 // The sample of docs/pegging.md: which supply meets which demand, in LINQ, run by the Polars engine.

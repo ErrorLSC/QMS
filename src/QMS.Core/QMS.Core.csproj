@@ -5,11 +5,11 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageReference Include="Microsoft.ML" Version="5.0.1" />
     <PackageReference Include="Microsoft.ML.FastTree" Version="5.0.1" />
-    <PackageReference Include="Polars.NET" Version="1.2.0" />
-    <PackageReference Include="Polars.NET.ML" Version="1.2.0" />
-    <PackageReference Include="Polars.NET.Native.linux-x64" Version="1.2.0" />
-    <PackageReference Include="Polars.NET.Native.osx-arm64" Version="1.2.0" />
-    <PackageReference Include="Polars.NET.Native.win-x64" Version="1.2.0" />
+    <PackageReference Include="Polars.NET" Version="1.2.1" />
+    <PackageReference Include="Polars.NET.ML" Version="1.2.1" />
+    <PackageReference Include="Polars.NET.Native.linux-x64" Version="1.2.1" />
+    <PackageReference Include="Polars.NET.Native.osx-arm64" Version="1.2.1" />
+    <PackageReference Include="Polars.NET.Native.win-x64" Version="1.2.1" />
     <PackageReference Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
 
